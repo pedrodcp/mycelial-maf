@@ -22,6 +22,10 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Connection, text
 
 from mycelial.services.policy import PolicySnapshot
+from mycelial.services.recovery_broker_changes import (
+    require_broker_outcome,
+    require_broker_proposal,
+)
 from mycelial.services.recovery_journal import (
     ActionClaimCapsule,
     ActionClaimedCapsule,
@@ -71,9 +75,10 @@ class PreparedActionClaim:
 
 
 def _profile(store: ControlStore, connection: Connection) -> _Profile:
-    if store.settings.recovery_journal_profile is None:
+    configured = _profile_path(store)
+    if configured is None:
         raise ServiceFault("journal_profile_required")
-    path = Path(store.settings.recovery_journal_profile)
+    path = Path(configured)
     try:
         value = ClientProfile.model_validate(protected_json(path, 65536))
         digest = hashlib.sha256(rfc8785.dumps(value.model_dump())).hexdigest()
@@ -98,6 +103,11 @@ def _profile(store: ControlStore, connection: Connection) -> _Profile:
     ):
         raise ServiceFault("journal_identity_mismatch", 403)
     return _Profile(path, value, digest)
+
+
+def _profile_path(store: ControlStore) -> str | None:
+    """Keep the enrolled first-claim identity when both profiles are configured."""
+    return store.settings.recovery_journal_profile or store.settings.recovery_action_journal_profile
 
 
 def require_action_profile(store: ControlStore, connection: Connection) -> bool:
@@ -236,36 +246,38 @@ def _published_observation(
     return terminal
 
 
-def require_action_publication(store: ControlStore, connection: Connection, action: UUID) -> None:
+def require_action_publication(
+    store: ControlStore, connection: Connection, action: UUID
+) -> AppendReceipt | None:
     """Deny claim/receipt acknowledgement and sending with pending terminal custody."""
     enrolled = require_action_profile(store, connection)
+    actual = (
+        connection.execute(
+            text("SELECT * FROM control.broker_actions WHERE action_id=:id"), {"id": action}
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if actual is None:
+        raise ServiceFault("not_found", 404)
+    source = dict(actual)
+    require_broker_proposal(store, connection, source)
     captured = _published_claim(store, connection, action)
-    if (
-        captured is None
-        and enrolled
-        and connection.execute(
-            text(
-                "SELECT 1 FROM control.broker_actions WHERE action_id=:id AND claim_id IS NOT NULL"
-            ),
-            {"id": action},
-        ).scalar_one_or_none()
-        is not None
-    ):
+    claim = actual["claim_id"]
+    legacy = claim is not None and claim != action and store.actions.active(connection)
+    if captured is None and enrolled and claim is not None and not legacy:
         raise ServiceFault("action_capture_unavailable", 409)
     observation = _published_observation(store, connection, action, captured)
     if (
         observation is None
         and enrolled
-        and connection.execute(
-            text(
-                "SELECT 1 FROM control.broker_actions WHERE action_id=:id "
-                "AND claim_id IS NOT NULL AND receipt IS NOT NULL"
-            ),
-            {"id": action},
-        ).scalar_one_or_none()
-        is not None
+        and claim is not None
+        and actual["receipt"] is not None
+        and not legacy
     ):
         raise ServiceFault("action_observation_capture_unavailable", 409)
+    require_broker_outcome(store, connection, source)
+    return captured
 
 
 class ActionClaimCapture:
@@ -342,7 +354,7 @@ class ActionClaimCapture:
         with self.store.pools.ordinary.begin() as connection:
             self.broker._lock(connection)
             enrolled = require_action_profile(self.store, connection)
-            if self.store.settings.recovery_journal_profile is None and not enrolled:
+            if _profile_path(self.store) is None and not enrolled:
                 return None
         permit = self.broker._permit(body)
         with self.store.pools.ordinary.begin() as connection:
@@ -352,6 +364,7 @@ class ActionClaimCapture:
             record, current, row = self.broker._owned(connection, context, action)
             if current != body or not record.content_available or row["claim_id"] is not None:
                 raise ServiceFault("action_capture_unavailable", 409)
+            require_broker_proposal(self.store, connection, row, fresh=True)
             _, snapshot, approval_seconds = self.broker._guard(
                 connection, context, body, permit, phase="claim"
             )
@@ -532,6 +545,31 @@ class ActionClaimCapture:
             ):
                 raise ServiceFault("journal_capture_pending")
 
+    def committed_binding(
+        self, connection: Connection, row: dict[str, Any]
+    ) -> ActionClaimCapsule | None:
+        """Authenticate source claim bindings before recovering the exact terminal."""
+        saved = connection.execute(
+            text(
+                "SELECT capsule,intent_receipt FROM control.recovery_action_claims "
+                "WHERE action_id=:id"
+            ),
+            {"id": row["action_id"]},
+        ).one_or_none()
+        if saved is None:
+            if row["claim_id"] == row["action_id"]:
+                raise ServiceFault("action_capture_unavailable", 409)
+            return None
+        profile = _profile(self.store, connection)
+        try:
+            capsule = _CAPSULE.validate_python(saved.capsule)
+            intent = AppendReceipt.model_validate(saved.intent_receipt)
+        except ValueError:
+            raise ServiceFault("journal_capture_pending") from None
+        verify_append_receipt(profile.value, intent)
+        self._assert_committed(connection, PreparedActionClaim(profile, capsule, intent))
+        return capsule
+
     def publish_existing(self, action: UUID) -> None:
         """Resume only an existing committed relay, without source mutation or sending.
 
@@ -675,8 +713,10 @@ class ActionObservationCapture:
         # paths. Preparation only snapshots/reserves this proposed observation.
         with self.store.pools.ordinary.begin() as connection:
             self.broker._lock(connection)
+            if claim != action and self.store.actions.active(connection):
+                return None
             enrolled = require_action_profile(self.store, connection)
-            if not enrolled and self.store.settings.recovery_journal_profile is None:
+            if not enrolled and _profile_path(self.store) is None:
                 return None
             profile = _profile(self.store, connection)
             row = self.broker._control_row(connection, action)

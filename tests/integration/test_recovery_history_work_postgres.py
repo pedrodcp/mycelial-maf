@@ -105,7 +105,7 @@ def test_suspended_peer_cannot_reserve_inbox_capture_quota(
         )
 
 
-def _setup(e: WorkEnvironment) -> dict[str, Any]:
+def _setup(e: WorkEnvironment, *, require_approval: bool = False) -> dict[str, Any]:
     base, _goals, owner, _peer, _provider, goal = e.disclosure.case
     policy = e.disclosure.policies.read(e.source_policy["definitionRef"])["body"]
     policy.update(name="capture-requester-" + uuid4().hex)
@@ -114,7 +114,7 @@ def _setup(e: WorkEnvironment) -> dict[str, Any]:
             "ruleId": "request-echo",
             "operations": ["work.request"],
             "when": {"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
-            "effect": "allow",
+            "effect": "require_approval" if require_approval else "allow",
             "reasonCode": "owner_policy",
         }
     )
@@ -150,6 +150,98 @@ def _setup(e: WorkEnvironment) -> dict[str, Any]:
         "completeBy": (now + timedelta(seconds=180)).isoformat(),
     }
     return request
+
+
+@pytest.mark.parametrize("authority_environment", ["requester_action_retry"], indirect=True)
+@pytest.mark.parametrize(
+    "work_environment",
+    [
+        pytest.param(
+            {
+                "acceptance": 60,
+                "candidates": 3,
+                "capture_root": True,
+                "capture_root_action": True,
+                "custody_bytes": 64 * 1024**2,
+            },
+            id="action-lifecycle",
+        )
+    ],
+    indirect=True,
+)
+def test_requester_republishes_exact_approval_and_spends_it_with_claim(
+    work_environment: WorkEnvironment,
+) -> None:
+    """Keep the actual provider untouched until the original proposal and grant publish."""
+    e = work_environment
+    journal = e.recovery_journal
+    assert journal is not None
+    base = e.disclosure.case[0]
+    request = _setup(e, require_approval=True)
+
+    def source_call(**options: Any) -> dict[str, Any]:
+        return requester_call(base.fixture, base.service_container, request | options)
+
+    def action_records(operation: str) -> list[dict[str, Any]]:
+        return [
+            item
+            for item in all_records(journal)
+            if item["record"]["data"].get("plan", {}).get("operation") == operation
+        ]
+
+    pending = source_call(holdApprovalProposal=True)
+    assert pending == {"error": "journal_unavailable", "status": 503}
+    with base.operator.connect() as connection:
+        attempt = connection.execute(
+            text(
+                "SELECT action_id,request_id,record FROM control.work_attempts "
+                "WHERE operation_id=:operation"
+            ),
+            {"operation": UUID(request["operationId"])},
+        ).one()
+    assert attempt.record["state"] == "prepared"
+    assert "claimId" not in attempt.record
+    approval_id = UUID(attempt.record["approvalId"])
+    with pytest.raises(ServiceFault, match="not_found"):
+        e.client.request(attempt.request_id)
+    first = action_records("approval_proposed")
+    assert len(first) == 1
+    assert first[0]["record"]["phase"] == "intent"
+    assert first[0]["record"]["data"]["plan"]["subjectId"] == str(approval_id)
+
+    assert source_call(advance=True, singleStep=True) == {"state": "approval_required"}
+    proposed = action_records("approval_proposed")
+    assert proposed[0] == first[0]
+    assert len(proposed) == 2
+    assert proposed[1]["record"]["phase"] == "commit"
+    assert proposed[1]["record"]["data"]["intentHash"] == first[0]["recordHash"]
+    proposal = e.disclosure.approvals.read(approval_id)
+    granted = e.disclosure.approvals.change(
+        approval_id,
+        proposal["revision"],
+        command="grant",
+        command_id=uuid4(),
+        expires_at=proposal["binding"]["authorityEndsAt"],
+    )
+    with pytest.raises(ServiceFault, match="not_found"):
+        e.client.request(attempt.request_id)
+
+    accepted = source_call(advance=True)
+    assert accepted["state"] == "accepted", accepted
+    peer = e.client.request(attempt.request_id)
+    assert peer["taskRef"] == accepted["taskRef"]
+    consumed = e.disclosure.approvals.read(approval_id)
+    assert (consumed["state"], consumed["revision"]) == ("consumed", granted["revision"] + 1)
+    evidence = action_records("requester_claim")
+    assert [item["record"]["phase"] for item in evidence] == ["intent", "commit"]
+    terminal = evidence[1]["record"]["data"]
+    assert terminal["intentHash"] == evidence[0]["recordHash"]
+    assert terminal["plan"]["subjectId"] == str(attempt.action_id)
+    assert terminal["plan"]["requestId"] == str(attempt.request_id)
+    assert terminal["approval"]["approvalId"] == str(approval_id)
+    assert terminal["approval"]["consumedAt"] == consumed["consumedAt"]
+    assert source_call(advance=True) == accepted
+    assert action_records("requester_claim") == evidence
 
 
 @pytest.mark.parametrize("authority_environment", ["history_requester_loss"], indirect=True)

@@ -58,6 +58,7 @@ class _Harness:
     migrator: DatabaseSettings
     capture_policy_authority: bool = False
     capture_accounting: bool = False
+    capture_action: bool = False
 
     def call(self, request: dict[str, Any]) -> dict[str, Any]:
         return collection_call(
@@ -67,6 +68,8 @@ class _Harness:
                 "principalId": str(self.principal),
                 "capturePolicyAuthority": self.capture_policy_authority,
                 "captureAccounting": self.capture_accounting,
+                "captureAction": self.capture_action,
+                "actionOnly": self.capture_action,
                 **request,
             },
         )
@@ -119,6 +122,7 @@ def _harness(
     custody_bytes: int = 16777216,
     capture_policy_authority: bool = False,
     capture_accounting: bool = False,
+    capture_action: bool = False,
 ) -> Iterator[_Harness]:
     journal = RecoveryJournalFixture.start(total_bytes=custody_bytes)
     source = None
@@ -130,6 +134,8 @@ def _harness(
             producer["scopes"] = ["deletion", "fencing"]
             if capture_accounting:
                 producer["scopes"].insert(0, "accounting")
+            if capture_action:
+                producer["scopes"].insert(int(capture_accounting), "action")
             if capture_policy_authority:
                 producer["scopes"].append("revocation")
                 if producer["role"] == "producer":
@@ -145,8 +151,8 @@ def _harness(
         operator = create_pool(migrator, 3, control=False)
         with operator.begin() as connection:
             scopes = ["owner:artifact:manage", "owner:policy:manage"]
-            if capture_policy_authority:
-                scopes.append("owner:approval:manage")
+            if capture_policy_authority or capture_action:
+                scopes.extend(["owner:approval:manage", "owner:records:read"])
             connection.execute(
                 text(
                     "UPDATE control.principals SET principal_id=:id,"
@@ -168,6 +174,7 @@ def _harness(
                 migrator,
                 capture_policy_authority,
                 capture_accounting,
+                capture_action,
             )
             assert "error" not in harness.call(
                 {"operation": "setup", "policy": policy, "omitProfile": not captured_policy}

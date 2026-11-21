@@ -101,6 +101,7 @@ def granted_request(
             "candidates": 3,
             "capture_provider": True,
             "capture_provider_approval": True,
+            "custody_bytes": 64 * 1048576,
         }
     ],
     indirect=True,
@@ -115,9 +116,17 @@ def test_owner_approval_consumption_and_task_acceptance_share_independent_custod
     approval = UUID(granted["approvalId"])
     deadline = time.monotonic() + 12
     while True:
-        decision = e.client.request(request)
-        if decision["decision"] != "pending" or time.monotonic() >= deadline:
-            break
+        try:
+            decision = e.client.request(request)
+        except ServiceFault as error:
+            # The provider can deny reads between acceptance SQL and terminal custody.
+            if (error.code, error.status) != ("temporarily_unavailable", 503) or (
+                time.monotonic() >= deadline
+            ):
+                raise
+        else:
+            if decision["decision"] != "pending" or time.monotonic() >= deadline:
+                break
         time.sleep(0.1)
     observed = e.approvals.read(approval)
     assert observed["state"] in {"granted", "consumed"}, observed

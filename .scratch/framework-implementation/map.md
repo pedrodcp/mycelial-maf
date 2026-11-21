@@ -666,3 +666,18 @@ Native quality passes 525 tests with 819 opt-in skips. All 16 selected serial
 Linux cases pass across the final test commits. Both reviews pass the source
 and corrected fixtures.
 Restored authority stays quarantined.
+
+## Ticket 45 action capture
+
+[Ticket 45](issues/45-recovery-action-capture.md) starts from `5b6e2b7` after
+PR #46 merges. Its ticket 31 prerequisite is integrated in PR #33.
+[PR #47](https://github.com/pedrodcp/mycelial-maf/pull/47) targets `develop`.
+
+The [action matrix](45-action-matrix.md) lists the owners and proof gates.
+Twenty selected serial Linux cases pass across pinned runs. Eight use the
+final package. They cover the named action matrix checks. Pending proof blocks
+fresh effects. Policy and original consent can restrict use during outage.
+Native quality passes with 525 tests and 832 opt-in skips at `87266fd`.
+The [validation record](45-validation.md) records exact settings and retries.
+[Standards and Spec](reviews/45-code-review.md) both pass `87266fd`.
+Restore enforces quarantine.

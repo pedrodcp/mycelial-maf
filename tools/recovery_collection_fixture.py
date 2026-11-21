@@ -29,7 +29,11 @@ from mycelial.services.store import ControlStore
 value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':
-    None if value.get('omitProfile') or value.get('accountingOnly') else '/producer/profile.json'})
+    None if value.get('omitProfile') or value.get('accountingOnly') or value.get('actionOnly')
+    else '/producer/profile.json'})
+if value.get('captureAction') and not value.get('omitProfile'):
+    settings=settings.model_copy(update={'recovery_action_journal_profile':
+        '/producer/profile.json'})
 if value.get('capturePolicyAuthority') and not value.get('omitProfile'):
     settings=settings.model_copy(update={'recovery_authority_journal_profile':
         '/producer/profile.json'})
@@ -67,6 +71,16 @@ if value.get('interruptBeforeTerminal') or value.get('interruptAfterRemovalTermi
             os._exit(8)
         return terminal
     JournalClient.commit_intent=interrupted_commit
+if value.get('interruptAfterActionIntent'):
+    from mycelial.services.recovery_journal import JournalClient
+    actual_reserve_action=JournalClient.reserve_action_change
+    def interrupted_reserve_action(client,request):
+        result=actual_reserve_action(client,request)
+        if request.plan.operation==value['interruptAfterActionIntent']:
+            print(json.dumps({'interruptedAfterActionIntent':True}),flush=True)
+            os._exit(8)
+        return result
+    JournalClient.reserve_action_change=interrupted_reserve_action
 if value.get('interruptAfterAccountingIntent'):
     from mycelial.services.recovery_journal import JournalClient
     actual_reserve=JournalClient.reserve_accounting_change
@@ -233,25 +247,45 @@ try:
         result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
     elif value['operation']=='activate_definition':
         result=PolicyStore(store).change(identity,rfc8785.dumps(value['command']))
-    elif value['operation'] in {'grant_approval','approval_ready'}:
+    elif value['operation']=='publish_approval':
         from mycelial.services.approvals import ApprovalStore
-        approval=ApprovalStore(store)
         identifier=UUID(value['approvalId'])
-        binding=value['binding']
-        if value['operation']=='grant_approval':
+        with pools.control.begin() as connection:
+            store.authorize(connection,identity.principal_id,'owner:records:read',identity.receiver_id)
+            store.assert_identity_current(connection,identity)
+        ApprovalStore(store).publish(identifier)
+        result={'published':True}
+    elif value['operation']=='list_approvals':
+        from mycelial.services.approvals import ApprovalStore
+        from mycelial.services.pagination import PageQuery
+        result=ApprovalStore(store).approvals(identity,PageQuery())
+    elif value['operation'] in {'grant_approval','propose_approval','change_approval',
+                                'read_approval','approval_ready'}:
+        from mycelial.services.approvals import ApprovalStore
+        approvals=ApprovalStore(store)
+        operation=value['operation']
+        identifier=UUID(value['approvalId'])
+        if operation in {'grant_approval','propose_approval'}:
             policy=PolicyStore(store)
+            binding=value['binding']
             with pools.control.begin() as connection:
                 current,_=policy.current(connection,'policy')
                 binding['policyRef']=current['definitionRef']
                 snapshot=policy.decide(connection,'share.input',
                     {'/data/classification':'internal'})
-                approval.propose(connection,identifier,binding,snapshot)
-            result=approval.change(identity,identifier,rfc8785.dumps({
-                'commandId':str(uuid4()),'approvalId':str(identifier),
-                'expectedRevision':1,'command':'grant'}))
+                approvals.propose(connection,identifier,binding,snapshot)
+            result={'approvalId':str(identifier)}
+            if operation=='grant_approval':
+                result=approvals.change(identity,identifier,rfc8785.dumps({
+                    'commandId':str(uuid4()),'approvalId':str(identifier),
+                    'expectedRevision':1,'command':'grant'}))
+        elif operation=='change_approval':
+            result=approvals.change(identity,identifier,rfc8785.dumps(value['command']))
+        elif operation=='read_approval':
+            result=approvals.read(identity,identifier)
         else:
             with pools.control.begin() as connection:
-                result={'ready':approval.ready(connection,identifier,binding)}
+                result={'ready':approvals.ready(connection,identifier,value['binding'])}
     elif value['operation'] in {'goal_submit','goal_read','goal_change','goal_evaluate',
                                 'renew_goal'}:
         from mycelial.services.goals import GoalStore
@@ -665,6 +699,7 @@ def collection_call(
             "interruptBeforeTerminal",
             "interruptAfterRemovalTerminal",
             "interruptAfterAccountingIntent",
+            "interruptAfterActionIntent",
         )
     )
     allowed = {0, 7, 8} if interrupted else {0, 7}

@@ -137,6 +137,11 @@ class QuotaCaptureTransaction:
             self._deadline = time.monotonic() + 1.5
         return self._deadline
 
+    def storage_change_id(self) -> UUID | None:
+        """Identify the exact storage charge reserved by this owning transaction."""
+        change = self._changes.get(("storage", self.instance))
+        return UUID(change.plan.changeId) if change is not None else None
+
     def prepare(
         self,
         connection: Connection,

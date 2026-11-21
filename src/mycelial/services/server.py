@@ -448,6 +448,8 @@ def serve(settings: ServiceSettings) -> None:
         runtime.startup()
         if settings.recovery_accounting_journal_profile is not None:
             store.accounting.enroll()
+        if settings.recovery_action_journal_profile is not None:
+            store.actions.enroll()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
             logging.getLogger(name).disabled = True
         if settings.membership_publisher_profile is not None:

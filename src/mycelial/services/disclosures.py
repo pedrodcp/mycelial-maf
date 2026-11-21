@@ -7,9 +7,10 @@ Claims serialize with owner consent, current policy and approval consumption.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
-from uuid import UUID, uuid4, uuid5
+from typing import Any, Final, cast
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -24,7 +25,14 @@ from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_action_change_base import action_clock
+from mycelial.services.recovery_disclosure_change_types import DisclosureActionChangePlan
+from mycelial.services.recovery_disclosure_changes import (
+    DisclosureActionCapture,
+    disclosure_plan_clock,
+)
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_policy import activation_slot
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
@@ -39,6 +47,7 @@ from mycelial.services.wire import decode_body
 
 DISCLOSURE_CONTROL_BYTES = 4096
 DISCLOSURE_REQUEST_BYTES = 8192
+_ACTION_FAMILY: Final = "disclosure_decisions"
 
 
 def _timestamp(value: datetime) -> str:
@@ -54,6 +63,7 @@ class DisclosureStore:
         self.origins = OriginStore(store)
         self.policy = PolicyStore(store)
         self.approvals = ApprovalStore(store)
+        self.actions = DisclosureActionCapture(store, _ACTION_FAMILY)
 
     def _members(self, sender: str, recipient: str) -> tuple[MembershipPermit, MembershipPermit]:
         if self.authority is None:
@@ -71,12 +81,13 @@ class DisclosureStore:
         for permit in permits:
             self.authority.assert_current(connection, permit)
 
-    def _load(self, connection: Connection, identifier: UUID) -> dict[str, Any]:
+    @staticmethod
+    def _control(connection: Connection, identifier: UUID) -> dict[str, Any]:
         row = (
             connection.execute(
                 text(
-                    "SELECT d.*,p.request FROM control.disclosure_decisions d LEFT JOIN "
-                    "payload.disclosure_decisions p USING(disclosure_id) WHERE d.disclosure_id=:id"
+                    "SELECT *,expires_at<=clock_timestamp() AS elapsed "
+                    "FROM control.disclosure_decisions WHERE disclosure_id=:id"
                 ),
                 {"id": identifier},
             )
@@ -85,6 +96,10 @@ class DisclosureStore:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
+        return dict(row)
+
+    def _load_request(self, connection: Connection, row: dict[str, Any]) -> dict[str, Any]:
+        identifier = row["disclosure_id"]
         require_record(self.store, connection, "disclosure_decision", str(identifier))
         require_history(
             connection,
@@ -94,10 +109,13 @@ class DisclosureStore:
             until=row["expires_at"],
             origin=row["origin_artifact_id"],
         )
-        if row["request"] is None:
+        stored = connection.execute(
+            text("SELECT request FROM payload.disclosure_decisions WHERE disclosure_id=:id"),
+            {"id": identifier},
+        ).scalar_one_or_none()
+        if stored is None:
             raise ServiceFault("content_expired", 410)
-        result = dict(row)
-        request = dict(result["request"])
+        request = dict(stored)
         validate_record("DisclosureRequest", request)
         if (
             disclosure_digest(request) != row["request_sha256"]
@@ -110,8 +128,7 @@ class DisclosureStore:
             or request["originRef"]["artifactId"] != str(row["origin_artifact_id"])
         ):
             raise ServiceFault("disclosure_unavailable")
-        result["request"] = request
-        return result
+        return {**row, "request": request}
 
     @staticmethod
     def _record(row: dict[str, Any]) -> dict[str, Any]:
@@ -133,11 +150,13 @@ class DisclosureStore:
         return validate_disclosure(record)
 
     def _save(self, connection: Connection, row: dict[str, Any]) -> None:
-        self._record(row)
+        if "request" in row:
+            self._record(row)
         connection.execute(
             text(
                 "UPDATE control.disclosure_decisions SET state=:state,revision=:revision,"
-                "expires_at=:expires_at,claim_id=:claim_id,claimed_at=:claimed_at WHERE "
+                "expires_at=:expires_at,claim_id=:claim_id,claimed_at=:claimed_at,"
+                "recovery_action_change_id=:recovery_action_change_id WHERE "
                 "disclosure_id=:disclosure_id"
             ),
             {
@@ -149,6 +168,7 @@ class DisclosureStore:
                     "claim_id",
                     "claimed_at",
                     "disclosure_id",
+                    "recovery_action_change_id",
                 )
             },
         )
@@ -208,10 +228,40 @@ class DisclosureStore:
                         approval_seconds=limits["approvalSeconds"],
                     )
 
+    @staticmethod
+    def _local_policy_matches(connection: Connection, row: dict[str, Any]) -> bool:
+        """Use local activation state only to detect mandatory revocation."""
+        slot = activation_slot(connection, "policy")
+        if slot is None or slot["revision"] != row["policy_revision"]:
+            return False
+        current = slot["record"]
+        return bool(
+            current["state"] == "active"
+            and current["activationId"] == str(row["policy_activation_id"])
+            and current["revision"] == row["policy_revision"]
+            and current["definitionRef"] == row["policy_ref"]
+        )
+
+    @staticmethod
+    def _local_origin_matches(connection: Connection, row: dict[str, Any]) -> bool:
+        """Use origin control metadata only to detect mandatory revocation."""
+        origin = connection.execute(
+            text(
+                "SELECT revision,control_retention_allowed FROM control.origin_contents "
+                "WHERE artifact_id=:id"
+            ),
+            {"id": row["origin_artifact_id"]},
+        ).one_or_none()
+        return bool(
+            origin is not None
+            and origin.control_retention_allowed is True
+            and origin.revision == row["origin_revision"]
+        )
+
     def _advance(self, connection: Connection, row: dict[str, Any]) -> None:
         if row["state"] not in {"pending", "approved"}:
             return
-        before = row["state"], row["expires_at"]
+        before = row.copy()
         now = datetime.now(UTC)
         if now >= row["expires_at"]:
             row["state"] = "expired"
@@ -224,31 +274,94 @@ class DisclosureStore:
             ):
                 row["state"] = "revoked"
             else:
-                try:
-                    current, _ = self.policy.current(connection, "policy")
-                except ServiceFault as error:
-                    if error.code != "policy_unavailable":
-                        raise
-                    row["state"] = "revoked"
+                # Matching local state alone cannot establish current authority.
+                self.policy.current(connection, "policy")
+                limits = self.policy.limits(connection)
+                ends = row["created_at"] + timedelta(seconds=limits["completionSeconds"])
+                if now >= ends:
+                    row["state"] = "expired"
                 else:
-                    if (
-                        current["activationId"] != str(row["policy_activation_id"])
-                        or current["revision"] != row["policy_revision"]
-                        or current["definitionRef"] != row["policy_ref"]
-                    ):
-                        row["state"] = "revoked"
-                    else:
-                        limits = self.policy.limits(connection)
-                        ends = row["created_at"] + timedelta(seconds=limits["completionSeconds"])
-                        if now >= ends:
-                            row["state"] = "expired"
-                        else:
-                            row["expires_at"] = min(row["expires_at"], ends)
-                            if row["approval_id"] is not None:
-                                self._approval_state(connection, row, limits)
-        if before != (row["state"], row["expires_at"]):
-            row["revision"] += 1
-            self._save(connection, row)
+                    row["expires_at"] = min(row["expires_at"], ends)
+                    if row["approval_id"] is not None:
+                        self._approval_state(connection, row, limits)
+        if (before["state"], before["expires_at"]) != (row["state"], row["expires_at"]):
+            self._commit_advance(connection, before, row, now)
+
+    def _commit_advance(
+        self,
+        connection: Connection,
+        before: dict[str, Any],
+        row: dict[str, Any],
+        now: datetime,
+    ) -> None:
+        mandatory = row["state"] in {"revoked", "expired"}
+        if not mandatory:
+            self.actions.require(connection, before)
+        row["revision"] += 1
+        prepared = self.actions.prepare(
+            connection,
+            row,
+            "disclosure_decision_closed" if mandatory else "disclosure_decision_advanced",
+            now,
+            before=before,
+            mandatory=mandatory,
+        )
+        self._save(connection, row)
+        self.actions.record(connection, prepared, row)
+
+    def _restrict_local(self, connection: Connection, row: dict[str, Any]) -> bool:
+        """Close a known local denial without loading or proving private history."""
+        if row["state"] not in {"pending", "approved"}:
+            return False
+        before = row.copy()
+        if row["elapsed"]:
+            row["state"] = "expired"
+        elif not (
+            self._local_policy_matches(connection, row)
+            and self._local_origin_matches(connection, row)
+        ):
+            row["state"] = "revoked"
+        else:
+            return False
+        self._commit_advance(connection, before, row, datetime.now(UTC))
+        return True
+
+    def _refresh(
+        self,
+        identifier: UUID,
+        authorize: Callable[[Connection], None],
+        *,
+        verify: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        """Retry only committed publication and recheck live authority before a response."""
+        for _ in range(3):
+            with self.store.pools.ordinary.begin() as connection:
+                authorize(connection)
+                row = self._control(connection, identifier)
+                if verify is not None:
+                    verify(row)
+                if self._restrict_local(connection, row):
+                    # Commit the restrictive write before private proof can fail.
+                    continue
+                expired = row["elapsed"]
+                if not expired:
+                    row = self._load_request(connection, row)
+                try:
+                    if not expired:
+                        self._advance(connection, row)
+                    self.actions.require(connection, row)
+                except ServiceFault as error:
+                    marker = row["recovery_action_change_id"]
+                    if error.code != "journal_capture_pending" or marker is None:
+                        raise
+                else:
+                    if not expired:
+                        return row
+                    marker = None
+            if marker is None:
+                raise ServiceFault("content_expired", 410)
+            self.actions.publish(marker)
+        raise ServiceFault("journal_capture_pending")
 
     def request(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Reserve the original authority's decision history before its owning SQL."""
@@ -311,19 +424,24 @@ class DisclosureStore:
             ),
         )
         prepare_records(self.store, records, authorize)
-        result = self._request(identity, content, identifier)
-        actual = UUID(result["disclosureId"])
+        actual = self._request(identity, content, identifier)
         publish_records(
             self.store,
             (RecordAdmission("disclosure_decision", str(actual), disclosure_digest(request)),),
         )
         with self.store.pools.ordinary.begin() as connection:
             authorize(connection)
-            return self._record(self._load(connection, actual))
+            approval_id = connection.execute(
+                text(
+                    "SELECT approval_id FROM control.disclosure_decisions WHERE disclosure_id=:id"
+                ),
+                {"id": actual},
+            ).scalar_one()
+        if approval_id is not None:
+            self.approvals.publish(approval_id)
+        return self._record(self._refresh(actual, authorize))
 
-    def _request(
-        self, identity: AuthenticatedIdentity, content: bytes, identifier: UUID
-    ) -> dict[str, Any]:
+    def _request(self, identity: AuthenticatedIdentity, content: bytes, identifier: UUID) -> UUID:
         """Bind the authenticated sender, exact original identity and one broker action."""
         request = decode_body(content)
         validate_record("DisclosureRequest", request)
@@ -367,9 +485,7 @@ class DisclosureStore:
                 if existing is not None:
                     if existing["request_sha256"] != digest:
                         raise ServiceFault("conflict", 409)
-                    retained = self._load(connection, existing["disclosure_id"])
-                    self._advance(connection, retained)
-                    return self._record(retained)
+                    return UUID(str(existing["disclosure_id"]))
                 source = self.origins.describe(connection, UUID(origin["artifactId"]))
                 if source.origin_ref != origin or not source.control_retention_allowed:
                     raise ServiceFault("retention_not_authorised", 403)
@@ -410,7 +526,9 @@ class DisclosureStore:
                     "policy_activation_id": snapshot.activation_id,
                     "policy_revision": snapshot.revision,
                     "policy_ref": current["definitionRef"],
-                    "approval_id": uuid4()
+                    "approval_id": UUID(
+                        bytes=uuid5(identifier, "disclosure-approval").bytes, version=4
+                    )
                     if snapshot.decision.effect == "require_approval"
                     else None,
                     "claim_id": None,
@@ -423,10 +541,31 @@ class DisclosureStore:
                     "authority_ends_at": ends,
                     "claimed_at": None,
                     "request": request,
-                    "history_delete_by": pin_history(
-                        connection, now, self.store.settings.history_retention_seconds
-                    ),
+                    "recovery_action_change_id": None,
                 }
+                bind_quota_owner(
+                    connection, uuid5(identifier, "disclosure-decision"), disclosure_digest(request)
+                )
+                prepared = self.actions.prepare(
+                    connection, row, "disclosure_decision_proposed", now
+                )
+                if prepared is not None:
+                    plan = cast(DisclosureActionChangePlan, prepared.plan)
+                    created = disclosure_plan_clock(prepared)
+                    expires = action_clock(plan.expiresAt)
+                    current_limit = created + timedelta(
+                        seconds=self.policy.limits(connection)["completionSeconds"]
+                    )
+                    if (
+                        created > now
+                        or expires > min(ends, current_limit)
+                        or datetime.now(UTC) >= expires
+                    ):
+                        raise ServiceFault("disclosure_unavailable", 403)
+                    row.update(created_at=created, expires_at=expires, authority_ends_at=expires)
+                row["history_delete_by"] = pin_history(
+                    connection, row["created_at"], self.store.settings.history_retention_seconds
+                )
                 first_until = complete_record(
                     self.store,
                     connection,
@@ -434,14 +573,11 @@ class DisclosureStore:
                     str(identifier),
                     rfc8785.dumps(request),
                     {"originRevision": source.revision, "policyRevision": snapshot.revision},
-                    until=min(ends, row["history_delete_by"]),
+                    until=min(row["expires_at"], row["history_delete_by"]),
                 )
                 if first_until is not None:
                     row["history_delete_by"] = min(row["history_delete_by"], first_until)
                 self._record(row)
-                bind_quota_owner(
-                    connection, uuid5(identifier, "disclosure-decision"), disclosure_digest(request)
-                )
                 if row["approval_id"] is not None:
                     self.approvals.propose(
                         connection, row["approval_id"], self._approval_binding(row), snapshot
@@ -453,13 +589,14 @@ class DisclosureStore:
                         "recipient_id,action_id,transfer_id,origin_artifact_id,request_sha256,"
                         "origin_revision,policy_activation_id,policy_revision,policy_ref,"
                         "approval_id,claim_id,state,revision,created_at,expires_at,"
-                        "authority_ends_at,claimed_at,history_delete_by) VALUES "
+                        "authority_ends_at,claimed_at,history_delete_by,recovery_action_change_id) "
+                        "VALUES "
                         "(:disclosure_id,:sender_id,:recipient_id,:action_id,:transfer_id,"
                         ":origin_artifact_id,"
                         ":request_sha256,:origin_revision,:policy_activation_id,:policy_revision,"
                         "CAST(:policy_ref AS jsonb),"
                         ":approval_id,:claim_id,:state,:revision,:created_at,:expires_at,"
-                        ":authority_ends_at,:claimed_at,:history_delete_by)"
+                        ":authority_ends_at,:claimed_at,:history_delete_by,:recovery_action_change_id)"
                     ),
                     {**row, "policy_ref": rfc8785.dumps(row["policy_ref"]).decode()},
                 )
@@ -470,7 +607,8 @@ class DisclosureStore:
                     ),
                     {"id": row["disclosure_id"], "request": rfc8785.dumps(request).decode()},
                 )
-                return self._record(row)
+                self.actions.record(connection, prepared, row)
+                return identifier
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -501,19 +639,19 @@ class DisclosureStore:
         try:
             sender, recipient = self._participants(identity, identifier, "peer:disclosure:read")
             permits = self._members(sender, recipient)
-            with self.store.pools.ordinary.begin() as connection:
+
+            def authorize(connection: Connection) -> None:
                 agent = require_peer(self.store, connection, identity, "peer:disclosure:read")
                 if str(agent) not in {sender, recipient}:
                     raise ServiceFault("not_found", 404)
                 self._current(connection, permits)
-                row = self._load(connection, identifier)
-                self._advance(connection, row)
-                return self._record(row)
+
+            return self._record(self._refresh(identifier, authorize))
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
     def claim(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
-        """Persist the addressed recipient's exact single claim before acknowledging it."""
+        """Publish the addressed recipient's single claim with its exact spent approval."""
         body = decode_body(content)
         validate_record("DisclosureClaim", body)
         identifier = UUID(body["disclosureId"])
@@ -522,35 +660,87 @@ class DisclosureStore:
                 identity, identifier, "peer:disclosure:claim", claim=True
             )
             permits = self._members(sender, recipient)
-            with self.store.pools.ordinary.begin() as connection:
+
+            def authorize(connection: Connection) -> None:
                 require_peer(
                     self.store, connection, identity, "peer:disclosure:claim", agent=recipient
                 )
                 self._current(connection, permits)
-                row = self._load(connection, identifier)
+
+            def verify(row: dict[str, Any]) -> None:
                 if (
                     row["request_sha256"] != body["requestSha256"]
                     or str(row["transfer_id"]) != body["transferId"]
                 ):
                     raise ServiceFault("conflict", 409)
-                self._advance(connection, row)
-                if row["state"] != "approved":
-                    raise ServiceFault("disclosure_unavailable", 403)
-                if row["claim_id"] is None:
-                    claim = uuid4()
-                    if row["approval_id"] is not None:
-                        expiry = self.approvals.consume(
-                            connection,
-                            row["approval_id"],
-                            self._approval_binding(row),
-                            claim,
-                            approval_seconds=self.policy.limits(connection)["approvalSeconds"],
-                        )
-                        row["expires_at"] = min(row["expires_at"], expiry)
-                    row.update(
-                        claim_id=claim, claimed_at=datetime.now(UTC), revision=row["revision"] + 1
-                    )
-                    self._save(connection, row)
-                return self._record(row)
+
+            prior = self._refresh(identifier, authorize, verify=verify)
+            if prior["state"] != "approved":
+                raise ServiceFault("disclosure_unavailable", 403)
+            if prior["claim_id"] is not None:
+                return self._record(prior)
+
+            with self.store.pools.ordinary.begin() as connection:
+                authorize(connection)
+                row = self._control(connection, identifier)
+                verify(row)
+                if not self._restrict_local(connection, row) and (
+                    row["revision"] == prior["revision"] and row["claim_id"] is None
+                ):
+                    self._claim_current(connection, self._load_request(connection, row))
+            current = self._refresh(identifier, authorize, verify=verify)
+            if current["state"] != "approved" or current["claim_id"] is None:
+                raise ServiceFault("disclosure_unavailable", 403)
+            return self._record(current)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    def _claim_current(self, connection: Connection, row: dict[str, Any]) -> None:
+        """Recheck original authority under lock and commit consumption and claim together."""
+        before = row.copy()
+        self._advance(connection, row)
+        if row["state"] != "approved" or row["revision"] != before["revision"]:
+            return
+        self.actions.require(connection, row)
+        now = datetime.now(UTC)
+        if now >= row["expires_at"]:
+            return
+        claim = UUID(bytes=uuid5(row["disclosure_id"], "disclosure-claim").bytes, version=4)
+        approval = row["approval_id"]
+        consumption = None
+        approval_seconds = self.policy.limits(connection)["approvalSeconds"]
+        if approval is not None and self.actions.active(connection):
+            consumption = self.approvals.consumption_plan(
+                connection,
+                approval,
+                self._approval_binding(row),
+                approval_seconds=approval_seconds,
+            )
+            row["expires_at"] = min(row["expires_at"], action_clock(consumption.expiresAt))
+        row.update(claim_id=claim, claimed_at=now, revision=row["revision"] + 1)
+        prepared = self.actions.prepare(
+            connection,
+            row,
+            "disclosure_decision_claimed",
+            now,
+            before=before,
+            approval=consumption,
+        )
+        if prepared is not None:
+            row["claimed_at"] = disclosure_plan_clock(prepared)
+        if datetime.now(UTC) >= row["expires_at"]:
+            raise ServiceFault("disclosure_unavailable", 403)
+        observed = None
+        if approval is not None:
+            expiry = self.approvals.consume(
+                connection,
+                approval,
+                self._approval_binding(row),
+                claim,
+                approval_seconds=approval_seconds,
+            )
+            row["expires_at"] = min(row["expires_at"], expiry)
+            if consumption is not None:
+                observed = self.approvals.observe_consumption(connection, consumption, claim)
+        self._save(connection, row)
+        self.actions.record(connection, prepared, row, observed)

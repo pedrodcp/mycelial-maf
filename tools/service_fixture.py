@@ -453,6 +453,8 @@ def start_service(
     recovery_journal: RecoveryJournalFixture | None = None,
     authority_journal: RecoveryJournalFixture | None = None,
     accounting_journal: RecoveryJournalFixture | None = None,
+    action_journal: RecoveryJournalFixture | None = None,
+    action_publication_fault: str | None = None,
     hold_publisher_quota: bool = False,
     interrupt_quota_before_commit: UUID | None = None,
     authority_publication_fault: AuthorityPublicationSlot | None = None,
@@ -470,14 +472,16 @@ def start_service(
 
     from tools.identity_fixture import ROOT
 
-    journal = recovery_journal or authority_journal or accounting_journal
+    journal = recovery_journal or authority_journal or accounting_journal or action_journal
     if any(
         value is not None and value is not journal
-        for value in (recovery_journal, authority_journal, accounting_journal)
+        for value in (recovery_journal, authority_journal, accounting_journal, action_journal)
     ):
         raise ValueError("fixture_requires_one_journal_per_source")
     if authority_publication_fault is not None and authority_journal is None:
         raise ValueError("authority_fixture_requires_registered_source")
+    if action_publication_fault is not None and action_journal is None:
+        raise ValueError("action_fixture_requires_registered_source")
     directory = fixture.directory / f"service-{settings.database.name}-{uuid4().hex[:8]}"
     directory.mkdir(mode=0o700)
     for source, name in (
@@ -584,6 +588,8 @@ def start_service(
             data["recovery_authority_journal_profile"] = "/producer/profile.json"
         if accounting_journal is not None:
             data["recovery_accounting_journal_profile"] = "/producer/profile.json"
+        if action_journal is not None:
+            data["recovery_action_journal_profile"] = "/producer/profile.json"
         service_uid = f"{PRODUCER_UID}:{PRODUCER_UID}"
         service_mounts = ["--mount", "type=volume,destination=/service,readonly"]
         journal_mounts = [
@@ -667,6 +673,10 @@ def start_service(
         entrypoint, command = authority_fault_command(
             authority_publication_fault, entrypoint, command
         )
+    if action_publication_fault is not None:
+        from tools.recovery_action_publication_fixture import action_fault_command
+
+        entrypoint, command = action_fault_command(action_publication_fault, entrypoint, command)
     if hold_publisher_quota or interrupt_quota_before_commit is not None:
         from tools.recovery_quota_fixture import quota_fault_command
 

@@ -411,7 +411,7 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT EXECUTE ON FUNCTION "
         f"control.cleanup_expired_event_configurations(integer) TO {role}",
         f"GRANT SELECT,INSERT ON control.configuration_claims TO {role}",
-        f"GRANT UPDATE(record) ON control.configuration_claims TO {role}",
+        f"GRANT UPDATE(record,recovery_action_change_id) ON control.configuration_claims TO {role}",
         f"GRANT SELECT ON control.configuration_recipients TO {role}",
         f"GRANT EXECUTE ON FUNCTION control.cleanup_expired_configurations(integer) TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.retention_bindings TO {role}",
@@ -480,6 +480,12 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
             "GRANT SELECT,INSERT ON control.recovery_authority_enrollment,"
             f"control.recovery_authority_outbox TO {role}",
             f"GRANT UPDATE(terminal_receipt) ON control.recovery_authority_outbox TO {role}",
+            "GRANT SELECT,INSERT ON control.recovery_action_change_enrollment,"
+            f"control.recovery_action_changes,control.recovery_action_change_gaps TO {role}",
+            f"GRANT SELECT ON control.recovery_action_change_health TO {role}",
+            f"GRANT UPDATE(gap_overflow) ON control.recovery_action_change_health TO {role}",
+            f"GRANT UPDATE(terminal_receipt) ON control.recovery_action_changes TO {role}",
+            f"GRANT UPDATE(recovery_change_id) ON control.action_reconciliations TO {role}",
             "REVOKE ALL ON control.recovery_membership_enrollment,"
             f"control.recovery_membership_changes FROM {role}",
             f"REVOKE UPDATE(terminal_receipt) ON control.recovery_membership_changes FROM {role}",

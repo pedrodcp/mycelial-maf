@@ -43,7 +43,8 @@ def test_observed_action_receipt_has_independent_custody_before_acknowledgement(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            # The broker body has an independently captured first retention bound.
+            producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         request, ca_pem = _action_request(e)
