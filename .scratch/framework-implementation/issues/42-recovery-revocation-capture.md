@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Implemented and component-verified on `codex/42-recovery-revocation-capture`.
+Execution: Implemented and component-verified on PR #44. Pending integration.
 Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `revocation` producer/guard matrix
@@ -31,7 +31,7 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 - [x] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
 - [x] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
-- [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
+- [x] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
 - [x] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
 - [x] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
 - [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
@@ -66,9 +66,11 @@ The owner confirms the existing operator intent-before-denial behavior.
 The [transition matrix](../42-revocation-matrix.md) and
 [validation record](../42-validation.md) describe the installed seams,
 commands, results, review corrections and remaining qualification.
-The focused Linux cohort passes five cases. The native suite passes
-524 cases with 789 explicit skips. Separate end-to-end runs for each
-dependent caller and fault combination remain unverified.
+The original Linux cohort passes five cases. The native suite passes
+524 cases with 789 explicit skips. The follow-up passes 31 native cases and
+three Linux cases with capture enabled. In those cases, pending proof blocks
+allocation claim, outbound send, worker launch and disclosure. Publication
+allows the same eligible use.
 
 ## Comments
 

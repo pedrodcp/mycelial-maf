@@ -5,14 +5,16 @@ from __future__ import annotations
 import json
 import os
 import platform
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from psycopg import sql
 from sqlalchemy import text
 
+from tests.integration.test_goals_postgres import prepare_allocation_case, request_binding
 from tests.integration.test_live_authority import Environment, environment, membership_event
 from tools.network_fixture import NETWORK_SERVICE_ID
 from tools.recovery_accounting_fixture import source_network_profile
@@ -57,8 +59,57 @@ pools=DatabasePools(settings.database,settings.kind)
 state=AuthorityStore(ControlStore(pools,settings))
 gate=LiveAuthority(state,network,issuer=profile['issuer'],principal=UUID(profile['principalId']))
 agent=UUID(settings.instance_id)
+
+def dependent_operations():
+    import hashlib
+    from datetime import UTC,datetime
+    from uuid import uuid4
+    import rfc8785
+    from sqlalchemy import text
+    from mycelial.services.allocations import AllocationStore
+    from mycelial.services.coordinator import DeliveryCoordinator,OutgoingDelivery
+    from mycelial.services.delivery import DeliveryStore
+    from mycelial.services.goals import GoalStore
+
+    allocations=AllocationStore(GoalStore(state.store),gate)
+    coordinator=DeliveryCoordinator(DeliveryStore(state.store),authority=gate,compatibility_only=True)
+    caller=AuthenticatedIdentity(UUID(request['principal']),agent,'fixture','authenticated')
+    if request['operation'] == 'prepare-dependents':
+        allocation=allocations.allocate(caller,rfc8785.dumps({'binding':request['binding']}))
+        outgoing=OutgoingDelivery(UUID(request['intent']),UUID(request['owner']),request['message'])
+        with pools.ordinary.begin() as connection:
+            connection.execute(text('SELECT singleton FROM control.storage_usage FOR UPDATE'))
+            coordinator.enqueue(connection,outgoing)
+        return {'allocationId':allocation['allocationId'],'state':allocation['state']}
+
+    if not coordinator.acquire():
+        raise RuntimeError('dependent_fixture_coordinator_unavailable')
+    claim=rfc8785.dumps({'allocationId':request['allocationId'],'binding':request['binding']})
+    try:
+        claim_result=allocations.claim(caller,claim)['state']
+    except ServiceFault as error:
+        claim_result=error.code
+
+    sent=[]
+    def transport(message):
+        sent.append(message)
+        message_id=message['messageId']
+        return {
+            'receiptId':str(uuid4()),'commandId':message_id,
+            'bodySha256':hashlib.sha256(rfc8785.dumps(message)).hexdigest(),
+            'recordedAt':datetime.now(UTC).isoformat().replace('+00:00','Z'),'state':'recorded',
+            'statusPath':f"/v1/agents/{message['recipientAgentId']}/receipts/{message_id}",
+        }
+    try:
+        dispatch_result=coordinator.dispatch_one(transport)
+    except ServiceFault as error:
+        dispatch_result=error.code
+    return {'claim':claim_result,'dispatch':dispatch_result,'sent':sent}
+
 try:
-    if request['operation'] == 'event':
+    if request['operation'] in {'prepare-dependents','attempt-dependents'}:
+        result=dependent_operations()
+    elif request['operation'] == 'event':
         if request.get('interrupt'):
             original=gate.verify(agent,agent)
             reserve=JournalClient.reserve_intent
@@ -208,11 +259,32 @@ def _call(
     return response
 
 
+def _dependent_state(
+    environment: Environment, allocation_id: str, intent_id: str
+) -> tuple[str, int, str, int]:
+    with environment.operator.begin() as connection:
+        allocation = connection.execute(
+            text(
+                "SELECT record->>'state' AS state,(record->>'revision')::int AS revision "
+                "FROM control.request_allocations WHERE allocation_id=:id"
+            ),
+            {"id": UUID(allocation_id)},
+        ).one()
+        outgoing = connection.execute(
+            text("SELECT state,attempt_generation FROM control.outbox WHERE intent_id=:id"),
+            {"id": UUID(intent_id)},
+        ).one()
+    return allocation.state, allocation.revision, outgoing.state, outgoing.attempt_generation
+
+
 @pytest.mark.parametrize("environment", ["recovery-authority"], indirect=True, scope="module")
 def test_membership_capture_fences_event_acknowledgement_and_same_revision_permits(
     environment: Environment,
 ) -> None:
     e = environment
+    _, _, owner, requester, provider, goal = prepare_allocation_case(e, acceptance_seconds=60)
+    # Keep the installed subprocess as the only coordinator during the send probe.
+    e.fixture.docker("stop", "--time", "1", e.service_container)
     # Represent a previously approved peer for the local outage restart probe.
     interrupted_peer = uuid4()
     with e.operator.begin() as connection:
@@ -240,6 +312,51 @@ def test_membership_capture_fences_event_acknowledgement_and_same_revision_permi
             ) as network,
         ):
             assert _call(journal, source, network, "verify") == {"verified": True}
+            binding = request_binding(e, goal)
+            binding["acceptBy"] = (
+                (datetime.now(UTC) + timedelta(seconds=45)).isoformat().replace("+00:00", "Z")
+            )
+            intent_id = str(uuid4())
+            message = {
+                "protocolVersion": "1",
+                "kind": "work.withdraw",
+                "messageId": str(uuid4()),
+                "sentAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "networkId": e.agent_settings.network_id,
+                "senderAgentId": e.fixture.agent_id,
+                "recipientAgentId": e.fixture.second_agent_id,
+                "payload": {"requestId": binding["requestId"]},
+            }
+            issued = _call(
+                journal,
+                source,
+                network,
+                "prepare-dependents",
+                principal=str(requester.principal_id),
+                owner=str(owner.principal_id),
+                binding=binding,
+                intent=intent_id,
+                message=message,
+            )
+            assert issued.get("state") == "issued", issued
+            allocation_id = issued["allocationId"]
+
+            def attempt_dependents() -> dict[str, Any]:
+                # Each subprocess acquires a new fixture lease. The queue state stays durable.
+                with e.operator.begin() as connection:
+                    connection.execute(
+                        text("UPDATE control.coordinator SET expires_at='-infinity'")
+                    )
+                return _call(
+                    journal,
+                    source,
+                    network,
+                    "attempt-dependents",
+                    principal=str(provider.principal_id),
+                    allocationId=allocation_id,
+                    binding=binding,
+                )
+
             event_id = "private-event-identifier-" + uuid4().hex
             event = {
                 "publisher": NETWORK_SERVICE_ID,
@@ -253,6 +370,12 @@ def test_membership_capture_fences_event_acknowledgement_and_same_revision_permi
                 "error": "journal_capture_pending",
                 "blocked": True,
             }
+            assert attempt_dependents() == {
+                "claim": "journal_capture_pending",
+                "dispatch": "journal_capture_pending",
+                "sent": [],
+            }
+            assert _dependent_state(e, allocation_id, intent_id) == ("issued", 1, "pending", 0)
             equivalent = {
                 "publisher": NETWORK_SERVICE_ID,
                 "event": membership_event(e, "approved", 2).decode(),
@@ -269,6 +392,8 @@ def test_membership_capture_fences_event_acknowledgement_and_same_revision_permi
                 "processed"
             )
             assert _call(journal, source, network, "verify") == {"verified": True}
+            assert attempt_dependents() == {"claim": "claimed", "dispatch": True, "sent": [message]}
+            assert _dependent_state(e, allocation_id, intent_id) == ("claimed", 2, "recorded", 1)
             concurrent = {
                 "publisher": NETWORK_SERVICE_ID,
                 "event": membership_event(e, "approved", 2).decode(),
@@ -296,6 +421,7 @@ def test_membership_capture_fences_event_acknowledgement_and_same_revision_permi
                 for entry in records
                 if entry["record"]["phase"] == "commit"
                 and entry["record"]["data"]["kind"] == "membership_observed"
+                and entry["record"]["data"]["agentId"] == e.fixture.agent_id
             ]
             assert [change["observationKind"] for change in changes] == [
                 "live",

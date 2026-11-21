@@ -97,12 +97,92 @@ Expired local holds retain the floor and record a proof gap. The recorded
 gap leaves any already signed intent unresolved. Event-only holds can still
 use their exact authenticated redelivery.
 
+## Capture-enabled dependent checks
+
+These checks use the same installed service image and independent custody.
+The host uses the same CPython and uv versions as the first run.
+The follow-up changes only tests, fixture code, and the validation record.
+
+| Dependent use | Pending terminal | Published terminal |
+| --- | --- | --- |
+| Allocation claim | Claim returns `journal_capture_pending`. The allocation stays issued at revision 1. | The same binding claims the allocation at revision 2. |
+| Outbound send | Dispatch returns `journal_capture_pending`. The queue stays pending with zero attempts. | Dispatch calls the transport once and records attempt 1. |
+| Worker launch | The real scheduler's preparation returns `journal_capture_pending`. No job, launch claim or process starts. | The same task completes with one process start and one signed launch claim. |
+| Recipient disclosure claim | The authenticated claim returns HTTP 503. The original grant remains available. | The same recipient claims once. An exact repeat keeps the original approval and disclosure clocks. |
+
+Claim and send pass in one installed compatibility case in 101.45 seconds.
+The send check observes calls to the transport adapter and uses a synthetic
+receipt. The disclosure case passes in 66.28 seconds within the first combined
+run. That run takes 148.67 seconds and stops the worker case during request
+setup with HTTP 503.
+Moving request and input setup before the fault still returns HTTP 503 in
+80.71 seconds. A diagnostic run reports `journal_capacity_exceeded` in
+83.23 seconds with the default 16 MiB journal.
+The worker case passes in 118.64 seconds with the existing 64 MiB composite
+fixture budget. The test and fixture files match the executed Linux snapshots.
+[Ticket 41 capacity evidence](evidence/41/record-removal.md#custody-capacity-and-evidence-review)
+
+### Native commands for the dependent checks
+
+```sh
+export UV_CACHE_DIR="$PWD/.runtime/uv-cache"
+.venv/bin/python -m uv lock --check --offline
+.venv/bin/python -m ruff format --check .
+.venv/bin/python -m ruff check .
+.venv/bin/python -m mypy
+.venv/bin/python tools/check_imports.py
+.venv/bin/python docs/contracts/v1/verify_spec.py
+.venv/bin/python -m pytest -q --tb=short --no-showlocals -p no:cacheprovider \
+  tests/test_live_authority.py tests/test_approvals.py tests/test_policy.py \
+  tests/test_service_fixture_cpus.py tests/test_identity_fixture_memory.py
+git diff --check
+git diff --exit-code f020f6a -- src deploy pyproject.toml uv.lock
+```
+
+The focused native cohort passes 31 cases in 1.83 seconds.
+The configured strict mypy run checks `src`, `tests`, `tools` and `examples`.
+An extra `mypy --strict .` invocation reports 13 errors in unchanged contract
+scripts outside those paths. The contract verifier runs separately.
+
+### Linux commands for the dependent checks
+
+Use the prior Linux profile with two CPUs per agent fixture container.
+The service image ID is
+`sha256:869801e5394dba6572691f45cc90917f5482bb67ef064c47474a477d63be25db`.
+Run in the isolated guest directory `src/ticket44-dependents` under the
+qualification directory. Export the test and fixture sources to that directory
+before each run.
+
+```sh
+source "$HOME/mycelial-qualification/toolchain-env.sh"
+uv sync --quiet --frozen --all-groups --offline --no-editable --no-build-isolation --reinstall-package mycelial-maf
+export MYCELIAL_FIXTURE_DATABASE_MIB=512 MYCELIAL_FIXTURE_AGENT_CPUS=2
+export MYCELIAL_SERVICE_IMAGE=mycelial-ticket42-compat:local
+export MYCELIAL_RECOVERY_AUTHORITY_INTEGRATION=1
+.venv/bin/python -m pytest -q --tb=short --no-showlocals -p no:cacheprovider \
+  --junitxml=/tmp/mycelial-ticket44-claims-sends.xml \
+  tests/integration/test_recovery_authority_observations_postgres.py
+export MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION=1
+.venv/bin/python -m pytest -q --tb=short --no-showlocals -p no:cacheprovider \
+  --junitxml=/tmp/mycelial-ticket44-launch-disclosure.xml \
+  tests/integration/test_recovery_worker_launch_postgres.py::test_pending_limits_publication_blocks_eligible_worker_launch \
+  tests/integration/test_recovery_disclosure_authority_postgres.py
+.venv/bin/python -m pytest -q --tb=short --no-showlocals -p no:cacheprovider \
+  --junitxml=/tmp/mycelial-ticket44-launch-retry.xml \
+  tests/integration/test_recovery_worker_launch_postgres.py::test_pending_limits_publication_blocks_eligible_worker_launch
+.venv/bin/python -m pytest -q --tb=short --no-showlocals -p no:cacheprovider \
+  --junitxml=/tmp/mycelial-ticket44-launch-final.xml \
+  tests/integration/test_recovery_worker_launch_postgres.py::test_pending_limits_publication_blocks_eligible_worker_launch
+```
+
 ## Scope
 
 The selected cases use the installed receiver, live permit, and owner command
-seams. They exercise revocation and approval guards at those seams. Separate
-end-to-end claim, send, launch and disclosure profiles remain unqualified.
-The opt-in suite beyond this cohort, hosted Actions, topology, restricted
-workers, workload, soak and release checks remain outside this run.
+seams. They exercise revocation and approval guards at those seams.
+The dependent checks hold membership publication for claim and send.
+They hold limits publication for worker preparation and disclosure.
+The follow-up runs the affected native tests and three Linux cases.
+The remaining opt-in suite, hosted Actions, topology, restricted workers,
+workload, soak and release checks remain outside this run.
 The restore check verifies read-only quarantine. Tickets 49 and 50 own
 epoch linkage and fresh restored work.

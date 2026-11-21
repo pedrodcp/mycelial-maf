@@ -9,7 +9,11 @@ from typing import Any, Literal
 from tools.service_fixture import ServiceFixture
 
 WorkerLaunchFault = Literal[
-    "pause_after_intent", "pause_before_terminal", "before_terminal", "after_terminal"
+    "pause_after_intent",
+    "pause_before_terminal",
+    "before_terminal",
+    "after_terminal",
+    "pause_before_authority_check",
 ]
 
 _SERVICE = """
@@ -18,17 +22,19 @@ from pathlib import Path
 from mycelial.services.recovery_journal import JournalClient
 mode=sys.argv[1]
 sys.argv=['mycelial',*sys.argv[2:]]
+def wait_for_launch_release():
+    deadline = time.monotonic() + 45
+    while not Path('/tmp/worker-launch-release').exists():
+        if time.monotonic() >= deadline:
+            raise RuntimeError('worker_launch_fixture_gate_timeout')
+        time.sleep(0.01)
 def boundary(receipt,plan):
     print('WORKER_LAUNCH_BOUNDARY '+json.dumps({
         'point':mode,'transactionId':receipt.transactionId,
         'taskRef':plan.taskRef.model_dump(),'jobId':plan.jobId,'sessionId':plan.sessionId
     }),flush=True)
     if mode.startswith('pause_'):
-        deadline=time.monotonic()+45
-        while not Path('/tmp/worker-launch-release').exists():
-            if time.monotonic()>=deadline:
-                raise RuntimeError('worker_launch_fixture_gate_timeout')
-            time.sleep(.01)
+        wait_for_launch_release()
         return
     os._exit(8)
 reserve=JournalClient.reserve_worker_launch
@@ -48,6 +54,35 @@ def observed_commit(client,receipt,capsule):
     return result
 JournalClient.reserve_worker_launch=observed_reserve
 JournalClient.commit_intent=observed_commit
+if mode == 'pause_before_authority_check':
+    from mycelial.services.settings import ServiceFault
+    from mycelial.services.workers import WorkerStore
+
+    prepare = WorkerStore.prepare
+    observed_first_prepare = False
+
+    def observe_prepare(store, task_id, **kwargs):
+        global observed_first_prepare
+        if observed_first_prepare:
+            return prepare(store, task_id, **kwargs)
+        observed_first_prepare = True
+        print('WORKER_LAUNCH_BOUNDARY ' + json.dumps({
+            'point': mode, 'taskId': str(task_id),
+        }), flush=True)
+        wait_for_launch_release()
+        try:
+            result = prepare(store, task_id, **kwargs)
+        except ServiceFault as error:
+            print('WORKER_LAUNCH_AUTHORITY ' + json.dumps({
+                'taskId': str(task_id), 'error': error.code, 'status': error.status,
+            }), flush=True)
+            raise
+        print('WORKER_LAUNCH_AUTHORITY ' + json.dumps({
+            'taskId': str(task_id), 'prepared': True,
+        }), flush=True)
+        return result
+
+    WorkerStore.prepare = observe_prepare
 from mycelial.cli import main
 raise SystemExit(main())
 """
@@ -60,6 +95,7 @@ def launch_fault_command(point: WorkerLaunchFault) -> tuple[list[str], list[str]
         "pause_before_terminal",
         "before_terminal",
         "after_terminal",
+        "pause_before_authority_check",
     }:
         raise ValueError("invalid_worker_launch_fixture_point")
     return ["--entrypoint", "python"], [
@@ -73,14 +109,13 @@ def launch_fault_command(point: WorkerLaunchFault) -> tuple[list[str], list[str]
     ]
 
 
-def wait_launch_boundary(fixture: ServiceFixture, container: str) -> dict[str, Any]:
-    """Observe only a real completed SDK boundary from the source's bounded marker."""
+def _wait_marker(fixture: ServiceFixture, container: str, prefix: str) -> dict[str, Any]:
     deadline = time.monotonic() + 20
     while True:
         markers = [
             line
             for line in fixture.docker("logs", container).splitlines()
-            if line.startswith("WORKER_LAUNCH_BOUNDARY ")
+            if line.startswith(prefix)
         ]
         if markers:
             if len(markers) != 1 or len(markers[0].encode()) > 4096:
@@ -92,6 +127,16 @@ def wait_launch_boundary(fixture: ServiceFixture, container: str) -> dict[str, A
         if time.monotonic() >= deadline:
             raise RuntimeError("worker_launch_fixture_boundary_not_observed")
         time.sleep(0.05)
+
+
+def wait_launch_boundary(fixture: ServiceFixture, container: str) -> dict[str, Any]:
+    """Observe the installed service's launch boundary."""
+    return _wait_marker(fixture, container, "WORKER_LAUNCH_BOUNDARY ")
+
+
+def wait_launch_authority(fixture: ServiceFixture, container: str) -> dict[str, Any]:
+    """Read the actual result of the selected task's first launch preparation."""
+    return _wait_marker(fixture, container, "WORKER_LAUNCH_AUTHORITY ")
 
 
 def release_launch_boundary(fixture: ServiceFixture, container: str) -> None:

@@ -25,6 +25,7 @@ from tools.human_fixture import HUMAN_AUDIENCE, HUMAN_CLIENT, HUMAN_SUBJECT, Hum
 from tools.identity_fixture import available_port, pinned_image, write_private
 
 if TYPE_CHECKING:
+    from tools.recovery_authority_fixture import AuthorityPublicationSlot
     from tools.recovery_journal_fixture import RecoveryJournalFixture
     from tools.recovery_work_fixture import WorkAcceptanceFault
     from tools.recovery_worker_checkpoint_fixture import WorkerCheckpointFault
@@ -450,6 +451,8 @@ def start_service(
     image: str,
     *,
     recovery_journal: RecoveryJournalFixture | None = None,
+    authority_journal: RecoveryJournalFixture | None = None,
+    authority_publication_fault: AuthorityPublicationSlot | None = None,
     work_acceptance_fault: WorkAcceptanceFault | None = None,
     worker_launch_fault: WorkerLaunchFault | None = None,
     worker_session_task: UUID | None = None,
@@ -464,6 +467,15 @@ def start_service(
 
     from tools.identity_fixture import ROOT
 
+    if (
+        authority_journal is not None
+        and recovery_journal is not None
+        and authority_journal is not recovery_journal
+    ):
+        raise ValueError("fixture_requires_one_journal_per_source")
+    if authority_publication_fault is not None and authority_journal is None:
+        raise ValueError("authority_fixture_requires_registered_source")
+    journal = recovery_journal or authority_journal
     directory = fixture.directory / f"service-{settings.database.name}-{uuid4().hex[:8]}"
     directory.mkdir(mode=0o700)
     for source, name in (
@@ -556,29 +568,32 @@ def start_service(
         # this way is not supported-topology qualification (ticket 34).
         service_uid = "0:0"
     service_mounts = ["--volume", f"{directory}:/service:ro"]
-    if recovery_journal is not None:
+    if journal is not None:
         from tools.recovery_journal_fixture import PRODUCER_UID
 
-        if (recovery_journal.authority_kind, recovery_journal.authority_id) != (
+        if (journal.authority_kind, journal.authority_id) != (
             settings.kind,
             settings.instance_id,
         ):
             raise ValueError("fixture_journal_authority_mismatch")
-        data["recovery_journal_profile"] = "/producer/profile.json"
+        if recovery_journal is not None:
+            data["recovery_journal_profile"] = "/producer/profile.json"
+        if authority_journal is not None:
+            data["recovery_authority_journal_profile"] = "/producer/profile.json"
         service_uid = f"{PRODUCER_UID}:{PRODUCER_UID}"
         service_mounts = ["--mount", "type=volume,destination=/service,readonly"]
         journal_mounts = [
             "--volume",
-            f"{recovery_journal.volumes[2]}:/socket:ro",
+            f"{journal.volumes[2]}:/socket:ro",
             "--volume",
-            f"{recovery_journal.volumes[3]}:/producer:ro",
+            f"{journal.volumes[3]}:/producer:ro",
         ]
     # Ticket 58: received task inputs need a private writable artifact volume and
     # staging root. The host directories must be private (0700) to the service UID.
     for key, target in (("artifact_volume", "/artifacts"), ("worker_staging_root", "/staging")):
         host = getattr(settings, key)
         if host is not None:
-            if recovery_journal is not None:
+            if journal is not None:
                 raise ValueError("fixture_received_input_without_journal_only")
             service_mounts += ["--volume", f"{host}:{target}:rw"]
             data[key] = target
@@ -642,8 +657,14 @@ def start_service(
         from tools.recovery_worker_checkpoint_fixture import checkpoint_fault_command
 
         entrypoint, command = checkpoint_fault_command(worker_checkpoint_fault)
+    if authority_publication_fault is not None:
+        from tools.recovery_authority_fixture import authority_fault_command
+
+        entrypoint, command = authority_fault_command(
+            authority_publication_fault, entrypoint, command
+        )
     fixture.docker(
-        *(["run", "--detach"] if recovery_journal is None else ["create"]),
+        *(["run", "--detach"] if journal is None else ["create"]),
         "--name",
         name,
         "--network",
@@ -677,7 +698,7 @@ def start_service(
         image,
         *command,
     )
-    if recovery_journal is not None:
+    if journal is not None:
         # Provision only this service's private configuration for its registered
         # UID. Setup never mounts custody or producer keys. DAC_OVERRIDE reads
         # the fixture owner's mode-0600 files through a read-only bind mount.
