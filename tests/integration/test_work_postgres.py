@@ -934,7 +934,23 @@ def work_environment(
                             "goalId": cleanup_goal["goalRef"]["goalId"],
                         },
                     )
-                    if "error" in cancelled:
+                    if cancelled.get("error") == "journal_capture_pending":
+                        # A case that deliberately left a durable capture gap
+                        # (custody outage during a mandatory restriction) keeps
+                        # the agent fail-closed, so the safety-lane cancel commits
+                        # but cannot acknowledge. Cleanup still requires the
+                        # committed terminal lifecycle before it continues.
+                        with base.operator.begin() as connection:
+                            lifecycle = connection.execute(
+                                text(
+                                    "SELECT record->>'lifecycle' FROM control.goals "
+                                    "WHERE goal_id=:goal"
+                                ),
+                                {"goal": UUID(cleanup_goal["goalRef"]["goalId"])},
+                            ).scalar_one()
+                        if lifecycle != "cancelled":
+                            raise AssertionError(cancelled)
+                    elif "error" in cancelled:
                         raise AssertionError(cancelled)
         elif long_goal is not None and not source_lost:
             _, goals, original_owner, _, _, _ = original_case
