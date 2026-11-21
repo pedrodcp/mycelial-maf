@@ -44,3 +44,21 @@ path exists but depends on runtime conditions that were not reproduced.
   runtime privilege check, the immutable trigger, control backup v78 source
   columns, `SUPPORTED_CATALOGS`, `TABLE_SET_VERSION` and `SCHEMA_REVISION` are
   consistent. The restore pairing of `ChildChangeIntent`/`Capsule` is present.
+
+## Resolution
+
+Commits `ce8419c` and `dfe0dc3` fix F1–F9. The unit tests use the real
+`ChildCapture` with an in-memory relay table and custodian.
+
+| ID | Resolution |
+| --- | --- |
+| F1 | Fixed in `ce8419c`. `MAX_PENDING_RELAYS` bounds only unpublished relays and gaps. `MAX_HISTORY_RELAYS` bounds a history scan per requested subject set. |
+| F2 | Fixed in `ce8419c`. A cursor rotates the `work.poll` due expiry and settlement batch. |
+| F3 | Fixed in `ce8419c` and `dfe0dc3`. A follow-up transaction settles the parent after the S1/N5 relay is published. The poll keeps selecting captured children until the parent confirms. A child already published as stopped does not get its stop message again. |
+| F4 | Fixed in `ce8419c`. Journal faults from goal-work observation commits bypass the provider-availability handler. |
+| F5 | Partly addressed. Unit tests now cover the fixed paths with the real capture. The installed cases are recorded in [46-validation.md](../46-validation.md). The installed-verification exit criterion stays open. |
+| F6 | Fixed in `ce8419c`. `DelegationState` has `providerSha256`. A conflicting view at an equal provider revision is rejected. |
+| F7 | Fixed in `ce8419c`. `publish_due` and `publish_scope` try every key, then raise the first fault. |
+| F8 | Fixed in `ce8419c`. Each due task runs in a savepoint. One 409 conflict does not roll back the batch. |
+| F9 | Fixed in `ce8419c`. The R2 retry change key excludes the re-issuable check expiry. |
+| F10 | Deferred as a follow-up. This is the same open lock-budget finding as ticket 44. |
