@@ -23,6 +23,7 @@ from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_goal_accounting_types import GoalAccountingState, GoalRenewalFacts
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -73,7 +74,7 @@ class GoalStore:
         """Bind to exactly one provisioned root authority and owner."""
         self.store = store
         self.policy = PolicyStore(store)
-        self.accounting = store.accounting
+        self.accounting = AccountingCapture(store)
         self.agent = UUID(store.settings.instance_id)
         self.base = f"/v1/owner/agents/{self.agent}/goals"
 
