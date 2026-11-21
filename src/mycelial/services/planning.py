@@ -8,7 +8,7 @@ remain a separate controller responsibility.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -26,7 +26,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.decisions import DecisionStore
 from mycelial.services.goals import GoalStore, goal_accounting_state, timestamp
 from mycelial.services.origins import OriginStore
-from mycelial.services.recovery_accounting_changes import MAX_RELAYS
+from mycelial.services.recovery_accounting_changes import AggregateProof, AuthenticatedRelay
 from mycelial.services.recovery_first_bound import record_id
 from mycelial.services.recovery_goal_accounting_types import (
     PlanAccountingState,
@@ -53,6 +53,23 @@ from mycelial.services.store import charge, check_disk
 from mycelial.services.wire import decode_body, decode_value
 from mycelial.services.work import digest
 from mycelial.services.worker_catalog import WorkerCatalog
+
+_RELEASED_STEP_SELECTION = """
+    SELECT c.*,s.attempt_id,s.step_id,s.operation_id,s.started_at,s.accept_by,
+        s.input_due_by,s.complete_by,s.released,r.goal_id AS source_goal,
+        EXISTS(SELECT 1 FROM control.recovery_accounting_gaps g
+               WHERE g.family='goals' AND g.subject=c.subject
+               AND g.first_change_id=c.change_id) AS exact_gap
+    FROM control.recovery_accounting_changes c
+    LEFT JOIN control.plan_steps s
+        ON s.attempt_id=(c.capsule->'after'->>'attemptId')::uuid
+        AND s.operation_id=(c.capsule->'after'->'step'->>'operationId')::uuid
+    LEFT JOIN control.plan_runs r ON r.attempt_id=s.attempt_id
+    WHERE c.family='goals'
+    AND (c.capsule->'plan'->>'operation' IN ('plan_step_abandon','plan_step_release')
+        OR (c.capsule->'plan'->>'operation'='plan_step_prepare' AND s.released))
+    ORDER BY c.ordinal LIMIT :limit
+"""
 
 
 @dataclass(frozen=True)
@@ -1382,7 +1399,7 @@ class PlanningStore:
         self, identity: AuthenticatedIdentity, goal: UUID, identifier: str, artifact: UUID
     ) -> PlanStepSession:
         """Bind staged permitted input and a stable operation before any network dispatch."""
-        self._publish_step_retry(identity, goal, identifier, artifact)
+        capacity_proof = self._prepare_step_capacity(identity, goal, identifier, artifact)
         capture = self.goals.accounting
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
@@ -1418,7 +1435,7 @@ class PlanningStore:
                 raise ServiceFault("subgoal_check_required", 409)
             row = self._goal(connection, goal)
             limits = self.policy.limits(connection, [row["inherited_limits"]])
-            self._require_released_step_slots(connection)
+            capture.require_aggregate(connection, _RELEASED_STEP_SELECTION, capacity_proof)
             total = 0
             held = list(
                 connection.execute(
@@ -1501,81 +1518,57 @@ class PlanningStore:
         capture.publish(key)
         return session
 
-    def _require_released_step_slots(self, connection: Connection) -> None:
+    @staticmethod
+    def _verify_released_step_slots(rows: Iterable[AuthenticatedRelay]) -> None:
         """Join captured step releases to their exact operation, clocks and source hold."""
-        capture = self.goals.accounting
-        if not capture.active(connection):
-            return
         settled_preparations: set[UUID] = set()
         proved_releases: set[UUID] = set()
-        with connection.execute(
-            text("""
-                SELECT c.*,s.attempt_id,s.step_id,s.operation_id,s.started_at,s.accept_by,
-                    s.input_due_by,s.complete_by,s.released,r.goal_id AS source_goal,
-                    EXISTS(SELECT 1 FROM control.recovery_accounting_gaps g
-                           WHERE g.family='goals' AND g.subject=c.subject
-                           AND g.first_change_id=c.change_id) AS exact_gap
-                FROM control.recovery_accounting_changes c
-                LEFT JOIN control.plan_steps s
-                    ON s.attempt_id=(c.capsule->'after'->>'attemptId')::uuid
-                    AND s.operation_id=(c.capsule->'after'->'step'->>'operationId')::uuid
-                LEFT JOIN control.plan_runs r ON r.attempt_id=s.attempt_id
-                WHERE c.family='goals'
-                AND (c.capsule->'plan'->>'operation' IN ('plan_step_abandon','plan_step_release')
-                    OR (c.capsule->'plan'->>'operation'='plan_step_prepare' AND s.released))
-                ORDER BY c.ordinal LIMIT :limit
-            """),
-            {"limit": MAX_RELAYS + 1},
-            execution_options={"yield_per": 16},
-        ) as result:
-            for source, capsule in capture.authenticate_batch(connection, result.mappings()):
-                after, operation = capsule.after, capsule.plan.operation
-                prepares = operation == "plan_step_prepare"
-                if (
-                    source["exact_gap"]
-                    or not source["released"]
-                    or not isinstance(after, PlanAccountingState)
-                    or after.step is None
-                    or str(source["source_goal"]) != after.goal.goalId
-                    or str(source["attempt_id"]) != after.attemptId
-                    or after.step
-                    != _step_accounting_facts(
-                        source["step_id"], dict(source), released=not prepares
+        for source, capsule in rows:
+            after, operation = capsule.after, capsule.plan.operation
+            prepares = operation == "plan_step_prepare"
+            if (
+                source["exact_gap"]
+                or not source["released"]
+                or not isinstance(after, PlanAccountingState)
+                or after.step is None
+                or str(source["source_goal"]) != after.goal.goalId
+                or str(source["attempt_id"]) != after.attemptId
+                or after.step
+                != _step_accounting_facts(source["step_id"], dict(source), released=not prepares)
+            ):
+                raise ServiceFault("journal_capture_pending")
+            operation_id = source["operation_id"]
+            if prepares:
+                key = uuid5(source["attempt_id"], f"plan_step_prepare:{after.step.stepSha256}")
+                settled_preparations.add(operation_id)
+            else:
+                before = capsule.plan.before
+                if not isinstance(before, PlanAccountingState) or (
+                    before
+                    != after.model_copy(
+                        update={"step": after.step.model_copy(update={"released": False})}
                     )
                 ):
                     raise ServiceFault("journal_capture_pending")
-                operation_id = source["operation_id"]
-                if prepares:
-                    key = uuid5(source["attempt_id"], f"plan_step_prepare:{after.step.stepSha256}")
-                    settled_preparations.add(operation_id)
-                else:
-                    before = capsule.plan.before
-                    if not isinstance(before, PlanAccountingState) or (
-                        before
-                        != after.model_copy(
-                            update={"step": after.step.model_copy(update={"released": False})}
-                        )
-                    ):
-                        raise ServiceFault("journal_capture_pending")
-                    key = uuid5(operation_id, operation)
-                    proved_releases.add(operation_id)
-                if str(key) != capsule.plan.changeId:
-                    raise ServiceFault("journal_capture_pending")
+                key = uuid5(operation_id, operation)
+                proved_releases.add(operation_id)
+            if str(key) != capsule.plan.changeId:
+                raise ServiceFault("journal_capture_pending")
         if settled_preparations - proved_releases:
             raise ServiceFault("journal_capture_pending")
 
-    def _publish_step_retry(
+    def _prepare_step_capacity(
         self, identity: AuthenticatedIdentity, goal: UUID, identifier: str, artifact: UUID
-    ) -> None:
-        """Publish only the same prepared step and input after an interrupted response."""
+    ) -> AggregateProof | ServiceFault | None:
+        """Publish an exact retry or verify fresh capacity outside the owner lock."""
         capture = self.goals.accounting
         with self.store.pools.ordinary.begin() as connection:
             if not capture.active(connection):
-                return
+                return None
             self._manage(connection, identity)
             run = self._run(connection, goal, "active")
             if run is None:
-                return
+                return None
             expected = connection.execute(
                 text("""
                 SELECT artifact_id FROM control.plan_steps WHERE attempt_id=:id
@@ -1583,11 +1576,12 @@ class PlanningStore:
             """),
                 {"id": run["attempt_id"], "step": identifier},
             ).scalar_one_or_none()
-            if expected is None:
-                return
-            if expected != artifact:
+            if expected is not None and expected != artifact:
                 raise ServiceFault("conflict", 409)
-        capture.publish(uuid5(run["attempt_id"], f"plan_step_prepare:{digest(identifier)}"))
+        if expected is not None:
+            capture.publish(uuid5(run["attempt_id"], f"plan_step_prepare:{digest(identifier)}"))
+            return None
+        return capture.prepare_aggregate(_RELEASED_STEP_SELECTION, self._verify_released_step_slots)
 
     def scope(self, connection: Connection, opaque: object) -> WorkSearchScope:
         """Reconstruct stable lineage for observation; dispatch adds its current-authority fence."""

@@ -8,6 +8,7 @@ this module launches a worker or refunds an issued request unit.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4, uuid5
@@ -23,7 +24,11 @@ from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicyStore
-from mycelial.services.recovery_accounting_changes import MAX_RELAYS, AccountingCapture
+from mycelial.services.recovery_accounting_changes import (
+    AccountingCapture,
+    AggregateProof,
+    AuthenticatedRelay,
+)
 from mycelial.services.recovery_goal_accounting_types import (
     GoalAccountingState,
     GoalRenewalFacts,
@@ -42,6 +47,20 @@ GOAL_EXPIRY_BATCH = 16
 TERMINAL_GOALS = frozenset({"achieved", "failed", "cancelled", "expired"})
 _PURSUED_GOALS = frozenset({"active", "blocked"})
 _GOAL_RELEASES = frozenset({"goal_change", "goal_expire", "goal_outcome"})
+_RELEASED_GOAL_SELECTION = """
+    SELECT c.*,g.record->>'lifecycle' AS source_lifecycle,
+        (g.record->>'revision')::bigint AS source_revision
+    FROM control.recovery_accounting_changes c
+    JOIN control.goals g ON g.goal_id=c.subject
+    WHERE c.family='goals'
+    AND g.record->>'lifecycle' IN ('suspended','achieved','failed','cancelled','expired')
+    AND NOT EXISTS(SELECT 1 FROM control.recovery_accounting_gaps a
+                   WHERE a.family='goals' AND a.subject=c.subject)
+    AND NOT EXISTS(SELECT 1 FROM control.recovery_accounting_changes p
+                   WHERE p.family='goals' AND p.subject=c.subject
+                   AND p.terminal_receipt IS NULL)
+    ORDER BY c.ordinal LIMIT :limit
+"""
 
 
 def timestamp(value: datetime) -> str:
@@ -340,11 +359,11 @@ class GoalStore:
 
     def _prepare_capacity(
         self, identity: AuthenticatedIdentity, command_id: UUID, *, goal: UUID | None = None
-    ) -> bool:
+    ) -> tuple[bool, AggregateProof | ServiceFault | None]:
         """Finish due expiry before a new control command can reuse an occupied goal slot."""
         with self.store.pools.control.begin() as connection:
             if not self.accounting.active(connection):
-                return False
+                return False, None
             self.lock(connection)
             if identity.receiver_id != self.agent:
                 raise ServiceFault("not_found", 404)
@@ -357,7 +376,8 @@ class GoalStore:
                 {"principal": identity.principal_id, "id": command_id},
             ).scalar_one_or_none()
             if committed_command is not None:
-                return True  # The command ledger checks the exact retry before allowing an ACK.
+                # The command ledger checks the exact retry before allowing an ACK.
+                return True, None
             if goal is not None:
                 keys = [self.advance(connection, self.load(connection, goal))]
             else:
@@ -379,9 +399,16 @@ class GoalStore:
         for key in keys:
             if key is not None:
                 self.accounting.publish(key, deadline=deadline)
-        return True
+        proof = None
+        if goal is None:
+            proof = self.accounting.prepare_aggregate(
+                _RELEASED_GOAL_SELECTION, self._verify_released_goal_slots
+            )
+        return True, proof
 
-    def _pursued_count(self, connection: Connection) -> int:
+    def _pursued_count(
+        self, connection: Connection, proof: AggregateProof | ServiceFault | None
+    ) -> int:
         """Keep pending slots occupied and authenticate releases before excluding them."""
         used = int(
             connection.execute(
@@ -399,57 +426,35 @@ class GoalStore:
         )
         # A terminal can arrive without the storage lock. Count first so a
         # newly published release can only make this count more conservative.
-        self._require_released_goal_slots(connection)
+        self.accounting.require_aggregate(connection, _RELEASED_GOAL_SELECTION, proof)
         return used
 
-    def _require_released_goal_slots(self, connection: Connection) -> None:
+    @staticmethod
+    def _verify_released_goal_slots(rows: Iterable[AuthenticatedRelay]) -> None:
         """Check the history of each inactive captured goal excluded by the capacity count."""
-        if not self.accounting.active(connection):
-            return
         held: set[UUID] = set()
         heads: dict[UUID, tuple[str, str]] = {}
-        with connection.execute(
-            text("""
-                SELECT c.*,g.record->>'lifecycle' AS source_lifecycle,
-                    (g.record->>'revision')::bigint AS source_revision
-                FROM control.recovery_accounting_changes c
-                JOIN control.goals g ON g.goal_id=c.subject
-                WHERE c.family='goals'
-                AND g.record->>'lifecycle' IN (
-                    'suspended','achieved','failed','cancelled','expired')
-                AND NOT EXISTS(SELECT 1 FROM control.recovery_accounting_gaps a
-                               WHERE a.family='goals' AND a.subject=c.subject)
-                AND NOT EXISTS(SELECT 1 FROM control.recovery_accounting_changes p
-                               WHERE p.family='goals' AND p.subject=c.subject
-                               AND p.terminal_receipt IS NULL)
-                ORDER BY c.subject,c.ordinal LIMIT :limit
-            """),
-            {"limit": MAX_RELAYS + 1},
-            execution_options={"yield_per": 16},
-        ) as result:
-            for source, capsule in self.accounting.authenticate_batch(
-                connection, result.mappings()
+        for source, capsule in rows:
+            before, after = capsule.plan.before, capsule.after
+            if isinstance(before, PlanAccountingState):
+                before = before.goal
+            if isinstance(after, PlanAccountingState):
+                after = after.goal
+            if not isinstance(after, GoalAccountingState) or (
+                after.goalRevision > source["source_revision"]
             ):
-                before, after = capsule.plan.before, capsule.after
-                if isinstance(before, PlanAccountingState):
-                    before = before.goal
-                if isinstance(after, PlanAccountingState):
-                    after = after.goal
-                if not isinstance(after, GoalAccountingState) or (
-                    after.goalRevision > source["source_revision"]
+                raise ServiceFault("journal_capture_pending")
+            goal = source["subject"]
+            if after.lifecycle in _PURSUED_GOALS:
+                held.add(goal)
+            elif isinstance(before, GoalAccountingState) and before.lifecycle in _PURSUED_GOALS:
+                if (
+                    capsule.plan.operation not in _GOAL_RELEASES
+                    or after.goalRevision != before.goalRevision + 1
                 ):
                     raise ServiceFault("journal_capture_pending")
-                goal = source["subject"]
-                if after.lifecycle in _PURSUED_GOALS:
-                    held.add(goal)
-                elif isinstance(before, GoalAccountingState) and before.lifecycle in _PURSUED_GOALS:
-                    if (
-                        capsule.plan.operation not in _GOAL_RELEASES
-                        or after.goalRevision != before.goalRevision + 1
-                    ):
-                        raise ServiceFault("journal_capture_pending")
-                    held.discard(goal)
-                heads[goal] = (after.lifecycle, source["source_lifecycle"])
+                held.discard(goal)
+            heads[goal] = (after.lifecycle, source["source_lifecycle"])
         if held or any(retained != source for retained, source in heads.values()):
             raise ServiceFault("journal_capture_pending")
 
@@ -461,7 +466,7 @@ class GoalStore:
         goal = UUID(body["goalId"])
         target = CommandTarget("POST", self.base, "owner:goal:manage", self.agent, {})
         key = uuid5(self.agent, f"goal_submit:{identity.principal_id}:{body['commandId']}")
-        captured = self._prepare_capacity(identity, UUID(body["commandId"]))
+        captured, capacity_proof = self._prepare_capacity(identity, UUID(body["commandId"]))
 
         def revision(connection: Connection) -> int:
             if connection.execute(
@@ -477,9 +482,9 @@ class GoalStore:
             limits = self.policy.limits(connection)
             if "deadline" in body and datetime.now(UTC) >= datetime.fromisoformat(body["deadline"]):
                 raise ServiceFault("invalid_request", 400)
-            if not captured:
+            if not captured and not self.accounting.active(connection):
                 self.expire_due(connection)
-            used = self._pursued_count(connection)
+            used = self._pursued_count(connection, capacity_proof)
             if used >= limits["pursuedGoalLimit"]:
                 raise ServiceFault("rate_limited", 429)
             budget = {
@@ -705,7 +710,7 @@ class GoalStore:
         key = uuid5(self.agent, f"goal_change:{identity.principal_id}:{body['commandId']}")
         command = body["command"]
         restrictive = command in {"suspend", "cancel"}
-        captured_capacity = self._prepare_capacity(
+        captured_capacity, capacity_proof = self._prepare_capacity(
             identity, UUID(body["commandId"]), goal=None if command == "resume" else goal
         )
 
@@ -744,9 +749,9 @@ class GoalStore:
                 self.policy.require_definition(
                     connection, "goal_type", record["goalTypeRef"], pinned=True
                 )
-                if not captured_capacity:
+                if not captured_capacity and not self.accounting.active(connection):
                     self.expire_due(connection)
-                count = self._pursued_count(connection)
+                count = self._pursued_count(connection, capacity_proof)
                 if count >= self.policy.limits(connection)["pursuedGoalLimit"]:
                     raise ServiceFault("rate_limited", 429)
                 record["lifecycle"] = "blocked" if record.get("blockers") else "active"

@@ -31,7 +31,13 @@ from tests.integration.test_workers_postgres import (
     disclosure_environment as _disclosure_environment,
 )
 from tests.integration.test_workers_postgres import work_environment as _work_environment
+from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_work_fixture import (
+    WorkAcceptanceFault,
+    allocation_reconciliation_refusals,
+    allow_inherited_allocation_sql,
+)
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.service_fixture import start_service
 
@@ -89,6 +95,42 @@ def _await_gate(operator: Engine, key: int, pending: Future[dict[str, Any]]) -> 
     pytest.fail("allocation did not enter the owning SQL transaction")
 
 
+def _restart_root(e: WorkEnvironment, fault: WorkAcceptanceFault | None = None) -> None:
+    """Replace only this fixture's root service and retain its registered custody."""
+    base = e.disclosure.case[0]
+    assert e.recovery_journal is not None
+    base.fixture.docker("stop", "--time", "1", base.service_container)
+    base.service_container = start_service(
+        base.fixture,
+        e.root_settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=e.recovery_journal,
+        work_acceptance_fault=fault,
+    )
+
+
+def _reconciliation_phases(journal: RecoveryJournalFixture, allocation: UUID) -> tuple[str, ...]:
+    """Read the signed progress of only this allocation after a safe refusal."""
+    page = read_record_page(journal, after_sequence=0, limit=64)
+    assert "records" in page, page
+    assert len(page["records"]) < 64
+    phases = []
+    for entry in page["records"]:
+        data = entry["record"]["data"]
+        kind = data["kind"]
+        if kind == "allocation_observation_planned":
+            facts = data["observation"]
+        elif kind == "allocation_task_planned":
+            facts = data["reconciliation"]
+        elif kind in {"allocation_observed", "allocation_task_reconciled"}:
+            facts = data
+        else:
+            continue
+        if facts["allocationId"] == str(allocation):
+            phases.append(kind)
+    return tuple(phases)
+
+
 @pytest.mark.parametrize(
     "authority_environment", ["accounting-inherited-issue"], indirect=True, scope="module"
 )
@@ -104,6 +146,7 @@ def test_inherited_issue_requires_published_parent_and_gates_provider_until_publ
     base, _, _, _, _, _ = e.disclosure.case
     fixture, journal = base.fixture, e.recovery_journal
     assert journal is not None
+    _restart_root(e, "block_inherited_allocation_terminal")
     parent = e.client.task(task(e, ready=False))
     terms = parent["acceptedTerms"]
     goal_id = UUID(terms["rootGoalRef"]["goalId"])
@@ -139,73 +182,41 @@ def test_inherited_issue_requires_published_parent_and_gates_provider_until_publ
         finally:
             journal.start_custodian()
 
-        # Interrupt publication only after the custodian reserves the exact intent.
-        with operator.begin() as connection:
-            connection.execute(
-                text("""
-                CREATE FUNCTION control.inherited_allocation_gate() RETURNS trigger
-                LANGUAGE plpgsql AS $$ BEGIN
-                    IF NEW.record->'binding'->>'scope'='accepted_task' THEN
-                        PERFORM pg_advisory_xact_lock(73203144);
-                    END IF;
-                    RETURN NEW;
-                END $$;
-                CREATE TRIGGER inherited_allocation_gate AFTER INSERT ON control.request_allocations
-                FOR EACH ROW EXECUTE FUNCTION control.inherited_allocation_gate();
-            """)
-            )
-        stopped = False
-        try:
-            with (
-                operator.connect().execution_options(isolation_level="AUTOCOMMIT") as gate,
-                ThreadPoolExecutor(max_workers=1) as pool,
-            ):
-                gate.execute(text("SELECT pg_advisory_lock(73203144)"))
-                pending = pool.submit(requester.allocate, child)
-                try:
-                    _await_gate(operator, 73203144, pending)
-                    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
-                    issue = next(
-                        entry["record"]["data"]["allocationPlan"]
-                        for entry in records
-                        if entry["record"]["data"].get("kind") == "allocation_planned"
-                        and entry["record"]["data"]["inputs"]["requestId"] == child["requestId"]
-                    )
-                    assert issue["replayFacts"]["binding"] == child
-                    assert issue["depth"] == 2 and issue["reservationHeld"]
-                    assert _usage(operator, goal_id) == (1, 1, 1)
-                    journal.stop_custodian()
-                    stopped = True
-                    assert _gate_waiting(operator, 73203144), (
-                        "source SQL gate expired before release"
-                    )
-                finally:
-                    gate.execute(text("SELECT pg_advisory_unlock(73203144)"))
-                with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
-                    pending.result(timeout=12)
-            assert _usage(operator, goal_id) == (2, 2, 2)
-            with operator.begin() as connection:
-                relay_pending = connection.execute(
-                    text("""
-                        SELECT terminal_receipt IS NULL FROM control.recovery_accounting_outbox
-                        WHERE allocation_id=:id
-                    """),
-                    {"id": UUID(issue["allocationId"])},
-                ).scalar_one()
-            assert relay_pending is True
-            with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
-                e.units.claim(UUID(issue["allocationId"]), child)
-            with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
-                requester.allocate({**child, "requestId": str(uuid4())})
-            assert _usage(operator, goal_id) == (2, 2, 2)
-        finally:
-            if stopped:
-                journal.start_custodian()
+        # Interrupt the real reserve response after independent custody and before owning SQL.
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+            requester.allocate(child)
+        records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        (issue,) = [
+            entry["record"]["data"]["allocationPlan"]
+            for entry in records
+            if entry["record"]["data"].get("kind") == "allocation_planned"
+            and entry["record"]["data"]["inputs"]["requestId"] == child["requestId"]
+        ]
+        assert issue["replayFacts"]["binding"] == child
+        assert issue["depth"] == 2 and issue["reservationHeld"]
+        assert _usage(operator, goal_id) == (1, 1, 1)
 
-        fixture.docker("stop", "--time", "1", base.service_container)
-        base.service_container = start_service(
-            fixture, e.root_settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
-        )
+        # Retry the same request with SQL available and its terminal still blocked.
+        allow_inherited_allocation_sql(fixture, base.service_container)
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+            requester.allocate(child)
+        assert _usage(operator, goal_id) == (2, 2, 2)
+        with operator.begin() as connection:
+            relay_pending = connection.execute(
+                text("""
+                    SELECT terminal_receipt IS NULL FROM control.recovery_accounting_outbox
+                    WHERE allocation_id=:id
+                """),
+                {"id": UUID(issue["allocationId"])},
+            ).scalar_one()
+        assert relay_pending is True
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+            e.units.claim(UUID(issue["allocationId"]), child)
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+            requester.allocate({**child, "requestId": str(uuid4())})
+        assert _usage(operator, goal_id) == (2, 2, 2)
+
+        _restart_root(e)
         issued = requester.allocate(child)
         assert issued["allocationId"] == issue["allocationId"]
         assert issued["issuedAt"] == issue["issuedAt"] and issued["expiresAt"] == child["acceptBy"]
@@ -327,6 +338,7 @@ def test_first_stopped_task_observation_keeps_continuation_closed_until_settleme
     base = e.disclosure.case[0]
     journal = e.recovery_journal
     assert journal is not None
+    _restart_root(e, "observe_allocation_reconciliation")
     task_id = task(e, ready=False)
     opened = e.client.task(task_id)
     terms = opened["acceptedTerms"]
@@ -356,7 +368,46 @@ def test_first_stopped_task_observation_keeps_continuation_closed_until_settleme
         assert _usage(base.operator, goal_id) == (1, 1, 1)
     finally:
         journal.start_custodian()
-    reconciled = e.units.reconcile(allocation)
+    phases = _reconciliation_phases(journal, allocation)
+    assert phases == ()
+    refusal_count = len(allocation_reconciliation_refusals(base.fixture, base.service_container))
+    expected_phases = (
+        "allocation_observation_planned",
+        "allocation_observed",
+        "allocation_task_planned",
+        "allocation_task_reconciled",
+    )
+
+    # Each call must succeed or make independently durable progress for this exact allocation.
+    # A safe refusal with no new proof exposes the runtime refusal instead of hiding it.
+    for _ in range(len(expected_phases) + 1):
+        try:
+            reconciled = e.units.reconcile(allocation)
+            break
+        except ServiceFault as error:
+            if error.code != "temporarily_unavailable":
+                raise
+            progressed = _reconciliation_phases(journal, allocation)
+            assert progressed == expected_phases[: len(progressed)], progressed
+            all_refusals = allocation_reconciliation_refusals(base.fixture, base.service_container)
+            refusals = all_refusals[refusal_count:]
+            if len(progressed) <= len(phases):
+                pytest.fail(f"Reconciliation made no durable progress. {phases=}, {refusals=}")
+            refusal_count = len(all_refusals)
+            phases = progressed
+            with base.operator.begin() as connection:
+                continuation_open = connection.execute(
+                    text("""
+                        SELECT continuation_open FROM control.request_allocations
+                        WHERE allocation_id=:allocation
+                    """),
+                    {"allocation": allocation},
+                ).scalar_one()
+            assert continuation_open is False
+            if "allocation_task_planned" not in phases:
+                assert _usage(base.operator, goal_id) == (1, 1, 1)
+    else:
+        pytest.fail(f"Reconciliation did not acknowledge the exact settlement. {phases=}")
     assert reconciled["acceptanceObservation"] == {
         "state": "accepted",
         "reportedByAgentId": e.settings.instance_id,

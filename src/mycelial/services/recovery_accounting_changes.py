@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import os
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, LiteralString
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 RELAY_BYTES = 32_768
 MAX_RELAYS = 4096
 MAX_PUBLICATION_BATCH = 16
+AuthenticatedRelay = tuple[RowMapping, AccountingChangeCapsule]
+_RELAY_FINGERPRINT = "encode(sha256(convert_to(to_jsonb(retained)::text,'UTF8')),'hex')"
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,14 @@ class PreparedAccounting:
     profile: _Profile | None
     receipt: AppendReceipt | None
     mandatory: bool
+
+
+@dataclass(frozen=True)
+class AggregateProof:
+    """Pin verified release rows and their profile until the owning admission lock."""
+
+    profile_sha256: str
+    rows_sha256: str
 
 
 @dataclass(frozen=True)
@@ -193,19 +203,70 @@ class AccountingCapture:
         if latest is not None:
             self._validate_relay(latest, profile)
 
-    def authenticate_batch(
-        self, connection: Connection, retained: Iterable[RowMapping]
-    ) -> Iterator[tuple[RowMapping, AccountingChangeCapsule]]:
-        """Authenticate the owning SQL rows and both receipts for a bounded aggregate."""
-        profile: _Profile | None = None
-        for index, row in enumerate(retained):
-            if index >= MAX_RELAYS:
-                raise ServiceFault("journal_capacity_exceeded", 429)
-            if row["terminal_receipt"] is None:
-                raise ServiceFault("journal_capture_pending")
-            if profile is None:
+    def prepare_aggregate(
+        self,
+        selection: LiteralString,
+        verify: Callable[[Iterable[AuthenticatedRelay]], None],
+    ) -> AggregateProof | ServiceFault | None:
+        """Verify an owner-authorized aggregate without the shared storage lock."""
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                if not self.active(connection):
+                    return None
                 profile = self._profile(connection)
-            yield row, self._validate_relay(row, profile).capsule
+                digest = hashlib.sha256()
+
+                def authenticate(retained: Iterable[RowMapping]) -> Iterator[AuthenticatedRelay]:
+                    for index, row in enumerate(retained):
+                        if index >= MAX_RELAYS:
+                            raise ServiceFault("journal_capacity_exceeded", 429)
+                        if row["terminal_receipt"] is None:
+                            raise ServiceFault("journal_capture_pending")
+                        digest.update(row["proof_row_sha256"].encode("ascii"))
+                        yield row, self._validate_relay(row, profile).capsule
+
+                # The selection is a fixed owning-module SQL relation. Compute
+                # fingerprints in PostgreSQL so the locked check compares the same bytes.
+                with connection.execute(
+                    text(f"""
+                        SELECT retained.*, {_RELAY_FINGERPRINT} AS proof_row_sha256
+                        FROM ({selection}) AS retained ORDER BY retained.ordinal
+                    """),  # noqa: S608 -- fixed owning-module SQL only.
+                    {"limit": MAX_RELAYS + 1},
+                    execution_options={"yield_per": 16},
+                ) as result:
+                    verify(authenticate(result.mappings()))
+                return AggregateProof(profile.digest, digest.hexdigest())
+        except ServiceFault as error:
+            # Raise only for fresh admission. A concurrent exact retry needs
+            # its own proof, even if the aggregate contains an invalid release.
+            return ServiceFault(error.code, error.status)
+        except SQLAlchemyError:
+            return ServiceFault("storage_unavailable")
+
+    def require_aggregate(
+        self,
+        connection: Connection,
+        selection: LiteralString,
+        proof: AggregateProof | ServiceFault | None,
+    ) -> None:
+        """Check the exact selected source rows and profile under the owning lock."""
+        if isinstance(proof, ServiceFault):
+            raise proof
+        if proof is None and not self.active(connection):
+            return
+        if proof is None or self._profile(connection).digest != proof.profile_sha256:
+            raise ServiceFault("journal_capture_pending")
+        live = connection.execute(
+            text(f"""
+                SELECT encode(sha256(convert_to(coalesce(string_agg(
+                    {_RELAY_FINGERPRINT},'' ORDER BY retained.ordinal),''),'UTF8')),'hex')
+                FROM ({selection}) AS retained
+            """),  # noqa: S608 -- fixed owning-module SQL only.
+            {"limit": MAX_RELAYS + 1},
+        ).scalar_one()
+        if live != proof.rows_sha256:
+            raise ServiceFault("journal_capture_pending")
 
     def prepare(
         self,

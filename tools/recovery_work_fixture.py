@@ -1,4 +1,4 @@
-"""Inject source loss only around real public provider-acceptance custody calls.
+"""Inject faults at real work and allocation custody calls.
 
 The normal service, database, identities, disclosure, accounting and journal RPCs
 run unchanged. These explicitly selected fixture entrypoints neither fabricate
@@ -21,13 +21,17 @@ WorkAcceptanceFault = Literal[
     "pause_before_terminal",
     "block_capacity_admission_terminal",
     "block_capacity_release_terminal",
+    "block_inherited_allocation_terminal",
+    "observe_allocation_reconciliation",
     "without_worker_poll",
 ]
 
 _SERVICE = """
 import json,os,sys,time
 from pathlib import Path
-from mycelial.services.recovery_journal import JournalClient
+from mycelial.services.recovery_journal import (
+    JournalClient, RecoverableAllocationIssuePlan, RecoverableAllocationIssuedCapsule,
+)
 from mycelial.services.settings import ServiceFault
 mode=sys.argv[1]
 sys.argv=['mycelial',*sys.argv[2:]]
@@ -68,7 +72,19 @@ def observed_accounting_reserve(client,request):
             }),flush=True)
         raise ServiceFault('journal_unavailable')
     return result
+def observed_allocation_reserve(client,request):
+    result=reserve_allocation(client,request)
+    plan=result.allocationPlan
+    if (isinstance(plan,RecoverableAllocationIssuePlan)
+            and plan.replayFacts.parent is not None
+            and not Path('/tmp/work-inherited-allocation-sql-allowed').exists()):
+        raise ServiceFault('journal_unavailable')
+    return result
 def observed_commit(client,receipt,capsule):
+    if (mode=='block_inherited_allocation_terminal'
+            and isinstance(capsule,RecoverableAllocationIssuedCapsule)
+            and capsule.replayFacts.parent is not None):
+        raise ServiceFault('journal_unavailable')
     if (capacity_operation is not None and capsule.kind=='accounting_changed'
             and capsule.plan.operation==capacity_operation
             and not Path('/tmp/work-acceptance-release').exists()):
@@ -92,6 +108,9 @@ JournalClient.reserve_task_acceptance=observed_reserve
 if capacity_operation is not None:
     reserve_accounting=JournalClient.reserve_accounting_change
     JournalClient.reserve_accounting_change=observed_accounting_reserve
+if mode=='block_inherited_allocation_terminal':
+    reserve_allocation=JournalClient.reserve_allocation_plan
+    JournalClient.reserve_allocation_plan=observed_allocation_reserve
 JournalClient.commit_intent=observed_commit
 if mode=='block_capacity_admission_terminal':
     from threading import Lock
@@ -126,6 +145,31 @@ if mode=='block_capacity_admission_terminal':
                         print('WORK_CAPACITY_REFUSAL '+code,flush=True)
             raise
     WorkStore.receive=observed_receive
+if mode=='observe_allocation_reconciliation':
+    from threading import Lock
+    from mycelial.services.allocations import AllocationStore
+    allocation_reconcile=AllocationStore.reconcile
+    reconciliation_fault_lock=Lock()
+    reconciliation_faults=0
+    def observed_reconcile(store,identity,allocation):
+        global reconciliation_faults
+        try:
+            return allocation_reconcile(store,identity,allocation)
+        except ServiceFault as error:
+            if error.status==503:
+                with reconciliation_fault_lock:
+                    if reconciliation_faults<8:
+                        reconciliation_faults+=1
+                        known={
+                            'allocation_authority_unavailable','authority_unavailable',
+                            'journal_capture_pending','journal_profile_required',
+                            'journal_unavailable','stale_membership_authority',
+                            'storage_unavailable','temporarily_unavailable','untrustworthy_clock',
+                        }
+                        code=error.code if error.code in known else 'other_service_fault'
+                        print('WORK_ALLOCATION_RECONCILIATION_REFUSAL '+code,flush=True)
+            raise
+    AllocationStore.reconcile=observed_reconcile
 if mode=='without_worker_poll':
     # Qualify WorkStore.poll independently of the optional worker scheduler.
     # This fixture installs no worker handlers and changes no authority guard.
@@ -148,6 +192,8 @@ def acceptance_fault_command(point: WorkAcceptanceFault) -> tuple[list[str], lis
         "pause_before_terminal",
         "block_capacity_admission_terminal",
         "block_capacity_release_terminal",
+        "block_inherited_allocation_terminal",
+        "observe_allocation_reconciliation",
         "without_worker_poll",
     }:
         raise ValueError("invalid_work_acceptance_fixture_point")
@@ -210,9 +256,32 @@ def allow_capacity_sql(fixture: ServiceFixture, container: str) -> None:
     )
 
 
+def allow_inherited_allocation_sql(fixture: ServiceFixture, container: str) -> None:
+    """Resume the exact inherited allocation SQL while its terminal stays blocked."""
+    fixture.docker(
+        "exec",
+        "--user",
+        "10001:10001",
+        container,
+        "python",
+        "-I",
+        "-c",
+        "from pathlib import Path; "
+        "Path('/tmp/work-inherited-allocation-sql-allowed').touch(mode=0o600)",
+    )
+
+
 def capacity_refusals(fixture: ServiceFixture, container: str) -> tuple[str, ...]:
     """Read only fixed safe refusal categories from the installed capacity fixture."""
-    prefix = "WORK_CAPACITY_REFUSAL "
+    return _refusals(fixture, container, "WORK_CAPACITY_REFUSAL ")
+
+
+def allocation_reconciliation_refusals(fixture: ServiceFixture, container: str) -> tuple[str, ...]:
+    """Read only fixed safe refusal categories from the installed reconcile fixture."""
+    return _refusals(fixture, container, "WORK_ALLOCATION_RECONCILIATION_REFUSAL ")
+
+
+def _refusals(fixture: ServiceFixture, container: str, prefix: str) -> tuple[str, ...]:
     codes = tuple(
         line.removeprefix(prefix)
         for line in fixture.docker("logs", container).splitlines()
@@ -222,7 +291,7 @@ def capacity_refusals(fixture: ServiceFixture, container: str) -> tuple[str, ...
         len(code) > 64 or not code.isascii() or not code.replace("_", "").isalpha()
         for code in codes
     ):
-        raise RuntimeError("work_capacity_fixture_refusals_invalid")
+        raise RuntimeError("work_fixture_refusals_invalid")
     return codes
 
 
