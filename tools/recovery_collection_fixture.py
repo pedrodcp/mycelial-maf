@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -16,7 +17,7 @@ _SOURCE = """
 import json,os,sys
 from datetime import datetime
 from pathlib import Path
-from uuid import UUID,uuid4
+from uuid import UUID,uuid4,uuid5
 import rfc8785
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import definition_reference
@@ -28,9 +29,12 @@ from mycelial.services.store import ControlStore
 value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':
-    None if value.get('omitProfile') else '/producer/profile.json'})
+    None if value.get('omitProfile') or value.get('accountingOnly') else '/producer/profile.json'})
 if value.get('capturePolicyAuthority') and not value.get('omitProfile'):
     settings=settings.model_copy(update={'recovery_authority_journal_profile':
+        '/producer/profile.json'})
+if value.get('captureAccounting') and not value.get('omitProfile'):
+    settings=settings.model_copy(update={'recovery_accounting_journal_profile':
         '/producer/profile.json'})
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
@@ -42,7 +46,19 @@ if value.get('interruptBeforeTerminal') or value.get('interruptAfterRemovalTermi
         selected=value.get('interruptKind')
         kind=(capsule.boundPlan.recordRef.recordKind if capsule.kind=='first_retention_bound'
               else capsule.kind)
-        if value.get('interruptBeforeTerminal') and (selected is None or selected==kind):
+        operation=value.get('interruptAccountingOperation')
+        target=(operation is None or
+                (kind=='accounting_changed' and operation==capsule.plan.operation))
+        if value.get('interruptActivationQuota') and target:
+            from sqlalchemy import text
+            with pools.ordinary.connect() as connection:
+                active=connection.execute(text("SELECT attempt_id FROM control.plan_runs "
+                    "WHERE goal_id=:goal AND state='active'"),
+                    {'goal':UUID(value['goalId'])}).scalar_one_or_none()
+            target=(active is not None and kind=='accounting_changed'
+                    and capsule.plan.operation=='storage_adjustment'
+                    and capsule.plan.ownerOperationId==str(uuid5(active,'plan_activate')))
+        if value.get('interruptBeforeTerminal') and (selected is None or selected==kind) and target:
             print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
             os._exit(8)
         terminal=actual_commit(client,receipt,capsule)
@@ -51,14 +67,31 @@ if value.get('interruptBeforeTerminal') or value.get('interruptAfterRemovalTermi
             os._exit(8)
         return terminal
     JournalClient.commit_intent=interrupted_commit
+if value.get('interruptAfterAccountingIntent'):
+    from mycelial.services.recovery_journal import JournalClient
+    actual_reserve=JournalClient.reserve_accounting_change
+    def interrupted_reserve(client,request):
+        result=actual_reserve(client,request)
+        if request.plan.operation==value['interruptAfterAccountingIntent']:
+            print(json.dumps({'interruptedAfterAccountingIntent':True}),flush=True)
+            os._exit(8)
+        return result
+    JournalClient.reserve_accounting_change=interrupted_reserve
+planning_fault={}
 try:
     if value['operation']=='setup':
         policies=PolicyStore(store)
         body=value['policy']
         policies.register(identity,rfc8785.dumps({'commandId':str(uuid4()),'kind':'policy','body':body}))
-        policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
-            'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
+        if not value.get('registerOnly'):
+            policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
+                'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
         result={'policyRef':definition_reference(body)}
+    elif value['operation']=='activate_policy':
+        result=PolicyStore(store).change(identity,rfc8785.dumps(value['activation']))
+    elif value['operation']=='current_policy':
+        with pools.control.begin() as connection:
+            result=PolicyStore(store).current(connection,'policy')[0]
     elif value['operation']=='command_result':
         from sqlalchemy import text
         from mycelial.services.commands import CommandLedger,CommandTarget
@@ -68,19 +101,46 @@ try:
             connection.execute(text('UPDATE control.retention_health SET cleaned=cleaned+1 '
                                     'WHERE singleton'))
             return {'value':value['privateValue']}
+        def revision(connection):
+            if value.get('independentCommandRevision'):
+                return int(connection.execute(text('SELECT count(*) FROM control.commands '
+                    'WHERE principal_id=:principal AND command_id=:command'),
+                    {'principal':identity.principal_id,
+                     'command':UUID(value['command']['commandId'])}).scalar_one())
+            return int(connection.execute(text(
+                'SELECT cleaned FROM control.retention_health WHERE singleton')).scalar_one())
         result=CommandLedger(store,safety=value.get('safety',False)).execute(
             identity,target,rfc8785.dumps(value['command']),
-            lock_revision=lambda connection:int(connection.execute(text(
-                'SELECT cleaned FROM control.retention_health WHERE singleton')).scalar_one()),
-            mutate=mutate)
+            lock_revision=revision,mutate=mutate)
     elif value['operation']=='receive_event':
         from mycelial.services.delivery import DeliveryStore
         result=DeliveryStore(store).receive_event(identity,rfc8785.dumps(value['event']))
+    elif value['operation']=='membership_event':
+        from mycelial.services.authority import AuthorityStore
+        result=AuthorityStore(store).receive_event(identity,rfc8785.dumps(value['event']))
+    elif value['operation']=='publish_membership_changes':
+        from mycelial.services.recovery_authority import AuthorityCapture
+        AuthorityCapture(store).publish_pending()
+        result={'completed':True}
     elif value['operation']=='ingest_event':
         from mycelial.services.goals import GoalStore
         from mycelial.services.planning import PlanningStore
         from mycelial.services.reassessment import GoalController
         result={'processed':GoalController(PlanningStore(GoalStore(store)),identity).ingest()}
+    elif value['operation'] in {'goal_watch','goal_wake','goal_tick'}:
+        from mycelial.services.goals import GoalStore
+        from mycelial.services.planning import PlanningStore
+        from mycelial.services.reassessment import GoalController
+        controller=GoalController(PlanningStore(GoalStore(store)),identity,
+            needs_revision=lambda *_:False)
+        goal=UUID(value['goalId'])
+        if value['operation']=='goal_watch':
+            controller.watch(goal,interval_seconds=value['intervalSeconds'])
+            result={'watched':True}
+        elif value['operation']=='goal_wake':
+            result={'evaluationId':str(controller.wake(goal))}
+        else:
+            result={'evaluated':controller.tick(goal)}
     elif value['operation'] in {'record_observation','read_observation'}:
         from mycelial.services.knowledge import FactType,KnowledgeStore
         facts=KnowledgeStore(store)
@@ -192,15 +252,171 @@ try:
         else:
             with pools.control.begin() as connection:
                 result={'ready':approval.ready(connection,identifier,binding)}
-    elif value['operation']=='goal_submit':
+    elif value['operation'] in {'goal_submit','goal_read','goal_change','goal_evaluate',
+                                'renew_goal'}:
         from mycelial.services.goals import GoalStore
-        result=GoalStore(store).submit(identity,rfc8785.dumps(value['body']))
-    elif value['operation'] in {'plan','activate_plan'}:
+        goals=GoalStore(store)
+        if value['operation']=='goal_submit':
+            result=goals.submit(identity,rfc8785.dumps(value['body']))
+        elif value['operation']=='goal_read':
+            result=goals.read(identity,UUID(value['goalId']))
+        elif value['operation']=='goal_change':
+            result=goals.change(identity,UUID(value['goalId']),rfc8785.dumps(value['body']))
+        elif value['operation']=='goal_evaluate':
+            from mycelial.services.goal_outcomes import GoalOutcomeStore
+            from mycelial.services.planning import PlanningStore
+            result=GoalOutcomeStore(PlanningStore(goals)).evaluate(identity,UUID(value['goalId']))
+        else:
+            from mycelial.services.renewal import RenewalStore
+            result={'renewal':RenewalStore(goals).process(identity,UUID(value['goalId']))}
+    elif value['operation']=='retry_planning_condition':
+        from sqlalchemy import text
+        from uuid import uuid5
         from mycelial.services.goals import GoalStore
         from mycelial.services.planning import PlanningStore
+        from mycelial.services.reassessment import GoalController
+        from mycelial.services.recovery_journal import JournalClient
+        from mycelial.services.worker_catalog import WorkerCatalog,WorkerHandler
+        from mycelial.trusted_process import InstalledProcess
+        catalog=WorkerCatalog(None)
+        for handler in value['handlers']:
+            reference=handler['handlerRef']
+            catalog.decisions[reference['sha256']]=WorkerHandler(handler,
+                InstalledProcess(Path('/source/planning-condition.py'),
+                    handler['imageDigest'].removeprefix('sha256:')),())
+        decisions=[]
+        selections=[]
+        def choose(methods):
+            selections.append(True)
+            return methods
+        planner=PlanningStore(GoalStore(store),catalog=catalog,strategy=choose)
+        prepare=planner.decisions.prepare
+        reserve=JournalClient.reserve_accounting_change
+        commit=JournalClient.commit_intent
+        begin_proposal={}
+        activation_intents=[]
+        interrupted_terminals=[]
+        interrupted=[]
+        def reserve_begin(client,intent):
+            receipt=reserve(client,intent)
+            if intent.plan.operation=='plan_begin' and not begin_proposal:
+                begin_proposal.update(intent.plan.proposal.model_dump())
+                raise ServiceFault('journal_unavailable')
+            if intent.plan.operation=='plan_activate' and not activation_intents:
+                activation_intents.append(intent.transactionId)
+                raise ServiceFault('journal_unavailable')
+            return receipt
+        def interrupt_terminal(client,receipt,capsule):
+            if getattr(capsule,'kind',None)=='accounting_changed' and capsule.plan.operation in {
+                'plan_begin','plan_activate'
+            } and capsule.plan.operation not in interrupted_terminals:
+                interrupted_terminals.append(capsule.plan.operation)
+                raise ServiceFault('journal_unavailable')
+            return commit(client,receipt,capsule)
+        JournalClient.reserve_accounting_change=reserve_begin
+        JournalClient.commit_intent=interrupt_terminal
+        def interrupt(invocation,reference,context,supplied,complete_by,**kwargs):
+            decisions.append(str(invocation))
+            if interrupted or reference!=value['handlers'][1]['handlerRef']:
+                return prepare(invocation,reference,context,supplied,complete_by,**kwargs)
+            owner=str(uuid5(invocation,'decision-launch'))
+            def fail_after_reserve(client,intent):
+                receipt=reserve_begin(client,intent)
+                if intent.plan.ownerOperationId==owner:
+                    interrupted.append(owner)
+                    raise ServiceFault('journal_unavailable')
+                return receipt
+            JournalClient.reserve_accounting_change=fail_after_reserve
+            try:
+                return prepare(invocation,reference,context,supplied,complete_by,**kwargs)
+            finally:
+                JournalClient.reserve_accounting_change=reserve_begin
+        planner.decisions.prepare=interrupt
+        goal=UUID(value['goalId'])
+        controller=GoalController(planner,identity)
+        evaluation=controller.wake(goal)
+        def retained():
+            with pools.ordinary.connect() as connection:
+                original=connection.execute(text(
+                    "SELECT attempt_id::text,plan_id::text,holder::text,state,"
+                    "complete_by::text FROM control.plan_runs WHERE goal_id=:goal"
+                ),{'goal':goal}).mappings().one_or_none()
+                run=dict(original) if original is not None else {}
+                run['evaluation']=dict(connection.execute(text(
+                    "SELECT holder::text,claim_until::text,state,outcome "
+                    "FROM control.goal_evaluations WHERE evaluation_id=:id"
+                ),{'id':evaluation}).mappings().one())
+                run['jobs']=[dict(row) for row in connection.execute(text(
+                    "SELECT job_id::text,occupied,outcome "
+                    "FROM control.decision_jobs ORDER BY job->>'createdAt',job_id"
+                )).mappings()]
+            return run
+        first_tick=controller.tick(goal)
+        rolled_back_begin=retained()
+        replacement=PlanningStore(planner.goals,catalog=catalog)
+        replacement_tick=GoalController(replacement,identity).tick(goal)
+        assert controller.tick(goal)
+        pending_begin=retained()
+        try:
+            replacement.plan(identity,goal)
+            raise AssertionError('replacement_holder_admitted')
+        except ServiceFault as error:
+            replaced=error.code
+        assert controller.tick(goal)
+        before=retained()
+        assert controller.tick(goal)
+        rolled_back_activation=retained()
+        assert controller.tick(goal)
+        pending_activation=retained()
+        retried=controller.tick(goal)
+        resumed=planner.read(identity,goal)
+        result={'firstTick':first_tick,'retried':retried,
+                'replacement':replaced,'replacementTick':replacement_tick,
+                'beginProposal':begin_proposal,'rolledBackBegin':rolled_back_begin,
+                'pendingBegin':pending_begin,'pendingActivation':pending_activation,
+                'rolledBackActivation':rolled_back_activation,
+                'interruptedTerminals':interrupted_terminals,
+                'before':before,'after':retained(),'planId':resumed['planId'],
+                'selected':len(selections),'jobsPrepared':decisions,
+                'interruptedOwner':interrupted[0]}
+    elif value['operation'] in {'plan','activate_plan','begin_plan','plan_ready','prepare_step',
+                              'abandon_step'}:
+        from mycelial.services.goals import GoalStore
+        from mycelial.services.planning import PlanStepSession,PlanningStore
         planner=PlanningStore(GoalStore(store))
         if value['operation']=='plan':
+            if value.get('diagnosePlanningFault'):
+                abandon=planner.abandon
+                def observe_abandon(*args,**kwargs):
+                    error=sys.exception()
+                    if isinstance(error,ServiceFault):
+                        frame=error.__traceback__
+                        while frame is not None and frame.tb_next is not None:
+                            frame=frame.tb_next
+                        code=error.code
+                        if len(code)>64 or not code.isascii() or not code.isidentifier():
+                            code='other_service_fault'
+                        planning_fault.update(code=code,status=error.status)
+                        if frame is not None:
+                            planning_fault.update(
+                                file=Path(frame.tb_frame.f_code.co_filename).name,
+                                line=frame.tb_lineno)
+                    return abandon(*args,**kwargs)
+                planner.abandon=observe_abandon
             result=planner.plan(identity,UUID(value['goalId']))
+        elif value['operation']=='begin_plan':
+            run=planner.begin(identity,UUID(value['goalId']))
+            result={'attemptId':str(run['attempt_id']),'planId':str(run['plan_id']),
+                    'revision':run['revision']}
+        elif value['operation']=='plan_ready':
+            result={'steps':planner.ready(identity,UUID(value['goalId']))}
+        elif value['operation']=='prepare_step':
+            session=planner.prepare_step(identity,UUID(value['goalId']),value['stepId'],
+                UUID(value['artifactId']))
+            result={'attemptId':str(session.attempt_id),'stepId':session.step_id}
+        elif value['operation']=='abandon_step':
+            planner.abandon_step(identity,PlanStepSession(UUID(value['attemptId']),value['stepId']))
+            result={'released':True}
         else:
             from mycelial.planning import ExpandedPlan
             graph=value['graph']
@@ -239,6 +455,13 @@ try:
         retention=RetentionStore(store)
         result=(retention.poll() if value['operation']=='poll_record_retention'
                 else retention.publish_recovery())
+    elif value['operation']=='publish_retention_quota_refund':
+        from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
+        publish_retention_quota_refund(store)
+        result={'completed':True}
+    elif value['operation']=='publish_accounting_changes':
+        store.accounting.publish_due()
+        result={'completed':True}
     elif value['operation']=='record_removal_privileges':
         from sqlalchemy import text
         with pools.ordinary.begin() as connection:
@@ -305,6 +528,17 @@ try:
             result={'refused':True}
         else:
             result={'refused':False}
+    elif value['operation']=='received_result':
+        from mycelial.services.disclosure_broker import DisclosureOffer,InlineDisclosureStream
+        from mycelial.services.received_results import ReceivedResults
+        class Claims:
+            def claim(self,offer):
+                return datetime.fromisoformat(offer.binding['deleteBy'])
+            verify=claim
+        offer=DisclosureOffer(rfc8785.dumps(value['binding']),rfc8785.dumps(value['decisions']))
+        data=value['privateValue'].encode()
+        stream=InlineDisclosureStream(data,value['retention'],lambda:None)
+        result=ReceivedResults(store,Claims()).receive(offer,stream,max_bytes=len(data))
     elif value['operation']=='register_task_derivation':
         if value.get('gated'):
             with pools.ordinary.connect() as connection:
@@ -345,14 +579,19 @@ try:
         raise ValueError('collection_fixture_operation_invalid')
     print(json.dumps(result))
 except ServiceFault as error:
-    print(json.dumps({'error':error.code,'status':error.status}))
+    response={'error':error.code,'status':error.status}
+    if planning_fault:
+        response['planFault']=planning_fault
+    print(json.dumps(response))
     raise SystemExit(7)
 finally:
     pools.close()
 """
 
 
-def _arguments(journal: RecoveryJournalFixture, volume: str) -> list[str]:
+def _arguments(
+    journal: RecoveryJournalFixture, volume: str, *, condition_worker: bool = False
+) -> list[str]:
     named = dict(
         zip(
             ("custodian", "anchors", "socket", "producer", "reader", "intruder"),
@@ -369,6 +608,14 @@ def _arguments(journal: RecoveryJournalFixture, volume: str) -> list[str]:
         "--network",
         "host",
         "--read-only",
+        *(
+            [
+                "--tmpfs",
+                "/tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777",  # noqa: S108 -- Isolated fixture mount.
+            ]
+            if condition_worker
+            else []
+        ),
         "--user",
         f"{PRODUCER_UID}:{PRODUCER_UID}",
         "--cap-drop",
@@ -400,9 +647,25 @@ def collection_call(
     journal: RecoveryJournalFixture, volume: str, request: dict[str, Any]
 ) -> dict[str, Any]:
     """Call public policy/collection APIs as the genuinely registered source identity."""
-    result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
-    interrupted = request.get("interruptBeforeTerminal") or request.get(
-        "interruptAfterRemovalTerminal"
+    if (
+        request.get("operation") == "plan"
+        and os.environ.get("MYCELIAL_PLAN_FAULT_DIAGNOSTIC") == "1"
+    ):
+        request = {**request, "diagnosePlanningFault": True}
+    result = journal._run(
+        *_arguments(
+            journal, volume, condition_worker=request.get("operation") == "retry_planning_condition"
+        ),
+        content=json.dumps(request),
+        check=False,
+    )
+    interrupted = any(
+        request.get(key)
+        for key in (
+            "interruptBeforeTerminal",
+            "interruptAfterRemovalTerminal",
+            "interruptAfterAccountingIntent",
+        )
     )
     allowed = {0, 7, 8} if interrupted else {0, 7}
     if result.returncode not in allowed:

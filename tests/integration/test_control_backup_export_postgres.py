@@ -514,7 +514,11 @@ def test_control_families_preserve_safety_state_without_private_json_values(
             connection.execute(text("SELECT * FROM control.work_capacity")).mappings().one()
         )
         usage = dict(
-            connection.execute(text("SELECT * FROM control.storage_usage")).mappings().one()
+            connection.execute(
+                text("SELECT singleton,control_bytes,payload_bytes FROM control.storage_usage")
+            )
+            .mappings()
+            .one()
         )
     password = tmp_path / "exporter.password"
     write_private(password, secrets.token_urlsafe(32))

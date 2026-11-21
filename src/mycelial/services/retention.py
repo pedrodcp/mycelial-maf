@@ -26,7 +26,7 @@ from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.pagination import PageQuery
 from mycelial.services.retention_files import ArtifactCleanup
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge
+from mycelial.services.store import ControlStore
 from mycelial.services.wire import PageRequest, decode_value
 
 # These fixed metadata queries never return payload values, criteria or errors.
@@ -358,21 +358,10 @@ class RetentionStore:
         if bound is not None:
             record["accessBlockedAt"] = timestamp(bound)
         validate_record("DeletionReport", record)
-        if previous is None:
-            prepaid = connection.execute(
-                text(
-                    "SELECT 1 FROM control.recovery_file_collection_outbox WHERE content_id=:id "
-                    "UNION ALL SELECT 1 FROM control.recovery_received_collections "
-                    "WHERE content_id=:id LIMIT 1"
-                ),
-                {"id": artifact},
-            ).scalar_one_or_none()
-            if prepaid is None:
-                charge(connection, 4096, 0, safety=True, admission=False)
         connection.execute(
             text(
-                "INSERT INTO control.deletion_reports VALUES (:report,:artifact,CAST(:record AS "
-                "jsonb),1) "
+                "INSERT INTO control.deletion_reports(report_id,artifact_id,record,attempts) "
+                "VALUES (:report,:artifact,CAST(:record AS jsonb),1) "
                 "ON CONFLICT(artifact_id) DO UPDATE SET record=excluded.record,"
                 "attempts=control.deletion_reports.attempts+1"
             ),
@@ -423,7 +412,26 @@ class RetentionStore:
         # deletion. Publication runs in a separate bounded maintenance task.
         result = self._poll_local()
         try:
-            capture_pending = DeletionCapture(self.store).pending()
+            with self.store.pools.ordinary.connect() as connection:
+                capture_pending = connection.execute(
+                    text("""
+                        SELECT quota_metadata_gap OR quota_open_bytes>0
+                            OR quota_frozen_id IS NOT NULL
+                            OR EXISTS(SELECT FROM control.retention_removals r
+                                WHERE r.quota_refund_id IS NOT NULL AND (
+                                    r.quota_applied_at IS NULL OR NOT EXISTS(
+                                        SELECT FROM control.recovery_accounting_changes c
+                                        WHERE c.change_id=r.quota_refund_id
+                                            AND c.terminal_receipt IS NOT NULL)
+                                    OR (r.quota_publisher_change_id IS NOT NULL AND NOT EXISTS(
+                                        SELECT FROM control.recovery_accounting_changes c
+                                        WHERE c.change_id=r.quota_publisher_change_id
+                                            AND c.terminal_receipt IS NOT NULL))))
+                        FROM control.retention_health WHERE singleton
+                    """)
+                ).scalar_one()
+            if not capture_pending:
+                capture_pending = DeletionCapture(self.store).pending()
             if self.store.settings.kind == "agent" and not capture_pending:
                 from mycelial.services.recovery_worker_checkpoint import (
                     checkpoint_removals_pending,
@@ -565,7 +573,9 @@ class RetentionStore:
     def _poll_local(self) -> dict[str, Any]:
         """Clean a fixed batch and retain independent no-replay and removal evidence."""
         try:
-            with self.store.pools.ordinary.begin() as connection:
+            # Mandatory cleanup confirms removals locally. The refund publisher
+            # handles custody separately so its availability cannot delay deletion.
+            with self.store.pools.ordinary.connect() as connection, connection.begin():
                 self.goals.lock(connection)
                 health = (
                     connection.execute(
@@ -589,34 +599,14 @@ class RetentionStore:
                             "checkpoint": "worker_checkpoints",
                             "worker_result": "worker_results",
                         }.get(item["kind"], item["kind"])
-                        known = connection.execute(
+                        connection.execute(
                             text(
-                                "SELECT 1 FROM control.retention_quarantine WHERE kind=:kind AND "
-                                "record_key=:key"
+                                "INSERT INTO control.retention_quarantine(kind,record_key,reason) "
+                                "VALUES (:kind,:key,'source_evidence_missing') "
+                                "ON CONFLICT(kind,record_key) DO NOTHING"
                             ),
                             {"kind": kind, "key": item["recordKey"]},
-                        ).scalar_one_or_none()
-                        if known is None:
-                            try:
-                                with connection.begin_nested():
-                                    charge(connection, 1024, 0, safety=True, admission=False)
-                                    connection.execute(
-                                        text(
-                                            "INSERT INTO control.retention_quarantine"
-                                            "(kind,record_key,reason) "
-                                            "VALUES (:kind,:key,'source_evidence_missing')"
-                                        ),
-                                        {"kind": kind, "key": item["recordKey"]},
-                                    )
-                            except ServiceFault as error:
-                                if error.code != "rate_limited":
-                                    raise
-                                connection.execute(
-                                    text(
-                                        "UPDATE control.retention_health "
-                                        "SET capture_gap=true WHERE singleton"
-                                    )
-                                )
+                        )
                 cleaned, failures = 0, 0
                 matches = self._policy_matches(connection)
                 if matches:

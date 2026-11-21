@@ -33,6 +33,7 @@ from mycelial.services.recovery_allocation_claim import _claim as claim_relay
 from mycelial.services.recovery_allocation_claim import (
     require_allocation_claim_publication,
 )
+from mycelial.services.recovery_allocation_limits import latest_allocation_limits
 from mycelial.services.recovery_journal import (
     AllocationObservationIntentRequest,
     AllocationObservationTransactionState,
@@ -43,6 +44,7 @@ from mycelial.services.recovery_journal import (
     allocation_observation_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -202,6 +204,7 @@ class AllocationObservationCapture:
         _profile(self.store, connection)
         require_issued_allocation_publication(self.store, connection, allocation)
         require_allocation_claim_publication(self.store, connection, allocation)
+        self.store.accounting.require(connection, "request_allocations", allocation)
         return row
 
     def _validate_decision(
@@ -222,7 +225,11 @@ class AllocationObservationCapture:
                 record["expiresAt"]
             ):
                 raise ServiceFault("conflict", 409)
-            if (root["scope_closed_at"] is not None and observed >= root["scope_closed_at"]) or (
+            if (
+                record["binding"]["scope"] == "goal_plan"
+                and root["scope_closed_at"] is not None
+                and observed >= root["scope_closed_at"]
+            ) or (
                 "claimClosedAt" in record
                 and observed >= datetime.fromisoformat(record["claimClosedAt"])
             ):
@@ -236,7 +243,11 @@ class AllocationObservationCapture:
             raise ServiceFault("accounting_plan_stale", 409)
 
     def _plan(
-        self, connection: Connection, row: dict[str, Any], observation: dict[str, Any]
+        self,
+        connection: Connection,
+        row: dict[str, Any],
+        observation: dict[str, Any],
+        continuation_open: bool,
     ) -> AllocationObservedCapsule:
         record = row["record"]
         allocation = row["allocation_id"]
@@ -244,18 +255,38 @@ class AllocationObservationCapture:
         if (
             issue is None
             or issue.terminal is None
-            or claim is None
-            or claim.terminal is None
-            or record["binding"]["scope"] != "goal_plan"
-            or record["state"] != "claimed"
             or record["acceptanceObservation"] != {"state": "unknown"}
             or "claimClosedAt" in record
             or not row["reservation_held"]
             or row["continuation_open"]
-            or record["revision"] != claim.capsule.afterAllocationRevision
-            or _hash(record) != claim.capsule.afterRecordSha256
         ):
             raise ServiceFault("accounting_observation_unavailable", 409)
+        if claim is None:
+            if (
+                observation["state"] == "accepted"
+                or record["state"] != "issued"
+                or record["revision"] != 1
+                or _hash(record) != issue.plan.allocationRecordSha256
+            ):
+                raise ServiceFault("accounting_observation_unavailable", 409)
+        else:
+            if claim.terminal is None or record["state"] != "claimed":
+                raise ServiceFault("accounting_observation_unavailable", 409)
+            limits = latest_allocation_limits(self.store, connection, allocation)
+            if limits is None:
+                revision, record_hash = (
+                    claim.capsule.afterAllocationRevision,
+                    claim.capsule.afterRecordSha256,
+                )
+            else:
+                if (
+                    limits.phase != "claimed"
+                    or limits.anchorRecordHash != claim.terminal.recordHash
+                ):
+                    raise ServiceFault("accounting_observation_unavailable", 409)
+                revision, record_hash = limits.revision, limits.recordSha256
+            if (record["revision"], _hash(record)) != (revision, record_hash):
+                raise ServiceFault("accounting_observation_unavailable", 409)
         after = {**record, "acceptanceObservation": observation, "revision": record["revision"] + 1}
         validate_record("AllocationRecord", after)
         capsule = AllocationObservedCapsule.model_validate(
@@ -274,7 +305,7 @@ class AllocationObservationCapture:
                 "acceptanceObservation": observation,
                 "minimumRequestsUsed": issue.plan.afterRequestsUsed,
                 "reservationHeld": observation["state"] == "accepted",
-                "continuationOpen": observation["state"] == "accepted",
+                "continuationOpen": observation["state"] == "accepted" and continuation_open,
                 "unitsCharged": 1,
             }
         )
@@ -285,6 +316,7 @@ class AllocationObservationCapture:
         self, identity: AuthenticatedIdentity, client: JournalClient, captured: _Observation
     ) -> None:
         capsule = captured.capsule
+        publish_storage_quota(self.store, UUID(captured.intent.transactionId))
         terminal = client.commit_intent(
             captured.intent, capsule.model_copy(update={"intentHash": captured.intent.recordHash})
         )
@@ -310,7 +342,12 @@ class AllocationObservationCapture:
                 raise ServiceFault("journal_capture_pending")
 
     def observe(
-        self, identity: AuthenticatedIdentity, allocation: UUID, observation: dict[str, Any]
+        self,
+        identity: AuthenticatedIdentity,
+        allocation: UUID,
+        observation: dict[str, Any],
+        *,
+        continuation_open: bool = True,
     ) -> dict[str, Any]:
         """Publish one original provider decision without refunding its charged unit."""
         try:
@@ -325,7 +362,7 @@ class AllocationObservationCapture:
                         raise ServiceFault("conflict", 409)
                     proposal = captured.capsule
                 else:
-                    proposal = self._plan(connection, row, observation)
+                    proposal = self._plan(connection, row, observation, continuation_open)
             with JournalClient(profile.path) as client:
                 if captured is None:
                     reserved = client.reserve_allocation_observation(
@@ -344,7 +381,10 @@ class AllocationObservationCapture:
                         self._validate_decision(connection, row, observation)
                         captured = _observation(connection, allocation)
                         if captured is None:
-                            if self._plan(connection, row, observation) != capsule:
+                            if (
+                                self._plan(connection, row, observation, continuation_open)
+                                != capsule
+                            ):
                                 raise ServiceFault("accounting_plan_stale", 409)
                             after = _record(row["record"], capsule)
                             if _hash(after) != capsule.afterRecordSha256:
@@ -359,6 +399,9 @@ class AllocationObservationCapture:
                                 >= MAX_OBSERVATIONS
                             ):
                                 raise ServiceFault("journal_capacity_exceeded", 429)
+                            bind_quota_owner(
+                                connection, UUID(intent.transactionId), capsule.stable_binding()
+                            )
                             charge(connection, OBSERVATION_BYTES, 0, safety=True, admission=False)
                             row.update(record=after, reservation_held=capsule.reservationHeld)
                             self.allocations._save(connection, row)

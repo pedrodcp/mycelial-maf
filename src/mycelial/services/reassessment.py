@@ -9,19 +9,27 @@ production controller or an externally configurable callback.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import Connection, text
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.planning import PlanningStore
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota_after_commit,
+    quota_change_id,
+    require_storage_quota,
+)
 from mycelial.services.recovery_records import local_record_deadline, require_record
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
+from mycelial.services.work import digest
 
 if TYPE_CHECKING:
     from mycelial.services.goal_outcomes import GoalOutcomeStore
@@ -52,11 +60,19 @@ class GoalController:
         with self.store.pools.ordinary.begin() as connection:
             self.planner._manage(connection, self.identity)
             self.goals.load(connection, goal)
-            exists = connection.execute(
-                text("SELECT 1 FROM control.goal_watches WHERE goal_id=:goal"), {"goal": goal}
+            retained = connection.execute(
+                text("SELECT interval_seconds FROM control.goal_watches WHERE goal_id=:goal"),
+                {"goal": goal},
             ).scalar_one_or_none()
-            if exists is None:
+            operation = uuid5(goal, "goal-watch")
+            if retained is None:
+                bind_quota_owner(connection, operation, digest(interval_seconds))
                 charge(connection, 1024, 0)
+            elif retained == interval_seconds:
+                publish_storage_quota_after_commit(self.store, connection, operation)
+                return
+            else:
+                require_storage_quota(self.store, connection, operation)
             connection.execute(
                 text(
                     "INSERT INTO control.goal_watches VALUES "
@@ -102,35 +118,104 @@ class GoalController:
             ).scalar_one()
             if fanout >= 64:
                 raise ServiceFault("subscription_limit", 429)
-            added = connection.execute(
+            exists = connection.execute(
                 text(
-                    "INSERT INTO control.goal_event_sources VALUES "
-                    "(:goal,:principal,:source,:name,:version) ON CONFLICT DO NOTHING "
-                    "RETURNING goal_id"
+                    "SELECT 1 FROM control.goal_event_sources WHERE goal_id=:goal "
+                    "AND principal_id=:principal AND source_id=:source "
+                    "AND type_name=:name AND type_version=:version"
                 ),
                 params,
             ).scalar_one_or_none()
-            if added:
-                charge(connection, 2048, 0)
+            binding = digest([str(principal), source, type_ref])
+            operation = uuid5(goal, f"goal-subscribe:{binding}")
+            if exists is not None:
+                publish_storage_quota_after_commit(self.store, connection, operation)
+                return
+            bind_quota_owner(connection, operation, binding)
+            charge(connection, 2048, 0)
+            connection.execute(
+                text(
+                    "INSERT INTO control.goal_event_sources VALUES "
+                    "(:goal,:principal,:source,:name,:version)"
+                ),
+                params,
+            )
 
-    def _wake(self, connection: Connection, goal: UUID) -> UUID:
-        pending = connection.execute(
+    def _evaluation_quota(
+        self,
+        connection: Connection,
+        creation: UUID | None,
+        event: UUID | None,
+        *,
+        publish: bool = False,
+    ) -> None:
+        if not self.store.accounting.active(connection):
+            return
+        if creation is None and event is None:
+            # Older evaluations have no owner link. Keep pending storage proof
+            # from supplying authority through that legacy row.
+            self.store.require_quota_publication(connection)
+            return
+        instance = UUID(self.store.settings.instance_id)
+        for operation in dict.fromkeys((creation, event)):
+            if operation is None:
+                continue
+            key = quota_change_id(operation, instance, "storage", instance)
+            if (
+                connection.execute(
+                    text("SELECT 1 FROM control.recovery_accounting_changes WHERE change_id=:id"),
+                    {"id": key},
+                ).scalar_one_or_none()
+                is None
+            ):
+                raise ServiceFault("journal_capture_pending")
+            if publish:
+                publish_storage_quota_after_commit(self.store, connection, operation)
+            else:
+                self.store.accounting.require_change(connection, key)
+
+    def _wake(
+        self,
+        connection: Connection,
+        goal: UUID,
+        *,
+        operation: UUID | None = None,
+        publish_existing: bool = False,
+    ) -> UUID:
+        latest = connection.execute(
             text(
-                "SELECT evaluation_id FROM control.goal_evaluations "
-                "WHERE goal_id=:goal AND state='pending'"
+                "SELECT evaluation_id,state,quota_operation_id,quota_event_operation_id "
+                "FROM control.goal_evaluations "
+                "WHERE goal_id=:goal "
+                "ORDER BY (state='pending') DESC,created_at DESC,evaluation_id DESC LIMIT 1"
             ),
             {"goal": goal},
-        ).scalar_one_or_none()
-        if pending:
-            return UUID(str(pending))
-        identifier = uuid4()
+        ).one_or_none()
+        if latest is not None and latest.state == "pending":
+            self._evaluation_quota(
+                connection,
+                latest.quota_operation_id,
+                latest.quota_event_operation_id,
+                publish=publish_existing,
+            )
+            return UUID(str(latest.evaluation_id))
+        predecessor = latest.evaluation_id if latest is not None else "first"
+        owner = operation or uuid5(goal, f"goal-wake:{predecessor}")
+        bind_quota_owner(connection, owner)
+        captured = self.store.accounting.active(connection)
+        identifier = (
+            UUID(bytes=uuid5(goal, f"goal-evaluation:{owner}").bytes, version=4)
+            if captured
+            else uuid4()
+        )
         charge(connection, 1024, 0)
         connection.execute(
             text(
-                "INSERT INTO control.goal_evaluations(evaluation_id,goal_id,state) "
-                "VALUES (:id,:goal,'pending')"
+                "INSERT INTO control.goal_evaluations"
+                "(evaluation_id,goal_id,state,quota_operation_id) "
+                "VALUES (:id,:goal,'pending',:operation)"
             ),
-            {"id": identifier, "goal": goal},
+            {"id": identifier, "goal": goal, "operation": owner if captured else None},
         )
         return identifier
 
@@ -139,7 +224,7 @@ class GoalController:
         with self.store.pools.ordinary.begin() as connection:
             self.planner._manage(connection, self.identity)
             self.goals.load(connection, goal)
-            return self._wake(connection, goal)
+            return self._wake(connection, goal, publish_existing=True)
 
     def ingest(self) -> bool:
         """Route one retained event in receipt order and commit its processing marker."""
@@ -182,12 +267,15 @@ class GoalController:
             expired = expired or (first_until is not None and datetime.now(UTC) >= first_until)
             if not expired:
                 require_record(self.store, connection, "inbox", str(row["receipt_id"]))
+                operation = uuid5(row["receipt_id"], "goal-event-ingest")
                 targets = list(
                     connection.execute(
                         text(
-                            "SELECT goal_id FROM control.goal_event_sources WHERE "
+                            "SELECT s.goal_id,e.evaluation_id FROM control.goal_event_sources s "
+                            "LEFT JOIN control.goal_evaluations e ON e.goal_id=s.goal_id "
+                            "AND e.state='pending' WHERE "
                             "principal_id=:principal AND source_id=:source AND type_name=:name "
-                            "AND type_version=:version ORDER BY goal_id LIMIT 65"
+                            "AND type_version=:version ORDER BY s.goal_id LIMIT 65"
                         ),
                         dict(
                             principal=row["principal_id"],
@@ -195,17 +283,39 @@ class GoalController:
                             name=body["typeRef"]["name"],
                             version=body["typeRef"]["version"],
                         ),
-                    ).scalars()
+                    )
                 )
                 if len(targets) > 64:
                     raise ServiceFault("subscription_limit", 429)
-                for goal in targets:
-                    evaluation = self._wake(connection, goal)
+                # A new target or a consumed pending evaluation changes the
+                # eligible charge. Never attach that shape to an earlier intent.
+                binding = digest(
+                    [
+                        digest(body),
+                        [
+                            [str(goal), None if pending is None else str(pending)]
+                            for goal, pending in targets
+                        ],
+                    ]
+                )
+                bind_quota_owner(connection, operation, binding)
+                captured = self.store.accounting.active(connection)
+                for goal, _ in targets:
+                    evaluation = self._wake(connection, goal, operation=operation)
                     charge(connection, 128, 0)
                     connection.execute(
                         text("INSERT INTO control.goal_events VALUES (:receipt,:goal,:evaluation)"),
                         dict(receipt=row["receipt_id"], goal=goal, evaluation=evaluation),
                     )
+                    if captured:
+                        connection.execute(
+                            text(
+                                "UPDATE control.goal_evaluations "
+                                "SET quota_event_operation_id=:owner "
+                                "WHERE evaluation_id=:id"
+                            ),
+                            {"owner": operation, "id": evaluation},
+                        )
             connection.execute(
                 text(
                     "UPDATE control.inbox SET state='processed',disposition="
@@ -217,37 +327,51 @@ class GoalController:
             DeliveryCoordinator._release(connection, row["principal_id"], "inbox")
             return True
 
-    def _schedule(self, connection: Connection) -> None:
+    def _schedule(self) -> None:
         """Coalesce missed periodic wakeups without fabricating repeated intervals."""
-        due = list(
-            connection.execute(
-                text(
-                    "SELECT goal_id FROM control.goal_watches WHERE due_at<=clock_timestamp() "
-                    "ORDER BY due_at,goal_id LIMIT 25"
+        deadline = time.monotonic() + 1.5
+        cutoff = None
+        for _ in range(25):
+            if time.monotonic() >= deadline:
+                return
+            with self.store.pools.ordinary.begin() as connection:
+                self.planner._manage(connection, self.identity)
+                if cutoff is None:
+                    cutoff = connection.execute(text("SELECT clock_timestamp()")).scalar_one()
+                due = connection.execute(
+                    text(
+                        "SELECT goal_id,due_at FROM control.goal_watches "
+                        "WHERE due_at<=:cutoff ORDER BY due_at,goal_id LIMIT 1"
+                    ),
+                    {"cutoff": cutoff},
+                ).one_or_none()
+                if due is None:
+                    return
+                require_storage_quota(self.store, connection, uuid5(due.goal_id, "goal-watch"))
+                operation = uuid5(due.goal_id, f"goal-watch-due:{due.due_at.isoformat()}")
+                self._wake(connection, due.goal_id, operation=operation)
+                connection.execute(
+                    text(
+                        "UPDATE control.goal_watches SET due_at=clock_timestamp()+"
+                        "make_interval(secs=>interval_seconds) WHERE goal_id=:goal"
+                    ),
+                    {"goal": due.goal_id},
                 )
-            ).scalars()
-        )
-        for goal in due:
-            self._wake(connection, goal)
-            connection.execute(
-                text(
-                    "UPDATE control.goal_watches SET due_at=clock_timestamp()+"
-                    "make_interval(secs=>interval_seconds) WHERE goal_id=:goal"
-                ),
-                {"goal": goal},
-            )
 
     def tick(self, goal_id: UUID | None = None) -> bool:
         """Evaluate root criteria before planning when the trusted outcome adapter is installed."""
+        if self._retry_planning(goal_id):
+            return True
+        self._schedule()
         if self.outcomes is None:
             return self._tick(goal_id)
         with self.store.pools.ordinary.begin() as connection:
             self.planner._manage(connection, self.identity)
-            self._schedule(connection)
             due = (
                 connection.execute(
                     text(
-                        "SELECT evaluation_id,goal_id FROM control.goal_evaluations WHERE "
+                        "SELECT evaluation_id,goal_id,quota_operation_id,quota_event_operation_id "
+                        "FROM control.goal_evaluations WHERE "
                         "(CAST(:goal AS uuid) IS NULL OR goal_id=:goal) AND "
                         "(state='pending' OR (state='evaluating' "
                         "AND claim_until<=clock_timestamp())) "
@@ -260,6 +384,9 @@ class GoalController:
             )
             if due is None:
                 return False
+            self._evaluation_quota(
+                connection, due["quota_operation_id"], due["quota_event_operation_id"]
+            )
         from mycelial.services.renewal import RenewalStore
 
         RenewalStore(self.goals).process(self.identity, due["goal_id"])
@@ -271,11 +398,40 @@ class GoalController:
             raise
         return self._tick(due["goal_id"])
 
+    def _retry_planning(self, goal_id: UUID | None) -> bool:
+        pending = self.planner.retryable_evaluations(self.identity, goal_id)
+        if not pending:
+            return False
+        with self.store.pools.ordinary.begin() as connection:
+            self.planner._manage(connection, self.identity)
+            retained = connection.execute(
+                text("""
+                    SELECT e.evaluation_id,e.goal_id,e.quota_operation_id,e.quota_event_operation_id
+                    FROM control.goal_evaluations e
+                    LEFT JOIN control.plan_runs r USING(evaluation_id)
+                    WHERE e.evaluation_id=ANY(CAST(:ids AS uuid[]))
+                        AND e.holder=:holder
+                        AND e.claim_until>clock_timestamp()
+                        AND ((r.attempt_id IS NULL AND e.state='evaluating') OR (
+                            r.holder=:holder AND r.goal_id=e.goal_id
+                            AND r.complete_by>clock_timestamp()
+                            AND ((r.state='planning' AND e.state='evaluating') OR (
+                                r.state='active' AND e.state='done' AND e.outcome='revised'))))
+                    ORDER BY e.created_at,e.evaluation_id LIMIT 1
+                """),
+                {"ids": pending, "holder": self.planner.holder},
+            ).one_or_none()
+            if retained is None:
+                return False
+            self._evaluation_quota(
+                connection, retained.quota_operation_id, retained.quota_event_operation_id
+            )
+        return self._plan_evaluation(retained.goal_id, retained.evaluation_id)
+
     def _tick(self, goal_id: UUID | None = None) -> bool:
         """Recover durable checks, evaluate once, then invoke charged planning outside SQL."""
         with self.store.pools.ordinary.begin() as connection:
             self.planner._manage(connection, self.identity)
-            self._schedule(connection)
             evaluation = (
                 connection.execute(
                     text(
@@ -293,6 +449,9 @@ class GoalController:
             )
             if evaluation is None:
                 return False
+            self._evaluation_quota(
+                connection, evaluation["quota_operation_id"], evaluation["quota_event_operation_id"]
+            )
             identifier, goal = evaluation["evaluation_id"], evaluation["goal_id"]
             connection.execute(
                 text("UPDATE control.goal_evaluations SET holder=:holder WHERE evaluation_id=:id"),
@@ -304,13 +463,8 @@ class GoalController:
             plan = self.planner._body(connection, active)[0] if active else None
             interrupted = self.planner._run(connection, goal, "planning")
             if interrupted and interrupted["complete_by"] <= datetime.now(UTC):
-                connection.execute(
-                    text(
-                        "UPDATE control.plan_runs SET state='obstacle',"
-                        "reason='planning_interrupted' WHERE attempt_id=:id"
-                    ),
-                    {"id": interrupted["attempt_id"]},
-                )
+                key = self.planner.close_attempt(connection, interrupted, "planning_interrupted")
+                self.goals.accounting.publish_after_commit(connection, key)
             outcome = None
             prior = (
                 connection.execute(
@@ -323,14 +477,8 @@ class GoalController:
             if prior and prior["state"] == "planning":
                 if prior["complete_by"] > datetime.now(UTC):
                     return False
-                connection.execute(
-                    text(
-                        "UPDATE control.plan_runs SET state='obstacle',"
-                        "reason='planning_interrupted' "
-                        "WHERE attempt_id=:id"
-                    ),
-                    {"id": prior["attempt_id"]},
-                )
+                key = self.planner.close_attempt(connection, dict(prior), "planning_interrupted")
+                self.goals.accounting.publish_after_commit(connection, key)
                 self._done(connection, identifier, "planning_interrupted")
                 return True
             if prior:
@@ -369,11 +517,17 @@ class GoalController:
                 ),
                 {"id": identifier, "seconds": limits["plannerSeconds"] + 5},
             )
+        return self._plan_evaluation(goal, identifier)
+
+    def _plan_evaluation(self, goal: UUID, identifier: UUID) -> bool:
         try:
             self.planner.plan(self.identity, goal, revise=True, evaluation=identifier)
             outcome = "revised"
         except ServiceFault as error:
-            if error.code == "planning_in_progress":
+            if (
+                error.code == "planning_in_progress"
+                or identifier in self.planner.retryable_evaluations(self.identity, goal)
+            ):
                 # Keep the event pending for reassessment after the other attempt settles.
                 return True
             outcome = (

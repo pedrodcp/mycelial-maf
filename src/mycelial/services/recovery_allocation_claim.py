@@ -29,20 +29,24 @@ from mycelial.services.recovery_accounting import (
     require_issued_allocation_publication,
 )
 from mycelial.services.recovery_accounting import _relay as issue_relay
+from mycelial.services.recovery_allocation_limits import limits_snapshot, tighten_allocation_limits
 from mycelial.services.recovery_journal import (
     AllocationClaimedCapsule,
     AllocationClaimIntentRequest,
     AllocationClaimPlan,
+    AllocationClaimTransactionState,
     AppendReceipt,
     JournalClient,
     RecoverableAllocationClaimedCapsule,
     allocation_claim_transaction_id,
+    verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
 if TYPE_CHECKING:
-    from mycelial.services.allocations import AllocationStore
+    from mycelial.services.allocations import AllocationStore, ParentAuthority
 
 CLAIM_RELAY_BYTES = 16384
 MAX_CLAIMS = 4096
@@ -59,17 +63,13 @@ def require_allocation_claim_publication(
     store: ControlStore, connection: Connection, allocation: UUID
 ) -> None:
     """Do not expose a locally claimed unit as usable before its independent terminal."""
-    pending = connection.execute(
-        text(
-            "SELECT terminal_receipt IS NULL FROM control.recovery_allocation_claims "
-            "WHERE allocation_id=:id"
-        ),
-        {"id": allocation},
-    ).scalar_one_or_none()
-    if pending is not None:
-        _profile(store, connection)
-        if pending:
+    captured = _claim(connection, allocation)
+    if captured is not None:
+        profile = _profile(store, connection).value
+        verify_append_receipt(profile, captured.intent)
+        if captured.terminal is None:
             raise ServiceFault("journal_capture_pending")
+        verify_append_receipt(profile, captured.terminal)
 
 
 def _hash(record: dict[str, Any]) -> str:
@@ -92,18 +92,16 @@ def _claim(connection: Connection, allocation: UUID) -> _Claim | None:
         return None
     try:
         capsule = TypeAdapter(AllocationClaimPlan).validate_python(row["claim"])
-        intent = AppendReceipt.model_validate(row["intent_receipt"])
-        terminal = (
-            AppendReceipt.model_validate(row["terminal_receipt"])
-            if row["terminal_receipt"] is not None
-            else None
+        state = AllocationClaimTransactionState(
+            state="pending" if row["terminal_receipt"] is None else "committed",
+            claim=capsule,
+            requestBindingSha256=capsule.stable_binding(),
+            intentReceipt=row["intent_receipt"],
+            terminalReceipt=row["terminal_receipt"],
         )
-        if (
-            capsule.allocationId != str(allocation)
-            or capsule.transition_binding() != intent.bindingSha256
-        ):
+        if state.claim.allocationId != str(allocation):
             raise ValueError
-        return _Claim(capsule, intent, terminal)
+        return _Claim(state.claim, state.intentReceipt, state.terminalReceipt)
     except ValueError, TypeError, ValidationError:
         raise ServiceFault("journal_invalid_request", 400) from None
 
@@ -124,7 +122,7 @@ def _record(
 
 
 class AllocationClaimCapture:
-    """Capture goal-plan provider claims behind the existing public allocation SDK."""
+    """Capture provider claims behind the existing public allocation SDK."""
 
     def __init__(self, allocations: AllocationStore) -> None:
         """Reuse actual provider, source profile and membership adapters."""
@@ -146,10 +144,16 @@ class AllocationClaimCapture:
             raise ServiceFault("accounting_plan_stale", 409)
 
     def _limits(
-        self, connection: Connection, binding: dict[str, Any], row: dict[str, Any]
+        self,
+        connection: Connection,
+        binding: dict[str, Any],
+        row: dict[str, Any],
+        parent: ParentAuthority | None,
     ) -> dict[str, Any]:
         goal = self.goals.load(connection, row["goal_id"])
-        limits, depth = self.allocations._scope(connection, goal, binding, new=False)
+        limits, depth = self.allocations._scope(
+            connection, goal, binding, new=False, parent_state=parent
+        )
         record = row["record"]
         if record.get("depth", depth) != depth:
             raise ServiceFault("allocation_unavailable")
@@ -164,7 +168,7 @@ class AllocationClaimCapture:
             for profile in (limits, record.get("inheritedLimits", {}))
         ]
         limits = self.goals.policy.limits(connection, inherited)
-        if record["state"] == "issued":
+        if record["state"] == "issued" and binding["scope"] == "goal_plan":
             self.goals.require_standing_work(connection, goal)
         return limits
 
@@ -176,6 +180,7 @@ class AllocationClaimCapture:
         captured: _Claim,
     ) -> None:
         capsule = captured.capsule
+        publish_storage_quota(self.store, UUID(captured.intent.transactionId))
         terminal = client.commit_intent(
             captured.intent, capsule.model_copy(update={"intentHash": captured.intent.recordHash})
         )
@@ -214,8 +219,6 @@ class AllocationClaimCapture:
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._peer(connection, identity, binding)
-                if binding["scope"] != "goal_plan":
-                    raise ServiceFault("accounting_scope_unavailable", 409)
                 require_issued_allocation_publication(self.store, connection, allocation)
                 row = self.allocations._load(connection, allocation)
                 if row["record"]["binding"] != binding:
@@ -226,8 +229,11 @@ class AllocationClaimCapture:
                     raise ServiceFault("accounting_claim_unavailable", 409)
                 profile = _profile(self.store, connection)
             permits = self.allocations._members(binding)
+            if self.store.settings.recovery_accounting_journal_profile is not None:
+                self.store.accounting.publish_scope("request_allocations", allocation)
             with JournalClient(profile.path) as client:
                 if existing is None:
+                    parent = self.allocations._parent(binding)
                     with self.store.pools.ordinary.begin() as connection:
                         self._peer(connection, identity, binding)
                         self.allocations._current(connection, permits)
@@ -238,7 +244,7 @@ class AllocationClaimCapture:
                             raise ServiceFault("conflict", 409)
                         existing = _claim(connection, allocation)
                         if existing is None:
-                            limits = self._limits(connection, binding, row)
+                            limits = self._limits(connection, binding, row, parent)
                             if (
                                 record["state"] != "issued"
                                 or record["revision"] != 1
@@ -292,6 +298,9 @@ class AllocationClaimCapture:
                         capsule, intent = reserved.claim, reserved.intentReceipt
                         if capsule.stable_binding() != proposal.stable_binding():
                             raise ServiceFault("journal_identity_mismatch", 403)
+                        if parent is not None:
+                            permits = self.allocations._members(binding)
+                            parent = self.allocations._parent(binding)
                         with self.store.pools.ordinary.begin() as connection:
                             self._peer(connection, identity, binding)
                             self.allocations._current(connection, permits)
@@ -309,7 +318,7 @@ class AllocationClaimCapture:
                                     or _hash(record) != capsule.beforeRecordSha256
                                 ):
                                     raise ServiceFault("accounting_plan_stale", 409)
-                                limits = self._limits(connection, binding, row)
+                                limits = self._limits(connection, binding, row, parent)
                                 if (
                                     _revisions(connection)
                                     != (capsule.policyRevision, capsule.limitsRevision)
@@ -336,6 +345,9 @@ class AllocationClaimCapture:
                                     >= MAX_CLAIMS
                                 ):
                                     raise ServiceFault("journal_capacity_exceeded", 429)
+                                bind_quota_owner(
+                                    connection, UUID(intent.transactionId), capsule.stable_binding()
+                                )
                                 charge(connection, CLAIM_RELAY_BYTES, 0)
                                 row["record"] = updated
                                 self.allocations._save(connection, row)
@@ -355,20 +367,37 @@ class AllocationClaimCapture:
                                 )
                                 existing = _Claim(capsule, intent, None)
                 self._publish(identity, binding, client, existing)
-            fresh = self.allocations._members(binding)
-            with self.store.pools.ordinary.begin() as connection:
-                self._peer(connection, identity, binding)
-                self.allocations._current(connection, fresh)
-                require_issued_allocation_publication(self.store, connection, allocation)
-                require_allocation_claim_publication(self.store, connection, allocation)
-                row = self.allocations._load(connection, allocation)
-                limits = self._limits(connection, binding, row)
-                if row["record"].get("inheritedLimits") != limits:
-                    # A changed restriction needs its own captured transition;
-                    # an identical claim retry cannot silently rewrite revisions.
-                    raise ServiceFault("accounting_claim_reconciliation_required", 409)
-                return dict(row["record"])
+            return self._current_claim(identity, allocation, binding)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
         except ValidationError, ValueError, TypeError:
             raise ServiceFault("invalid_request", 400) from None
+
+    def _current_claim(
+        self, identity: AuthenticatedIdentity, allocation: UUID, binding: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Require current authority and publish at most one narrower revision per call."""
+        for attempt in range(2):
+            permits = self.allocations._members(binding)
+            parent = self.allocations._parent(binding)
+            with self.store.pools.ordinary.begin() as connection:
+                self._peer(connection, identity, binding)
+                self.allocations._current(connection, permits)
+                require_issued_allocation_publication(self.store, connection, allocation)
+                require_allocation_claim_publication(self.store, connection, allocation)
+                self.store.accounting.require(connection, "request_allocations", allocation)
+                row = self.allocations._load(connection, allocation)
+                limits = self._limits(connection, binding, row, parent)
+                if limits_snapshot(row["record"]["inheritedLimits"]) == limits_snapshot(limits):
+                    return dict(row["record"])
+                if attempt:
+                    break  # A second concurrent policy change needs a fresh authorized call.
+                first = _claim(connection, allocation)
+                if first is None or first.terminal is None:
+                    raise ServiceFault("journal_capture_pending")
+                self._spent(connection, first.capsule)
+                key = tighten_allocation_limits(
+                    self.allocations, connection, row, limits, first.capsule, first.terminal
+                )
+            self.store.accounting.publish(key)
+        raise ServiceFault("accounting_plan_stale", 409)

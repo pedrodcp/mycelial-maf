@@ -30,6 +30,7 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
     worker_session_transaction_id,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.recovery_work import WorkCaptureProfile, work_capture_profile
 from mycelial.services.recovery_worker_launch import launch_evidence, launch_record_hashes
 from mycelial.services.settings import ServiceFault
@@ -289,6 +290,7 @@ def retain_replacement(
         afterJobSha256=_hash(job),
         afterSessionSha256=_hash(session),
     )
+    bind_quota_owner(connection, UUID(prepared.intent.transactionId), prepared.intent.bindingSha256)
     charge(connection, RELAY_BYTES, 0)
     connection.execute(
         text(
@@ -333,6 +335,7 @@ def publish_replacements(store: ControlStore, job: UUID) -> None:
             if row is None:
                 raise ServiceFault("worker_session_evidence_conflict", 409)
             verify_session_history(profile, connection, initial, initial_hash, row, pending=cap)
+        publish_storage_quota(store, UUID(relay.intent.transactionId))
         with JournalClient(profile.path) as client:
             receipt = client.commit_intent(relay.intent, cap)
         with store.pools.ordinary.begin() as connection:

@@ -31,10 +31,12 @@ from mycelial.services.recovery_journal import (
     allocation_close_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
 if TYPE_CHECKING:
+    from mycelial.services.allocations import ParentAuthority
     from mycelial.services.recovery_accounting import AllocationCapture
 
 MAX_BATCH = 64
@@ -171,6 +173,7 @@ class AllocationClosure:
         client: JournalClient,
         closure: _Closure,
     ) -> None:
+        publish_storage_quota(self.store, UUID(closure.intent.transactionId))
         terminal = client.commit_intent(
             closure.intent,
             closure.capsule.model_copy(update={"intentHash": closure.intent.recordHash}),
@@ -198,6 +201,7 @@ class AllocationClosure:
         identity: AuthenticatedIdentity,
         binding: dict[str, Any],
         permits: tuple[MembershipPermit, MembershipPermit],
+        parent: ParentAuthority | None,
     ) -> None:
         """Resume pending facts, then close at most 64 unchanged expired issued units."""
         goal = UUID(binding["rootGoalRef"]["goalId"])
@@ -207,13 +211,13 @@ class AllocationClosure:
             profile = _profile(self.store, connection)
             if self.capture._existing(connection, binding, digest) is not None:
                 return  # Retrying an old issuance is not a new slot-admission operation.
-            if binding["scope"] != "goal_plan":
-                raise ServiceFault("accounting_scope_unavailable", 409)
             row = self.goals.load(connection, goal)
-            limits, _ = self.allocations._scope(connection, row, binding, new=True)
+            limits, _ = self.allocations._scope(
+                connection, row, binding, new=True, parent_state=parent
+            )
             budget = row["record"]["workBudget"]
             ceiling = budget["requestLimit"]
-            if row["record"]["kind"] != "standing":
+            if row["record"]["kind"] != "standing" or binding["scope"] != "goal_plan":
                 ceiling = min(ceiling, limits["goalRequestUnits"])
             if budget["requestsUsed"] >= ceiling:
                 return  # The owning admission records exhaustion without new custody.
@@ -269,7 +273,6 @@ class AllocationClosure:
                         if (
                             issue is None
                             or issue.terminal is None
-                            or record["binding"]["scope"] != "goal_plan"
                             or not source["reservation_held"]
                             or record["state"] != "issued"
                             or record["acceptanceObservation"] != {"state": "unknown"}
@@ -355,6 +358,9 @@ class AllocationClosure:
                             >= MAX_CLOSURES
                         ):
                             raise ServiceFault("journal_capacity_exceeded", 429)
+                        bind_quota_owner(
+                            connection, UUID(intent.transactionId), intent.bindingSha256
+                        )
                         charge(connection, CLOSURE_BYTES, 0, safety=True, admission=False)
                         current.update(record=after, reservation_held=False)
                         self.allocations._save(connection, current)

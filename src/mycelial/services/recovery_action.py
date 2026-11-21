@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from pydantic import TypeAdapter, ValidationError
@@ -42,6 +42,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -363,7 +364,12 @@ class ActionClaimCapture:
             ):
                 raise ServiceFault("journal_capacity_exceeded", 429)
             if not enrolled:
-                charge(connection, 4096, 0, safety=True, admission=False)
+                bind_quota_owner(
+                    connection,
+                    uuid5(UUID(self.store.settings.instance_id), "action-capture-enrollment"),
+                    profile.sha256,
+                )
+                charge(connection, 4096, 0, admission=False)
                 connection.execute(
                     text("INSERT INTO control.recovery_action_enrollment VALUES (true,:profile)"),
                     {"profile": profile.sha256},
@@ -453,7 +459,10 @@ class ActionClaimCapture:
             >= MAX_CLAIMS
         ):
             raise ServiceFault("journal_capacity_exceeded", 429)
-        charge(connection, RELAY_BYTES, 0, safety=True, admission=False)
+        bind_quota_owner(
+            connection, UUID(prepared.intent.transactionId), prepared.intent.bindingSha256
+        )
+        charge(connection, RELAY_BYTES, 0, admission=False)
         connection.execute(
             text(
                 "INSERT INTO control.recovery_action_claims VALUES "
@@ -561,6 +570,7 @@ class ActionClaimCapture:
         capsule = prepared.capsule
         if not isinstance(capsule, (ActionClaimedCapsule, ApprovedActionClaimedCapsule)):
             raise ServiceFault("journal_capture_pending")
+        publish_storage_quota(self.store, UUID(prepared.intent.transactionId))
         with JournalClient(prepared.profile.path) as client:
             terminal = client.commit_intent(
                 prepared.intent,
@@ -741,6 +751,9 @@ class ActionObservationCapture:
             >= MAX_CLAIMS
         ):
             raise ServiceFault("journal_capacity_exceeded", 429)
+        bind_quota_owner(
+            connection, UUID(prepared.intent.transactionId), prepared.intent.bindingSha256
+        )
         charge(connection, RELAY_BYTES, 0, safety=True, admission=False)
         connection.execute(
             text(
@@ -834,6 +847,7 @@ class ActionObservationCapture:
         """Publish exact observed metadata, never repeat a send or regenerate a receipt."""
         if not isinstance(prepared.capsule, ActionObservedCapsule):
             raise ServiceFault("journal_capture_pending")
+        publish_storage_quota(self.store, UUID(prepared.intent.transactionId))
         with JournalClient(prepared.profile.path) as client:
             terminal = client.commit_intent(
                 prepared.intent,

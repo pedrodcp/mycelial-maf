@@ -25,11 +25,20 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.delivery import EventSubmission, event_submission
 from mycelial.services.network_client import MemberStatus, NetworkClient
-from mycelial.services.recovery_authority import AuthorityCapture, AuthorityRelay
+from mycelial.services.recovery_authority import (
+    AuthorityCapture,
+    AuthorityRelay,
+    observation_quota_owner,
+    require_authority_quota_owner,
+)
 from mycelial.services.recovery_journal import (
     MembershipObservationPlan,
     MembershipObservationState,
     MembershipObservedCapsule,
+)
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota_after_commit,
 )
 from mycelial.services.recovery_records import capture_unavailable
 from mycelial.services.settings import ServiceFault
@@ -279,6 +288,11 @@ class AuthorityStore:
     ) -> datetime:
         """Commit the checked transition under the existing authority mutation lock."""
         if before is None:
+            bind_quota_owner(
+                connection,
+                uuid5(request.agent, "membership-observation-first"),
+                _digest(after.model_dump()),
+            )
             charge(connection, 512, 0, safety=after.blocked, admission=False)
         recorded_at: datetime = connection.execute(text("SELECT clock_timestamp()")).scalar_one()
         checked_at = None
@@ -739,11 +753,15 @@ class AuthorityStore:
         try:
             with self.store.pools.control.begin() as connection:
                 self._lock(connection, request, authorize)
+                if event_id is not None and request.event is not None:
+                    bind_quota_owner(connection, event_id, request.event.sha256)
                 receipt = self._receipt(connection, request)
                 saved = self.capture.find(connection, event_id) if event_id else None
                 if saved is not None:
                     self._check_replay(request, saved, receipt)
-                elif receipt is not None:
+                elif receipt is not None and event_id is not None:
+                    require_authority_quota_owner(self.store, connection, event_id)
+                    publish_storage_quota_after_commit(self.store, connection, event_id)
                     return _Outcome(0, receipt=receipt)
                 else:
                     current = self._current(connection, request.agent)
@@ -822,6 +840,12 @@ class AuthorityStore:
                 change_id = UUID(plan.changeId)
                 saved = self.capture.find(connection, change_id)
                 if saved is None:
+                    quota_binding = (
+                        request.event.sha256
+                        if request.event is not None
+                        else _digest(plan.model_dump(exclude={"changeId", "queryId", "observedAt"}))
+                    )
+                    bind_quota_owner(connection, observation_quota_owner(plan), quota_binding)
                     actual = self._current(connection, request.agent)
                     if actual != current:
                         denial, _ = self._required_denial(request, actual)

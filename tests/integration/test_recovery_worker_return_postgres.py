@@ -193,6 +193,7 @@ def published_return(e: WorkEnvironment, task: UUID) -> dict[str, Any]:
             "candidates": 3,
             "capture_provider": True,
             "capture_provider_worker": True,
+            "custody_bytes": 67108864,
         }
     ],
     indirect=True,

@@ -12,7 +12,7 @@ import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -24,12 +24,14 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import DelegationBounds, task_settled
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.peer_access import require_peer
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
 from mycelial.services.wire import decode_body
 from mycelial.services.work_client import WorkClient
 
 ALLOCATION_BYTES = 8192
+ParentAuthority = tuple[dict[str, Any], float]
 
 
 class AllocationStore:
@@ -52,7 +54,7 @@ class AllocationStore:
         ):
             raise ValueError("invalid_parent_authorities")
 
-    def _parent(self, binding: dict[str, Any]) -> tuple[dict[str, Any], float] | None:
+    def _parent(self, binding: dict[str, Any]) -> ParentAuthority | None:
         """Query the configured parent provider online, outside all mutation locks."""
         if binding["scope"] == "goal_plan":
             return None
@@ -162,13 +164,14 @@ class AllocationStore:
         binding: dict[str, Any],
         *,
         new: bool,
-        parent_state: tuple[dict[str, Any], float] | None = None,
+        parent_state: ParentAuthority | None = None,
     ) -> tuple[dict[str, Any], int]:
         from mycelial.services.recovery_allocation_observation import (
             require_goal_observation_publication,
         )
 
         require_goal_observation_publication(self.store, connection, row["goal_id"])
+        self.goals.accounting.require(connection, "goals", row["goal_id"])
         record = row["record"]
         depth = 1
         inherited = [row["inherited_limits"]]
@@ -199,51 +202,16 @@ class AllocationStore:
         else:
             if record["lifecycle"] in {"failed", "cancelled", "expired"}:
                 raise ServiceFault("goal_stopped", 403)
-            if parent_state is None or time.monotonic() - parent_state[1] >= 5:
-                raise ServiceFault("parent_task_authority_unavailable", 403)
-            state, _ = parent_state
+            parent, state = self._bound_parent(connection, row, binding, parent_state)
             view = state["task"]
             terms = view["acceptedTerms"]
-            if (
-                view["taskRef"] != binding["parentTaskRef"]
-                or terms["rootGoalRef"] != binding["rootGoalRef"]
-                or view["lifecycle"] != "open"
-                or view["cancellation"]["state"] != "none"
-            ):
-                raise ServiceFault("parent_task_authority_unavailable", 403)
-            parent = self._load(connection, UUID(terms["requestUnitRef"]["allocationId"]))
             parent_record = parent["record"]
-            parent_binding = parent_record["binding"]
-            if (
-                parent["goal_id"] != row["goal_id"]
-                or parent_record["state"] != "claimed"
-                or parent_binding["recipientAgentId"] != binding["requesterAgentId"]
-                or view["requesterAgentId"] != parent_binding["requesterAgentId"]
-                or terms["requestUnitRef"]["authorityAgentId"] != self.store.settings.instance_id
-                or terms["requestUnitRef"]["goalId"] != str(row["goal_id"])
-                or not datetime.fromisoformat(parent_record["issuedAt"])
-                <= datetime.fromisoformat(state["acceptedAt"])
-                < min(datetime.fromisoformat(parent_record["expiresAt"]), datetime.now(UTC))
-                or any(
-                    terms.get(key) != parent_binding.get(key)
-                    for key in (
-                        "requestId",
-                        "operationId",
-                        "rootGoalRef",
-                        "parentTaskRef",
-                        "capabilityRef",
-                        "acceptBy",
-                        "completeBy",
-                        "inputDueBy",
-                    )
-                )
-                or (
-                    "claimClosedAt" in parent_record
-                    and datetime.fromisoformat(state["acceptedAt"])
-                    >= datetime.fromisoformat(parent_record["claimClosedAt"])
-                )
-            ):
-                raise ServiceFault("parent_task_authority_unavailable", 403)
+            if self.store.settings.recovery_journal_profile is not None:
+                from mycelial.services.recovery_accounting import require_allocation_publication
+
+                require_allocation_publication(self.store, connection, parent["allocation_id"])
+                if not parent["reservation_held"] or not parent["continuation_open"]:
+                    raise ServiceFault("parent_task_authority_unavailable", 403)
             inherited.extend(
                 [
                     {key: value for key, value in profile.items() if type(value) is int}
@@ -254,7 +222,6 @@ class AllocationStore:
                 {key: value for key, value in ancestor["limits"].items() if type(value) is int}
                 for ancestor in state["ancestors"]
             )
-            limits = self.goals.policy.limits(connection, inherited)
             providers: list[UUID] = []
             ancestor = parent_record
             visited: set[str] = set()
@@ -275,7 +242,23 @@ class AllocationStore:
                 ).scalar_one_or_none()
                 if previous is None:
                     raise ServiceFault("parent_task_authority_unavailable", 403)
-                ancestor = self._load(connection, previous)["record"]
+                previous_row = self._load(connection, previous)
+                ancestor = previous_row["record"]
+                if self.store.settings.recovery_journal_profile is not None:
+                    require_allocation_publication(self.store, connection, previous)
+                    if (
+                        not previous_row["reservation_held"]
+                        or not previous_row["continuation_open"]
+                    ):
+                        raise ServiceFault("parent_task_authority_unavailable", 403)
+                    inherited.append(
+                        {
+                            key: value
+                            for key, value in ancestor.get("inheritedLimits", {}).items()
+                            if type(value) is int
+                        }
+                    )
+            limits = self.goals.policy.limits(connection, inherited)
             depth = len(providers) + 1
             DelegationBounds(
                 tuple(providers),
@@ -286,6 +269,8 @@ class AllocationStore:
             )
             prior = parent_record["acceptanceObservation"]
             if prior["state"] == "unknown":
+                if self.store.settings.recovery_journal_profile is not None:
+                    raise ServiceFault("journal_capture_pending")
                 parent_record.update(
                     acceptanceObservation={
                         "state": "accepted",
@@ -318,6 +303,67 @@ class AllocationStore:
             ) > now + timedelta(seconds=limits["inputDeliverySeconds"]):
                 raise ServiceFault("forbidden", 403)
         return limits, depth
+
+    def _bound_parent(
+        self,
+        connection: Connection,
+        row: dict[str, Any],
+        binding: dict[str, Any],
+        parent_state: ParentAuthority | None,
+        *,
+        publish_observation: bool = False,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Join the live provider's exact accepted task to the original charged allocation."""
+        if parent_state is None or time.monotonic() - parent_state[1] >= 5:
+            raise ServiceFault("parent_task_authority_unavailable", 403)
+        state, _ = parent_state
+        view = state["task"]
+        terms = view["acceptedTerms"]
+        if (
+            view["taskRef"] != binding["parentTaskRef"]
+            or terms["rootGoalRef"] != binding["rootGoalRef"]
+            or view["lifecycle"] != "open"
+            or view["cancellation"]["state"] != "none"
+        ):
+            raise ServiceFault("parent_task_authority_unavailable", 403)
+        parent = self._load(
+            connection,
+            UUID(terms["requestUnitRef"]["allocationId"]),
+            historical_observation=publish_observation,
+        )
+        parent_record = parent["record"]
+        parent_binding = parent_record["binding"]
+        observed = datetime.fromisoformat(state["acceptedAt"])
+        if (
+            parent["goal_id"] != row["goal_id"]
+            or parent_record["state"] != "claimed"
+            or parent_binding["recipientAgentId"] != binding["requesterAgentId"]
+            or view["requesterAgentId"] != parent_binding["requesterAgentId"]
+            or terms["requestUnitRef"]["authorityAgentId"] != self.store.settings.instance_id
+            or terms["requestUnitRef"]["goalId"] != str(row["goal_id"])
+            or not datetime.fromisoformat(parent_record["issuedAt"])
+            <= observed
+            < min(datetime.fromisoformat(parent_record["expiresAt"]), datetime.now(UTC))
+            or any(
+                terms.get(key) != parent_binding.get(key)
+                for key in (
+                    "requestId",
+                    "operationId",
+                    "rootGoalRef",
+                    "parentTaskRef",
+                    "capabilityRef",
+                    "acceptBy",
+                    "completeBy",
+                    "inputDueBy",
+                )
+            )
+            or (
+                "claimClosedAt" in parent_record
+                and observed >= datetime.fromisoformat(parent_record["claimClosedAt"])
+            )
+        ):
+            raise ServiceFault("parent_task_authority_unavailable", 403)
+        return parent, state
 
     def _load(
         self, connection: Connection, identifier: UUID, *, historical_observation: bool = False
@@ -408,6 +454,7 @@ class AllocationStore:
         parent_state = self._parent(binding)
         goal = UUID(binding["rootGoalRef"]["goalId"])
         error: ServiceFault | None = None
+        exhaustion: UUID | None = None
         result: dict[str, Any] = {}
         try:
             with self.store.pools.ordinary.begin() as connection:
@@ -450,21 +497,7 @@ class AllocationStore:
                 if row["record"]["kind"] != "standing" or binding["scope"] != "goal_plan":
                     ceiling = min(ceiling, limits["goalRequestUnits"])
                 if budget["requestsUsed"] >= ceiling:
-                    record = row["record"]
-                    record.update(
-                        lifecycle="blocked"
-                        if record["lifecycle"] in {"active", "blocked"}
-                        else record["lifecycle"],
-                        blockers=list(
-                            dict.fromkeys(
-                                [*record.get("blockers", []), "request_allowance_exhausted"]
-                            )
-                        ),
-                        revision=record["revision"] + 1,
-                        updatedAt=timestamp(datetime.now(UTC)),
-                    )
-                    self.goals.save(connection, row)
-                    # Commit this blocker/owner notification before returning denial.
+                    exhaustion = self.goals.block_exhausted_request_allowance(connection, row)
                     error = ServiceFault("request_allowance_exhausted", 409)
                 else:
                     self._close_elapsed(connection, goal)
@@ -492,6 +525,10 @@ class AllocationStore:
                         "depth": depth,
                     }
                     validate_record("AllocationRecord", result)
+                    operation = uuid5(
+                        goal, f"allocation:{binding['requesterAgentId']}:{binding['requestId']}"
+                    )
+                    bind_quota_owner(connection, operation, digest)
                     charge(connection, ALLOCATION_BYTES, 0)
                     connection.execute(
                         text(
@@ -518,6 +555,8 @@ class AllocationStore:
                     )
                     self.goals.save(connection, row)
             if error is not None:
+                if exhaustion is not None:
+                    self.goals.accounting.publish(exhaustion)
                 raise error
             return result
         except SQLAlchemyError:
@@ -677,13 +716,22 @@ class AllocationStore:
         """Query the configured provider; an unavailable peer never releases its reservation."""
         with self.store.pools.ordinary.begin() as connection:
             actor = require_peer(self.store, connection, identity, "peer:budget:allocate")
-            from mycelial.services.recovery_accounting import require_accounting_profile
+            from mycelial.services.recovery_accounting import (
+                require_accounting_profile,
+                require_issued_allocation_publication,
+            )
+            from mycelial.services.recovery_allocation_claim import (
+                require_allocation_claim_publication,
+            )
 
             require_accounting_profile(self.store, connection)
             row = self._load(connection, allocation, historical_observation=True)
             binding = row["record"]["binding"]
             if str(actor) not in {binding["requesterAgentId"], binding["recipientAgentId"]}:
                 raise ServiceFault("not_found", 404)
+            require_issued_allocation_publication(self.store, connection, allocation)
+            require_allocation_claim_publication(self.store, connection, allocation)
+            self.store.accounting.require(connection, "request_allocations", allocation)
         permits = self._members(binding)
         client = self.parents.get(UUID(binding["recipientAgentId"]))
         if client is None:
@@ -716,6 +764,7 @@ class AllocationStore:
         if self.store.settings.recovery_journal_profile is not None:
             from mycelial.services.recovery_allocation_observation import (
                 AllocationObservationCapture,
+                _observation,
                 require_observation_publication,
             )
 
@@ -727,15 +776,6 @@ class AllocationStore:
                     self._current(connection, permits)
                     require_observation_publication(self.store, connection, allocation)
                     return dict(self._load(connection, allocation)["record"])
-            # First live acceptance retains task identity and its full hold.
-            # Changed lifecycle/continuation state needs its own captured
-            # transition; acceptance alone never establishes settlement.
-            if view is not None and (
-                view["lifecycle"] != "open" or view["cancellation"]["state"] != "none"
-            ):
-                from mycelial.services.recovery_allocation_task import AllocationTaskCapture
-
-                return AllocationTaskCapture(self, permits).reconcile(identity, allocation, view)
             observation = {
                 "state": decision["decision"],
                 "reportedByAgentId": binding["recipientAgentId"],
@@ -744,9 +784,25 @@ class AllocationStore:
             if view is not None:
                 observation["taskRef"] = view["taskRef"]
             validate_record("AcceptanceObservation", observation)
-            return AllocationObservationCapture(self, reconciliation=permits).observe(
-                identity, allocation, observation
-            )
+            capture = AllocationObservationCapture(self, reconciliation=permits)
+            if view is None or (
+                view["lifecycle"] == "open" and view["cancellation"]["state"] == "none"
+            ):
+                return capture.observe(identity, allocation, observation)
+
+            # An already stopped or stopping task never opens continuation.
+            # Its original acceptance stays distinct from settled work evidence.
+            from mycelial.services.recovery_allocation_task import AllocationTaskCapture
+
+            with self.store.pools.control.begin() as connection:
+                require_peer(
+                    self.store, connection, identity, "peer:budget:allocate", agent=str(actor)
+                )
+                self._current(connection, permits)
+                captured = _observation(connection, allocation)
+            if captured is None or captured.terminal is None:
+                capture.observe(identity, allocation, observation, continuation_open=False)
+            return AllocationTaskCapture(self, permits).reconcile(identity, allocation, view)
         with self.store.pools.ordinary.begin() as connection:
             require_peer(self.store, connection, identity, "peer:budget:allocate", agent=str(actor))
             self._current(connection, permits)

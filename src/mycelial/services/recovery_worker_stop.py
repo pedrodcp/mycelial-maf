@@ -35,6 +35,7 @@ from mycelial.services.recovery_journal import (
     worker_stop_entities,
     worker_stop_transaction_id,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.recovery_work import (
     WorkCaptureProfile,
     require_work_profile,
@@ -403,6 +404,7 @@ def retain_stop(
         cap = WorkerStoppedCapsule.model_validate(dict(**facts, kind="worker_stopped"))
     # Actual stopping must retain its relay after optional result capture uses
     # ordinary headroom. Use the existing finite safety reserve for this control.
+    bind_quota_owner(connection, UUID(prepared.intent.transactionId), prepared.intent.bindingSha256)
     charge(connection, RELAY_BYTES, 0, safety=True, admission=False)
     connection.execute(
         text(
@@ -696,6 +698,7 @@ def publish_stop(store: ControlStore, job: UUID) -> None:
         _source(store, profile, connection, relay)
     if relay.terminal is not None:
         return
+    publish_storage_quota(store, UUID(relay.intent.transactionId))
     with JournalClient(profile.path) as client:
         receipt = client.commit_intent(relay.intent, relay.cap)
     with store.pools.ordinary.begin() as connection:

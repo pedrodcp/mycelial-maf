@@ -11,7 +11,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, RowMapping, text
@@ -37,6 +37,7 @@ from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy_client import definition_path
+from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_authority import PreparedAuthorityChange
 from mycelial.services.recovery_journal import PolicySlot
 from mycelial.services.recovery_policy import (
@@ -329,6 +330,11 @@ class PolicyStore:
         slot = self._slot(kind, reference["name"])
         target = self._target("activations")
         revoke = command["command"] == "revoke"
+        renewal_key = (
+            uuid5(self.agent, f"goal_renewal_policy:{identity.principal_id}:{command['commandId']}")
+            if kind == "renewal_policy" and not revoke
+            else None
+        )
         capture = (
             PolicyActivationCapture(self.store, identity, target, kind, command)
             if kind in {"policy", "limits"}
@@ -349,13 +355,13 @@ class PolicyStore:
             )
             revoke_current = previous is not None and previous["definitionRef"] == reference
             registered = self._validate_change(connection, command, previous)
-            if registered is not None and kind == "renewal_policy":
+            if registered is not None and renewal_key is not None:
                 # Bind renewal to the original root under this same authority transaction.
                 from mycelial.services.goals import GoalStore
                 from mycelial.services.renewal import RenewalStore
 
                 RenewalStore(GoalStore(self.store)).activate(
-                    connection, registered["body"], reference
+                    connection, registered["body"], reference, renewal_key
                 )
             now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             if (
@@ -425,6 +431,12 @@ class PolicyStore:
             )
             return record
 
+        def publish() -> None:
+            if renewal_key is not None:
+                AccountingCapture(self.store).publish(renewal_key)
+            if capture is not None and needs_publication:
+                capture.publish()
+
         try:
             needs_publication = False
             if capture is not None:
@@ -439,7 +451,7 @@ class PolicyStore:
                 content,
                 lock_revision=lock_revision,
                 mutate=mutate,
-                after_commit=capture.publish if capture is not None and needs_publication else None,
+                after_commit=publish,
             )
         except ServiceFault as error:
             from mycelial.services.recovery_records import capture_unavailable

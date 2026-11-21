@@ -13,13 +13,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.services.database import require_schema
+from mycelial.services.database import RuntimePool, require_schema
 from mycelial.services.goals import timestamp
 from mycelial.services.recovery_journal import (
     RETENTION_RECORD_ROLES,
@@ -37,8 +37,13 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota,
+    quota_change_id,
+)
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import charge
+from mycelial.services.store import charge, charge_publisher
 
 if TYPE_CHECKING:
     from mycelial.services.store import ControlStore
@@ -259,7 +264,8 @@ class FirstBoundCapture:
 
     def __init__(self, store: ControlStore) -> None:
         """Use the installed runtime producer and its explicit local retention periods."""
-        self.engine = store.pools.ordinary
+        self.store: ControlStore | None = store
+        self.engine: Engine | RuntimePool = store.pools.ordinary
         self.path = (
             Path(store.settings.recovery_journal_profile)
             if store.settings.recovery_journal_profile
@@ -279,6 +285,7 @@ class FirstBoundCapture:
     def for_operator(cls, engine: Engine, profile: Path | None) -> FirstBoundCapture:
         """Use an explicit protected operator producer, without runtime key impersonation."""
         source = cls.__new__(cls)
+        source.store = None
         source.engine, source.path = engine, profile
         source.periods = {role: None for role in RETENTION_RECORD_ROLES.values()}
         source.operator = True
@@ -375,12 +382,13 @@ class FirstBoundCapture:
         source_bindings: Any = None,
         source_bounds: Sequence[datetime] = (),
         publish_existing: bool = True,
-        on_reserve: Callable[[Connection, int], None] | None = None,
+        publisher: UUID | None = None,
         first_collected_at: datetime | None = None,
     ) -> BoundRecord | None:
         """Authorize and reserve before SQL; the guard reports an existing legacy body."""
         if self.operator and kind != "event_configuration":
             raise ServiceFault("journal_forbidden", 403)
+        quota_owner = uuid5(identifier, "first-retention-bound")
         try:
             with self.engine.begin() as connection:
                 require_schema(connection, runtime=not self.operator)
@@ -405,6 +413,7 @@ class FirstBoundCapture:
                     if not previously_enrolled:
                         return None
                 profile = _profile(self.path, connection)
+                bind_quota_owner(connection, quota_owner, request_binding)
                 self._enrollment(connection, kind, profile)
                 if existing is None and legacy:
                     return None
@@ -457,8 +466,8 @@ class FirstBoundCapture:
                     if count >= MAX_RECORDS:
                         raise ServiceFault("journal_capacity_exceeded", 429)
                     charge(connection, RECORD_BYTES, 0)
-                    if on_reserve is not None:
-                        on_reserve(connection, RECORD_BYTES)
+                    if publisher is not None:
+                        charge_publisher(connection, publisher, RECORD_BYTES, 0)
                     connection.execute(
                         text(
                             "INSERT INTO control.recovery_retention_records "
@@ -484,6 +493,13 @@ class FirstBoundCapture:
                     )
                 ):
                     raise ServiceFault("conflict", 409)
+            if existing.intent is None and self.store is not None:
+                publish_storage_quota(self.store, quota_owner)
+                if publisher is not None:
+                    instance = UUID(self.store.settings.instance_id)
+                    self.store.accounting.publish(
+                        quota_change_id(quota_owner, instance, "publisher", publisher)
+                    )
             if existing.intent is None:
                 with self._client() as client:
                     intent = client.reserve_first_bound(

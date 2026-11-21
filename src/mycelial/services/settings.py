@@ -151,6 +151,7 @@ class ServiceSettings(BaseModel):
     worker_staging_root: str | None = None
     recovery_journal_profile: str | None = None
     recovery_authority_journal_profile: str | None = Field(default=None, max_length=4096)
+    recovery_accounting_journal_profile: str | None = Field(default=None, max_length=4096)
     input_retention_seconds: int = Field(default=86400, ge=1, le=2147483647)
     result_retention_seconds: int = Field(default=604800, ge=1, le=2147483647)
     knowledge_retention_seconds: int = Field(default=604800, ge=1, le=2147483647)
@@ -168,6 +169,11 @@ class ServiceSettings(BaseModel):
             self.kind != "agent" or not Path(self.recovery_authority_journal_profile).is_absolute()
         ):
             raise ValueError("agent_recovery_authority_profile_required")
+        if (
+            self.recovery_accounting_journal_profile is not None
+            and not Path(self.recovery_accounting_journal_profile).is_absolute()
+        ):
+            raise ValueError("absolute_recovery_accounting_profile_required")
         if (self.network_origin is None) != (self.network_agent_profile is None):
             raise ValueError("complete_network_authority_configuration_required")
         if self.network_origin is not None and (

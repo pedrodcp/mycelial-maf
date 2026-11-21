@@ -11,7 +11,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -24,6 +24,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.origins import OriginStore
 from mycelial.services.pagination import PageQuery
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -355,6 +356,9 @@ class KnowledgeStore:
                         binding=fingerprint,
                     )
                     or until_delete
+                )
+                bind_quota_owner(
+                    connection, uuid5(observation, "knowledge-observation"), fingerprint
                 )
                 charge(connection, RECORD_BYTES + 1024, 0)
                 rank = fact.precedence.index(source) if trusted and fact.precedence else 0

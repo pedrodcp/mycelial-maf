@@ -38,6 +38,7 @@ from mycelial.services.recovery_journal import (
     worker_checkpoint_removal_transaction_id,
     worker_checkpoint_transaction_id,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.recovery_work import (
     WorkCaptureProfile,
     require_work_profile,
@@ -461,6 +462,7 @@ def publish_checkpoint(store: ControlStore, checkpoint: UUID) -> None:
         _source(store, profile, connection, relay.cap)
     if relay.terminal is not None:
         return
+    publish_storage_quota(store, UUID(relay.intent.transactionId))
     with JournalClient(profile.path) as client:
         receipt = client.commit_intent(relay.intent, relay.cap)
     with store.pools.ordinary.begin() as connection:
@@ -615,7 +617,8 @@ def _publish_removal(store: ControlStore, profile: WorkCaptureProfile, row: dict
             ).scalar_one_or_none()
             is None
         ):
-            charge(connection, 4096, 0, safety=True, admission=False)
+            bind_quota_owner(connection, UUID(terminal.transactionId), terminal.bindingSha256)
+            charge(connection, 4096, 0, admission=False)
             connection.execute(
                 text(
                     "INSERT INTO control.recovery_worker_checkpoint_removals "

@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -22,6 +22,11 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota,
+    require_storage_quota,
+)
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
@@ -128,16 +133,6 @@ class OriginStore:
             raise ServiceFault("content_expired", 410)
         metadata = rfc8785.dumps(row["metadata"])
         data = bytes(row["data"]) if row["data"] is not None else None
-        if data is None:
-            external = connection.execute(
-                text(
-                    "SELECT 1 FROM control.artifacts WHERE artifact_id=:id AND state='available' "
-                    "AND delete_by>clock_timestamp() AND content_sha256=:digest"
-                ),
-                {"id": artifact, "digest": row["content_sha256"]},
-            ).scalar()
-            if external is None:
-                raise ServiceFault("content_expired", 410)
         if (
             len(metadata) > ORIGIN_METADATA_BYTES
             or (data is not None and len(data) > INLINE_CONTENT_BYTES)
@@ -146,6 +141,35 @@ class OriginStore:
         ):
             raise ServiceFault("origin_unavailable")
         body = row["metadata"]
+        identifier = row["artifact_id"]
+        if data is None:
+            token = connection.execute(
+                text(
+                    "SELECT token FROM control.artifacts WHERE artifact_id=:id "
+                    "AND state='available' AND delete_by>clock_timestamp() AND content_sha256=:sha"
+                ),
+                {"id": artifact, "sha": row["content_sha256"]},
+            ).scalar_one_or_none()
+            if token is None:
+                raise ServiceFault("content_expired", 410)
+            if "received" in body:
+                require_storage_quota(
+                    self.store, connection, uuid5(identifier, "received-artifact-reserve")
+                )
+                require_storage_quota(
+                    self.store, connection, uuid5(token, "received-artifact-retry")
+                )
+                require_storage_quota(
+                    self.store, connection, uuid5(identifier, "received-artifact-complete")
+                )
+            else:
+                require_storage_quota(self.store, connection, uuid5(identifier, "artifact-reserve"))
+                require_storage_quota(
+                    self.store, connection, uuid5(identifier, "artifact-complete")
+                )
+        else:
+            kind = "received-result" if "receivedResult" in body else "registered-content"
+            require_storage_quota(self.store, connection, uuid5(identifier, kind))
         validate_record("DataOriginRef", body["originRef"])
         validate_record("RetentionBinding", body["retention"])
         reference = body["originRef"]
@@ -272,7 +296,8 @@ class OriginStore:
         if type(data) is not bytes or len(data) > INLINE_CONTENT_BYTES:
             raise ServiceFault("payload_too_large", 413)
         if (
-            type(content_class) is not str
+            type(artifact) is not UUID
+            or type(content_class) is not str
             or content_class not in {"input", "result", "knowledge"}
             or type(allow_minimal_control) is not bool
             or not isinstance(delete_by, datetime)
@@ -280,6 +305,8 @@ class OriginStore:
             or datetime.now(UTC) >= delete_by
         ):
             raise ServiceFault("invalid_request", 400)
+        requested_delete_by = delete_by.astimezone(UTC).isoformat()
+        operation = uuid5(artifact, "registered-content")
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._owner(connection, identity)
@@ -422,28 +449,44 @@ class OriginStore:
                 if prior is not None:
                     if prior["content_sha256"] != digest or prior["metadata_sha256"] != fingerprint:
                         raise ServiceFault("conflict", 409)
+                else:
+                    request_digest = hashlib.sha256(
+                        rfc8785.dumps(
+                            [
+                                digest,
+                                classification,
+                                requested_delete_by,
+                                allow_minimal_control,
+                                content_class,
+                                [str(source) for source in sources],
+                                str(task_source) if task_source is not None else None,
+                            ]
+                        )
+                    ).hexdigest()
+                    bind_quota_owner(connection, operation, request_digest)
+                    charge(connection, ORIGIN_BYTES, len(data) + len(encoded))
+                    connection.execute(
+                        text(
+                            "INSERT INTO control.origin_contents VALUES "
+                            "(:id,:digest,:metadata,1,:consent)"
+                        ),
+                        {
+                            "id": artifact,
+                            "digest": digest,
+                            "metadata": fingerprint,
+                            "consent": allow_minimal_control,
+                        },
+                    )
+                    connection.execute(
+                        text(
+                            "INSERT INTO payload.origin_contents VALUES "
+                            "(:id,CAST(:metadata AS jsonb),:data)"
+                        ),
+                        {"id": artifact, "metadata": encoded.decode(), "data": data},
+                    )
                     return self.load(connection, artifact)
-                charge(connection, ORIGIN_BYTES, len(data) + len(encoded))
-                connection.execute(
-                    text(
-                        "INSERT INTO control.origin_contents VALUES "
-                        "(:id,:digest,:metadata,1,:consent)"
-                    ),
-                    {
-                        "id": artifact,
-                        "digest": digest,
-                        "metadata": fingerprint,
-                        "consent": allow_minimal_control,
-                    },
-                )
-                connection.execute(
-                    text(
-                        "INSERT INTO payload.origin_contents VALUES "
-                        "(:id,CAST(:metadata AS jsonb),:data)"
-                    ),
-                    {"id": artifact, "metadata": encoded.decode(), "data": data},
-                )
-                return self.load(connection, artifact)
+            publish_storage_quota(self.store, operation)
+            return self.read(identity, artifact)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 

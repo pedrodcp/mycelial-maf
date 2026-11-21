@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Connection, text
@@ -29,6 +29,12 @@ from mycelial.services.recovery_journal import (
     canonical,
     protected_json,
     verify_append_receipt,
+)
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota,
+    quota_change_id,
+    require_storage_quota,
 )
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -68,6 +74,40 @@ def _topic(plan: AuthorityChangePlan) -> Topic:
     if isinstance(plan, MembershipObservationPlan):
         return "membership_observations"
     return plan.slot
+
+
+def observation_quota_owner(plan: MembershipObservationPlan) -> UUID:
+    """Identify a redeliverable event or the retained live observation sequence."""
+    if plan.observationKind in {"event", "event_conflict"}:
+        return UUID(plan.changeId)
+    return uuid5(UUID(plan.agentId), f"membership-observation:{plan.sequence}")
+
+
+def _quota_owner(plan: AuthorityChangePlan) -> UUID:
+    if isinstance(plan, MembershipObservationPlan):
+        return observation_quota_owner(plan)
+    from mycelial.services.recovery_first_bound import record_id
+
+    kind: Literal["safety_result", "command_result"] = (
+        "safety_result" if plan.after.state == "revoked" else "command_result"
+    )
+    return record_id(kind, plan.agentId, [plan.actorPrincipalId, plan.commandId])
+
+
+def require_authority_quota_owner(
+    store: ControlStore, connection: Connection, operation: UUID
+) -> None:
+    """Keep missing proof pending when the source already records a storage gap."""
+    instance = UUID(store.settings.instance_id)
+    if connection.execute(
+        text("""
+            SELECT EXISTS(SELECT FROM control.recovery_accounting_gaps
+                WHERE family='storage_usage' AND subject=:instance)
+                AND NOT EXISTS(SELECT FROM control.recovery_accounting_changes WHERE change_id=:id)
+        """),
+        {"instance": instance, "id": quota_change_id(operation, instance, "storage", instance)},
+    ).scalar_one():
+        raise ServiceFault("journal_capture_pending")
 
 
 def _transaction(profile: ClientProfile, plan: AuthorityChangePlan) -> str:
@@ -222,6 +262,7 @@ class AuthorityCapture:
             if isinstance(capsule, MembershipObservationPlan)
             else capsule.after.state == "revoked"
         )
+        bind_quota_owner(connection, UUID(capsule.changeId), prepared.intent.bindingSha256)
         charge(connection, RELAY_BYTES, 0, safety=restrictive, admission=False)
         connection.execute(
             text("""
@@ -314,6 +355,9 @@ class AuthorityCapture:
         relay = self._relay(self._profile(connection), rows[0])
         if relay.terminal is None:
             raise ServiceFault("journal_capture_pending")
+        operation = _quota_owner(relay.capsule)
+        require_authority_quota_owner(self.store, connection, operation)
+        require_storage_quota(self.store, connection, operation)
         return relay
 
     def publish(self, change_id: UUID, *, deadline: float | None = None) -> AuthorityRelay:
@@ -323,9 +367,12 @@ class AuthorityCapture:
             relay = self.find(connection, change_id)
             if relay is None:
                 raise ServiceFault("journal_capture_pending")
-            if relay.terminal is not None:
-                return relay
+            operation = _quota_owner(relay.capsule)
+            require_authority_quota_owner(self.store, connection, operation)
             profile = self._profile(connection)
+        publish_storage_quota(self.store, operation, deadline=deadline)
+        if relay.terminal is not None:
+            return relay
         with JournalClient(profile.path, deadline=deadline) as client:
             terminal = client.commit_intent(relay.intent, relay.capsule)
         _check_receipt(profile.value, relay.capsule, terminal, "commit")

@@ -33,6 +33,7 @@ from mycelial.services.recovery_journal import (
     TransitionCapsule,
     protected_json,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -238,7 +239,12 @@ class DeletionCapture:
             ).scalar_one_or_none()
             if current is None:
                 if not prepaid:
-                    charge(connection, 4096, 0, safety=True, admission=False)
+                    bind_quota_owner(
+                        connection,
+                        uuid5(UUID(self.store.settings.instance_id), "deletion-capture-enrollment"),
+                        digest,
+                    )
+                    charge(connection, 4096, 0, admission=False)
                 connection.execute(
                     text("INSERT INTO control.recovery_deletion_enrollment VALUES(true,:digest)"),
                     {"digest": digest},
@@ -343,7 +349,12 @@ class DeletionCapture:
                         is None
                     ):
                         if not prepaid:
-                            charge(connection, 4096, 0, safety=True, admission=False)
+                            bind_quota_owner(
+                                connection, UUID(terminal.transactionId), terminal.bindingSha256
+                            )
+                            # Local deletion has completed. Defer this optional
+                            # publication charge if an older intent owns quota.
+                            charge(connection, 4096, 0, admission=False)
                         connection.execute(
                             text(
                                 "INSERT INTO control.recovery_deletion_publications "

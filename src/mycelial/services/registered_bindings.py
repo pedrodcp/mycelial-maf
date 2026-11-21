@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -17,6 +17,7 @@ from sqlalchemy import Connection, text
 from mycelial.policy import bounded_model
 from mycelial.services.contracts import validate_record
 from mycelial.services.origins import OriginStore, RegisteredContent
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -123,6 +124,8 @@ def bind_journal(
         if len(identifiers) > 64:
             raise ServiceFault("retention_binding_limit", 429)
     else:
+        binding = hashlib.sha256(rfc8785.dumps([str(value) for value in identifiers])).hexdigest()
+        bind_quota_owner(connection, uuid5(key, f"registered-journal:{kind}"), binding)
         charge(connection, 3072, 0)
     until = min(until, _role_bound(store, connection, role, first_collected_at))
     if until <= datetime.now(UTC):

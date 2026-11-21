@@ -7,7 +7,7 @@ import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -30,6 +30,7 @@ from mycelial.services.pagination import PageQuery
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.recovery_first_bound import digest as retention_digest
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     capture_unavailable,
@@ -861,6 +862,11 @@ class NetworkStore:
                 ):
                     raise ServiceFault("conflict", 409)
                 if previous is None:
+                    bind_quota_owner(
+                        connection,
+                        uuid5(action, f"network-configuration-command:{identity.principal_id}"),
+                        request_digest,
+                    )
                     charge_publisher(connection, identity.principal_id, 512, 0)
                     charge(connection, 512, 0)
                     connection.execute(
@@ -949,6 +955,11 @@ class NetworkStore:
                         raise ServiceFault("configuration_claim_unavailable", 403)
                     if source_until <= datetime.now(UTC):
                         raise ServiceFault("configuration_expired", 410)
+                    bind_quota_owner(
+                        connection,
+                        uuid5(action, f"network-configuration-body:{identity.principal_id}"),
+                        request_digest,
+                    )
                     charge_publisher(
                         connection, identity.principal_id, len(metadata) + 1024, len(body)
                     )

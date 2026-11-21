@@ -31,8 +31,8 @@ from mycelial.services.recovery_journal import (
 )
 from mycelial.services.restore_action_projection import ACTION_CAPSULE_TYPES, ActionReplay
 from mycelial.services.restore_allocation_projection import (
-    ALLOCATION_CAPSULE_TYPES,
     AllocationReplay,
+    allocation_subject,
 )
 from mycelial.services.restore_checkpoint_projection import CheckpointReplay
 from mycelial.services.restore_denials import (
@@ -180,11 +180,10 @@ def _store_projection(
             }
         elif isinstance(capsule, WorkerLaunchClaimedCapsule) and capsule.controls is not None:
             continue
-        elif isinstance(
+        elif allocation_subject(capsule) is not None or isinstance(
             capsule,
             (
                 *RETENTION_CAPSULE_TYPES,
-                *ALLOCATION_CAPSULE_TYPES,
                 *ACTION_CAPSULE_TYPES,
                 MembershipChangedCapsule,
                 WorkerCheckpointCreatedCapsule,

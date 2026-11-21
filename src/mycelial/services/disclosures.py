@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -25,6 +25,7 @@ from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
 from mycelial.services.policy import PolicyStore
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -438,6 +439,9 @@ class DisclosureStore:
                 if first_until is not None:
                     row["history_delete_by"] = min(row["history_delete_by"], first_until)
                 self._record(row)
+                bind_quota_owner(
+                    connection, uuid5(identifier, "disclosure-decision"), disclosure_digest(request)
+                )
                 if row["approval_id"] is not None:
                     self.approvals.propose(
                         connection, row["approval_id"], self._approval_binding(row), snapshot

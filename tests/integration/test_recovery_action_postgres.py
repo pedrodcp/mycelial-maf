@@ -115,11 +115,13 @@ def test_action_claim_is_independently_durable_before_destination_effect(
     try:
         registry = journal.read_registry()
         registry["registryRevision"] = 2
-        for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+        for registration in registry["authorities"][0]["sources"]:
+            # The action body has a first retention bound before the claim.
+            registration["scopes"] = ["accounting", "action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         request, ca_pem = _action_request(e)
+        request["captureAccounting"] = True
         key = request["actionKey"]
 
         def at_destination() -> None:
@@ -143,7 +145,7 @@ def test_action_claim_is_independently_durable_before_destination_effect(
             ) as transport,
         ):
             result = action_as_producer(journal, source_volume, network_volume, transport, request)
-            assert "error" not in result
+            assert "error" not in result, result
             assert e.destination.effects == [{"amount": 1}] and len(observed) == 1
             claims = [
                 entry["record"]
@@ -153,8 +155,29 @@ def test_action_claim_is_independently_durable_before_destination_effect(
             ]
             assert len(claims) == 1, "HTTPS effect had no independently durable action claim"
             claim = claims[0]
+            quota_receipts = [
+                entry["record"]
+                for entry in observed[0]
+                if entry["record"]["phase"] == "commit"
+                and entry["record"]["data"].get("plan", {}).get("ownerOperationId")
+                == claim["transactionId"]
+            ]
+            assert len(quota_receipts) == 1
+            assert quota_receipts[0]["sequence"] < claim["sequence"]
             capsule = claim["data"]
             assert capsule["actionId"] == result["actionId"]
+            bounds = [
+                entry["record"]
+                for entry in observed[0]
+                if entry["record"]["phase"] == "commit"
+                and entry["record"]["data"].get("kind") == "first_retention_bound"
+                and entry["record"]["data"]["boundPlan"]["recordRef"]["recordKind"]
+                == "broker_action"
+            ]
+            assert len(bounds) == 1
+            bound = bounds[0]
+            assert bound["data"]["boundPlan"]["recordRef"]["recordId"] == result["actionId"]
+            assert bound["scopes"] == ["deletion"] and bound["sequence"] < claim["sequence"]
             assert capsule["actionKeySha256"] == hashlib.sha256(key.encode()).hexdigest()
             assert capsule["taskId"] == e.job["context"]["taskRef"]["taskId"]
             assert capsule["operationId"] == e.job["context"]["operationId"]

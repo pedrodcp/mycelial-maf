@@ -11,7 +11,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from pydantic import ValidationError
@@ -38,6 +38,7 @@ from mycelial.services.recovery_journal import (
     received_collection_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.recovery_task_derivation import TaskDerivationCapture
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
@@ -213,6 +214,9 @@ class ReceivedCollectionCapture:
             )
             prior = self.receiver._prior(connection, self.content, source)
             profile = _file_profile(self.store, connection)
+            operation = UUID(
+                received_collection_transaction_id(profile.value.authorityRef, str(self.content))
+            )
             self.receiver._retention(
                 sender,
                 self.binding,
@@ -299,6 +303,7 @@ class ReceivedCollectionCapture:
                         "SELECT 1 FROM control.recovery_file_collection_enrollment WHERE singleton"
                     )
                 ).scalar_one_or_none()
+                bind_quota_owner(connection, operation, inputs.stable_binding())
                 charge(connection, RECEIVED_RELAY_BYTES + (4096 if enrolled is None else 0), 0)
                 connection.execute(
                     text(
@@ -332,12 +337,11 @@ class ReceivedCollectionCapture:
                 raise ServiceFault("conflict", 409)
             self.plan = relay.plan
         if relay.intent is None:
+            publish_storage_quota(self.store, operation)
             with JournalClient(profile.path) as client:
                 intent = client.reserve_received_collection(
                     ReceivedCollectionIntent(
-                        transactionId=received_collection_transaction_id(
-                            profile.value.authorityRef, str(self.content)
-                        ),
+                        transactionId=str(operation),
                         bindingSha256=relay.plan.transition_binding(),
                         scopes=["deletion"],
                         entities=[EntityRef(family="registered_content", id=str(self.content))],
@@ -502,6 +506,7 @@ def publish_received(store: ControlStore, *, content: UUID | None = None) -> Non
             return
         profile = _file_profile(store, connection)
     for key in keys:
+        publish_storage_quota(store, uuid5(key, "received-artifact-complete"))
         publish_staging(store, content=key)
         with store.pools.ordinary.begin() as connection:
             relay = _relay(connection, key)

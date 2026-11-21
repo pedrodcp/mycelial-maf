@@ -27,7 +27,6 @@ from mycelial.services.recovery_first_bound import (
     require_first_bound,
 )
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import charge_publisher
 
 if TYPE_CHECKING:
     from mycelial.services.network import NetworkStore
@@ -151,12 +150,7 @@ class NetworkConfigurationCapture:
             source_bindings=source,
             source_bounds=[source_original, source_until],
             publish_existing=False,
-            on_reserve=lambda connection, count: charge_publisher(
-                connection,
-                identity.principal_id,
-                count,
-                0,
-            ),
+            publisher=identity.principal_id,
         )
         return NetworkFirstBound(identifier if record is not None else uuid4(), record)
 

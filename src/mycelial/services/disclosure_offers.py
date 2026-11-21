@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -22,6 +22,7 @@ from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.peer_access import require_peer
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -293,6 +294,7 @@ class DisclosureInbox:
                     )
                     if first_until is not None:
                         row["history_delete_by"] = min(row["history_delete_by"], first_until)
+                    bind_quota_owner(connection, uuid5(identifier, "disclosure-offer"), digest)
                     charge(connection, 2048, len(rfc8785.dumps(row["offer"])))
                     connection.execute(
                         text(

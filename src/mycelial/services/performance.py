@@ -10,7 +10,7 @@ import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -23,6 +23,7 @@ from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.history_retention import history_available, pin_history
 from mycelial.services.pagination import PageQuery
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -375,6 +376,7 @@ class PerformanceStore:
             until=history_ends,
             binding=fingerprint,
         )
+        bind_quota_owner(connection, uuid5(identifier, "performance-sample"), fingerprint)
         charge(connection, 5120, 0)
         connection.execute(
             text(

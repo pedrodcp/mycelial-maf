@@ -286,11 +286,21 @@ def allocation_case(authority_environment: AuthorityEnvironment) -> Iterator[All
     yield e, goals, owner, peer, provider, goal
     if getattr(e.fixture, "_database_volume_destroyed", False):
         return  # The owning drill verifies actual container and anonymous-volume destruction.
-    current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
+    goal_id = UUID(goal["goalRef"]["goalId"])
+    # A fixture that enables capture already cancels through its installed source.
+    # Inspect its durable lifecycle before using a host actor without that profile.
+    with e.operator.begin() as connection:
+        lifecycle = connection.execute(
+            text("SELECT record->>'lifecycle' FROM control.goals WHERE goal_id=:goal"),
+            {"goal": goal_id},
+        ).scalar_one()
+    if lifecycle in {"cancelled", "expired", "failed", "achieved"}:
+        return
+    current = goals.read(owner, goal_id)
     if current["lifecycle"] not in {"cancelled", "expired", "failed", "achieved"}:
         goals.change(
             owner,
-            UUID(goal["goalRef"]["goalId"]),
+            goal_id,
             rfc8785.dumps(
                 {
                     "commandId": str(uuid4()),

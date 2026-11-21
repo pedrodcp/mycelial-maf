@@ -687,10 +687,14 @@ def work_environment(
     provider_journal = None
     if isinstance(configuration, dict) and configuration.get("capture_provider"):
         provider_scopes = ["child", "fencing"]
+        if configuration.get("capture_provider_accounting") or configuration.get(
+            "capture_provider_worker"
+        ):
+            provider_scopes.append("accounting")
         if configuration.get("capture_provider_approval"):
             provider_scopes.append("action")
         if configuration.get("capture_provider_worker"):
-            provider_scopes.extend(["accounting", "session"])
+            provider_scopes.append("session")
         if configuration.get("capture_provider_checkpoint"):
             provider_scopes.append("deletion")
         provider_scopes.sort()
@@ -704,6 +708,9 @@ def work_environment(
         settings,
         os.environ["MYCELIAL_SERVICE_IMAGE"],
         recovery_journal=provider_journal,
+        accounting_journal=provider_journal
+        if isinstance(configuration, dict) and configuration.get("capture_provider_accounting")
+        else None,
         work_acceptance_fault=configuration.get("provider_acceptance_fault")
         if isinstance(configuration, dict)
         else None,
@@ -790,7 +797,9 @@ def work_environment(
     acceptance_seconds: int = (
         configuration["acceptance"] if isinstance(configuration, dict) else configuration
     )
-    candidate_limit: int = configuration["candidates"] if isinstance(configuration, dict) else 3
+    candidate_limit: int = (
+        configuration.get("candidates", 3) if isinstance(configuration, dict) else 3
+    )
     try:
         if acceptance_seconds != 15:
             from mycelial.limits import reference_limits
@@ -840,8 +849,11 @@ def work_environment(
                 command_id=uuid4(),
             )
             long_limit_revision = activation["revision"]
-            policies.register("limits", limits, command_id=uuid4())
-            policies.change("limits", definition_reference(limits), 0, command_id=uuid4())
+            provider_limits = dict(limits)
+            if isinstance(configuration, dict) and "provider_acceptance_seconds" in configuration:
+                provider_limits["acceptanceSeconds"] = configuration["provider_acceptance_seconds"]
+            policies.register("limits", provider_limits, command_id=uuid4())
+            policies.change("limits", definition_reference(provider_limits), 0, command_id=uuid4())
             _, goals, original_owner, original_peer, original_provider, original_goal = (
                 original_case
             )
@@ -849,7 +861,9 @@ def work_environment(
                 "commandId": str(uuid4()),
                 "goalId": str(uuid4()),
                 "goalTypeRef": original_goal["goalTypeRef"],
-                "requestLimit": 5,
+                "requestLimit": configuration.get("requests", 5)
+                if isinstance(configuration, dict)
+                else 5,
             }
             if journal is not None:
                 from tools.recovery_requester_fixture import requester_call
@@ -941,6 +955,42 @@ def work_environment(
             fixture.docker("stop", "--time", "1", container)
 
 
+def _register_disclosed_origin(
+    e: WorkEnvironment, body: dict[str, Any]
+) -> tuple[dict[str, Any], str]:
+    """Use the installed source profile when its retained policy requires custody."""
+    base, _, owner, _, _, _ = e.disclosure.case
+    identifier = uuid4()
+    delete_by = datetime.now(UTC) + timedelta(minutes=10)
+    if e.recovery_journal is not None:
+        from tools.recovery_requester_fixture import requester_call
+
+        registered = requester_call(
+            base.fixture,
+            base.service_container,
+            {
+                "operation": "register",
+                "principalId": str(owner.principal_id),
+                "contentId": str(identifier),
+                "deleteBy": timestamp(delete_by),
+                "body": body,
+                "disclosureMetadata": True,
+            },
+        )
+        assert registered.get("registered") is True, registered
+        assert registered["contentId"] == str(identifier)
+        return registered["originRef"], registered["deleteBy"]
+    content = e.disclosure.origins.register_original(
+        owner,
+        identifier,
+        rfc8785.dumps(body),
+        classification="internal",
+        delete_by=delete_by,
+        allow_minimal_control=True,
+    )
+    return content.origin_ref, content.retention["deleteBy"]
+
+
 def request_with_disclosure(
     e: WorkEnvironment,
     *,
@@ -953,7 +1003,7 @@ def request_with_disclosure(
     inline_input: dict[str, Any] | None = None,
     constraints: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], UUID]:
-    base, _, owner, _, _, goal = e.disclosure.case
+    base, _, _, _, _, goal = e.disclosure.case
     protected: dict[str, Any] = {
         "decisionMetadata": metadata if metadata is not None else {"format": "json", "size": 10},
         "inputDelivery": {"mode": "deferred", "inputRequired": True},
@@ -964,14 +1014,7 @@ def request_with_disclosure(
             "mode": "inline",
             "input": inline_input if inline_input is not None else {"message": "hello"},
         }
-    content = e.disclosure.origins.register_original(
-        owner,
-        uuid4(),
-        rfc8785.dumps(protected),
-        classification="internal",
-        delete_by=datetime.now(UTC) + timedelta(minutes=10),
-        allow_minimal_control=True,
-    )
+    origin, delete_by = _register_disclosed_origin(e, protected)
     now = datetime.now(UTC)
     request: dict[str, Any] = {
         **protected,
@@ -1006,7 +1049,7 @@ def request_with_disclosure(
     disclosure = {
         "transferId": message["messageId"],
         "actionId": str(uuid4()),
-        "originRef": content.origin_ref,
+        "originRef": origin,
         "senderAgentId": message["senderAgentId"],
         "recipientAgentId": message["recipientAgentId"],
         "context": {
@@ -1015,20 +1058,20 @@ def request_with_disclosure(
             "requestId": request["requestId"],
             "operationId": request["operationId"],
         },
-        "dataSha256": hashlib.sha256(content.data).hexdigest(),
+        "dataSha256": origin["sha256"],
         "purpose": "work.request.inline" if inline else "work.request.metadata",
-        "deleteBy": content.retention["deleteBy"],
+        "deleteBy": delete_by,
         "completeBy": request["acceptBy"],
     }
     decision = e.source.request(disclosure)
     binding = {key: value for key, value in disclosure.items() if key != "originRef"}
-    binding["originRefs"] = [content.origin_ref]
+    binding["originRefs"] = [origin]
     receipt = e.preflight.offer(
         {
             "binding": binding,
             "decisions": [
                 {
-                    "originRef": content.origin_ref,
+                    "originRef": origin,
                     "disclosureId": decision["disclosureId"],
                     "requestSha256": decision["requestSha256"],
                 }
@@ -1091,14 +1134,7 @@ def input_with_disclosure(
         "kind": "inline",
         "input": {"message": "hello"} if value is None else value,
     }
-    content = e.disclosure.origins.register_original(
-        e.disclosure.case[2],
-        uuid4(),
-        rfc8785.dumps(delivery),
-        classification="internal",
-        delete_by=datetime.now(UTC) + timedelta(minutes=10),
-        allow_minimal_control=True,
-    )
+    origin, delete_by = _register_disclosed_origin(e, delivery)
     terms = task["acceptedTerms"]
     context = {
         "kind": "task",
@@ -1118,24 +1154,24 @@ def input_with_disclosure(
     request = {
         "transferId": message["messageId"],
         "actionId": str(uuid4()),
-        "originRef": content.origin_ref,
+        "originRef": origin,
         "senderAgentId": message["senderAgentId"],
         "recipientAgentId": message["recipientAgentId"],
         "context": context,
-        "dataSha256": hashlib.sha256(content.data).hexdigest(),
+        "dataSha256": origin["sha256"],
         "purpose": "task.input",
-        "deleteBy": content.retention["deleteBy"],
+        "deleteBy": delete_by,
         "completeBy": terms["inputDueBy"],
     }
     record = e.source.request(request)
     binding = {key: value for key, value in request.items() if key != "originRef"}
-    binding["originRefs"] = [content.origin_ref]
+    binding["originRefs"] = [origin]
     receipt = e.preflight.offer(
         {
             "binding": binding,
             "decisions": [
                 {
-                    "originRef": content.origin_ref,
+                    "originRef": origin,
                     "disclosureId": record["disclosureId"],
                     "requestSha256": record["requestSha256"],
                 }

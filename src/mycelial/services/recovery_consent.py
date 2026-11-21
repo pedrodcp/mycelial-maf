@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Never
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import ValidationError
 from sqlalchemy import Connection, text
@@ -32,6 +32,7 @@ from mycelial.services.recovery_journal import (
     consent_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -262,6 +263,9 @@ class ConsentCapture:
                 if _profile(self.store, connection).sha256 != profile.sha256:
                     raise ServiceFault("journal_identity_mismatch", 403)
                 verify_append_receipt(profile.value, intent)
+            bind_quota_owner(
+                connection, uuid5(content, f"consent:{capsule.beforeRevision}:{capsule.allowed}")
+            )
             room = self._room(connection)
             if room:
                 self._insert(connection, capsule, profile, intent)

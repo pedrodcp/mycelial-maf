@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from pydantic import ValidationError
 from sqlalchemy import Connection, text
@@ -35,6 +35,7 @@ from mycelial.services.recovery_journal import (
     file_staging_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -359,6 +360,9 @@ class FileStagingCapture:
                     raise ServiceFault("journal_capture_pending")
                 _verify(profile, previous_relay, terminal=True)
             previous = old["token"] if old is not None else None
+            # The proposed staging token is random until this transaction commits.
+            # The predecessor identifies the retry before that token exists.
+            operation = uuid5(self.content, f"mycelial:file-staging:proposal:{previous}")
             key = connection.execute(
                 text(
                     "SELECT staging_id FROM control.recovery_file_staging WHERE content_id=:id "
@@ -397,6 +401,7 @@ class FileStagingCapture:
                 if isinstance(first, ReceivedAttemptFacts):
                     values["received"] = True
                 plan = STAGING_PLAN.validate_python(values)
+                bind_quota_owner(connection, operation, parent.recordHash)
                 charge(connection, STAGING_RELAY_BYTES, 0)
                 key = UUID(plan.stagingId)
                 connection.execute(
@@ -429,6 +434,8 @@ class FileStagingCapture:
             # The first attempt remains uncertain. A late caller cannot create
             # another clock from an absent reservation or expired lease.
             raise ServiceFault("journal_capture_pending")
+        if relay.intent is None:
+            publish_storage_quota(self.store, operation)
         with JournalClient(profile.path) as client:
             intent = client.reserve_file_staging(
                 FileStagingIntent(

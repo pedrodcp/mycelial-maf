@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -25,6 +25,7 @@ from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.origins import OriginStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.planning import StepEvidence
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -313,6 +314,7 @@ class ValidationStore:
                 until=datetime.fromisoformat(binding["evidenceDeleteBy"]),
                 binding=digest,
             )
+            bind_quota_owner(connection, uuid5(identifier, "result-validation"), digest)
             charge(connection, METADATA_BYTES + 1024, 0)
             connection.execute(
                 text("INSERT INTO control.result_validations VALUES (:id,:sha)"),

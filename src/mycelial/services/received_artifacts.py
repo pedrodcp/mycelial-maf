@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -51,6 +51,11 @@ from mycelial.services.artifacts import ArtifactReader, ArtifactStore, stamp
 from mycelial.services.contracts import validate_record
 from mycelial.services.disclosure_broker import CHUNK_BYTES, DisclosureOffer, DisclosureStream
 from mycelial.services.origins import ORIGIN_METADATA_BYTES
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota,
+    require_storage_quota,
+)
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
@@ -305,9 +310,8 @@ class ReceivedArtifacts:
                 require_file_collection_profile(self.store, connection)
                 task, source = self._task(connection, binding, source_artifact)
                 instance = self.store.settings.instance_id
-                prior = self._prior(
-                    connection, received_artifact_id(instance, task["task_id"], source), source
-                )
+                artifact = received_artifact_id(instance, task["task_id"], source)
+                prior = self._prior(connection, artifact, source)
                 if prior is not None and prior["state"] == "available":
                     if self.store.settings.recovery_journal_profile is not None:
                         from mycelial.services.recovery_received_collection import _relay
@@ -317,9 +321,13 @@ class ReceivedArtifacts:
                     existing = prior["artifact_id"]
                 else:
                     existing = None
+            if prior is not None:
+                publish_storage_quota(self.store, uuid5(artifact, "received-artifact-reserve"))
+                publish_storage_quota(self.store, uuid5(prior["token"], "received-artifact-retry"))
             if existing is not None:
                 from mycelial.services.recovery_received_collection import publish_received
 
+                publish_storage_quota(self.store, uuid5(existing, "received-artifact-complete"))
                 publish_received(self.store, content=existing)
                 with self.store.pools.ordinary.begin() as connection:
                     self._task(connection, binding, source_artifact)
@@ -403,6 +411,12 @@ class ReceivedArtifacts:
             )
             prior = self._prior(connection, artifact, source)
             if prior is not None:
+                require_storage_quota(
+                    self.store, connection, uuid5(artifact, "received-artifact-reserve")
+                )
+                require_storage_quota(
+                    self.store, connection, uuid5(prior["token"], "received-artifact-retry")
+                )
                 if prior["state"] == "available":
                     return self.artifacts._available(connection, artifact), None, now
                 if prior["reserved_bytes"] or prior["state"] == "receiving":
@@ -584,11 +598,13 @@ class ReceivedArtifacts:
         token: UUID | None = None,
     ) -> None:
         """Insert, or reuse a failed attempt's row, charging every retained payload byte."""
+        if token is None:
+            token = uuid4() if prior is None else uuid5(prior["token"], "received-artifact-attempt")
         encoded_manifest = rfc8785.dumps(manifest).decode()
         encoded_metadata = rfc8785.dumps(metadata).decode()
         parameters = {
             "id": artifact,
-            "token": token or uuid4(),
+            "token": token,
             "size": limit,
             "digest": binding["dataSha256"],
             # Placeholder until commit computes the final manifest binding.
@@ -599,7 +615,9 @@ class ReceivedArtifacts:
             "metadata": encoded_metadata,
         }
         payload_bytes = len(encoded_manifest) + len(encoded_metadata)
+        fingerprint = hashlib.sha256(rfc8785.dumps([binding, limit])).hexdigest()
         if prior is None:
+            bind_quota_owner(connection, uuid5(artifact, "received-artifact-reserve"), fingerprint)
             charge(connection, _RESERVATION_CONTROL_BYTES, payload_bytes)
             connection.execute(
                 text(
@@ -623,6 +641,7 @@ class ReceivedArtifacts:
             rfc8785.dumps(prior["origin_metadata"])
         )
         if payload_bytes > previous:
+            bind_quota_owner(connection, uuid5(token, "received-artifact-retry"), fingerprint)
             charge(connection, 0, payload_bytes - previous)
         connection.execute(
             text(
@@ -720,6 +739,10 @@ class ReceivedArtifacts:
             metadata = current["origin_metadata"]
             encoded = rfc8785.dumps(metadata)
             final_binding = hashlib.sha256(rfc8785.dumps([immutable, False])).hexdigest()
+            bind_quota_owner(
+                connection, uuid5(row["artifact_id"], "received-artifact-complete"), final_binding
+            )
+            charge(connection, _ORIGIN_CONTROL_BYTES, len(encoded))
             if capture is not None:
                 capture.complete(connection, current, size, manifest, final_binding)
             connection.execute(
@@ -759,7 +782,6 @@ class ReceivedArtifacts:
                 ),
                 {"id": row["artifact_id"], "metadata": encoded.decode()},
             )
-            charge(connection, _ORIGIN_CONTROL_BYTES, len(encoded))
             final = (
                 self.artifacts._row(connection, row["artifact_id"])
                 if capture is not None

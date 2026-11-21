@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -21,8 +21,14 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import bounded_model
 from mycelial.services.contracts import validate_record
 from mycelial.services.decisions import DecisionStore
-from mycelial.services.goals import GOAL_RECORD_BYTES, TERMINAL_GOALS, timestamp
+from mycelial.services.goals import (
+    GOAL_RECORD_BYTES,
+    TERMINAL_GOALS,
+    goal_accounting_state,
+    timestamp,
+)
 from mycelial.services.planning import PlanningStore
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.registered_bindings import registered_content
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
@@ -149,6 +155,7 @@ class GoalOutcomeStore:
             raise ServiceFault("goal_check_unavailable", 403)
         goal = UUID(context["goalRef"]["goalId"])
         row = self.goals.load(connection, goal)
+        self.goals.require_accounting(connection, goal)
         batch = (
             connection.execute(
                 text(
@@ -190,12 +197,17 @@ class GoalOutcomeStore:
         identifier = evaluation or uuid4()
         if identifier.version != 4:
             raise ServiceFault("invalid_request", 400)
+        self._publish_outcome_retry(identity, goal)
         with self.store.pools.ordinary.begin() as connection:
             self.planner._manage(connection, identity)
             row = self.goals.load(connection, goal)
+            was_terminal = row["record"]["lifecycle"] in TERMINAL_GOALS
             self.goals.advance(connection, row)
             if row["record"]["lifecycle"] in TERMINAL_GOALS:
-                return self.goals._view(connection, row)
+                if was_terminal:
+                    self.goals.require_accounting(connection, goal)
+                return self.goals._view(connection, row, advance=False)
+            self.goals.require_accounting(connection, goal)
             try:
                 facts = self._facts(connection, goal)
                 checks = self._checks(connection, row)
@@ -270,6 +282,8 @@ class GoalOutcomeStore:
             )
             if "deadline" in row["record"]:
                 complete = min(complete, datetime.fromisoformat(row["record"]["deadline"]))
+            binding = digest([fingerprint, checks])
+            bind_quota_owner(connection, uuid5(goal, f"goal-evaluation:{binding}"), binding)
             invocations = [str(uuid4()) for _ in checks]
             charge(
                 connection,
@@ -360,6 +374,27 @@ class GoalOutcomeStore:
                 checked_at=checked,
             )
 
+    def _publish_outcome_retry(self, identity: AuthenticatedIdentity, goal: UUID) -> None:
+        """Recover only a locally committed goal outcome before another evaluation."""
+        capture = self.goals.accounting
+        with self.store.pools.control.begin() as connection:
+            if not capture.active(connection):
+                return
+            self.planner._manage(connection, identity)
+            pending = tuple(
+                connection.execute(
+                    text("""
+                SELECT change_id FROM control.recovery_accounting_changes
+                WHERE family='goals' AND subject=:goal AND terminal_receipt IS NULL
+                AND capsule->'plan'->>'operation'='goal_outcome'
+                ORDER BY ordinal LIMIT 16
+            """),
+                    {"goal": goal},
+                ).scalars()
+            )
+        for key in pending:
+            capture.publish(key)
+
     def _apply(
         self,
         connection: Connection,
@@ -374,6 +409,8 @@ class GoalOutcomeStore:
         record = row["record"]
         original = bounded_model(record)
         before = rfc8785.dumps(record)
+        capture = self.goals.accounting
+        initial = goal_accounting_state(row) if capture.active(connection) else None
         satisfaction = [
             value
             for check, value in zip(checks, outcomes, strict=False)
@@ -415,8 +452,37 @@ class GoalOutcomeStore:
                 or (blockers and not (facts and facts.progress_possible))
                 else "active"
             )
-        if record["lifecycle"] in {"achieved", "failed"}:
+        closes_scope = record["lifecycle"] in {"achieved", "failed"}
+        if closes_scope:
             record["blockers"] = []
+        if rfc8785.dumps(record) != before:
+            goal = row["goal_id"]
+            key = uuid5(goal, f"goal_outcome:{record['revision']}")
+            prepared = capture.prepare(
+                connection,
+                "goal_outcome",
+                goal,
+                key,
+                initial,
+                mandatory=closes_scope,
+                request_sha256=digest(record),
+            )
+            record.update(revision=record["revision"] + 1, updatedAt=timestamp(datetime.now(UTC)))
+            if closes_scope:
+                self._close_scope(connection, row)
+            if self.goals.save(connection, row, unexpired=closes_scope):
+                if prepared is not None:
+                    capture.save(connection, prepared, goal_accounting_state(row))
+                    capture.publish_after_commit(connection, key)
+            else:
+                # Only the existing expiry path may close a goal after its deadline.
+                row["record"] = original
+                self.goals.advance(connection, row)
+        return self.goals._view(connection, row)
+
+    def _close_scope(self, connection: Connection, row: dict[str, Any]) -> None:
+        record = row["record"]
+        if record["lifecycle"] in {"achieved", "failed"}:
             closed_at = datetime.now(UTC)
             if "deadline" in record:
                 closed_at = min(closed_at, datetime.fromisoformat(record["deadline"]))
@@ -433,13 +499,4 @@ class GoalOutcomeStore:
                 ),
                 {"goal": row["goal_id"], "now": closed_at},
             )
-        if rfc8785.dumps(record) != before:
-            record.update(revision=record["revision"] + 1, updatedAt=timestamp(datetime.now(UTC)))
-            if not self.goals.save(
-                connection, row, unexpired=record["lifecycle"] in {"achieved", "failed"}
-            ):
-                # Expiry wins if cleanup crossed the deadline. Its cancellation
-                # intent safely strengthens an already recorded withdrawal.
-                row["record"] = original
-                self.goals.advance(connection, row)
-        return self.goals._view(connection, row)
+            row["scope_closed_at"] = row.get("scope_closed_at") or closed_at

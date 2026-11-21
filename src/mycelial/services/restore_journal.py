@@ -14,10 +14,18 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from mycelial.services.recovery_allocation_limit_history import (
+    latest_limit_state,
+    require_no_pending_limits,
+    validate_limit_parent,
+)
+from mycelial.services.recovery_allocation_limit_types import require_inherited_limits
 from mycelial.services.recovery_journal import (
     CAPSULE_TYPES,
     MAX_SAFE,
     RECORD_DOMAIN,
+    AccountingChangeCapsule,
+    AccountingChangeIntent,
     AllocationClaimClosedCapsule,
     AllocationClaimCloseIntent,
     AllocationClaimedCapsule,
@@ -52,6 +60,7 @@ from mycelial.services.recovery_journal import (
     ReceivedCollectionIntent,
     RecordLocalRemovedCapsule,
     RecordRemovalIntent,
+    RecoverableAllocationIssuePlan,
     RemovedRecordPart,
     RetentionRecordRef,
     SignedRecord,
@@ -94,6 +103,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
     validate_allocation_observation_records,
+    validate_allocation_parent,
     validate_allocation_task_parent,
     validate_captured_task_parent,
     validate_derived_parent_record,
@@ -161,6 +171,8 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
+    if isinstance(planned, AccountingChangeIntent) != isinstance(capsule, AccountingChangeCapsule):
+        raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, FileStagingIntent):
         if not isinstance(capsule, FileStagingCompletionCapsule) or (
             capsule.stagingPlan != planned.stagingPlan
@@ -445,7 +457,10 @@ def _task_parent(
         or parent.record.producerKeyId != record.producerKeyId
     ):
         raise ServiceFault("restore_journal_unavailable")
-    validate_allocation_task_parent(capsule, data)
+    limits = latest_limit_state(terminals.values(), capsule.allocationId)
+    if limits is not None and limits.anchorRecordHash != parent.recordHash:
+        limits = None
+    validate_allocation_task_parent(capsule, data, limits)
 
 
 def _record_removal_parents(
@@ -616,6 +631,7 @@ def _read(
                         record.data,
                         (
                             IntentRequest,
+                            AccountingChangeIntent,
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,
                             TaskDerivationPlanIntent,
@@ -736,7 +752,42 @@ def _read(
                         ):
                             raise ServiceFault("restore_journal_unavailable")
                     if isinstance(record.data, AllocationTaskIntent):
+                        require_no_pending_limits(
+                            (value for key, value in intents.items() if key not in terminals),
+                            record.data.reconciliation.allocationId,
+                        )
                         _task_parent(record, record.data.reconciliation, terminals)
+                    if isinstance(record.data, AccountingChangeIntent):
+                        validate_limit_parent(
+                            record,
+                            (value for key, value in intents.items() if key not in terminals),
+                            terminals.values(),
+                        )
+                    if isinstance(record.data, AllocationPlanIntent):
+                        plan = record.data.allocationPlan
+                        if (
+                            isinstance(plan, RecoverableAllocationIssuePlan)
+                            and plan.replayFacts.parent is not None
+                        ):
+                            parent = terminals.get(
+                                allocation_observation_transaction_id(
+                                    authority, plan.replayFacts.parent.allocationId
+                                )
+                            )
+                            if parent is None:
+                                raise ServiceFault("restore_journal_unavailable")
+                            require_no_pending_limits(
+                                (value for key, value in intents.items() if key not in terminals),
+                                plan.replayFacts.parent.allocationId,
+                            )
+                            validate_allocation_parent(record.data, record, parent)
+                            parent_limits = latest_limit_state(
+                                terminals.values(), plan.replayFacts.parent.allocationId
+                            )
+                            if parent_limits is not None:
+                                require_inherited_limits(
+                                    parent_limits.numericLimits, plan.replayFacts.numericLimits
+                                )
                     if isinstance(record.data, AllocationClaimCloseIntent):
                         closure = record.data.closure
                         issue_id = allocation_transaction_id(
@@ -751,6 +802,10 @@ def _read(
                             or not isinstance(issue.record.data, AllocationIssuedCapsule)
                             or issue.record.producerServiceId != record.producerServiceId
                             or issue.record.producerKeyId != record.producerKeyId
+                            or allocation_observation_transaction_id(
+                                authority, closure.allocationId
+                            )
+                            in intents
                         ):
                             raise ServiceFault("restore_journal_unavailable")
                         validate_allocation_close_issue(closure, issue.record.data)
@@ -769,6 +824,8 @@ def _read(
                             or issue.record.producerServiceId != record.producerServiceId
                             or issue.record.producerKeyId != record.producerKeyId
                             or allocation_close_transaction_id(authority, claim.allocationId)
+                            in intents
+                            or allocation_observation_transaction_id(authority, claim.allocationId)
                             in intents
                         ):
                             raise ServiceFault("restore_journal_unavailable")
@@ -826,15 +883,29 @@ def _read(
                         observed_claim = terminals.get(claim_id)
                         if (
                             issue_intent is None
-                            or claim_intent is None
                             or observed_issue is None
-                            or observed_claim is None
                             or not isinstance(issue_intent.record.data, AllocationPlanIntent)
-                            or not isinstance(claim_intent.record.data, AllocationClaimIntent)
+                            or allocation_close_transaction_id(authority, observation.allocationId)
+                            in intents
                         ):
                             raise ServiceFault("restore_journal_unavailable")
+                        claim_record = None
+                        if claim_intent is not None:
+                            if observed_claim is None or not isinstance(
+                                claim_intent.record.data, AllocationClaimIntent
+                            ):
+                                raise ServiceFault("restore_journal_unavailable")
+                            claim_record = observed_claim.record
+                        require_no_pending_limits(
+                            (value for key, value in intents.items() if key not in terminals),
+                            observation.allocationId,
+                        )
                         validate_allocation_observation_records(
-                            observation, observed_issue.record, observed_claim.record, record
+                            observation,
+                            observed_issue.record,
+                            claim_record,
+                            record,
+                            latest_limit_state(terminals.values(), observation.allocationId),
                         )
                     intents[record.transactionId] = signed
                 else:

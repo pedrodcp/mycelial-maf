@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: [PR #46](https://github.com/pedrodcp/mycelial-maf/pull/46) targets `develop`.
+Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `accounting` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -35,7 +35,7 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 - [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
 - [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
 - [ ] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
-- [ ] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
+- [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
 
 ## Verification scope
 
@@ -56,3 +56,30 @@ passed. Existing source specification requirements remain authoritative.
 ## Comments
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+- 2026-11-21: GitHub confirms ticket 31 merged in PR #33. Ticket 43 merged in PR #45. Claim ticket 44 from `9cc7867` with no open feature PR.
+
+## Answer
+
+[PR #46](https://github.com/pedrodcp/mycelial-maf/pull/46) captures accounting
+at the owning transactions listed in the [matrix](../44-accounting-matrix.md).
+The [validation record](../44-validation.md) records exact settings and case
+results. [Independent reviews](../reviews/44-code-review.md) record corrections
+and remaining qualification gaps.
+
+The owner selects a separate replay-byte measurement within the existing live
+storage cap. Runtime quota intents use stable operation IDs. Exact TLS retries
+use fresh DPoP and the original signed quota intents.
+
+Mandatory cleanup stages its confirmed metadata charges within the live cap.
+This leaves the business starting balance intact. Separate publication adds the
+exact charges to signed accounting and releases only confirmed refunds.
+
+The owner keeps decision results transient. A live original holder can retry
+the same eligible condition or plan. Process loss retains unresolved quota.
+Tickets 49 and 50 own epoch linkage, reconciliation and restore enablement.
+
+Native quality passes with 525 tests and 819 opt-in skips at `7957116`.
+All 16 selected serial Linux cases pass across `4549048` and `7957116`.
+Standards and Spec pass the runtime changes and both corrected fixtures.
+The results verify Q1, Q2 and Q3 in the matrix. The full transition fault
+matrix and worst-case aggregate lock timing remain open.

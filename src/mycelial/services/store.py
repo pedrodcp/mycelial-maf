@@ -48,10 +48,29 @@ def charge(
     *,
     safety: bool = False,
     admission: bool = True,
+    capture: bool = True,
 ) -> None:
     """Reserve logical storage atomically, retaining the four-MiB safety reserve."""
     if admission and not safety:
         check_disk(connection)
+    control_limit = 128 * 1048576 if safety or control <= 0 else CONTROL_LIMIT
+    # Non-growing bookkeeping may run while a safety reserve is in use;
+    # new ordinary payload may never consume that reserved headroom.
+    payload_limit = PAYLOAD_LIMIT if safety or payload <= 0 else ORDINARY_PAYLOAD_LIMIT
+    if capture:
+        from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
+
+        quota = connection.info.get(QUOTA_CAPTURE)
+        if quota is not None:
+            quota.prepare(
+                connection,
+                "storage",
+                quota.instance,
+                control,
+                payload,
+                (control_limit, payload_limit),
+                safety=safety,
+            )
     accepted = connection.execute(
         text(
             "UPDATE control.storage_usage SET control_bytes=control_bytes+:control, "
@@ -62,10 +81,8 @@ def charge(
         {
             "control": control,
             "payload": payload,
-            "control_limit": 128 * 1048576 if safety or control <= 0 else CONTROL_LIMIT,
-            # Non-growing bookkeeping may run while a safety reserve is in use;
-            # new ordinary payload may never consume that reserved headroom.
-            "payload_limit": PAYLOAD_LIMIT if safety or payload <= 0 else ORDINARY_PAYLOAD_LIMIT,
+            "control_limit": control_limit,
+            "payload_limit": payload_limit,
         },
     ).scalar_one_or_none()
     if accepted is None:
@@ -73,13 +90,31 @@ def charge(
 
 
 def charge_publisher(
-    connection: Connection, principal_id: UUID, control: int, payload: int
+    connection: Connection,
+    principal_id: UUID,
+    control: int,
+    payload: int,
+    *,
+    safety: bool = False,
 ) -> None:
     """Charge the authenticated publisher's retained records, never a body-selected identity.
 
     Call within the same transaction and global admission lock as publication/result
     writes. Quota counters are bounded bookkeeping, not another publication payload.
     """
+    from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
+
+    quota = connection.info.get(QUOTA_CAPTURE)
+    if quota is not None:
+        quota.prepare(
+            connection,
+            "publisher",
+            principal_id,
+            control,
+            payload,
+            (4194304, 16777216),
+            safety=safety,
+        )
     connection.execute(
         text(
             "INSERT INTO control.publication_usage(principal_id) VALUES (:principal) "
@@ -111,6 +146,18 @@ class ControlStore:
         self.settings = settings
         self._identity_pool = pools.control if control else pools.ordinary
         self._control = control
+        from mycelial.services.recovery_accounting_changes import AccountingCapture
+
+        self.accounting = AccountingCapture(self)
+        pools.control.accounting = pools.ordinary.accounting = self.accounting
+
+    def require_quota_publication(
+        self, connection: Connection, publisher: UUID | None = None
+    ) -> None:
+        """Deny fresh use of source storage or an exact publisher budget pending proof."""
+        self.accounting.require(connection, "storage_usage", UUID(self.settings.instance_id))
+        if publisher is not None:
+            self.accounting.require(connection, "publication_usage", publisher)
 
     @staticmethod
     def check_clock(connection: Connection) -> None:
@@ -208,6 +255,9 @@ class ControlStore:
                         ('control.recovery_file_staging_health',ARRAY['SELECT']),
                         ('control.recovery_accounting_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_accounting_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_accounting_changes_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_accounting_changes',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_accounting_gaps',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_closures',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_claims',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_observations',ARRAY['SELECT','INSERT']),
@@ -236,7 +286,7 @@ class ControlStore:
                         ('control.retention_quarantine',ARRAY['SELECT','INSERT']),
                         ('control.worker_result_retention',ARRAY['SELECT','INSERT']),
                         ('control.deletion_reports',ARRAY['SELECT','INSERT','UPDATE']),
-                        ('control.retention_health',ARRAY['SELECT','UPDATE']),
+                        ('control.retention_health',ARRAY['SELECT']),
                         ('control.retention_removals',ARRAY['SELECT']),
                         ('control.recovery_deletion_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_deletion_publications',ARRAY['SELECT','INSERT']),
@@ -296,16 +346,56 @@ class ControlStore:
                             ('control.retention_history_bound(timestamptz)'),
                             ('control.retention_candidates()'),
                             ('control.cleanup_expired_payloads(integer)'),
-                            ('control.finish_artifact_cleanup(uuid,uuid)')
+                            ('control.finish_artifact_cleanup(uuid,uuid)'),
+                            ('control.apply_retention_quota_refund(uuid)'),
+                            ('control.freeze_retention_metadata()'),
+                            ('control.acknowledge_retention_metadata(uuid)')
                         ) AS p(signature)
                     """)
                 ).scalar_one()
                 private_proof_access = connection.execute(
-                    text(
-                        "SELECT has_function_privilege(current_user,"
-                        "'control.prove_retention_removal(text,text,timestamptz,bigint)',"
-                        "'EXECUTE')"
-                    )
+                    text("""
+                        SELECT bool_or(has_function_privilege(current_user,p.signature,'EXECUTE'))
+                        FROM (VALUES
+                            ('control.prove_retention_removal(text,text,timestamptz,bigint)'),
+                            ('control.prove_retention_removal_before_records(text,text,timestamptz,bigint)'),
+                            ('control.prove_retention_removal_before_quota_hold(text,text,timestamptz,bigint)'),
+                            ('control.prove_retention_removal_before_metadata(text,text,timestamptz,bigint)'),
+                            ('control.stage_retention_metadata(text,text,bigint)'),
+                            ('control.note_retention_metadata_gap()')
+                        ) AS p(signature)
+                    """)
+                ).scalar_one()
+                retained_metadata_grants = connection.execute(
+                    text("""
+                        SELECT bool_and(has_column_privilege(current_user,p.relation,p.column_name,
+                            'UPDATE') = p.allowed)
+                        FROM (VALUES
+                            ('control.storage_usage','control_bytes',true),
+                            ('control.storage_usage','payload_bytes',true),
+                            ('control.storage_usage','proof_replay_bytes',true),
+                            ('control.storage_usage','retention_metadata_bytes',false),
+                            ('control.retention_health','checked_at',true),
+                            ('control.retention_health','observing_since',true),
+                            ('control.retention_health','state',true),
+                            ('control.retention_health','cleaned',true),
+                            ('control.retention_health','failures',true),
+                            ('control.retention_health','quarantined',true),
+                            ('control.retention_health','pending',true),
+                            ('control.retention_health','pending_truncated',true),
+                            ('control.retention_health','cursor_kind',true),
+                            ('control.retention_health','cursor_key',true),
+                            ('control.retention_health','capture_gap',true),
+                            ('control.retention_health','quota_open_bytes',false),
+                            ('control.retention_health','quota_open_sha256',false),
+                            ('control.retention_health','quota_frozen_id',false),
+                            ('control.retention_health','quota_frozen_sha256',false),
+                            ('control.retention_health','quota_frozen_bytes',false),
+                            ('control.retention_health','quota_frozen_applied',false),
+                            ('control.retention_health','quota_metadata_gap',false),
+                            ('control.retention_removals','quota_can_fuse_metadata',false)
+                        ) AS p(relation,column_name,allowed)
+                    """)
                 ).scalar_one()
                 if (
                     self.settings.kind == "agent"
@@ -328,6 +418,17 @@ class ControlStore:
                 if (
                     cleanup_grants is not True
                     or private_proof_access is not False
+                    or retained_metadata_grants is not True
+                    or not connection.execute(
+                        text("""
+                            SELECT has_column_privilege(current_user,
+                                'control.recovery_accounting_changes','terminal_receipt','UPDATE')
+                            AND NOT has_column_privilege(current_user,
+                                'control.recovery_accounting_changes','capsule','UPDATE')
+                            AND NOT has_table_privilege(current_user,
+                                'control.recovery_accounting_changes','DELETE')
+                        """)
+                    ).scalar_one()
                     or grants is not True
                     or connection.execute(
                         text(
@@ -691,6 +792,22 @@ class ControlStore:
                 ).scalar_one_or_none()
                 if inserted is None:
                     raise IdentityDenied("proof_replay")
-                charge(connection, logical - int(freed), 0, safety=self._control, admission=False)
+                # Keep the original live cap. Only business quota depends on
+                # journal custody, so replay consumption stays available for stops.
+                delta = logical - int(freed)
+                limit = 128 * 1048576 if self._control or delta <= 0 else CONTROL_LIMIT
+                measured = connection.execute(
+                    text("""
+                        UPDATE control.storage_usage SET control_bytes=control_bytes+:delta,
+                            proof_replay_bytes=proof_replay_bytes+:delta
+                        WHERE singleton AND control_bytes+:delta BETWEEN 0 AND :control_limit
+                            AND proof_replay_bytes+:delta>=0
+                            AND payload_bytes BETWEEN 0 AND :payload_limit
+                        RETURNING singleton
+                    """),
+                    {"delta": delta, "control_limit": limit, "payload_limit": PAYLOAD_LIMIT},
+                ).scalar_one_or_none()
+                if measured is None:
+                    raise ServiceFault("rate_limited", 429)
         except SQLAlchemyError, ServiceFault:
             raise IdentityUnavailable("replay_store_unavailable") from None

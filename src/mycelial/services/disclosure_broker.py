@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -34,6 +34,7 @@ from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.peer_access import require_peer
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -648,6 +649,7 @@ class DisclosureBroker:
                     if prior["body_sha256"] != row["body_sha256"]:
                         raise ServiceFault("conflict", 409)
                     return self._offer(prior)
+                bind_quota_owner(connection, uuid5(action, "disclosure-send"), row["body_sha256"])
                 if row["approval_id"] is not None:
                     self.approvals.propose(
                         connection, row["approval_id"], self._binding(row), snapshot

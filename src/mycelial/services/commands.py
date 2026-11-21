@@ -21,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import require_schema
 from mycelial.services.history_retention import pin_history, require_history
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body
@@ -137,15 +138,27 @@ class CommandLedger:
                 connection, identity.principal_id, target.scope, target.instance_id
             )
             self.store.assert_identity_current(connection, identity)
-            previous_result = connection.execute(
+            previous = connection.execute(
                 text(
-                    "SELECT result_id FROM control.commands WHERE principal_id=:principal "
-                    "AND command_id=:command"
+                    "SELECT result_id,body_sha256 FROM control.commands "
+                    "WHERE principal_id=:principal AND command_id=:command"
                 ),
                 {"principal": identity.principal_id, "command": command_id},
-            ).scalar_one_or_none()
-            if previous_result is not None:
-                result_id = previous_result
+            ).one_or_none()
+            if previous is None and not self._safety:
+                self.store.require_quota_publication(connection)
+        publisher = (
+            identity.principal_id
+            if self.store.settings.kind == "network" and registered.identity.kind == "agent"
+            else None
+        )
+        if previous is not None:
+            result_id, previous_digest = previous
+            if previous_digest != digest:
+                raise ServiceFault("conflict", 409)
+            if publisher is not None:
+                self.store.accounting.publish_scope("publication_usage", publisher)
+            self.store.accounting.publish_scope("storage_usage", target.instance_id)
         records = (RecordAdmission(result_kind, str(result_id), digest, 65536), *retention_records)
 
         def authorize(connection: Connection) -> None:
@@ -168,11 +181,6 @@ class CommandLedger:
 
         capture_failure: ServiceFault | None = None
         try:
-            publisher = (
-                identity.principal_id
-                if self.store.settings.kind == "network" and registered.identity.kind == "agent"
-                else None
-            )
             prepare_records(self.store, records, authorize, publisher=publisher)
         except ServiceFault as error:
             # A trusted safety lane must still commit an authenticated denial.
@@ -202,6 +210,7 @@ class CommandLedger:
             # Publication adds no authority; read under the current principal and first bound.
             with self._engine.begin() as connection:
                 authorize(connection)
+                self.store.require_quota_publication(connection, publisher)
                 require_record(self.store, connection, result_kind, str(result_id))
             return outcome.value
         except SQLAlchemyError:
@@ -236,6 +245,14 @@ class CommandLedger:
                     connection, identity.principal_id, target.scope, target.instance_id
                 )
                 self.store.assert_identity_current(connection, identity)
+                if not self._safety:
+                    publisher = (
+                        identity.principal_id
+                        if self.store.settings.kind == "network"
+                        and registered.identity.kind == "agent"
+                        else None
+                    )
+                    self.store.require_quota_publication(connection, publisher)
                 existing = (
                     connection.execute(
                         text(
@@ -266,6 +283,7 @@ class CommandLedger:
                     return _CommandOutcome(dict(existing["body"]))
                 if lock_revision(connection) != expected:
                     raise ServiceFault("conflict", 409)
+                bind_quota_owner(connection, result_id, digest)
                 if capture_failure is not None:
                     mark_record_gap(connection)
                     connection.info["retention_safety_gap"] = True
@@ -341,7 +359,9 @@ class CommandLedger:
         }
         control_bytes = len(rfc8785.dumps(metadata))
         if self.store.settings.kind == "network" and publisher_agent:
-            charge_publisher(connection, identity.principal_id, control_bytes, len(encoded))
+            charge_publisher(
+                connection, identity.principal_id, control_bytes, len(encoded), safety=self._safety
+            )
         # Safety content remains in payload storage and uses only the
         # owner-approved four-MiB reserve within the same total ceiling.
         charge(connection, control_bytes, len(encoded), safety=self._safety)

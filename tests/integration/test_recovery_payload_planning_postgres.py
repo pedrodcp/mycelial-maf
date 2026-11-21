@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import os
 import platform
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 
+from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference
+from mycelial.trusted_process import InstalledProcess
 from tests.integration.record_removal_fixtures import erase_captured_records
 from tests.integration.test_recovery_consent_postgres import _Harness, _harness
 from tests.test_decisions import installed
 from tests.test_planning import step
+from tools.recovery_capture_fixture import source_profile
+from tools.recovery_collection_fixture import collection_call
 from tools.recovery_journal_records_fixture import read_restore_prefix
 
 pytestmark = [
@@ -27,7 +32,13 @@ pytestmark = [
 ]
 
 
-def _setup(h: _Harness) -> str:
+def _setup(
+    h: _Harness,
+    *,
+    goal_kind: str = "finite",
+    condition_refs: list[dict[str, str]] | None = None,
+    **submission: Any,
+) -> str:
     with h.operator.begin() as connection:
         connection.execute(
             text(
@@ -41,7 +52,7 @@ def _setup(h: _Harness) -> str:
     ).registration
     goal: dict[str, Any] = {
         "definitionRef": {"name": "capture-goal", "version": "1", "sha256": "0" * 64},
-        "kind": "finite",
+        "kind": goal_kind,
         "inputSchema": {"type": "object"},
         "satisfactionCheckRefs": [handler["handlerRef"]],
     }
@@ -49,7 +60,7 @@ def _setup(h: _Harness) -> str:
     method: dict[str, Any] = {
         "definitionRef": {"name": "capture-method", "version": "1", "sha256": "0" * 64},
         "goalTypeRef": goal["definitionRef"],
-        "conditionRefs": [],
+        "conditionRefs": condition_refs or [],
         "preference": 0,
         "steps": [step("only")],
     }
@@ -87,11 +98,127 @@ def _setup(h: _Harness) -> str:
                 "commandId": str(uuid4()),
                 "goalId": identifier,
                 "goalTypeRef": goal["definitionRef"],
+                **submission,
             },
         }
     )
     assert "error" not in actual, actual
     return identifier
+
+
+def test_live_planning_holder_retries_original_condition_before_dispatch() -> None:
+    with _harness("condition_retry", custody_bytes=67108864, capture_accounting=True) as h:
+        template = installed(
+            h.source.directory, "planning_condition", "{'outcome':'matched','reasonCode':'ok'}"
+        )
+        assert isinstance(template.process, InstalledProcess)
+        handlers = []
+        for suffix in ("first", "second"):
+            body = template.registration | {
+                "handlerRef": {
+                    "name": f"condition-retry-{suffix}",
+                    "version": "1",
+                    "sha256": "0" * 64,
+                }
+            }
+            body["handlerRef"] = definition_reference(body)
+            handlers.append(body)
+        limits = reference_limits()
+        limits.update(name="condition-retry", version="1", plannerSeconds=20)
+        definitions = [
+            ("limits", limits, definition_reference(limits)),
+            *[("custom_handler", body, body["handlerRef"]) for body in handlers],
+        ]
+        for kind, body, reference in definitions:
+            assert "error" not in h.call(
+                {
+                    "operation": "register_configuration",
+                    "registration": {"commandId": str(uuid4()), "kind": kind, "body": body},
+                }
+            )
+            assert "error" not in h.call(
+                {
+                    "operation": "activate_definition",
+                    "command": {
+                        "commandId": str(uuid4()),
+                        "expectedRevision": 0,
+                        "kind": kind,
+                        "definitionRef": reference,
+                        "command": "activate",
+                    },
+                }
+            )
+        goal = _setup(h, condition_refs=[body["handlerRef"] for body in handlers])
+        with source_profile(
+            h.journal,
+            h.settings,
+            additional_files={"planning-condition.py": template.process.path.read_text()},
+        ) as volume:
+            result = collection_call(
+                h.journal,
+                volume,
+                {
+                    "operation": "retry_planning_condition",
+                    "principalId": str(h.principal),
+                    "captureAccounting": True,
+                    "goalId": goal,
+                    "handlers": handlers,
+                },
+            )
+        assert result.get("firstTick") is True and result.get("retried") is True, result
+        assert result["replacementTick"] is False
+        # Begin proof is still pending when the replacement calls plan.
+        assert result["replacement"] == "journal_capture_pending"
+        assert result["selected"] == 1
+        assert result["interruptedTerminals"] == ["plan_begin", "plan_activate"]
+        proposal, rolled_back = result["beginProposal"], result["rolledBackBegin"]
+        assert rolled_back.get("attempt_id") is None and rolled_back["jobs"] == []
+        assert rolled_back["evaluation"]["state"] == "evaluating"
+        pending_begin, pending_activation = result["pendingBegin"], result["pendingActivation"]
+        assert pending_begin["state"] == "planning" and pending_begin["jobs"] == []
+        assert pending_begin["attempt_id"] == proposal["attemptId"]
+        assert pending_begin["plan_id"] == proposal["planId"]
+        assert pending_begin["holder"] == proposal["holderId"]
+        assert datetime.fromisoformat(pending_begin["complete_by"]) == datetime.fromisoformat(
+            proposal["completeBy"]
+        )
+        before, after = result["before"], result["after"]
+        rolled_back_activation = result["rolledBackActivation"]
+        assert before["state"] == "planning" and after["state"] == "active"
+        assert rolled_back_activation["state"] == "planning"
+        assert pending_activation["state"] == "active"
+        for field in ("attempt_id", "holder", "complete_by", "plan_id"):
+            assert (
+                pending_begin[field] == before[field] == pending_activation[field] == after[field]
+            )
+        for snapshot in (pending_begin, before, rolled_back_activation):
+            assert snapshot["evaluation"] == rolled_back["evaluation"]
+        assert before["evaluation"]["state"] == "evaluating"
+        assert after["evaluation"] == before["evaluation"] | {"state": "done", "outcome": "revised"}
+        assert pending_activation["evaluation"] == after["evaluation"]
+        assert result["planId"] == before["plan_id"]
+        first, second, retried = result["jobsPrepared"]
+        assert first != second and retried == second
+        assert before["jobs"] == [{"job_id": first, "occupied": False, "outcome": "valid"}]
+        assert after["jobs"] == [
+            *before["jobs"],
+            {"job_id": second, "occupied": False, "outcome": "valid"},
+        ]
+        assert rolled_back_activation["jobs"] == after["jobs"]
+        assert pending_activation["jobs"] == after["jobs"]
+        owner = result["interruptedOwner"]
+        records = [entry["record"] for entry in h.records()]
+        for operation in ("plan_begin", "plan_activate"):
+            assert [
+                record["phase"]
+                for record in records
+                if record["data"].get("plan", {}).get("operation") == operation
+            ] == ["intent", "commit"]
+        assert [
+            record["phase"]
+            for record in records
+            if record["data"].get("plan", {}).get("ownerOperationId") == owner
+        ] == ["intent", "commit"]
 
 
 def test_interrupted_activation_retries_same_api_and_plan_without_new_attempt() -> None:
