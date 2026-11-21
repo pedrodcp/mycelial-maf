@@ -117,7 +117,7 @@ def _reconciliation_phases(journal: RecoveryJournalFixture, allocation: UUID) ->
     phases = []
     for entry in page["records"]:
         data = entry["record"]["data"]
-        kind = data["kind"]
+        kind = data.get("kind")
         if kind == "allocation_observation_planned":
             facts = data["observation"]
         elif kind == "allocation_task_planned":
