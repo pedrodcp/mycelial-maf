@@ -17,6 +17,7 @@ from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 import rfc8785
+from pydantic import ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -42,6 +43,13 @@ from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.peer_access import require_peer
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicySnapshot, PolicyStore
+from mycelial.services.recovery_child_change_types import (
+    AttemptState,
+    ChildOperation,
+    ChildState,
+    ParentBindingState,
+)
+from mycelial.services.recovery_child_changes import MAX_HISTORY_SUBJECTS, PreparedChild
 from mycelial.services.recovery_first_bound import publish_first_bounds, record_id
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
@@ -60,6 +68,22 @@ from mycelial.services.wire import decode_body
 from mycelial.services.work import WorkStore, digest, timestamp
 from mycelial.services.work_client import WorkClient
 from mycelial.work import allocation_binding, disclosure_content, request_context, work_terms
+
+
+def _require_goal_work_publication(
+    store: ControlStore, connection: Connection, action: UUID
+) -> None:
+    """Call the goal-work owner's N4 publication guard when it is installed.
+
+    Ticket 46 wires N4 in ``goal_work.py`` in a parallel change. Until that
+    guard lands this wrapper is a no-op; it is reconciled to a direct call at
+    merge. Looking the function up by name keeps this module importable alone.
+    """
+    from mycelial.services import goal_work
+
+    guard = getattr(goal_work, "require_goal_work_publication", None)
+    if guard is not None:
+        guard(store, connection, action)
 
 
 @dataclass(frozen=True)
@@ -223,6 +247,8 @@ class WorkRequester:
             scope.dispatch_guard(connection)
         if dispatch:
             self.store.require_quota_publication(connection)
+            # S5: dispatch inherits only published attempt, decision and parent facts.
+            self._child_history(connection, scope)
         if scope.parent_task_id is not None:
             parent = self._parent(connection, scope)
             if dispatch:
@@ -290,6 +316,9 @@ class WorkRequester:
             raise ServiceFault("parent_task_authority_unavailable", 403)
         parent = self.parent_work.cancellation.load(connection, scope.parent_task_id)
         self.parent_work._advance_task(connection, parent)
+        # R4/S5: an unpublished binding, cancellation or settlement of the parent
+        # leaves its inherited deadline and limits unproven.
+        self.store.child.require(connection, "work_tasks", scope.parent_task_id)
         if parent["record"]["acceptedTerms"]["rootGoalRef"]["goalId"] != str(scope.goal_id):
             raise ServiceFault("parent_task_authority_unavailable", 403)
         return parent
@@ -400,6 +429,220 @@ class WorkRequester:
             not in {"principalId", "actionId", "startedAt", "triedProviders", "retryStartedAt"}
         }
 
+    # -- Ticket 46 child capture (R1-R4, N1, N2, S5) -------------------------------
+    #
+    # Each owning transition below prepares an independently durable intent under
+    # the goal lock before its SQL runs, saves the immutable relay in the same
+    # transaction and publishes the signed terminal after commit, before any
+    # acknowledgement or dependent fresh use. With capture inactive none of these
+    # helpers changes a row, so legacy behaviour is unchanged.
+
+    @staticmethod
+    def _attempt_state(search: dict[str, Any], attempt: dict[str, Any]) -> AttemptState:
+        """Project the closed, typed facts of one outgoing attempt.
+
+        Only identities, digests, counters, closed states and original clocks are
+        copied. The message body, decision metadata, contract and any provider
+        explanation stay in their protected rows.
+        """
+        found, record = search["record"], attempt["record"]
+        payload = attempt["message"]["payload"]
+        retry_contract = found.get("retryContract")
+        retry_check = found.get("retryCheck")
+        unit = payload.get("requestUnitRef")
+        parent = found.get("parentTaskRef")
+        task = record.get("decisionTaskId")
+        if task is None and record["state"] == "accepted" and "taskRef" in found:
+            task = found["taskRef"]["taskId"]
+        try:
+            return AttemptState.model_validate(
+                {
+                    "actionId": str(attempt["action_id"]),
+                    "requestId": str(attempt["request_id"]),
+                    "providerId": str(attempt["provider_id"]),
+                    "goalId": str(attempt["goal_id"]),
+                    "operationId": str(attempt["operation_id"]),
+                    "scopeId": str(search["scope_id"]),
+                    "rootGoalAgentId": payload["rootGoalRef"]["agentId"],
+                    "rootGoalId": payload["rootGoalRef"]["goalId"],
+                    "parentTaskId": None if parent is None else parent["taskId"],
+                    "state": record["state"],
+                    "messageSha256": record["messageSha256"],
+                    "policyActivationId": record["policyActivationId"],
+                    "policyRevision": record["policyRevision"],
+                    "search": {
+                        "state": found["state"],
+                        "candidateCount": found["candidateCount"],
+                        "requestCount": found["requestCount"],
+                        "attemptsUsed": found["attemptsUsed"],
+                        "startedAt": found["startedAt"],
+                        "acceptBy": found["acceptBy"],
+                        "inputDueBy": found["inputDueBy"],
+                        "completeBy": found["completeBy"],
+                        "retryOf": found.get("retryOf"),
+                        "retryStartedAt": found.get("retryStartedAt"),
+                        "retryContractSha256": (
+                            None if retry_contract is None else digest(retry_contract)
+                        ),
+                        "retryCheckExpiresAt": (
+                            None if retry_check is None else retry_check["expiresAt"]
+                        ),
+                        "retryProviderId": found.get("retryProvider"),
+                    },
+                    "allocationId": None if unit is None else unit["allocationId"],
+                    "termsSha256": digest(record["terms"]) if "terms" in record else None,
+                    "approvalId": record.get("approvalId"),
+                    "claimId": record.get("claimId"),
+                    "dispatchedAt": record.get("dispatchedAt"),
+                    # A spent claim stays charged in the evidence. A refund is
+                    # visible only as the authenticated decrement of attemptsUsed.
+                    "attemptCharged": "claimId" in record,
+                    "taskId": task,
+                    "decision": record.get("decision"),
+                    "decisionRevision": record.get("decisionRevision"),
+                    "decisionAuthenticated": record.get("decisionAuthenticated", False),
+                }
+            )
+        except KeyError, TypeError, ValidationError:
+            # Rows that cannot be described by closed facts never gain fresh use.
+            raise ServiceFault("journal_capture_pending") from None
+
+    def _binding_state(
+        self,
+        connection: Connection,
+        parent: dict[str, Any],
+        child: tuple[UUID, UUID, datetime] | None = None,
+    ) -> ParentBindingState:
+        """Pin the parent acceptance, inherited limits and deadline a child inherits."""
+        acceptance = connection.execute(
+            text(
+                "SELECT transaction_id FROM control.recovery_work_acceptances WHERE task_id=:task"
+            ),
+            {"task": parent["task_id"]},
+        ).scalar_one_or_none()
+        if acceptance is None:
+            # Without the retained parent acceptance there is nothing to inherit from.
+            raise ServiceFault("journal_capture_pending")
+        inherited = connection.execute(
+            text("SELECT inherited FROM control.task_limits WHERE task_id=:task"),
+            {"task": parent["task_id"]},
+        ).scalar_one_or_none()
+        view = parent["record"]
+        try:
+            return ParentBindingState.model_validate(
+                {
+                    "parentTaskId": str(parent["task_id"]),
+                    "parentRevision": view["revision"],
+                    "parentAcceptanceTransactionId": str(acceptance),
+                    "inheritedLimitsSha256": digest(inherited),
+                    "parentCompleteBy": view["acceptedTerms"]["completeBy"],
+                    "childrenStopState": view["cancellation"].get("childrenStopState", "none"),
+                    "childActionId": None if child is None else str(child[0]),
+                    "childRequestId": None if child is None else str(child[1]),
+                    "childCompleteBy": None if child is None else timestamp(child[2]),
+                }
+            )
+        except KeyError, TypeError, ValidationError:
+            # Includes a child deadline later than the parent's: never extended.
+            raise ServiceFault("journal_capture_pending") from None
+
+    def _child_change(
+        self,
+        connection: Connection,
+        operation: ChildOperation,
+        subject: UUID,
+        before: ChildState | None,
+        after: ChildState,
+        *,
+        fresh: set[str] | dict[str, Any] | None = None,
+        approval: UUID | None = None,
+    ) -> tuple[PreparedChild | None, ChildState]:
+        """Reserve one stable child intent and return the result to commit.
+
+        The key is derived from the operation, the prior state and the result
+        without its ``fresh`` fields (claim IDs, dispatch and retry clocks or a
+        new approval ID). An exact retry after an interruption before the owning
+        SQL therefore reuses the same intent and gets back the original
+        identities and clocks instead of minting new ones.
+        """
+        stable = after.model_dump(mode="json", exclude=fresh)
+        key = uuid5(
+            subject,
+            "mycelial-child-v1:"
+            + digest(
+                [
+                    operation,
+                    None if before is None else before.model_dump(mode="json"),
+                    stable,
+                ]
+            ),
+        )
+        prepared = self.store.child.prepare(
+            connection, operation, subject, key, before, approval=approval, proposal=after
+        )
+        if prepared is None:
+            return None, after
+        original = prepared.plan.proposal
+        if original is None or original.model_dump(mode="json", exclude=fresh) != stable:
+            raise ServiceFault("conflict", 409)
+        return prepared, original
+
+    def _child_history(self, connection: Connection, scope: WorkSearchScope) -> None:
+        """S5: deny while any retained change of this operation or its parent is unproven.
+
+        The scan names every attempt of the operation plus the parent task. Both
+        the subject query and the relay scan are bounded; exceeding the bound
+        denies instead of checking a prefix.
+        """
+        if not self.store.child.active(connection):
+            return
+        actions = (
+            connection.execute(
+                text(
+                    "SELECT action_id FROM control.work_attempts WHERE goal_id=:goal "
+                    "AND operation_id=:operation ORDER BY created_at,action_id LIMIT :limit"
+                ),
+                {**self._key(scope), "limit": MAX_HISTORY_SUBJECTS + 1},
+            )
+            .scalars()
+            .all()
+        )
+        subjects: list[tuple[Any, UUID]] = [("work_attempts", action) for action in actions]
+        if scope.parent_task_id is not None:
+            subjects.append(("work_tasks", scope.parent_task_id))
+        self.store.child.require_child_history(connection, subjects)
+
+    def _resume_child(self, session: object) -> None:
+        """Publish committed but unacknowledged relays of this operation and its parent.
+
+        This only completes custody of changes whose owning SQL already committed;
+        it never repeats a mutation and grants no authority by itself. It runs
+        before the authenticated scope checks because those checks deny while the
+        same proof is pending.
+        """
+        if not self.compatibility_only or self.context_authority is None:
+            raise ServiceFault("execution_boundary_unavailable", 403)
+        with self.store.pools.ordinary.begin() as connection:
+            if not self.store.child.active(connection):
+                return
+            scope = self.context_authority(connection, session)
+            pending = connection.execute(
+                text(
+                    "SELECT DISTINCT family,subject FROM control.recovery_child_changes "
+                    "WHERE terminal_receipt IS NULL AND ((family='work_attempts' AND subject IN "
+                    "(SELECT action_id FROM control.work_attempts WHERE goal_id=:goal "
+                    "AND operation_id=:operation)) OR (family='work_tasks' "
+                    "AND subject=CAST(:parent AS uuid))) LIMIT :limit"
+                ),
+                {
+                    **self._key(scope),
+                    "parent": scope.parent_task_id,
+                    "limit": MAX_HISTORY_SUBJECTS,
+                },
+            ).all()
+        for family, subject in pending:
+            self.store.child.publish_scope(family, subject)
+
     def _guard(
         self,
         connection: Connection,
@@ -409,6 +652,11 @@ class WorkRequester:
         *,
         repeating: bool = False,
     ) -> PolicySnapshot:
+        # S5: every guarded use of an attempt needs its and its parent's history proven.
+        self._child_history(connection, scope)
+        # N4: root goal-work controls (close, withdraw, cancel) must be published
+        # before the closed check below may be trusted.
+        _require_goal_work_publication(self.store, connection, attempt["action_id"])
         closed = connection.execute(
             text(
                 "SELECT 1 FROM control.goal_work WHERE action_id=:id AND "
@@ -576,6 +824,7 @@ class WorkRequester:
     def start(self, session: object, artifact: UUID, name: str) -> dict[str, Any]:
         """Discover an exact contract before spending; a fresh request ID cannot reset lineage."""
         try:
+            self._resume_child(session)
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session, dispatch=True)
                 prior = self._load(connection, scope)
@@ -854,6 +1103,15 @@ class WorkRequester:
                 ):
                     raise ServiceFault("candidate_limit", 409)
                 self._guard(connection, scope, search, attempt)
+                # R1: the first outgoing attempt binds its deterministic action and
+                # request IDs, original clocks and counters before any row exists.
+                started: PreparedChild | None = None
+                started_state: ChildState | None = None
+                if self.store.child.active(connection):
+                    started_state = self._attempt_state(search, attempt)
+                    started, started_state = self._child_change(
+                        connection, "attempt_started", action, None, started_state
+                    )
                 bind_quota_owner(
                     connection, uuid5(action, "work-request-attempt"), records[0].binding
                 )
@@ -922,12 +1180,37 @@ class WorkRequester:
                         "contract": rfc8785.dumps(definition).decode(),
                     },
                 )
+                if started_state is not None:
+                    self.store.child.save(connection, started, started_state)
+                bound: PreparedChild | None = None
                 if scope.parent_task_id is not None and self.parent_work is not None:
                     parent = self._parent(connection, scope)
+                    # R4: bind the child to the parent's accepted transaction,
+                    # inherited limits and deadline before the parent revision moves.
+                    capture = self.store.child.active(connection)
+                    binding_before = self._binding_state(connection, parent) if capture else None
                     self.parent_work.cancellation.children_state(connection, parent)
                     parent["record"]["revision"] += 1
+                    binding_after: ChildState | None = None
+                    if binding_before is not None:
+                        binding_after = self._binding_state(
+                            connection, parent, (action, request, scope.complete_by)
+                        )
+                        bound, binding_after = self._child_change(
+                            connection,
+                            "child_bound",
+                            scope.parent_task_id,
+                            binding_before,
+                            binding_after,
+                        )
                     self.parent_work._save_task(connection, parent)
+                    if binding_after is not None:
+                        self.store.child.save(connection, bound, binding_after)
             publish_records(self.store, records)
+            # Publish before advance allocates or otherwise uses the new attempt.
+            for prepared in (started, bound):
+                if prepared is not None:
+                    self.store.child.publish(prepared.key)
             return self.advance(session)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -947,6 +1230,8 @@ class WorkRequester:
         safety requires an installed, exact-bound check; no-automatic-repeat stays
         blocked. Unknown old execution and its root reservation remain untouched.
         """
+        self._resume_child(session)
+        authorized: PreparedChild | None = None
         with self.store.pools.ordinary.begin() as connection:
             scope = self._scope(connection, session, dispatch=True, retry_authorization=True)
             search = self._load(connection, scope)
@@ -996,6 +1281,8 @@ class WorkRequester:
                     raise ServiceFault("retry_wait", 409)
                 if provider is not None and provider not in self.peers:
                     raise ServiceFault("no_eligible_provider", 409)
+                capture = self.store.child.active(connection)
+                retry_before = self._attempt_state(search, attempt) if capture else None
                 search["record"].update(
                     state="seeking",
                     retryOf=str(expected_request),
@@ -1009,18 +1296,42 @@ class WorkRequester:
                     search["record"]["retryCheck"] = evidence
                 if provider is not None:
                     search["record"]["retryProvider"] = str(provider)
+                retry_after: ChildState | None = None
+                if retry_before is not None:
+                    # R2: an exact retry after an interruption keeps the original
+                    # retry clock; the attempt count is never reset.
+                    retry_after = self._attempt_state(search, attempt)
+                    authorized, retry_after = self._child_change(
+                        connection,
+                        "attempt_retry_authorized",
+                        attempt["action_id"],
+                        retry_before,
+                        retry_after,
+                        fresh={"search": {"retryStartedAt"}},
+                    )
+                    if not isinstance(retry_after, AttemptState):
+                        raise ServiceFault("conflict", 409)
+                    search["record"]["retryStartedAt"] = retry_after.search.retryStartedAt
                 self._save(connection, search)
+                if retry_after is not None:
+                    self.store.child.save(connection, authorized, retry_after)
+        if authorized is not None:
+            self.store.child.publish(authorized.key)
         return self.start(session, search["artifact_id"], search["name"])
 
     def advance(self, session: object) -> dict[str, Any]:
         """Reconcile the same durable request; an uncertain send never creates a fresh unit."""
         publish_first_bounds(self.store)
         try:
+            self._resume_child(session)
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
                 search = self._load(connection, scope)
                 if search is None:
                     raise ServiceFault("not_found", 404)
+                # S5/N2: neither a returned view nor allocation (R1's dependent use)
+                # proceeds while an attempt or parent change is unpublished.
+                self._child_history(connection, scope)
                 if search["record"]["state"] in {"accepted", "unfulfilled"}:
                     return self._view(search)
                 action = UUID(search["record"]["actionId"])
@@ -1033,11 +1344,21 @@ class WorkRequester:
                 if root is None:
                     raise ServiceFault("allocation_authority_unavailable")
                 unit = root.allocate(allocation_binding(attempt["message"]))
+                prepared_change: PreparedChild | None = None
                 with self.store.pools.ordinary.begin() as connection:
                     scope = self._scope(connection, session, dispatch=True)
                     self._guard(connection, scope, search, attempt)
                     current = self._attempt(connection, action)
                     if current["record"]["state"] == "preparing":
+                        prepare_before: AttemptState | None = None
+                        fresh_search: dict[str, Any] | None = None
+                        if self.store.child.active(connection):
+                            fresh_search = self._load(connection, scope)
+                            if fresh_search is None or fresh_search["record"]["actionId"] != str(
+                                action
+                            ):
+                                raise ServiceFault("conflict", 409)
+                            prepare_before = self._attempt_state(fresh_search, current)
                         message = current["message"]
                         message["payload"]["requestUnitRef"] = {
                             "authorityAgentId": root_agent,
@@ -1050,6 +1371,32 @@ class WorkRequester:
                             messageSha256=digest(message),
                             terms=work_terms(message["payload"]),
                         )
+                        # The guard reads the in-memory message, so it may decide
+                        # approval before the payload row changes.
+                        snapshot = self._guard(connection, scope, search, current)
+                        approval_id: UUID | None = None
+                        if snapshot.decision.effect == "require_approval":
+                            approval_id = uuid4()
+                            current["record"]["approvalId"] = str(approval_id)
+                        prepare_after: ChildState | None = None
+                        if prepare_before is not None and fresh_search is not None:
+                            # R3: bind the allocation, terms digest and approval link.
+                            # An exact retry reuses the originally proposed approval ID.
+                            prepared_change, prepare_after = self._child_change(
+                                connection,
+                                "attempt_prepared",
+                                action,
+                                prepare_before,
+                                self._attempt_state(fresh_search, current),
+                                fresh={"approvalId"},
+                            )
+                            if not isinstance(prepare_after, AttemptState) or (
+                                prepare_after.approvalId is None
+                            ) != (approval_id is None):
+                                raise ServiceFault("conflict", 409)
+                            if prepare_after.approvalId is not None:
+                                approval_id = UUID(prepare_after.approvalId)
+                                current["record"]["approvalId"] = prepare_after.approvalId
                         connection.execute(
                             text(
                                 "UPDATE payload.work_attempts SET message=CAST(:message AS jsonb) "
@@ -1057,17 +1404,19 @@ class WorkRequester:
                             ),
                             {"action": action, "message": rfc8785.dumps(message).decode()},
                         )
-                        snapshot = self._guard(connection, scope, search, current)
-                        if snapshot.decision.effect == "require_approval":
+                        if approval_id is not None:
                             binding = self._binding(current)
                             bind_quota_owner(
                                 connection, uuid5(action, "work-request-approval"), digest(binding)
                             )
-                            identifier = uuid4()
-                            current["record"]["approvalId"] = str(identifier)
-                            self.approvals.propose(connection, identifier, binding, snapshot)
+                            self.approvals.propose(connection, approval_id, binding, snapshot)
                         self._save(connection, current, attempt=True)
+                        if prepare_after is not None:
+                            self.store.child.save(connection, prepared_change, prepare_after)
                     attempt = current
+                # _send and the terms comparisons need R3's terminal.
+                if prepared_change is not None:
+                    self.store.child.publish(prepared_change.key)
             peer = self.peers[attempt["provider_id"]]
             if attempt["record"]["state"] == "prepared":
                 with self.store.pools.ordinary.begin() as connection:
@@ -1127,6 +1476,26 @@ class WorkRequester:
                     # candidate cannot reset the current attempt or its uncertainty.
                     return self._view(current_search)
                 current = self._attempt(connection, action)
+                capture = self.store.child.active(connection)
+                decision_before = self._attempt_state(current_search, current) if capture else None
+                if decision_before is not None and decision is not None:
+                    recorded = current["record"].get("decisionRevision")
+                    if recorded is not None and decision["revision"] < recorded:
+                        # N2: an older reply never overwrites a newer recorded decision.
+                        return self._view(current_search)
+                    # Only the closed decision, its provider revision and whether
+                    # it came from the pinned, authenticated provider are kept;
+                    # decline messages and other free text stay out of the record.
+                    current["record"].update(
+                        decision=(
+                            "uncertain"
+                            if decision["decision"] == "pending"
+                            else decision["decision"]
+                        ),
+                        decisionRevision=decision["revision"],
+                        decisionAuthenticated=decision["decision"] != "pending",
+                    )
+                negative = False
                 if decision is not None and decision["decision"] == "accepted":
                     if decision["acceptedTerms"] != current["record"]["terms"] or decision[
                         "taskRef"
@@ -1134,6 +1503,8 @@ class WorkRequester:
                         raise ServiceFault("invalid_service_response")
                     current_search["record"].update(state="accepted", taskRef=decision["taskRef"])
                     current["record"]["state"] = "accepted"
+                    if decision_before is not None:
+                        current["record"]["decisionTaskId"] = decision["taskRef"]["taskId"]
                 elif decision is not None and decision["decision"] in {
                     "declined",
                     "expired",
@@ -1149,9 +1520,24 @@ class WorkRequester:
                         ),
                         reason=decision.get("decline", {}).get("code", decision["decision"]),
                     )
+                    # The refund follows only this authenticated provider decision;
+                    # a timeout or missing reply takes the uncertain branch below.
                     if current["record"].pop("attemptCharged", False):
                         current_search["record"]["attemptsUsed"] -= 1
                     current["record"]["state"] = "declined"
+                    negative = True
+                else:
+                    current_search["record"].update(state="uncertain")
+                observed: PreparedChild | None = None
+                decision_after: ChildState | None = None
+                if decision_before is not None:
+                    changed = self._attempt_state(current_search, current)
+                    if changed != decision_before:
+                        # N2: record the decision before any owning SQL or acknowledgement.
+                        observed, decision_after = self._child_change(
+                            connection, "decision_observed", action, decision_before, changed
+                        )
+                if negative:
                     if performance_gap:
                         mark_record_gap(connection)
                     elif performance_args is not None:
@@ -1162,11 +1548,14 @@ class WorkRequester:
                         except ServiceFault, SQLAlchemyError:
                             performance_gap = True
                             mark_record_gap(connection)
-                else:
-                    current_search["record"].update(state="uncertain")
                 self._save(connection, current, attempt=True)
                 self._save(connection, current_search)
+                if decision_after is not None:
+                    self.store.child.save(connection, observed, decision_after)
                 response = self._view(current_search)
+            # start, retry and the returned view need N2's terminal.
+            if observed is not None:
+                self.store.child.publish(observed.key)
             if performance_args is not None and not performance_gap:
                 publish_first_bounds(self.store)
             return response
@@ -1184,6 +1573,9 @@ class WorkRequester:
             if current_search is None:
                 raise ServiceFault("context_unavailable", 403)
             current = self._attempt(connection, action)
+            # S5: _scope(dispatch) and _guard both require the attempt's and the
+            # parent's child history, so neither prepare nor dispatch sees unproven
+            # R1-R4/N1/N2 facts.
             self._guard(connection, scope, current_search, current)
             inherited = {
                 key: value
@@ -1245,6 +1637,37 @@ class WorkRequester:
                 raise ServiceFault("attempt_limit", 409)
             check_disk(connection, dispatch=True)
             claim = uuid4()
+            capture = self.store.child.active(connection)
+            claim_before = self._attempt_state(current_search, current) if capture else None
+            current["record"].update(
+                state="uncertain",
+                claimId=str(claim),
+                dispatchedAt=timestamp(datetime.now(UTC)),
+                attemptCharged=True,
+            )
+            current_search["record"]["attemptsUsed"] += 1
+            claimed: PreparedChild | None = None
+            claim_after: ChildState | None = None
+            if claim_before is not None:
+                # N1: the spent, possibly ambiguous send. When it consumes an
+                # approval the claim and consumption share one action/child capsule.
+                # An exact retry recovers the original claim ID and dispatch clock.
+                approval = current["record"].get("approvalId")
+                claimed, claim_after = self._child_change(
+                    connection,
+                    "dispatch_claimed",
+                    action,
+                    claim_before,
+                    self._attempt_state(current_search, current),
+                    fresh={"claimId", "dispatchedAt"},
+                    approval=None if approval is None else UUID(approval),
+                )
+                if not isinstance(claim_after, AttemptState) or claim_after.claimId is None:
+                    raise ServiceFault("conflict", 409)
+                claim = UUID(claim_after.claimId)
+                current["record"].update(
+                    claimId=claim_after.claimId, dispatchedAt=claim_after.dispatchedAt
+                )
             if "approvalId" in current["record"]:
                 self.approvals.consume(
                     connection,
@@ -1253,13 +1676,11 @@ class WorkRequester:
                     claim,
                     approval_seconds=self._limits(connection, scope)["approvalSeconds"],
                 )
-            current["record"].update(
-                state="uncertain",
-                claimId=str(claim),
-                dispatchedAt=timestamp(datetime.now(UTC)),
-                attemptCharged=True,
-            )
-            current_search["record"]["attemptsUsed"] += 1
             self._save(connection, current_search)
             self._save(connection, current, attempt=True)
+            if claim_after is not None:
+                self.store.child.save(connection, claimed, claim_after)
+        # The HTTPS send runs only after N1's signed terminal exists.
+        if claimed is not None:
+            self.store.child.publish(claimed.key)
         broker.dispatch(session, action)
