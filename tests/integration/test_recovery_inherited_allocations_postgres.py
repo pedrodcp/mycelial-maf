@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -63,6 +63,31 @@ def _usage(operator: Engine, goal: UUID) -> tuple[int, int, int]:
         return int(units), int(allocations), int(held)
 
 
+def _gate_waiting(operator: Engine, key: int) -> bool:
+    with operator.begin() as connection:
+        return bool(
+            connection.execute(
+                text("""
+                    SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
+                        AND objid=:key AND NOT granted)
+                """),
+                {"key": key},
+            ).scalar_one()
+        )
+
+
+def _await_gate(operator: Engine, key: int, pending: Future[dict[str, Any]]) -> None:
+    """Wait for the SQL boundary within the SDK deadline and expose early fixture faults."""
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if _gate_waiting(operator, key):
+            return
+        if pending.done():
+            pytest.fail(f"allocation returned before the SQL gate: {pending.exception()}")
+        time.sleep(0.02)
+    pytest.fail("allocation did not enter the owning SQL transaction")
+
+
 @pytest.mark.parametrize(
     "authority_environment", ["accounting-inherited-issue"], indirect=True, scope="module"
 )
@@ -107,7 +132,7 @@ def test_inherited_issue_requires_published_parent_and_gates_provider_until_publ
     try:
         journal.stop_custodian()
         try:
-            with pytest.raises(ServiceFault, match="journal_unavailable"):
+            with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
                 requester.allocate(child)
             assert _usage(operator, goal_id) == (1, 1, 1)
         finally:
@@ -128,55 +153,53 @@ def test_inherited_issue_requires_published_parent_and_gates_provider_until_publ
                 FOR EACH ROW EXECUTE FUNCTION control.inherited_allocation_gate();
             """)
             )
-        with (
-            operator.connect().execution_options(isolation_level="AUTOCOMMIT") as gate,
-            ThreadPoolExecutor(max_workers=1) as pool,
-        ):
-            gate.execute(text("SELECT pg_advisory_lock(73203144)"))
-            pending = pool.submit(requester.allocate, child)
-            stopped = False
-            try:
-                deadline = time.monotonic() + 8
-                waiting = False
-                while time.monotonic() < deadline:
-                    with operator.begin() as connection:
-                        waiting = connection.execute(
-                            text("""
-                            SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
-                                AND objid=73203144 AND NOT granted)
-                        """)
-                        ).scalar_one()
-                    if waiting:
-                        break
-                    assert not pending.done(), pending.exception() if pending.done() else ""
-                    time.sleep(0.02)
-                assert waiting, "allocation did not enter the owning SQL transaction"
-                records = read_record_page(journal, after_sequence=0, limit=64)["records"]
-                issue = next(
-                    entry["record"]["data"]["allocationPlan"]
-                    for entry in records
-                    if entry["record"]["data"].get("kind") == "allocation_planned"
-                    and entry["record"]["data"]["inputs"]["requestId"] == child["requestId"]
-                )
-                assert issue["replayFacts"]["binding"] == child
-                assert issue["depth"] == 2 and issue["reservationHeld"]
-                assert _usage(operator, goal_id) == (1, 1, 1)
-                journal.stop_custodian()
-                stopped = True
-            finally:
-                gate.execute(text("SELECT pg_advisory_unlock(73203144)"))
-            try:
-                with pytest.raises(ServiceFault, match="journal_unavailable"):
+        stopped = False
+        try:
+            with (
+                operator.connect().execution_options(isolation_level="AUTOCOMMIT") as gate,
+                ThreadPoolExecutor(max_workers=1) as pool,
+            ):
+                gate.execute(text("SELECT pg_advisory_lock(73203144)"))
+                pending = pool.submit(requester.allocate, child)
+                try:
+                    _await_gate(operator, 73203144, pending)
+                    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+                    issue = next(
+                        entry["record"]["data"]["allocationPlan"]
+                        for entry in records
+                        if entry["record"]["data"].get("kind") == "allocation_planned"
+                        and entry["record"]["data"]["inputs"]["requestId"] == child["requestId"]
+                    )
+                    assert issue["replayFacts"]["binding"] == child
+                    assert issue["depth"] == 2 and issue["reservationHeld"]
+                    assert _usage(operator, goal_id) == (1, 1, 1)
+                    journal.stop_custodian()
+                    stopped = True
+                    assert _gate_waiting(operator, 73203144), (
+                        "source SQL gate expired before release"
+                    )
+                finally:
+                    gate.execute(text("SELECT pg_advisory_unlock(73203144)"))
+                with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
                     pending.result(timeout=12)
-                assert _usage(operator, goal_id) == (2, 2, 2)
-                with pytest.raises(ServiceFault, match="journal_capture_pending"):
-                    e.units.claim(UUID(issue["allocationId"]), child)
-                with pytest.raises(ServiceFault, match="journal_capture_pending"):
-                    requester.allocate({**child, "requestId": str(uuid4())})
-                assert _usage(operator, goal_id) == (2, 2, 2)
-            finally:
-                if stopped:
-                    journal.start_custodian()
+            assert _usage(operator, goal_id) == (2, 2, 2)
+            with operator.begin() as connection:
+                relay_pending = connection.execute(
+                    text("""
+                        SELECT terminal_receipt IS NULL FROM control.recovery_accounting_outbox
+                        WHERE allocation_id=:id
+                    """),
+                    {"id": UUID(issue["allocationId"])},
+                ).scalar_one()
+            assert relay_pending is True
+            with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+                e.units.claim(UUID(issue["allocationId"]), child)
+            with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+                requester.allocate({**child, "requestId": str(uuid4())})
+            assert _usage(operator, goal_id) == (2, 2, 2)
+        finally:
+            if stopped:
+                journal.start_custodian()
 
         fixture.docker("stop", "--time", "1", base.service_container)
         base.service_container = start_service(
@@ -260,7 +283,7 @@ def test_configured_provider_negative_decision_releases_unclaimed_reservation(
 
     journal.stop_custodian()
     try:
-        with pytest.raises(ServiceFault, match="journal_unavailable"):
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
             e.units.reconcile(allocation)
         assert _usage(base.operator, goal_id) == (1, 1, 1)
     finally:
@@ -324,7 +347,7 @@ def test_first_stopped_task_observation_keeps_continuation_closed_until_settleme
 
     journal.stop_custodian()
     try:
-        with pytest.raises(ServiceFault, match="journal_unavailable"):
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
             e.units.reconcile(allocation)
         assert _usage(base.operator, goal_id) == (1, 1, 1)
     finally:
@@ -443,45 +466,44 @@ def test_narrowed_claim_waits_for_own_proof_and_joins_observation_and_settlement
                 FOR EACH ROW EXECUTE FUNCTION control.allocation_limit_gate();
             """)
             )
-        with (
-            operator.connect().execution_options(isolation_level="AUTOCOMMIT") as gate,
-            ThreadPoolExecutor(max_workers=1) as pool,
-        ):
-            gate.execute(text("SELECT pg_advisory_lock(73203145)"))
-            pending = pool.submit(claimant.claim, allocation, binding)
-            custody_stopped = False
-            try:
-                deadline = time.monotonic() + 8
-                while time.monotonic() < deadline:
-                    with operator.begin() as connection:
-                        waiting = connection.execute(
-                            text("""
-                            SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
-                                AND objid=73203145 AND NOT granted)
-                        """)
-                        ).scalar_one()
-                    if waiting:
-                        break
-                    assert not pending.done(), pending.exception() if pending.done() else ""
-                    time.sleep(0.02)
-                else:
-                    pytest.fail("limit change did not enter the owning SQL transaction")
-                journal.stop_custodian()
-                custody_stopped = True
-            finally:
-                gate.execute(text("SELECT pg_advisory_unlock(73203145)"))
+        custody_stopped = False
+        try:
+            with (
+                operator.connect().execution_options(isolation_level="AUTOCOMMIT") as gate,
+                ThreadPoolExecutor(max_workers=1) as pool,
+            ):
+                gate.execute(text("SELECT pg_advisory_lock(73203145)"))
+                pending = pool.submit(claimant.claim, allocation, binding)
                 try:
-                    if custody_stopped:
-                        with pytest.raises(ServiceFault, match="journal_unavailable"):
-                            pending.result(timeout=12)
-                        with pytest.raises(ServiceFault, match="journal_capture_pending"):
-                            e.units.allocate(binding)
-                        with pytest.raises(ServiceFault, match="journal_capture_pending"):
-                            e.units.reconcile(allocation)
-                        assert _usage(operator, goal_id) == (1, 1, 1)
+                    _await_gate(operator, 73203145, pending)
+                    journal.stop_custodian()
+                    custody_stopped = True
+                    assert _gate_waiting(operator, 73203145), (
+                        "source SQL gate expired before release"
+                    )
                 finally:
-                    if custody_stopped:
-                        journal.start_custodian()
+                    gate.execute(text("SELECT pg_advisory_unlock(73203145)"))
+                with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+                    pending.result(timeout=12)
+            with operator.begin() as connection:
+                new_depth, relay_pending = connection.execute(
+                    text("""
+                        SELECT (capsule->'after'->'numericLimits'->>'delegationDepth')::int,
+                            terminal_receipt IS NULL
+                        FROM control.recovery_accounting_changes
+                        WHERE family='request_allocations' AND subject=:id
+                    """),
+                    {"id": allocation},
+                ).one()
+            assert (new_depth, relay_pending) == (2, True)
+            with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+                e.units.allocate(binding)
+            with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+                e.units.reconcile(allocation)
+            assert _usage(operator, goal_id) == (1, 1, 1)
+        finally:
+            if custody_stopped:
+                journal.start_custodian()
 
         narrowed = claimant.claim(allocation, binding)
         assert narrowed["inheritedLimits"]["delegationDepth"] == 2
@@ -516,7 +538,7 @@ def test_narrowed_claim_waits_for_own_proof_and_joins_observation_and_settlement
         assert settled["claimedAt"] == first["claimedAt"]
         denied_binding = {**binding, "requestId": str(uuid4()), "operationId": str(uuid4())}
         for _ in range(2):
-            with pytest.raises(ServiceFault, match="request_allowance_exhausted"):
+            with pytest.raises(ServiceFault, match="^conflict$"):
                 e.units.allocate(denied_binding)
         assert _usage(operator, goal_id) == (1, 1, 0)
         evidence = read_restore_prefix(journal)
