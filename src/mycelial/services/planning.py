@@ -33,6 +33,7 @@ from mycelial.services.recovery_goal_accounting_types import (
     PlanCheckAccountingFacts,
     PlanStepAccountingFacts,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -987,6 +988,7 @@ class PlanningStore:
                 check_value=True,
                 sources=current_sources,
             )
+            bind_quota_owner(connection, key, admission.binding)
             bind_journal(
                 self.store,
                 connection,

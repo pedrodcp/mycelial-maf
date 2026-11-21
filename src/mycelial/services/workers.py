@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -36,6 +36,7 @@ from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
 from mycelial.services.received_artifacts import ReceivedArtifacts, ReceivedInput
 from mycelial.services.recovery_journal import WorkerCapacity
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     capture_unavailable,
@@ -579,6 +580,11 @@ class WorkerStore:
                 before_storage = LaunchStorage(
                     controlBytes=usage["control_bytes"], payloadBytes=usage["payload_bytes"]
                 )
+            if plan is not None:
+                plan_digest = hashlib.sha256(
+                    rfc8785.dumps(plan.model_dump(mode="json"))
+                ).hexdigest()
+                bind_quota_owner(connection, uuid5(UUID(plan.jobId), "worker-launch"), plan_digest)
             charge(connection, 32768, OUTPUT_BYTES)
             if recovery is not None and previous is not None:
                 recovery.commit(connection, task, previous)

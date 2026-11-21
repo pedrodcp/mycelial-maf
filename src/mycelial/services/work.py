@@ -37,6 +37,7 @@ from mycelial.services.recovery_capacity_accounting import (
 )
 from mycelial.services.recovery_capacity_accounting_types import CapacityAccountingState
 from mycelial.services.recovery_first_bound import require_first_bound
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     capture_unavailable,
@@ -753,6 +754,11 @@ class WorkStore:
                 ),
                 key,
             ).scalar_one_or_none()
+            request_digest = digest(message)
+            admission = self.delivery.admission(
+                connection, identity, "message", str(sender), message["messageId"], request_digest
+            )
+            bind_quota_owner(connection, UUID(admission.key), request_digest)
             charge_publisher(
                 connection,
                 identity.principal_id,
