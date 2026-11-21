@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import rfc8785
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity, VerifiedTrust
@@ -35,6 +35,7 @@ from mycelial.services.recovery_capacity_accounting import (
     capacity_row,
     capacity_state,
 )
+from mycelial.services.recovery_capacity_accounting_types import CapacityAccountingState
 from mycelial.services.recovery_first_bound import require_first_bound
 from mycelial.services.recovery_records import (
     RecordAdmission,
@@ -305,6 +306,67 @@ class WorkStore:
         self.accounting.require(connection, CAPACITY_FAMILY, self._capacity_subject)
         if capacity_release_due(connection) is not None:
             raise ServiceFault("journal_capture_pending")
+
+    def _reserve_pending_admission(
+        self,
+        connection: Connection,
+        capacity: RowMapping,
+        row: dict[str, Any],
+        limits: dict[str, Any],
+        source_until: datetime,
+    ) -> PreparedAccounting:
+        """Pin the first request clocks and counter change before the provider holds a slot."""
+        first_until = local_record_deadline(
+            self.store, connection, "work_request", f"{row['requester_id']}/{row['request_id']}"
+        )
+        if first_until is not None:
+            row["delete_by"] = min(row["delete_by"], first_until)
+        if row["received_at"] >= row["delete_by"]:
+            raise ServiceFault("content_expired", 410)
+        before = capacity_state(capacity, row, limits=limits, absent=True)
+        after_capacity = {
+            "pending": before.pending + 1,
+            "running": before.running,
+            "return_reserved": before.returnReserved,
+            "revision": before.revision + 1,
+        }
+        row["reserved"] = True
+        proposed = capacity_state(after_capacity, row, limits=limits)
+        prepared = self.accounting.prepare(
+            connection,
+            "work_reservation_admitted",
+            self._capacity_subject,
+            capacity_key(row["requester_id"], row["request_id"]),
+            before,
+            request_sha256=digest([row["message_sha256"], str(row["disclosure_receipt_id"])]),
+            proposal=proposed,
+        )
+        if prepared is None:
+            raise ServiceFault("journal_capture_pending")
+        retained = prepared.plan.proposal
+        clocks = {"receivedAt", "acceptEndsAt", "deleteBy"}
+        if (
+            prepared.plan.before != before
+            or not isinstance(retained, CapacityAccountingState)
+            or retained.receivedAt is None
+            or retained.acceptEndsAt is None
+            or retained.deleteBy is None
+            or retained.model_dump(exclude=clocks) != proposed.model_dump(exclude=clocks)
+        ):
+            raise ServiceFault("journal_capacity_plan_stale", 409)
+        received = datetime.fromisoformat(retained.receivedAt)
+        accept_ends = datetime.fromisoformat(retained.acceptEndsAt)
+        delete_by = datetime.fromisoformat(retained.deleteBy)
+        if received > datetime.now(UTC):
+            raise ServiceFault("untrustworthy_clock")
+        current_until = self._content_expiry(connection, "input", received, source_until)
+        if first_until is not None:
+            current_until = min(current_until, first_until)
+        if delete_by > current_until:
+            raise ServiceFault("journal_capacity_plan_stale", 409)
+        row.update(received_at=received, accept_ends_at=accept_ends, delete_by=delete_by)
+        row["decision"]["updatedAt"] = timestamp(received)
+        return prepared
 
     def _release(self, connection: Connection, row: dict[str, Any]) -> None:
         # Restrictive owner state must commit when custody is unavailable. A
@@ -1121,6 +1183,7 @@ class WorkStore:
                         "updatedAt": timestamp(now),
                         "decision": "pending",
                     }
+                    source_until = datetime.fromisoformat(permission.offer.binding["deleteBy"])
                     row: dict[str, Any] = {
                         "requester_id": sender,
                         "request_id": UUID(request["requestId"]),
@@ -1131,12 +1194,7 @@ class WorkStore:
                         "disclosure_receipt_id": receipt,
                         "received_at": now,
                         "accept_ends_at": ends,
-                        "delete_by": self._content_expiry(
-                            connection,
-                            "input",
-                            now,
-                            datetime.fromisoformat(permission.offer.binding["deleteBy"]),
-                        ),
+                        "delete_by": self._content_expiry(connection, "input", now, source_until),
                         "terms": work_terms(request),
                         "decision": decision,
                         "reserved": False,
@@ -1172,15 +1230,9 @@ class WorkStore:
                             )
                         else:
                             if self.accounting.active(connection):
-                                prepared = self.accounting.prepare(
-                                    connection,
-                                    "work_reservation_admitted",
-                                    self._capacity_subject,
-                                    capacity_key(sender, row["request_id"]),
-                                    capacity_state(capacity, row, limits=limits, absent=True),
+                                prepared = self._reserve_pending_admission(
+                                    connection, capacity, row, limits, source_until
                                 )
-                                if prepared is None:
-                                    raise ServiceFault("journal_capture_pending")
                                 require_peer(
                                     self.store,
                                     connection,
@@ -1189,7 +1241,9 @@ class WorkStore:
                                     agent=str(sender),
                                 )
                                 self.disclosures.assert_current(connection, identity, permission)
-                                if datetime.now(UTC) >= min(ends, row["delete_by"]):
+                                if datetime.now(UTC) >= min(
+                                    row["accept_ends_at"], row["delete_by"]
+                                ):
                                     raise ServiceFault("content_expired", 410)
                             connection.execute(
                                 text(
@@ -1245,11 +1299,10 @@ class WorkStore:
                         raise ServiceFault("conflict", 409)
                 result = self._receipt(connection, identity, content)
                 if prepared is not None:
-                    self.accounting.save(
-                        connection,
-                        prepared,
-                        capacity_state(capacity_row(connection), row, limits=limits),
-                    )
+                    after = capacity_state(capacity_row(connection), row, limits=limits)
+                    if after != prepared.plan.proposal:
+                        raise ServiceFault("journal_capacity_plan_stale", 409)
+                    self.accounting.save(connection, prepared, after)
             # Admission runs through the bounded durable coordinator. Remote
             # root/approval availability must not delay a recorded delivery reply.
             return result

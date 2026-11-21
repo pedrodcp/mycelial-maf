@@ -5797,6 +5797,9 @@ class TransactionState(JournalModel):
     state: Literal["pending", "committed"]
     intentReceipt: AppendReceipt
     terminalReceipt: AppendReceipt | None
+    accountingPlan: AccountingChangePlan | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -5805,6 +5808,10 @@ class TransactionState(JournalModel):
             (self.state == "pending") != (self.terminalReceipt is None)
         ):
             raise ValueError("journal_invalid_transaction_state")
+        if self.accountingPlan is not None and (
+            accounting_change_binding(self.accountingPlan) != self.intentReceipt.bindingSha256
+        ):
+            raise ValueError("journal_invalid_accounting_intent")
         terminal = self.terminalReceipt
         if terminal is not None and (
             terminal.phase != "commit"
@@ -7035,6 +7042,7 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                         "work_tasks",
                         "approvals",
                         "work_capacity",
+                        "publication_usage",
                         "worker_jobs",
                         "worker_checkpoints",
                         "retention_records",

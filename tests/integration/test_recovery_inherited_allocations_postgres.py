@@ -358,7 +358,15 @@ def test_first_stopped_task_observation_keeps_continuation_closed_until_settleme
 )
 @pytest.mark.parametrize(
     "work_environment",
-    [{"acceptance": 120, "outstanding": 1, "capture_root": True, "custody_bytes": 67108864}],
+    [
+        {
+            "acceptance": 120,
+            "outstanding": 1,
+            "capture_root": True,
+            "custody_bytes": 67108864,
+            "requests": 1,
+        }
+    ],
     indirect=True,
 )
 def test_narrowed_claim_waits_for_own_proof_and_joins_observation_and_settlement(
@@ -466,15 +474,15 @@ def test_narrowed_claim_waits_for_own_proof_and_joins_observation_and_settlement
                     if custody_stopped:
                         with pytest.raises(ServiceFault, match="journal_unavailable"):
                             pending.result(timeout=12)
+                        with pytest.raises(ServiceFault, match="journal_capture_pending"):
+                            e.units.allocate(binding)
+                        with pytest.raises(ServiceFault, match="journal_capture_pending"):
+                            e.units.reconcile(allocation)
+                        assert _usage(operator, goal_id) == (1, 1, 1)
                 finally:
                     if custody_stopped:
                         journal.start_custodian()
 
-        with pytest.raises(ServiceFault, match="journal_capture_pending"):
-            e.units.allocate(binding)
-        with pytest.raises(ServiceFault, match="journal_capture_pending"):
-            e.units.reconcile(allocation)
-        assert _usage(operator, goal_id) == (1, 1, 1)
         narrowed = claimant.claim(allocation, binding)
         assert narrowed["inheritedLimits"]["delegationDepth"] == 2
         assert narrowed["revision"] == first["revision"] + 1
@@ -506,8 +514,21 @@ def test_narrowed_claim_waits_for_own_proof_and_joins_observation_and_settlement
         settled = e.units.reconcile(allocation)
         assert settled["revision"] == accepted_limits["revision"] + 1
         assert settled["claimedAt"] == first["claimedAt"]
+        denied_binding = {**binding, "requestId": str(uuid4()), "operationId": str(uuid4())}
+        for _ in range(2):
+            with pytest.raises(ServiceFault, match="request_allowance_exhausted"):
+                e.units.allocate(denied_binding)
         assert _usage(operator, goal_id) == (1, 1, 0)
         evidence = read_restore_prefix(journal)
+        blocks = [
+            entry["record"]["data"]
+            for entry in evidence["records"]
+            if entry["record"]["data"].get("kind") == "accounting_changed"
+            and entry["record"]["data"]["plan"]["operation"] == "goal_request_exhausted"
+        ]
+        assert len(blocks) == 1
+        assert blocks[0]["plan"]["before"]["budget"] == blocks[0]["after"]["budget"]
+        assert blocks[0]["after"]["lifecycle"] == "blocked"
         states = [
             entry["record"]["data"]["after"]
             for entry in evidence["records"]

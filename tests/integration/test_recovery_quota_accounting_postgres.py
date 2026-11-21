@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import httpx2
 import pytest
+from psycopg import sql
 from sqlalchemy import text
 
 from mycelial.services.database import create_pool
@@ -42,7 +43,9 @@ def test_pending_quota_blocks_competing_enrollment_and_exact_retry_reuses_charge
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for source in registry["authorities"][0]["sources"]:
-            source["scopes"] = ["accounting"]
+            source["scopes"] = (
+                ["accounting"] if source["role"] == "producer" else ["accounting", "fencing"]
+            )
         journal.replace_registry(registry)
         journal.start_custodian()
         container = start_service(
@@ -126,7 +129,21 @@ def test_pending_quota_blocks_competing_enrollment_and_exact_retry_reuses_charge
         finally:
             engine.dispose()
         fixture.docker("stop", "--time", "1", container)
+        # Only this NetworkFixture invocation owns this generated database.
+        with fixture.connect() as administrator:
+            administrator.execute(
+                sql.SQL("DROP DATABASE {} WITH (FORCE)").format(
+                    sql.Identifier(settings.database.name)
+                )
+            )
+            assert (
+                administrator.execute(
+                    "SELECT 1 FROM pg_database WHERE datname=%s", (settings.database.name,)
+                ).fetchone()
+                is None
+            )
         retained = read_restore_prefix(journal)
+        assert "records" in retained, retained
         terminals = [
             entry["record"]["data"]
             for entry in retained["records"]

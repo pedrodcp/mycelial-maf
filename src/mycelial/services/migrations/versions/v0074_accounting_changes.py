@@ -26,7 +26,7 @@ def upgrade() -> None:
         profile_sha256 varchar(64) NOT NULL CHECK(profile_sha256 ~ '^[0-9a-f]{64}$'),
         mutation_xid varchar(20) NOT NULL CHECK(mutation_xid ~ '^[0-9]{1,20}$'),
         capsule jsonb NOT NULL CHECK(jsonb_typeof(capsule)='object'
-            AND octet_length(capsule::text)<=8192),
+            AND octet_length(capsule::text)<=24576),
         intent_receipt jsonb NOT NULL CHECK(jsonb_typeof(intent_receipt)='object'
             AND octet_length(intent_receipt::text)<=3072),
         terminal_receipt jsonb CHECK(jsonb_typeof(terminal_receipt)='object'

@@ -61,7 +61,7 @@ def _clock(value: Any) -> str:
 
 
 def capacity_state(
-    capacity: RowMapping,
+    capacity: RowMapping | dict[str, Any],
     row: dict[str, Any],
     *,
     limits: dict[str, Any] | None = None,

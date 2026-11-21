@@ -17,7 +17,7 @@ from sqlalchemy import Connection, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.goals import GoalStore, goal_accounting_state, timestamp
-from mycelial.services.recovery_goal_accounting_types import GoalRenewalFacts
+from mycelial.services.recovery_goal_accounting_types import GoalAccountingState, GoalRenewalFacts
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
 from mycelial.services.work import digest
@@ -63,16 +63,33 @@ class RenewalStore:
             .one_or_none()
         )
         capture = self.goals.accounting
-        prepared = capture.prepare(
-            connection,
-            "goal_renewal_policy",
-            row["goal_id"],
-            accounting_key,
-            goal_accounting_state(row, self._floor(previous))
-            if capture.active(connection)
-            else None,
-            request_sha256=digest(reference),
-        )
+        prepared = None
+        pinned = None
+        if capture.active(connection):
+            proposal = goal_accounting_state(
+                row,
+                GoalRenewalFacts(
+                    policySha256=reference["sha256"],
+                    intervalIndex=floor,
+                    recordedAt=timestamp(now),
+                    targetRequestRemaining=body.get("targetRequestRemaining"),
+                    targetRevisionRemaining=body.get("targetRevisionRemaining"),
+                ),
+            )
+            prepared = capture.prepare(
+                connection,
+                "goal_renewal_policy",
+                row["goal_id"],
+                accounting_key,
+                goal_accounting_state(row, self._floor(previous)),
+                request_sha256=digest(reference),
+                proposal=proposal,
+            )
+            pinned = prepared.plan.proposal if prepared is not None else None
+            if not isinstance(pinned, GoalAccountingState) or pinned.renewal is None:
+                raise ServiceFault("journal_capture_pending")
+            now = datetime.fromisoformat(pinned.renewal.recordedAt)
+            floor = pinned.renewal.intervalIndex
         if previous is None:
             charge(connection, 2048, 0)
         connection.execute(
@@ -83,21 +100,8 @@ class RenewalStore:
             ),
             dict(goal=row["goal_id"], ref=rfc8785.dumps(reference).decode(), now=now, floor=floor),
         )
-        if prepared is not None:
-            capture.save(
-                connection,
-                prepared,
-                goal_accounting_state(
-                    row,
-                    GoalRenewalFacts(
-                        policySha256=reference["sha256"],
-                        intervalIndex=floor,
-                        recordedAt=timestamp(now),
-                        targetRequestRemaining=body.get("targetRequestRemaining"),
-                        targetRevisionRemaining=body.get("targetRevisionRemaining"),
-                    ),
-                ),
-            )
+        if isinstance(pinned, GoalAccountingState):
+            capture.save(connection, prepared, pinned)
 
     @staticmethod
     def _floor(cursor: Any) -> GoalRenewalFacts | None:
@@ -199,15 +203,10 @@ class RenewalStore:
             if prior is not None:
                 return dict(prior)
             key = uuid5(goal, f"goal_renewal:{cursor['policy_ref']['sha256']}:{index}")
-            prepared = capture.prepare(
-                connection,
-                "goal_renewal",
-                goal,
-                key,
+            before = (
                 goal_accounting_state(row, self._floor(cursor))
                 if capture.active(connection)
-                else None,
-                request_sha256=digest({"index": index, "policy": cursor["policy_ref"]["sha256"]}),
+                else None
             )
             budget = record["workBudget"]
             renewal: dict[str, Any] = dict(
@@ -226,6 +225,54 @@ class RenewalStore:
                 renewal[prefix + "Before"] = dict(ceiling=budget[ceiling], used=budget[used])
                 budget[ceiling] = max(budget[ceiling], budget[used] + policy[target])
                 renewal[prefix + "After"] = dict(ceiling=budget[ceiling], used=budget[used])
+            # Only allowance blockers may clear. Renewal cannot restore execution,
+            # disclosure, membership or an explicit suspension's authority.
+            blockers = list(record.get("blockers", []))
+            for reason, ceiling, used in (
+                ("request_allowance_exhausted", "requestLimit", "requestsUsed"),
+                ("revision_allowance_exhausted", "revisionLimit", "revisionsUsed"),
+            ):
+                if budget[ceiling] > budget[used]:
+                    blockers = [item for item in blockers if item != reason]
+            record["blockers"] = blockers
+            if record["lifecycle"] == "blocked" and not blockers:
+                record["lifecycle"] = "active"
+            record.update(revision=record["revision"] + 1, updatedAt=timestamp(now))
+            prepared = None
+            pinned = None
+            if before is not None:
+                proposal = goal_accounting_state(
+                    row,
+                    GoalRenewalFacts(
+                        policySha256=cursor["policy_ref"]["sha256"],
+                        intervalIndex=index,
+                        renewalId=renewal["renewalId"],
+                        recordedAt=renewal["renewedAt"],
+                        targetRequestRemaining=renewal["targetRequestRemaining"],
+                        targetRevisionRemaining=renewal["targetRevisionRemaining"],
+                    ),
+                )
+                prepared = capture.prepare(
+                    connection,
+                    "goal_renewal",
+                    goal,
+                    key,
+                    before,
+                    request_sha256=digest(
+                        {"index": index, "policy": cursor["policy_ref"]["sha256"]}
+                    ),
+                    proposal=proposal,
+                )
+                pinned = prepared.plan.proposal if prepared is not None else None
+                if (
+                    not isinstance(pinned, GoalAccountingState)
+                    or pinned.renewal is None
+                    or pinned.renewal.renewalId is None
+                ):
+                    raise ServiceFault("journal_capture_pending")
+                renewal["renewalId"] = pinned.renewal.renewalId
+                renewal["renewedAt"] = pinned.renewal.recordedAt
+                record["updatedAt"] = pinned.updatedAt
             validate_record("RenewalRecord", renewal)
             encoded = rfc8785.dumps(renewal)
             charge(connection, 1024 + len(encoded), 0)
@@ -242,36 +289,13 @@ class RenewalStore:
                     record=encoded.decode(),
                 ),
             )
-            # Only allowance blockers may clear. Renewal cannot restore execution,
-            # disclosure, membership or an explicit suspension's authority.
-            blockers = list(record.get("blockers", []))
-            for reason, ceiling, used in (
-                ("request_allowance_exhausted", "requestLimit", "requestsUsed"),
-                ("revision_allowance_exhausted", "revisionLimit", "revisionsUsed"),
-            ):
-                if budget[ceiling] > budget[used]:
-                    blockers = [item for item in blockers if item != reason]
-            record["blockers"] = blockers
-            if record["lifecycle"] == "blocked" and not blockers:
-                record["lifecycle"] = "active"
-            record.update(revision=record["revision"] + 1, updatedAt=timestamp(now))
             if not self.goals.save(connection, row, unexpired=True):
                 raise ServiceFault("goal_stopped", 409)
-            if prepared is not None:
+            if isinstance(pinned, GoalAccountingState):
                 capture.save(
                     connection,
                     prepared,
-                    goal_accounting_state(
-                        row,
-                        GoalRenewalFacts(
-                            policySha256=cursor["policy_ref"]["sha256"],
-                            intervalIndex=index,
-                            renewalId=renewal["renewalId"],
-                            recordedAt=renewal["renewedAt"],
-                            targetRequestRemaining=renewal["targetRequestRemaining"],
-                            targetRevisionRemaining=renewal["targetRevisionRemaining"],
-                        ),
-                    ),
+                    goal_accounting_state(row, pinned.renewal),
                 )
         capture.publish(key)
         return renewal

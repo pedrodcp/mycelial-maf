@@ -144,6 +144,47 @@ class GoalStore:
         """Fence fresh pursuit on the owning goal budget and reservation evidence."""
         self.accounting.require(connection, "goals", goal)
 
+    def block_exhausted_request_allowance(
+        self, connection: Connection, row: dict[str, Any]
+    ) -> UUID | None:
+        """Record an exhausted budget denial once without changing cumulative use."""
+        record = row["record"]
+        blocker = "request_allowance_exhausted"
+        blockers = record.get("blockers", [])
+        if blocker in blockers and record["lifecycle"] != "active":
+            return None
+        updated = {
+            **record,
+            "lifecycle": "blocked" if record["lifecycle"] == "active" else record["lifecycle"],
+            "blockers": list(dict.fromkeys([*blockers, blocker])),
+            "revision": record["revision"] + 1,
+            "updatedAt": timestamp(
+                max(datetime.now(UTC), datetime.fromisoformat(record["updatedAt"]))
+            ),
+        }
+        key = uuid5(row["goal_id"], f"goal_request_exhausted:{record['revision']}")
+        prepared = None
+        if self.accounting.active(connection):
+            before = goal_accounting_state(row)
+            proposal = goal_accounting_state({**row, "record": updated})
+            prepared = self.accounting.prepare(
+                connection,
+                "goal_request_exhausted",
+                row["goal_id"],
+                key,
+                before,
+                mandatory=True,
+                proposal=proposal,
+            )
+            if prepared is not None and isinstance(prepared.plan.proposal, GoalAccountingState):
+                updated["updatedAt"] = prepared.plan.proposal.updatedAt
+        row["record"] = updated
+        self.save(connection, row)
+        if prepared is None:
+            return None
+        self.accounting.save(connection, prepared, goal_accounting_state(row))
+        return key
+
     def save(
         self,
         connection: Connection,
@@ -423,6 +464,7 @@ class GoalStore:
                     "runningTaskLimit",
                 )
             }
+            created = {"goal_id": goal, "record": record, "inherited_limits": inherited}
             prepared = self.accounting.prepare(
                 connection,
                 "goal_submit",
@@ -430,7 +472,15 @@ class GoalStore:
                 key,
                 None,
                 request_sha256=command_digest(target, body),
+                proposal=goal_accounting_state(created) if captured else None,
             )
+            if prepared is not None:
+                pinned = prepared.plan.proposal
+                if not isinstance(pinned, GoalAccountingState):
+                    raise ServiceFault("journal_capture_pending")
+                record["updatedAt"] = pinned.updatedAt
+                if goal_accounting_state(created) != pinned:
+                    raise ServiceFault("journal_conflict", 409)
             input_id = uuid4() if "inputRef" in body else None
             input_size = len(rfc8785.dumps(body["inputRef"])) if input_id else 0
             charge(connection, GOAL_CONTROL_BYTES, input_size)
@@ -455,9 +505,7 @@ class GoalStore:
                 self.accounting.save(
                     connection,
                     prepared,
-                    goal_accounting_state(
-                        {"goal_id": goal, "record": record, "inherited_limits": inherited}
-                    ),
+                    goal_accounting_state(created),
                 )
             if input_id:
                 record["inputRef"] = body["inputRef"]

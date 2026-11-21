@@ -221,7 +221,6 @@ class AllocationStore:
                 {key: value for key, value in ancestor["limits"].items() if type(value) is int}
                 for ancestor in state["ancestors"]
             )
-            limits = self.goals.policy.limits(connection, inherited)
             providers: list[UUID] = []
             ancestor = parent_record
             visited: set[str] = set()
@@ -242,9 +241,23 @@ class AllocationStore:
                 ).scalar_one_or_none()
                 if previous is None:
                     raise ServiceFault("parent_task_authority_unavailable", 403)
+                previous_row = self._load(connection, previous)
+                ancestor = previous_row["record"]
                 if self.store.settings.recovery_journal_profile is not None:
                     require_allocation_publication(self.store, connection, previous)
-                ancestor = self._load(connection, previous)["record"]
+                    if (
+                        not previous_row["reservation_held"]
+                        or not previous_row["continuation_open"]
+                    ):
+                        raise ServiceFault("parent_task_authority_unavailable", 403)
+                    inherited.append(
+                        {
+                            key: value
+                            for key, value in ancestor.get("inheritedLimits", {}).items()
+                            if type(value) is int
+                        }
+                    )
+            limits = self.goals.policy.limits(connection, inherited)
             depth = len(providers) + 1
             DelegationBounds(
                 tuple(providers),
@@ -440,6 +453,7 @@ class AllocationStore:
         parent_state = self._parent(binding)
         goal = UUID(binding["rootGoalRef"]["goalId"])
         error: ServiceFault | None = None
+        exhaustion: UUID | None = None
         result: dict[str, Any] = {}
         try:
             with self.store.pools.ordinary.begin() as connection:
@@ -482,21 +496,7 @@ class AllocationStore:
                 if row["record"]["kind"] != "standing" or binding["scope"] != "goal_plan":
                     ceiling = min(ceiling, limits["goalRequestUnits"])
                 if budget["requestsUsed"] >= ceiling:
-                    record = row["record"]
-                    record.update(
-                        lifecycle="blocked"
-                        if record["lifecycle"] in {"active", "blocked"}
-                        else record["lifecycle"],
-                        blockers=list(
-                            dict.fromkeys(
-                                [*record.get("blockers", []), "request_allowance_exhausted"]
-                            )
-                        ),
-                        revision=record["revision"] + 1,
-                        updatedAt=timestamp(datetime.now(UTC)),
-                    )
-                    self.goals.save(connection, row)
-                    # Commit this blocker/owner notification before returning denial.
+                    exhaustion = self.goals.block_exhausted_request_allowance(connection, row)
                     error = ServiceFault("request_allowance_exhausted", 409)
                 else:
                     self._close_elapsed(connection, goal)
@@ -550,6 +550,8 @@ class AllocationStore:
                     )
                     self.goals.save(connection, row)
             if error is not None:
+                if exhaustion is not None:
+                    self.goals.accounting.publish(exhaustion)
                 raise error
             return result
         except SQLAlchemyError:

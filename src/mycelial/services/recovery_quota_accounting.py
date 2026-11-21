@@ -60,10 +60,21 @@ class QuotaCaptureTransaction:
         self._publication: dict[UUID, None] = {}
         self._deadline: float | None = None
         self._has_fresh_charge = False
+        self._gap = False
 
     def publish(self, key: UUID) -> None:
         """Publish a nested owner relay only if this transaction commits."""
         self._publication[key] = None
+
+    def mark_gap(self) -> None:
+        """Return pending proof after a mandatory SQL transaction commits."""
+        self._gap = True
+
+    def custody_deadline(self) -> float:
+        """Bound combined reservation I/O while the owner holds its SQL lock."""
+        if self._deadline is None:
+            self._deadline = time.monotonic() + 1.5
+        return self._deadline
 
     def prepare(
         self,
@@ -108,8 +119,6 @@ class QuotaCaptureTransaction:
             raise ServiceFault("rate_limited", 429)
         xid = connection.execute(text("SELECT pg_current_xact_id()::text")).scalar_one()
         key = uuid5(NAMESPACE_URL, f"mycelial:quota:v1:{self.instance}:{xid}:{kind}:{subject}")
-        if self._deadline is None:
-            self._deadline = time.monotonic() + 2
         prepared = self.capture.prepare(
             connection,
             "storage_adjustment" if kind == "storage" else "publisher_adjustment",
@@ -117,7 +126,6 @@ class QuotaCaptureTransaction:
             key,
             before,
             mandatory=safety,
-            deadline=self._deadline,
         )
         if prepared is not None:
             self._changes[(kind, subject)] = prepared
@@ -192,4 +200,4 @@ class QuotaCaptureTransaction:
                 gap = True
             else:
                 keys.append(UUID(prepared.plan.changeId))
-        return list(dict.fromkeys([*keys, *self._publication])), gap
+        return list(dict.fromkeys([*keys, *self._publication])), gap or self._gap

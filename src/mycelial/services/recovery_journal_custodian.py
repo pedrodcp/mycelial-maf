@@ -2248,10 +2248,14 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     reconciliation=transaction.intent.signed.record.data.reconciliation,
                 )
+            accounting = transaction.intent.signed.record.data
             return TransactionState(
                 state="committed" if transaction.terminal else "pending",
                 intentReceipt=receipt,
                 terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                accountingPlan=accounting.plan
+                if isinstance(accounting, AccountingChangeIntent)
+                else None,
             )
         if source.role != "producer":
             raise ServiceFault("journal_forbidden", 403)

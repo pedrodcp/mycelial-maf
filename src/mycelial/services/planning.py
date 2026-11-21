@@ -29,6 +29,7 @@ from mycelial.services.origins import OriginStore
 from mycelial.services.recovery_first_bound import record_id
 from mycelial.services.recovery_goal_accounting_types import (
     PlanAccountingState,
+    PlanCheckAccountingFacts,
     PlanStepAccountingFacts,
 )
 from mycelial.services.recovery_records import (
@@ -86,6 +87,7 @@ def _plan_accounting_state(
     *,
     predecessor: UUID | None = None,
     retained_operations: list[str] | None = None,
+    retained_check_invocations: list[str] | None = None,
 ) -> PlanAccountingState:
     return PlanAccountingState.model_validate(
         {
@@ -101,6 +103,7 @@ def _plan_accounting_state(
             "step": step,
             "predecessorAttemptId": str(predecessor) if predecessor else None,
             "retainedOperations": retained_operations or [],
+            "retainedCheckInvocations": retained_check_invocations or [],
         }
     )
 
@@ -116,6 +119,38 @@ def _step_accounting_facts(
         inputDueBy=timestamp(row["input_due_by"]),
         completeBy=timestamp(row["complete_by"]),
         released=released,
+    )
+
+
+def _first_step_reservation(
+    step: PlanStepAccountingFacts,
+    identifier: str,
+    limits: dict[str, Any],
+    row: dict[str, Any],
+) -> dict[str, Any]:
+    """Reuse the first held slot and refuse fresh work after its original bounds."""
+    started = datetime.fromisoformat(step.startedAt)
+    accepted_by = datetime.fromisoformat(step.acceptBy)
+    input_due = datetime.fromisoformat(step.inputDueBy)
+    complete = datetime.fromisoformat(step.completeBy)
+    deadline = row["record"].get("deadline")
+    if step.released or step.stepSha256 != digest(identifier):
+        raise ServiceFault("journal_capture_pending")
+    if datetime.now(UTC) >= accepted_by:
+        raise ServiceFault("plan_step_closed", 409)
+    if (
+        complete > started + timedelta(seconds=limits["completionSeconds"])
+        or accepted_by > started + timedelta(seconds=limits["acceptanceSeconds"])
+        or input_due > started + timedelta(seconds=limits["inputDeliverySeconds"])
+        or (deadline is not None and complete > datetime.fromisoformat(deadline))
+    ):
+        raise ServiceFault("planning_authority_unavailable", 403)
+    return dict(
+        operation_id=UUID(step.operationId),
+        started_at=started,
+        accept_by=accepted_by,
+        input_due_by=input_due,
+        complete_by=complete,
     )
 
 
@@ -608,38 +643,62 @@ class PlanningStore:
                 next_revision = budget["revisionsUsed"] + 1
                 key = _begin_key(goal, next_revision, evaluation)
                 capture = self.goals.accounting
-                prepared = capture.prepare(
-                    connection,
-                    "plan_begin",
-                    goal,
-                    key,
-                    goal_accounting_state(row) if capture.active(connection) else None,
-                    request_sha256=digest({"revise": revise}),
-                )
                 now = datetime.now(UTC)
-                budget["revisionsUsed"] += 1
-                row["record"].update(
-                    revision=row["record"]["revision"] + 1, updatedAt=timestamp(now)
-                )
-                self.goals.save(connection, row)
-                complete = now + timedelta(seconds=limits["plannerSeconds"])
+                complete_by = now + timedelta(seconds=limits["plannerSeconds"])
+                bounds = []
                 if "deadline" in row["record"]:
-                    complete = min(complete, datetime.fromisoformat(row["record"]["deadline"]))
+                    bounds.append(datetime.fromisoformat(row["record"]["deadline"]))
                 if evaluation is not None:
                     if not isinstance(admitted, datetime):
                         raise ServiceFault("planning_authority_unavailable", 403)
-                    complete = min(complete, admitted)
-                run = dict(
+                    bounds.append(admitted)
+                run: dict[str, Any] = dict(
                     attempt_id=uuid4(),
                     goal_id=goal,
                     holder=self.holder,
                     state="planning",
                     plan_id=uuid4(),
-                    revision=budget["revisionsUsed"],
-                    complete_by=complete,
+                    revision=next_revision,
+                    complete_by=min([complete_by, *bounds]),
                     evaluation_id=evaluation,
                     created_at=now,
                 )
+                record = row["record"]
+                advanced = record | {
+                    "revision": record["revision"] + 1,
+                    "updatedAt": timestamp(now),
+                    "workBudget": budget | {"revisionsUsed": next_revision},
+                }
+                prepared = None
+                if capture.active(connection):
+                    prepared = capture.prepare(
+                        connection,
+                        "plan_begin",
+                        goal,
+                        key,
+                        goal_accounting_state(row),
+                        request_sha256=digest({"revise": revise}),
+                        proposal=_plan_accounting_state(run, row | {"record": advanced}),
+                    )
+                if prepared is not None:
+                    first = prepared.plan.proposal
+                    if not isinstance(first, PlanAccountingState):
+                        raise ServiceFault("journal_capture_pending")
+                    run.update(
+                        attempt_id=UUID(first.attemptId),
+                        plan_id=UUID(first.planId),
+                        holder=UUID(first.holderId),
+                        created_at=datetime.fromisoformat(first.createdAt),
+                        complete_by=datetime.fromisoformat(first.completeBy),
+                    )
+                    current_bound = run["created_at"] + timedelta(seconds=limits["plannerSeconds"])
+                    if run["complete_by"] > min([current_bound, *bounds]):
+                        raise ServiceFault("planning_authority_unavailable", 403)
+                    advanced["updatedAt"] = first.createdAt
+                    if _plan_accounting_state(run, row | {"record": advanced}) != first:
+                        raise ServiceFault("journal_capture_pending")
+                row["record"] = advanced
+                self.goals.save(connection, row)
                 charge(connection, 4096, 0)
                 connection.execute(
                     text(
@@ -656,6 +715,8 @@ class PlanningStore:
         self.goals.accounting.publish(key)
         if exhausted:
             raise ServiceFault("revision_allowance_exhausted", 409)
+        if run["holder"] != self.holder:
+            raise ServiceFault("planning_in_progress", 409)
         return run
 
     def _publish_begin_retry(
@@ -985,6 +1046,13 @@ class PlanningStore:
                     ),
                     {"id": attempt},
                 ).scalars()
+                retained_checks = connection.execute(
+                    text(
+                        "SELECT invocation_id::text FROM control.plan_checks "
+                        "WHERE attempt_id=:id ORDER BY 1"
+                    ),
+                    {"id": attempt},
+                ).scalars()
                 capture.save(
                     connection,
                     prepared,
@@ -993,6 +1061,7 @@ class PlanningStore:
                         row,
                         predecessor=previous["attempt_id"] if previous else None,
                         retained_operations=list(retained),
+                        retained_check_invocations=list(retained_checks),
                     ),
                 )
             if run.get("evaluation_id") is not None:
@@ -1384,15 +1453,34 @@ class PlanningStore:
             accept = min(complete, now + timedelta(seconds=limits["acceptanceSeconds"]))
             due = min(complete, now + timedelta(seconds=limits["inputDeliverySeconds"]))
             key = uuid5(session.attempt_id, f"plan_step_prepare:{digest(identifier)}")
-            prepared = capture.prepare(
-                connection,
-                "plan_step_prepare",
-                goal,
-                key,
-                _plan_accounting_state(run, row) if capture.active(connection) else None,
-                request_sha256=digest({"step": identifier, "artifactId": str(artifact)}),
-            )
             operation = uuid4()
+            reservation: dict[str, Any] = dict(
+                operation_id=operation,
+                started_at=now,
+                accept_by=accept,
+                input_due_by=due,
+                complete_by=complete,
+            )
+            prepared = None
+            if capture.active(connection):
+                before = _plan_accounting_state(run, row)
+                proposed_step = _step_accounting_facts(identifier, reservation, released=False)
+                prepared = capture.prepare(
+                    connection,
+                    "plan_step_prepare",
+                    goal,
+                    key,
+                    before,
+                    request_sha256=digest({"step": identifier, "artifactId": str(artifact)}),
+                    proposal=before.model_copy(update={"step": proposed_step}),
+                )
+            if prepared is not None:
+                first = prepared.plan.proposal
+                if not isinstance(first, PlanAccountingState) or first.step is None:
+                    raise ServiceFault("journal_capture_pending")
+                reservation = _first_step_reservation(first.step, identifier, limits, row)
+                if _plan_accounting_state(run, row, first.step) != first:
+                    raise ServiceFault("journal_capture_pending")
             charge(connection, 8192, 0)
             connection.execute(
                 text(
@@ -1402,26 +1490,16 @@ class PlanningStore:
                 dict(
                     id=session.attempt_id,
                     step=identifier,
-                    operation=operation,
+                    operation=reservation["operation_id"],
                     artifact=artifact,
-                    now=now,
-                    accept=accept,
-                    due=due,
-                    complete=complete,
+                    now=reservation["started_at"],
+                    accept=reservation["accept_by"],
+                    due=reservation["input_due_by"],
+                    complete=reservation["complete_by"],
                 ),
             )
             if prepared is not None:
-                step_facts = _step_accounting_facts(
-                    identifier,
-                    dict(
-                        operation_id=operation,
-                        started_at=now,
-                        accept_by=accept,
-                        input_due_by=due,
-                        complete_by=complete,
-                    ),
-                    released=False,
-                )
+                step_facts = _step_accounting_facts(identifier, reservation, released=False)
                 capture.save(connection, prepared, _plan_accounting_state(run, row, step_facts))
         capture.publish(key)
         return session
@@ -1567,38 +1645,101 @@ class PlanningStore:
         satisfaction/lifecycle. Failed or interrupted checks remain unverified;
         retry/reassessment belongs to the next ticket's durable event controller.
         """
-        from mycelial.services.work import digest
-
         if self.decisions is None:
             raise ServiceFault("goal_check_unavailable", 403)
+        self._publish_check_retry(identity, goal, identifier)
+        capture = self.goals.accounting
+        check_facts: PlanCheckAccountingFacts | None = None
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
-            self._goal(connection, goal)
+            row = self._goal(connection, goal)
             run = self._run(connection, goal, "active")
             if run is None:
                 raise ServiceFault("plan_unavailable", 404)
             _, graph = self._body(connection, run)
             self._approved(connection, run, graph)
+            previous = connection.execute(
+                text("""
+                    SELECT state,input_sha256 FROM control.plan_checks
+                    WHERE attempt_id=:id AND step_id=:step
+                """),
+                {"id": run["attempt_id"], "step": identifier},
+            ).one_or_none()
             outcomes, outputs, _ = self._outcomes(connection, run, graph)
+            if previous is not None:
+                outcomes.pop(identifier, None)
             if identifier not in graph.ready(outcomes):
                 raise ServiceFault("plan_dependency_unverified", 409)
             step = next(step for step in graph.steps if step["stepId"] == identifier)
             if step["kind"] != "subgoal":
                 raise ServiceFault("invalid_request", 400)
             value = self._subgoal_input(connection, run, graph, identifier, outputs)
+            input_digest = digest(value)
+            if previous is not None:
+                if previous.input_sha256 != input_digest:
+                    raise ServiceFault("plan_dependency_unverified", 409)
+                return str(previous.state)
             definition = self.policy.require_definition(
                 connection, "goal_type", step["goalTypeRef"], pinned=True
             )
-            previous = connection.execute(
-                text(
-                    "SELECT state FROM control.plan_checks WHERE attempt_id=:id AND step_id=:step"
-                ),
-                {"id": run["attempt_id"], "step": identifier},
-            ).scalar_one_or_none()
-            if previous is not None:
-                return str(previous)
             invocation = uuid4()
-            check_invocations = [str(uuid4()) for _ in definition["satisfactionCheckRefs"]]
+            references = definition["satisfactionCheckRefs"]
+            check_invocations = [str(uuid4()) for _ in references]
+            limits = self.policy.limits(connection, [row["inherited_limits"]])
+            now = datetime.now(UTC)
+            deadline = now + timedelta(seconds=limits["plannerSeconds"])
+            goal_deadline = row["record"].get("deadline")
+            if goal_deadline is not None:
+                deadline = min(deadline, datetime.fromisoformat(goal_deadline))
+            key = uuid5(run["attempt_id"], f"plan_check_begin:{digest(identifier)}")
+            prepared = None
+            if capture.active(connection):
+                if len(check_invocations) > 128:
+                    raise ServiceFault("goal_check_limit", 403)
+                before = _plan_accounting_state(run, row)
+                proposed = PlanCheckAccountingFacts(
+                    stepSha256=digest(identifier),
+                    invocationId=str(invocation),
+                    checkInvocations=check_invocations,
+                    inputSha256=input_digest,
+                    startedAt=timestamp(now),
+                    completeBy=timestamp(deadline),
+                    state="checking",
+                )
+                prepared = capture.prepare(
+                    connection,
+                    "plan_check_begin",
+                    goal,
+                    key,
+                    before,
+                    request_sha256=digest({"inputSha256": input_digest, "checks": references}),
+                    proposal=before.model_copy(update={"check": proposed}),
+                )
+                if prepared is None or not isinstance(prepared.plan.proposal, PlanAccountingState):
+                    raise ServiceFault("journal_capture_pending")
+                first = prepared.plan.proposal
+                check_facts = first.check
+                if check_facts is None or (
+                    check_facts.stepSha256 != proposed.stepSha256
+                    or check_facts.inputSha256 != input_digest
+                    or len(check_facts.checkInvocations) != len(references)
+                    or check_facts.state != "checking"
+                    or first != before.model_copy(update={"check": check_facts})
+                ):
+                    raise ServiceFault("journal_capture_pending")
+                started = datetime.fromisoformat(check_facts.startedAt)
+                deadline = datetime.fromisoformat(check_facts.completeBy)
+                if (
+                    deadline > started + timedelta(seconds=limits["plannerSeconds"])
+                    or (
+                        goal_deadline is not None
+                        and deadline > datetime.fromisoformat(goal_deadline)
+                    )
+                    or datetime.now(UTC) >= deadline
+                ):
+                    raise ServiceFault("goal_check_unavailable", 403)
+                invocation = UUID(check_facts.invocationId)
+                check_invocations = check_facts.checkInvocations
             charge(connection, 4096, 0)
             connection.execute(
                 text(
@@ -1610,19 +1751,17 @@ class PlanningStore:
                     "step": identifier,
                     "invocation": invocation,
                     "checks": rfc8785.dumps(check_invocations).decode(),
-                    "sha": digest(value),
+                    "sha": input_digest,
                 },
             )
-            row = self._goal(connection, goal)
-            limits = self.policy.limits(connection, [row["inherited_limits"]])
-            deadline = datetime.now(UTC) + timedelta(seconds=limits["plannerSeconds"])
-            if "deadline" in row["record"]:
-                deadline = min(deadline, datetime.fromisoformat(row["record"]["deadline"]))
+            if prepared is not None:
+                capture.save(connection, prepared, first)
             context = {"kind": "goal", "goalRef": row["record"]["goalRef"]}
+        capture.publish(key)
         state = "matched"
         try:
             validate_instance(definition["inputSchema"], value["input"])
-            for index, check in enumerate(definition["satisfactionCheckRefs"]):
+            for index, check in enumerate(references):
                 if self.decisions.catalog.decision(check).registration["role"] != "goal_check":
                     raise ServiceFault("goal_check_unavailable", 403)
                 result = self.decisions.execute(
@@ -1644,11 +1783,60 @@ class PlanningStore:
                 self._subgoal_input(connection, run, graph, identifier, outputs)
             ) != digest(value):
                 state = "unverified"
-            connection.execute(
-                text("UPDATE control.plan_checks SET state=:state WHERE invocation_id=:invocation"),
+            key = uuid5(invocation, "plan_check_complete")
+            terminal = None
+            completion = None
+            if check_facts is not None:
+                row = self.goals.load(connection, goal)
+                before = _plan_accounting_state(run, row).model_copy(update={"check": check_facts})
+                terminal = capture.prepare(
+                    connection,
+                    "plan_check_complete",
+                    goal,
+                    key,
+                    before,
+                    mandatory=state == "unverified",
+                )
+                if datetime.now(UTC) >= deadline:
+                    state = "unverified"
+                after = check_facts.model_copy(update={"state": state})
+                completion = before.model_copy(update={"check": after})
+            updated = connection.execute(
+                text("""
+                    UPDATE control.plan_checks SET state=:state
+                    WHERE invocation_id=:invocation AND state='checking'
+                """),
                 {"invocation": invocation, "state": state},
             )
+            if not updated.rowcount:
+                raise ServiceFault("plan_dependency_unverified", 409)
+            if completion is not None:
+                capture.save(connection, terminal, completion)
+        capture.publish(key)
         return state
+
+    def _publish_check_retry(
+        self, identity: AuthenticatedIdentity, goal: UUID, identifier: str
+    ) -> None:
+        """Publish only this spent check; its original decision workers never repeat."""
+        capture = self.goals.accounting
+        with self.store.pools.ordinary.begin() as connection:
+            if not capture.active(connection):
+                return
+            self._manage(connection, identity)
+            run = self._run(connection, goal, "active")
+            if run is None:
+                return
+            invocation = connection.execute(
+                text("""
+                    SELECT invocation_id FROM control.plan_checks
+                    WHERE attempt_id=:id AND step_id=:step
+                """),
+                {"id": run["attempt_id"], "step": identifier},
+            ).scalar_one_or_none()
+        if invocation is not None:
+            capture.publish(uuid5(run["attempt_id"], f"plan_check_begin:{digest(identifier)}"))
+            capture.publish(uuid5(invocation, "plan_check_complete"))
 
     def _subgoal_input(
         self,

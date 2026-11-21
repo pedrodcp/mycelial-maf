@@ -166,6 +166,22 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
             "artifactId": artifact,
         }
         observe = {"operation": "plan_ready", "goalId": goal}
+        assert h.call(prepare | {"interruptAfterAccountingIntent": "plan_step_prepare"}) == {
+            "interruptedAfterAccountingIntent": True,
+        }
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(text("SELECT count(*) FROM control.plan_steps")).scalar_one()
+                == 0
+            )
+        first_proposals = [
+            item["record"]["data"]["plan"]["proposal"]["step"]
+            for item in h.records()
+            if item["record"]["phase"] == "intent"
+            and item["record"]["data"].get("plan", {}).get("operation") == "plan_step_prepare"
+        ]
+        assert len(first_proposals) == 1
+        first = first_proposals[0]
         assert h.call(
             prepare
             | {
@@ -173,6 +189,19 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
                 "interruptAccountingOperation": "plan_step_prepare",
             }
         ) == {"interruptedBeforeTerminal": True}
+        with h.operator.begin() as connection:
+            held = connection.execute(
+                text("""
+                SELECT operation_id,started_at,accept_by,input_due_by,complete_by,released
+                FROM control.plan_steps
+            """)
+            ).one()
+        assert str(held.operation_id) == first["operationId"]
+        assert held.started_at == datetime.fromisoformat(first["startedAt"])
+        assert held.accept_by == datetime.fromisoformat(first["acceptBy"])
+        assert held.input_due_by == datetime.fromisoformat(first["inputDueBy"])
+        assert held.complete_by == datetime.fromisoformat(first["completeBy"])
+        assert not held.released
         assert h.call(observe) == {"error": "journal_capture_pending", "status": 503}
         conflict = h.call(prepare | {"artifactId": str(uuid4())})
         assert conflict == {"error": "conflict", "status": 409}
@@ -266,3 +295,35 @@ def test_standing_renewal_reuses_the_original_interval_after_publication() -> No
             ).scalar_one()
         assert retained == result
         assert "private-renewal-policy" not in json.dumps(h.records())
+
+
+def test_mandatory_goal_expiry_commits_when_the_relay_cannot_fit() -> None:
+    with _harness("accounting_full_relay", custody_bytes=67108864, capture_accounting=True) as h:
+        deadline = datetime.now(UTC) + timedelta(seconds=20)
+        first_goal = _setup(h, deadline=deadline.isoformat().replace("+00:00", "Z"))
+        with h.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.storage_usage SET control_bytes=:bytes"),
+                {"bytes": 128 * 1048576 - 1024},
+            )
+        time.sleep(max(0, (deadline - datetime.now(UTC)).total_seconds() + 0.15))
+        assert h.call({"operation": "goal_read", "goalId": first_goal}) == {
+            "error": "journal_capture_pending",
+            "status": 503,
+        }
+        with h.operator.begin() as connection:
+            state = connection.execute(
+                text("SELECT record FROM control.goals WHERE goal_id=:id"),
+                {"id": first_goal},
+            ).scalar_one()
+            gap = connection.execute(
+                text("""
+                    SELECT count(*) FROM control.recovery_accounting_gaps
+                    WHERE family='goals' AND subject=:id
+                """),
+                {"id": first_goal},
+            ).scalar_one()
+        assert state["lifecycle"] == "expired"
+        assert state["revision"] == 2
+        assert datetime.fromisoformat(state["deadline"]) == deadline
+        assert gap == 1

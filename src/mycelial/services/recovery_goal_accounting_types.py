@@ -112,6 +112,28 @@ class PlanStepAccountingFacts(_ControlFacts):
         return self
 
 
+class PlanCheckAccountingFacts(_ControlFacts):
+    """Keep a spent subgoal check and dependency outcome without its private input."""
+
+    stepSha256: _Digest
+    invocationId: _Id
+    checkInvocations: list[_Id] = Field(min_length=1, max_length=128)
+    inputSha256: _Digest
+    startedAt: _Clock
+    completeBy: _Clock
+    state: Literal["checking", "matched", "unverified"]
+
+    @model_validator(mode="after")
+    def distinct_invocations(self) -> Self:
+        """Keep each spent decision identity distinct and ordered by its approved check."""
+        ids = self.checkInvocations
+        if self.invocationId in ids or len(ids) != len(set(ids)):
+            raise ValueError("goal_accounting_check_invocations")
+        if datetime.fromisoformat(self.startedAt) > datetime.fromisoformat(self.completeBy):
+            raise ValueError("goal_accounting_check_clock")
+        return self
+
+
 class PlanAccountingState(_ControlFacts):
     """Keep the charged attempt and optional reservation facts outside plan content."""
 
@@ -126,8 +148,14 @@ class PlanAccountingState(_ControlFacts):
     completeBy: _Clock
     evaluationId: _Id | None = None
     step: PlanStepAccountingFacts | None = None
+    check: PlanCheckAccountingFacts | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     predecessorAttemptId: _Id | None = None
     retainedOperations: list[_Id] = Field(default_factory=list, max_length=64)
+    retainedCheckInvocations: list[_Id] = Field(
+        default_factory=list, max_length=64, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def charged_attempt(self) -> Self:
@@ -136,8 +164,14 @@ class PlanAccountingState(_ControlFacts):
             self.createdAt
         ) > datetime.fromisoformat(self.completeBy):
             raise ValueError("goal_accounting_invalid_attempt")
-        if self.retainedOperations and self.predecessorAttemptId is None:
+        if (
+            self.retainedOperations or self.retainedCheckInvocations
+        ) and self.predecessorAttemptId is None:
             raise ValueError("goal_accounting_missing_predecessor")
-        if self.retainedOperations != sorted(set(self.retainedOperations)):
+        if self.retainedOperations != sorted(set(self.retainedOperations)) or (
+            self.retainedCheckInvocations != sorted(set(self.retainedCheckInvocations))
+        ):
             raise ValueError("goal_accounting_invalid_reservations")
+        if self.step is not None and self.check is not None:
+            raise ValueError("goal_accounting_step_and_check")
         return self

@@ -5,15 +5,17 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from inspect import unwrap
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from psycopg import sql
 
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
@@ -29,6 +31,7 @@ from tools.recovery_work_fixture import (
     release_acceptance_boundary,
     wait_capacity_boundary,
 )
+from tools.service_fixture import start_service
 
 allocation_case = _allocation_case
 authority_environment = pytest.fixture(scope="function")(unwrap(_authority_environment))
@@ -68,7 +71,13 @@ def _request(e: WorkEnvironment) -> tuple[dict[str, Any], UUID]:
 
 @pytest.mark.parametrize(
     "work_environment",
-    [{**_PROFILE, "provider_acceptance_fault": "block_capacity_admission_terminal"}],
+    [
+        {
+            **_PROFILE,
+            "provider_acceptance_seconds": 60,
+            "provider_acceptance_fault": "block_capacity_admission_terminal",
+        }
+    ],
     indirect=True,
 )
 def test_capacity_admission_waits_for_proof_before_acknowledgement_and_reuse(
@@ -97,11 +106,30 @@ def test_capacity_admission_waits_for_proof_before_acknowledgement_and_reuse(
             e.client.deliver(original, disclosure_receipt=receipt)
         intent = wait_capacity_boundary(fixture, e.container, intent=True)
         assert intent["requestId"] == str(request_id)
-        pending = journal.sdk("transaction", role="reader", transactionId=intent["transactionId"])
+        transaction = intent["transactionId"]
+        pending = journal.sdk("transaction", role="reader", transactionId=transaction)
         assert pending["state"] == "pending" and pending["terminalReceipt"] is None
+        first_plan = pending["accountingPlan"]
+        reserved = first_plan["proposal"]
+        assert reserved["requestId"] == str(request_id)
+        assert reserved["offeredAcceptBy"] == original["payload"]["acceptBy"]
+        first_received = datetime.fromisoformat(reserved["receivedAt"])
+        first_acceptance = datetime.fromisoformat(reserved["acceptEndsAt"])
+        assert first_acceptance - first_received == timedelta(seconds=60)
+        assert first_acceptance < datetime.fromisoformat(reserved["offeredAcceptBy"])
         with pytest.raises(ServiceFault, match="not_found"):
             e.client.request(request_id)
         assert owner.capacity()["revision"] == before["revision"]
+
+        fixture.docker("stop", "--time", "1", e.container)
+        e.container = start_service(
+            fixture,
+            e.settings,
+            os.environ["MYCELIAL_SERVICE_IMAGE"],
+            recovery_journal=journal,
+            accounting_journal=journal,
+            work_acceptance_fault="block_capacity_admission_terminal",
+        )
         allow_capacity_sql(fixture, e.container)
         with pytest.raises(ServiceFault, match="temporarily_unavailable"):
             e.client.deliver(original, disclosure_receipt=receipt)
@@ -136,16 +164,33 @@ def test_capacity_admission_waits_for_proof_before_acknowledgement_and_reuse(
         assert owner.capacity()["pendingUsed"] == held["pendingUsed"] + 1
 
     fixture.docker("stop", "--time", "1", e.container)
+    before_loss = read_restore_prefix(journal)["records"]
+    e.operator.dispose()
+    database = e.settings.database.name
+    assert re.fullmatch(r"service_workprovider_[0-9a-f]{8}", database)
+    with fixture._disk_lock:
+        (source,) = [item for item in fixture._disk_databases if item.name == database]
+        assert source.port == fixture.database_port
+        with fixture.connect() as connection:
+            connection.execute(
+                sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database))
+            )
+            assert (
+                connection.execute(
+                    "SELECT 1 FROM pg_database WHERE datname=%s", (database,)
+                ).fetchone()
+                is None
+            )
+        fixture._disk_databases.remove(source)
     independent = read_restore_prefix(journal)
+    assert independent["records"] == before_loss
     (first,) = [
         item["record"]["data"]
         for item in independent["records"]
-        if item["record"]["phase"] == "commit"
-        and item["record"]["data"].get("kind") == "accounting_changed"
-        and item["record"]["data"]["plan"]["operation"] == "work_reservation_admitted"
-        and item["record"]["data"]["after"]["requestId"] == str(request_id)
+        if item["record"]["phase"] == "commit" and item["record"]["transactionId"] == transaction
     ]
-    assert first["after"]["offeredAcceptBy"] == original["payload"]["acceptBy"]
+    assert first["plan"] == first_plan
+    assert first["after"] == reserved
     assert first["after"]["pending"] == first["plan"]["before"]["pending"] + 1
     assert not {"decisionMetadata", "constraints", "input"} & set(first["after"])
     assert "decisionMetadata" not in json.dumps(first)

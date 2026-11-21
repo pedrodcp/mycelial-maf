@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -12,6 +13,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.recovery_accounting_change_types import (
     AccountingChangePlan,
@@ -25,6 +27,7 @@ from mycelial.services.recovery_journal import (
     AppendReceipt,
     ClientProfile,
     JournalClient,
+    TransactionState,
     accounting_change_binding,
     accounting_change_entity,
     accounting_change_transaction_id,
@@ -38,7 +41,7 @@ from mycelial.services.settings import ServiceFault
 if TYPE_CHECKING:
     from mycelial.services.store import ControlStore
 
-RELAY_BYTES = 16_384
+RELAY_BYTES = 32_768
 MAX_RELAYS = 4096
 MAX_PUBLICATION_BATCH = 16
 
@@ -199,11 +202,20 @@ class AccountingCapture:
         *,
         mandatory: bool = False,
         request_sha256: str | None = None,
+        proposal: AccountingState | None = None,
         deadline: float | None = None,
     ) -> PreparedAccounting | None:
         """Reserve under the caller's owner lock with a short custody deadline."""
         if not self.active(connection):
             return None
+        from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
+
+        transaction = connection.info.get(QUOTA_CAPTURE)
+        custody_deadline = time.monotonic() + 0.75
+        if transaction is not None:
+            custody_deadline = min(custody_deadline, transaction.custody_deadline())
+        if deadline is not None:
+            custody_deadline = min(custody_deadline, deadline)
         try:
             plan = AccountingChangePlan(
                 operation=operation,
@@ -211,10 +223,13 @@ class AccountingCapture:
                 subjectId=str(subject),
                 requestSha256=request_sha256,
                 before=before,
+                proposal=proposal,
             )
         except ValidationError:
             raise ServiceFault("journal_invalid_request", 400) from None
         try:
+            if time.monotonic() >= custody_deadline:
+                raise ServiceFault("journal_unavailable")
             if not mandatory:
                 self.require(connection, plan.family, subject)
             if (
@@ -232,16 +247,53 @@ class AccountingCapture:
                 entities=[accounting_change_entity(plan)],
                 plan=plan,
             )
-            custody_deadline = time.monotonic() + 0.75
-            if deadline is not None:
-                custody_deadline = min(deadline, custody_deadline)
             with JournalClient(profile.path, deadline=custody_deadline) as client:
+                if proposal is not None:
+                    original = self._original_proposal(client, intent)
+                    if original is not None:
+                        return PreparedAccounting(original[0], profile, original[1], mandatory)
                 receipt = client.reserve_accounting_change(intent)
             return PreparedAccounting(plan, profile, receipt, mandatory)
         except ServiceFault, OSError:
             if not mandatory:
                 raise
             return PreparedAccounting(plan, None, None, True)
+
+    @staticmethod
+    def _original_proposal(
+        client: JournalClient, intent: AccountingChangeIntent
+    ) -> tuple[AccountingChangePlan, AppendReceipt] | None:
+        """Recover the first clocks and IDs after an interrupted pre-SQL transition."""
+        try:
+            retained = client.read_transaction(intent.transactionId)
+        except ServiceFault as error:
+            if error.code == "journal_not_found":
+                return None
+            raise
+        if (
+            not isinstance(retained, TransactionState)
+            or retained.accountingPlan is None
+            or retained.accountingPlan.proposal is None
+            or retained.accountingPlan.model_dump(exclude={"proposal"})
+            != intent.plan.model_dump(exclude={"proposal"})
+            or retained.terminalReceipt is not None
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        return retained.accountingPlan, retained.intentReceipt
+
+    def _mark_gap(self, connection: Connection, plan: AccountingChangePlan) -> None:
+        from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
+
+        connection.execute(
+            text("""
+                INSERT INTO control.recovery_accounting_gaps(family,subject,first_change_id)
+                VALUES(:family,:subject,:change) ON CONFLICT DO NOTHING
+            """),
+            self._scope(plan.family, UUID(plan.subjectId)) | {"change": UUID(plan.changeId)},
+        )
+        transaction = connection.info.get(QUOTA_CAPTURE)
+        if transaction is not None:
+            transaction.mark_gap()
 
     def save(
         self,
@@ -257,36 +309,37 @@ class AccountingCapture:
         plan, profile, receipt = prepared.plan, prepared.profile, prepared.receipt
         values = self._scope(plan.family, UUID(plan.subjectId)) | {"change": UUID(plan.changeId)}
         if profile is None or receipt is None:
-            connection.execute(
-                text("""
-                    INSERT INTO control.recovery_accounting_gaps(family,subject,first_change_id)
-                    VALUES(:family,:subject,:change) ON CONFLICT DO NOTHING
-                """),
-                values,
-            )
+            self._mark_gap(connection, plan)
             return
         try:
             capsule = AccountingChangeCapsule(intentHash=receipt.recordHash, plan=plan, after=after)
         except ValidationError:
             raise ServiceFault("journal_invalid_request", 400) from None
-        if not prepaid:
-            from mycelial.services.store import charge
+        try:
+            with connection.begin_nested() if prepared.mandatory else nullcontext():
+                if not prepaid:
+                    from mycelial.services.store import charge
 
-            charge(connection, RELAY_BYTES, 0, safety=prepared.mandatory, admission=False)
-        connection.execute(
-            text("""
-                INSERT INTO control.recovery_accounting_changes
-                    (change_id,family,subject,profile_sha256,mutation_xid,capsule,intent_receipt)
-                VALUES(:change,:family,:subject,:digest,pg_current_xact_id()::text,
-                    CAST(:capsule AS jsonb),CAST(:intent AS jsonb))
-            """),
-            values
-            | {
-                "digest": profile.digest,
-                "capsule": capsule.model_dump_json(),
-                "intent": receipt.model_dump_json(),
-            },
-        )
+                    charge(connection, RELAY_BYTES, 0, safety=prepared.mandatory, admission=False)
+                connection.execute(
+                    text("""
+                        INSERT INTO control.recovery_accounting_changes
+                            (change_id,family,subject,profile_sha256,mutation_xid,capsule,
+                             intent_receipt)
+                        VALUES(:change,:family,:subject,:digest,pg_current_xact_id()::text,
+                            CAST(:capsule AS jsonb),CAST(:intent AS jsonb))
+                    """),
+                    values
+                    | {
+                        "digest": profile.digest,
+                        "capsule": capsule.model_dump_json(),
+                        "intent": receipt.model_dump_json(),
+                    },
+                )
+        except ServiceFault, SQLAlchemyError:
+            if not prepared.mandatory:
+                raise
+            self._mark_gap(connection, plan)
 
     @staticmethod
     def _validate_relay(row: Any, profile: _Profile) -> _Relay:

@@ -849,8 +849,11 @@ def work_environment(
                 command_id=uuid4(),
             )
             long_limit_revision = activation["revision"]
-            policies.register("limits", limits, command_id=uuid4())
-            policies.change("limits", definition_reference(limits), 0, command_id=uuid4())
+            provider_limits = dict(limits)
+            if isinstance(configuration, dict) and "provider_acceptance_seconds" in configuration:
+                provider_limits["acceptanceSeconds"] = configuration["provider_acceptance_seconds"]
+            policies.register("limits", provider_limits, command_id=uuid4())
+            policies.change("limits", definition_reference(provider_limits), 0, command_id=uuid4())
             _, goals, original_owner, original_peer, original_provider, original_goal = (
                 original_case
             )
@@ -858,7 +861,9 @@ def work_environment(
                 "commandId": str(uuid4()),
                 "goalId": str(uuid4()),
                 "goalTypeRef": original_goal["goalTypeRef"],
-                "requestLimit": 5,
+                "requestLimit": configuration.get("requests", 5)
+                if isinstance(configuration, dict)
+                else 5,
             }
             if journal is not None:
                 from tools.recovery_requester_fixture import requester_call

@@ -57,6 +57,16 @@ if value.get('interruptBeforeTerminal') or value.get('interruptAfterRemovalTermi
             os._exit(8)
         return terminal
     JournalClient.commit_intent=interrupted_commit
+if value.get('interruptAfterAccountingIntent'):
+    from mycelial.services.recovery_journal import JournalClient
+    actual_reserve=JournalClient.reserve_accounting_change
+    def interrupted_reserve(client,request):
+        result=actual_reserve(client,request)
+        if request.plan.operation==value['interruptAfterAccountingIntent']:
+            print(json.dumps({'interruptedAfterAccountingIntent':True}),flush=True)
+            os._exit(8)
+        return result
+    JournalClient.reserve_accounting_change=interrupted_reserve
 try:
     if value['operation']=='setup':
         policies=PolicyStore(store)
@@ -430,8 +440,13 @@ def collection_call(
 ) -> dict[str, Any]:
     """Call public policy/collection APIs as the genuinely registered source identity."""
     result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
-    interrupted = request.get("interruptBeforeTerminal") or request.get(
-        "interruptAfterRemovalTerminal"
+    interrupted = any(
+        request.get(key)
+        for key in (
+            "interruptBeforeTerminal",
+            "interruptAfterRemovalTerminal",
+            "interruptAfterAccountingIntent",
+        )
     )
     allowed = {0, 7, 8} if interrupted else {0, 7}
     if result.returncode not in allowed:

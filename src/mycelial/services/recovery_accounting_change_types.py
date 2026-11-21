@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 from typing import Annotated, Literal, Self, get_args
 
 import rfc8785
@@ -28,6 +29,7 @@ GoalOperation = Literal[
     "goal_outcome",
     "goal_renewal_policy",
     "goal_renewal",
+    "goal_request_exhausted",
 ]
 PlanOperation = Literal[
     "plan_begin",
@@ -37,6 +39,8 @@ PlanOperation = Literal[
     "plan_step_prepare",
     "plan_step_abandon",
     "plan_step_release",
+    "plan_check_begin",
+    "plan_check_complete",
 ]
 CapacityOperation = Literal["work_reservation_admitted", "work_reservation_released"]
 AccountingOperation = (
@@ -111,6 +115,7 @@ class AccountingChangePlan(BaseModel):
     subjectId: SubjectId
     requestSha256: AccountingDigest | None = None
     before: AccountingState | None
+    proposal: AccountingState | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @property
     def family(self) -> AccountingFamily:
@@ -125,6 +130,8 @@ class AccountingChangePlan(BaseModel):
             raise ValueError("accounting_before_type")
         if (self.before is None) != (self.operation == "goal_submit"):
             raise ValueError("accounting_before_required")
+        if self.operation == "goal_request_exhausted" and self.proposal is None:
+            raise ValueError("accounting_goal_exhaustion_proposal_required")
         if isinstance(self.before, (GoalAccountingState, PlanAccountingState)):
             goal = self.before if isinstance(self.before, GoalAccountingState) else self.before.goal
             if goal.goalId != self.subjectId:
@@ -133,12 +140,16 @@ class AccountingChangePlan(BaseModel):
             self.before.allocationId != self.subjectId or self.requestSha256 is None
         ):
             raise ValueError("accounting_allocation_subject")
+        if self.proposal is not None:
+            self.validate_completion(self.proposal)
         return self
 
     def validate_completion(self, after: AccountingState) -> None:
         """Keep the recorded result in the same closed state family."""
         if after.kind != _OPERATIONS[self.operation][1]:
             raise ValueError("accounting_after_type")
+        if self.proposal is not None and after != self.proposal:
+            raise ValueError("accounting_proposal_mismatch")
         if isinstance(after, CapacityAccountingState):
             if not isinstance(self.before, CapacityAccountingState):
                 raise ValueError("accounting_capacity_before_required")
@@ -176,3 +187,43 @@ class AccountingChangePlan(BaseModel):
                 or goal.budget.revisionsUsed < prior.budget.revisionsUsed
             ):
                 raise ValueError("accounting_goal_regression")
+            if self.operation == "goal_request_exhausted":
+                if not isinstance(prior, GoalAccountingState):
+                    raise ValueError("accounting_goal_exhaustion_before_required")
+                expected = prior.model_copy(
+                    update={
+                        "goalRevision": prior.goalRevision + 1,
+                        "lifecycle": "blocked" if prior.lifecycle == "active" else prior.lifecycle,
+                        "updatedAt": goal.updatedAt,
+                    }
+                )
+                if goal != expected or datetime.fromisoformat(
+                    goal.updatedAt
+                ) < datetime.fromisoformat(prior.updatedAt):
+                    raise ValueError("accounting_goal_exhaustion_mismatch")
+            if self.operation in {"plan_check_begin", "plan_check_complete"}:
+                self._validate_plan_check(after)
+
+    def _validate_plan_check(self, after: GoalAccountingState | PlanAccountingState) -> None:
+        before = self.before
+        if (
+            not isinstance(before, PlanAccountingState)
+            or not isinstance(after, PlanAccountingState)
+            or after.check is None
+        ):
+            raise ValueError("accounting_plan_check_states")
+        if self.operation == "plan_check_begin":
+            if (
+                before.check is not None
+                or after.check.state != "checking"
+                or after.model_copy(update={"check": None}) != before
+            ):
+                raise ValueError("accounting_plan_check_start")
+        elif (
+            before.check is None
+            or before.check.state != "checking"
+            or after.check.state not in {"matched", "unverified"}
+            or after.check.model_copy(update={"state": "checking"}) != before.check
+            or after.model_copy(update={"check": before.check}) != before
+        ):
+            raise ValueError("accounting_plan_check_finish")

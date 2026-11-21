@@ -439,6 +439,8 @@ class AllocationCapture:
                 existing_id = self._existing(connection, binding, digest)
                 if existing_id is None:
                     require_goal_issuance_publication(self.store, connection, goal)
+                else:
+                    self.store.accounting.require(connection, "request_allocations", existing_id)
             # Membership queries and custody calls never retain a SQL transaction.
             permits = self.allocations._members(binding)
             from mycelial.services.recovery_allocation_closure import AllocationClosure
@@ -455,6 +457,7 @@ class AllocationCapture:
                 permits = self.allocations._members(binding)
                 parent = self.allocations._parent(binding)
             error = None
+            exhaustion = None
             proposal = None
             with self.store.pools.ordinary.begin() as connection:
                 self.allocations._peer(
@@ -469,22 +472,7 @@ class AllocationCapture:
                 if existing_id is None:
                     limits, depth, error = self._admission(connection, binding, row, parent)
                     if error is not None:
-                        # Preserve the existing owner-visible exhausted blocker,
-                        # but never reserve an independent issuance for a denial.
-                        record = row["record"]
-                        record.update(
-                            lifecycle="blocked"
-                            if record["lifecycle"] in {"active", "blocked"}
-                            else record["lifecycle"],
-                            blockers=list(
-                                dict.fromkeys(
-                                    [*record.get("blockers", []), "request_allowance_exhausted"]
-                                )
-                            ),
-                            revision=record["revision"] + 1,
-                            updatedAt=timestamp(datetime.now(UTC)),
-                        )
-                        self.goals.save(connection, row)
+                        exhaustion = self.goals.block_exhausted_request_allowance(connection, row)
                     else:
                         policy_revision, limits_revision = _revisions(connection)
                         # The incomplete proposal hash is replaced with the exact
@@ -524,6 +512,8 @@ class AllocationCapture:
                             }
                         )
             if error is not None:
+                if exhaustion is not None:
+                    self.goals.accounting.publish(exhaustion)
                 raise error
             if existing_id is not None and existing is None:
                 # Legacy bookkeeping may be inspected/retried, but never gains a
