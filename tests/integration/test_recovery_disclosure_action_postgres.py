@@ -269,6 +269,96 @@ def test_disclosure_send_needs_published_claim_and_never_replays_spent_transport
         assert phases.count("disclosure_send_observed") == 1
 
 
+def _request_with_pending_history(
+    e: DisclosureEnvironment, request: dict[str, Any]
+) -> tuple[UUID, int]:
+    """Confirm the original decision owns private SQL with no terminal publication."""
+    with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as history:
+        e.sender.request(request)
+    assert history.value.status == 503
+    with e.case[0].operator.begin() as connection:
+        pending = connection.execute(
+            text(
+                "SELECT d.disclosure_id,d.state,d.revision,d.claim_id,r.terminal_receipt "
+                "FROM control.disclosure_decisions d "
+                "JOIN payload.disclosure_decisions p USING (disclosure_id) "
+                "JOIN control.recovery_retention_records r "
+                "ON r.bound_plan->'recordRef'->>'recordId'=d.disclosure_id::text "
+                "WHERE action_id=:action AND r.record_kind='disclosure_decision' "
+                "AND r.completion IS NOT NULL"
+            ),
+            {"action": UUID(request["actionId"])},
+        ).one()
+    assert pending.state == "approved" and pending.claim_id is None
+    assert pending.terminal_receipt is None
+    return pending.disclosure_id, pending.revision
+
+
+def _assert_revoked_with_gap(
+    e: DisclosureEnvironment, request: dict[str, Any], identifier: UUID, revision: int
+) -> None:
+    with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as blocked:
+        e.recipient.claim(identifier, request)
+    assert blocked.value.status == 503
+    with e.case[0].operator.begin() as connection:
+        state = connection.execute(
+            text(
+                "SELECT d.state, d.revision, d.claim_id, g.change_id "
+                "FROM control.disclosure_decisions d "
+                "JOIN control.recovery_action_change_gaps g "
+                "ON g.change_id=d.recovery_action_change_id "
+                "AND g.family='disclosure_decisions' AND g.subject=d.disclosure_id "
+                "WHERE d.disclosure_id=:id"
+            ),
+            {"id": identifier},
+        ).one()
+    assert state.state == "revoked" and state.revision == revision + 1
+    assert state.claim_id is None and state.change_id is not None
+
+
+def _cancel_fixture_goal(
+    e: DisclosureEnvironment,
+    journal: RecoveryJournalFixture,
+    volume: str,
+    *,
+    capture_policy: bool = False,
+) -> None:
+    """Perform the isolated fixture cancellation through the enrolled source during outage."""
+    base, _, owner, _, _, goal = e.case
+    goal_id = UUID(goal["goalRef"]["goalId"])
+    with base.operator.begin() as connection:
+        revision = connection.execute(
+            text("SELECT (record->>'revision')::int FROM control.goals WHERE goal_id=:id"),
+            {"id": goal_id},
+        ).scalar_one()
+    cancelled = collection_call(
+        journal,
+        volume,
+        {
+            "operation": "goal_change",
+            "principalId": str(owner.principal_id),
+            "goalId": str(goal_id),
+            "captureAction": True,
+            "capturePolicyAuthority": capture_policy,
+            "body": {
+                "commandId": str(uuid4()),
+                "goalId": str(goal_id),
+                "expectedRevision": revision,
+                "command": "cancel",
+            },
+        },
+    )
+    if "error" in cancelled:
+        assert cancelled == {"error": "journal_capture_pending", "status": 503}
+    with base.operator.begin() as connection:
+        committed = connection.execute(
+            text("SELECT record FROM control.goals WHERE goal_id=:id"),
+            {"id": goal_id},
+        ).scalar_one()
+    assert committed["lifecycle"] == "cancelled"
+    assert committed["revision"] == revision + 1
+
+
 @pytest.mark.parametrize(
     "authority_environment", ["recovery-disclosure-policy-revoke"], indirect=True
 )
@@ -282,25 +372,7 @@ def test_unpublished_policy_revocation_closes_disclosure_during_custody_outage(
     with captured_disclosure(
         e, hold="disclosure_decision", hold_authority="policy", capture_history=True
     ) as journal:
-        with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as history:
-            e.sender.request(request)
-        assert history.value.status == 503
-        with base.operator.begin() as connection:
-            pending = connection.execute(
-                text(
-                    "SELECT d.disclosure_id,d.state,d.revision,d.claim_id,r.terminal_receipt "
-                    "FROM control.disclosure_decisions d "
-                    "JOIN payload.disclosure_decisions p USING (disclosure_id) "
-                    "JOIN control.recovery_retention_records r "
-                    "ON r.bound_plan->'recordRef'->>'recordId'=d.disclosure_id::text "
-                    "WHERE action_id=:action AND r.record_kind='disclosure_decision' "
-                    "AND r.completion IS NOT NULL"
-                ),
-                {"action": UUID(request["actionId"])},
-            ).one()
-        assert pending.state == "approved" and pending.claim_id is None
-        assert pending.terminal_receipt is None
-        identifier = pending.disclosure_id
+        identifier, revision = _request_with_pending_history(e, request)
         with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as revoke:
             e.policies.change(
                 "policy",
@@ -320,56 +392,62 @@ def test_unpublished_policy_revocation_closes_disclosure_during_custody_outage(
                 )
             ).one()
         assert policy.state == "revoked" and policy.terminal_receipt is None
-
         journal.stop_custodian()
-        with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as blocked:
-            e.recipient.claim(identifier, request)
-        assert blocked.value.status == 503
-        with base.operator.begin() as connection:
-            state = connection.execute(
-                text(
-                    "SELECT d.state, d.revision, d.claim_id, g.change_id "
-                    "FROM control.disclosure_decisions d "
-                    "JOIN control.recovery_action_change_gaps g "
-                    "ON g.change_id=d.recovery_action_change_id WHERE d.disclosure_id=:id"
-                ),
-                {"id": identifier},
-            ).one()
-        assert state.state == "revoked" and state.revision == pending.revision + 1
-        assert state.claim_id is None and state.change_id is not None
-
-        # Clean up this fixture goal through the installed source during the outage.
-        _, _, owner, _, _, goal = e.case
-        goal_id = UUID(goal["goalRef"]["goalId"])
-        with base.operator.begin() as connection:
-            revision = connection.execute(
-                text("SELECT (record->>'revision')::int FROM control.goals WHERE goal_id=:id"),
-                {"id": goal_id},
-            ).scalar_one()
+        _assert_revoked_with_gap(e, request, identifier, revision)
         with source_profile(journal, e.settings) as volume:
-            cancelled = collection_call(
-                journal,
-                volume,
-                {
-                    "operation": "goal_change",
-                    "principalId": str(owner.principal_id),
-                    "goalId": str(goal_id),
-                    "captureAction": True,
-                    "capturePolicyAuthority": True,
-                    "body": {
-                        "commandId": str(uuid4()),
-                        "goalId": str(goal_id),
-                        "expectedRevision": revision,
-                        "command": "cancel",
-                    },
-                },
-            )
-        if "error" in cancelled:
-            assert cancelled == {"error": "journal_capture_pending", "status": 503}
+            _cancel_fixture_goal(e, journal, volume, capture_policy=True)
+
+
+@pytest.mark.parametrize(
+    "authority_environment", ["recovery-disclosure-consent-revoke"], indirect=True
+)
+def test_withdrawn_consent_closes_disclosure_when_private_history_is_pending(
+    disclosure_environment: DisclosureEnvironment,
+) -> None:
+    e = disclosure_environment
+    base, _, owner, _, _, _ = e.case
+    active = activate_sharing(e)
+    origin = registered(e)
+    request = disclosure_request(e, origin)
+    with (
+        captured_disclosure(e, hold="disclosure_decision", capture_history=True) as journal,
+        source_profile(journal, e.settings) as volume,
+    ):
+        identifier, revision = _request_with_pending_history(e, request)
+        journal.stop_custodian()
+        denied = collection_call(
+            journal,
+            volume,
+            {
+                "operation": "set_consent",
+                "principalId": str(owner.principal_id),
+                "captureAction": True,
+                "contentId": str(origin.artifact_id),
+                "expectedRevision": origin.revision,
+                "allowed": False,
+            },
+        )
+        assert denied == {"error": "journal_capture_gap", "status": 503}
         with base.operator.begin() as connection:
-            committed = connection.execute(
-                text("SELECT record FROM control.goals WHERE goal_id=:id"),
-                {"id": goal_id},
+            consent = connection.execute(
+                text(
+                    "SELECT o.revision,o.control_retention_allowed,c.local_gap,c.terminal_receipt "
+                    "FROM control.origin_contents o JOIN control.recovery_consent_outbox c "
+                    "ON c.content_id=o.artifact_id AND c.after_revision=o.revision "
+                    "WHERE o.artifact_id=:id"
+                ),
+                {"id": origin.artifact_id},
+            ).one()
+            policy = connection.execute(
+                text(
+                    "SELECT a.record FROM control.activation_slots s "
+                    "JOIN control.definition_activations a USING (activation_id) "
+                    "WHERE s.slot='policy'"
+                )
             ).scalar_one()
-        assert committed["lifecycle"] == "cancelled"
-        assert committed["revision"] == revision + 1
+        assert consent.revision == origin.revision + 1
+        assert consent.control_retention_allowed is False
+        assert consent.local_gap is True and consent.terminal_receipt is None
+        assert policy == active and policy["state"] == "active"
+        _assert_revoked_with_gap(e, request, identifier, revision)
+        _cancel_fixture_goal(e, journal, volume)

@@ -242,6 +242,22 @@ class DisclosureStore:
             and current["definitionRef"] == row["policy_ref"]
         )
 
+    @staticmethod
+    def _local_origin_matches(connection: Connection, row: dict[str, Any]) -> bool:
+        """Use origin control metadata only to detect mandatory revocation."""
+        origin = connection.execute(
+            text(
+                "SELECT revision,control_retention_allowed FROM control.origin_contents "
+                "WHERE artifact_id=:id"
+            ),
+            {"id": row["origin_artifact_id"]},
+        ).one_or_none()
+        return bool(
+            origin is not None
+            and origin.control_retention_allowed is True
+            and origin.revision == row["origin_revision"]
+        )
+
     def _advance(self, connection: Connection, row: dict[str, Any]) -> None:
         if row["state"] not in {"pending", "approved"}:
             return
@@ -300,7 +316,10 @@ class DisclosureStore:
         before = row.copy()
         if row["elapsed"]:
             row["state"] = "expired"
-        elif not self._local_policy_matches(connection, row):
+        elif not (
+            self._local_policy_matches(connection, row)
+            and self._local_origin_matches(connection, row)
+        ):
             row["state"] = "revoked"
         else:
             return False
