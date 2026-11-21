@@ -152,7 +152,11 @@ def upgrade() -> None:
                 AND a.request_id::text=plan->>'requestId'
                 AND a.provider_id::text=plan->>'recipientId'
                 AND a.record->>'claimId'=plan->>'claimId'
-                AND a.record->>'dispatchedAt'=plan->>'occurredAt') INTO owns;
+                AND a.record->>'dispatchedAt'=plan->>'occurredAt'
+                AND EXISTS(SELECT FROM control.work_searches s
+                    WHERE (s.goal_id,s.operation_id)=(a.goal_id,a.operation_id)
+                    AND (s.record->>'attemptsUsed')::bigint=
+                        (plan->>'attemptsBefore')::bigint+1)) INTO owns;
         ELSE owns := false;
         END CASE;
         IF NOT coalesce(owns,false) THEN RAISE EXCEPTION 'action_relay_owner_required'; END IF;
@@ -185,6 +189,8 @@ def upgrade() -> None:
         restrictive boolean := false;
         change uuid;
     BEGIN
+        IF NOT EXISTS(SELECT FROM control.instance WHERE singleton AND kind='agent')
+        THEN RETURN NULL; END IF;
         IF NOT EXISTS(SELECT FROM control.recovery_action_change_enrollment)
         THEN RETURN NULL; END IF;
         CASE TG_TABLE_NAME
@@ -204,6 +210,9 @@ def upgrade() -> None:
                 required:=NEW.receipt IS NOT NULL
                     AND NEW.receipt IS DISTINCT FROM OLD.receipt
                     AND (NEW.claim_id IS NULL OR NEW.claim_id<>NEW.action_id);
+                restrictive:=required AND NEW.claim_id IS NULL AND NEW.response_status IS NULL
+                    AND NEW.receipt->>'outcome'='failed'
+                    AND NEW.receipt->>'effectState'='confirmed_not_applied';
                 IF NEW.recovery_proposal_id IS DISTINCT FROM OLD.recovery_proposal_id
                 THEN RAISE EXCEPTION 'immutable_broker_proposal_marker'; END IF;
             END IF;

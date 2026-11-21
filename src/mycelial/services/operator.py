@@ -411,7 +411,7 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT EXECUTE ON FUNCTION "
         f"control.cleanup_expired_event_configurations(integer) TO {role}",
         f"GRANT SELECT,INSERT ON control.configuration_claims TO {role}",
-        f"GRANT UPDATE(record) ON control.configuration_claims TO {role}",
+        f"GRANT UPDATE(record,recovery_action_change_id) ON control.configuration_claims TO {role}",
         f"GRANT SELECT ON control.configuration_recipients TO {role}",
         f"GRANT EXECUTE ON FUNCTION control.cleanup_expired_configurations(integer) TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.retention_bindings TO {role}",

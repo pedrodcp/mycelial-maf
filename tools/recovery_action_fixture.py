@@ -35,7 +35,7 @@ _BROKER = """
 import hashlib,json,os,ssl,sys,time
 from datetime import datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID,uuid4
 from joserfc.jwk import RSAKey,ECKey
 from sqlalchemy import text
 from mycelial.broker import OperationManifest,OperationRegistry
@@ -157,9 +157,8 @@ if value.get('gateIntent'):
         wait_flag(gate+'-intent-release',20)
         return result
     JournalClient.reserve_intent=controlled_reserve
-if (value.get('gateCommit') or value.get('gateProposalTerminal')
-        or value.get('interruptAfterTerminal') or value.get('interruptBeforeTerminal')
-        or value.get('interruptActionChange')):
+if (value.get('gateCommit') or value.get('interruptAfterTerminal')
+        or value.get('interruptBeforeTerminal') or value.get('interruptActionChange')):
     # Inject loss/delay only at the approved public custody SDK boundary. The
     # original real signed RPC runs unless the source exits first; no receipt
     # or transaction outcome is fabricated.
@@ -189,12 +188,6 @@ if (value.get('gateCommit') or value.get('gateProposalTerminal')
             print(json.dumps({'interruptedBeforeTerminal':True,'actionId':action}),flush=True)
             os._exit(8)
         result=real_commit(client,receipt,capsule)
-        if (value.get('gateProposalTerminal')
-                and getattr(change_plan,'operation',None)=='broker_proposed'):
-            if gate is None:
-                raise ValueError('missing_proposal_terminal_gate')
-            Path('/gate/'+gate+'-proposal-terminal').touch(mode=0o600)
-            wait_flag(gate+'-proposal-terminal-release',20)
         if value.get('interruptAfterTerminal') and selected:
             print(json.dumps({'interruptedAfterTerminal':True,
                               'actionId':capsule.actionId}),flush=True)
@@ -227,11 +220,26 @@ try:
                 'sha256':retained.origin_ref['sha256']}
     broker=ProtectedBroker(store,OperationRegistry((manifest,)),http,authority=authority,
         context_authority=context,secret_resolver=lambda handle:
-            'synthetic-secret' if handle=='ledger' else None,compatibility_only=True,
+            'synthetic-secret' if handle=='ledger' and not value.get('omitActionCredential')
+            else None,compatibility_only=True,
         retain_result=retain_result if value.get('retainResult') else None)
     if gate:
         Path('/gate/'+gate+'-ready').touch(mode=0o600)
         wait_flag(gate+'-start',60)
+    if value.get('operation')=='configurePolicy':
+        from mycelial.policy import definition_reference
+        identity=AuthenticatedIdentity(UUID(int=301),UUID(settings.instance_id),'harness','fresh')
+        with pools.control.begin() as connection:
+            activation,body=broker.policy.current(connection,'policy')
+        body['name']='broker-'+uuid4().hex
+        body['rules'][0]['effect']=value['policyEffect']
+        broker.policy.register(identity,json.dumps({
+            'commandId':str(uuid4()),'kind':'policy','body':body}).encode())
+        broker.policy.change(identity,json.dumps({
+            'commandId':str(uuid4()),'expectedRevision':activation['revision'],'kind':'policy',
+            'definitionRef':definition_reference(body),'command':'activate'}).encode())
+        print(json.dumps({'configured':True}))
+        raise SystemExit(0)
     if value.get('operation') in {'reconcileEffect','actionLedger'}:
         from types import SimpleNamespace
         from mycelial.services.recovery import ExecutionRecovery

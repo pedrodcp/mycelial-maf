@@ -448,6 +448,10 @@ class ControlStore:
                             'control.action_reconciliations','recovery_change_id','UPDATE')
                         AND NOT has_column_privilege(current_user,
                             'control.action_reconciliations','receipt','UPDATE')
+                        AND has_column_privilege(current_user,
+                            'control.configuration_claims','recovery_action_change_id','UPDATE')
+                        AND NOT has_column_privilege(current_user,
+                            'control.configuration_claims','request_sha256','UPDATE')
                     """)
                     ).scalar_one()
                 ):

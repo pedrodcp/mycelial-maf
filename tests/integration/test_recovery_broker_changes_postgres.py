@@ -16,8 +16,6 @@ import pytest
 import rfc8785
 from sqlalchemy import text
 
-from mycelial.identity.models import AuthenticatedIdentity
-from mycelial.policy import definition_reference
 from tests.integration.test_broker_postgres import Environment
 from tests.integration.test_broker_postgres import authority_environment as _authority_environment
 from tests.integration.test_broker_postgres import environment as _broker_environment
@@ -68,6 +66,12 @@ class _ActionCase:
             if entry["record"]["phase"] == "commit"
             and entry["record"]["data"].get("plan", {}).get("operation") == operation
         ]
+
+    def configure_policy(self, effect: str) -> None:
+        """Use the mounted owner runtime so first-bound policy capture stays enabled."""
+        assert self.invoke(
+            {"operation": "configurePolicy", "policyEffect": effect, "omitProfile": False}
+        ) == {"configured": True}
 
 
 @pytest.fixture()
@@ -207,32 +211,40 @@ def test_pending_proposal_blocks_https_then_resumes_the_original_action(
 def test_existing_legacy_receipt_keeps_its_clock_and_spent_claim(
     broker_capture: _ActionCase,
 ) -> None:
-    """Capture the original legacy observation without generating new effect authority."""
+    """Require proof before reusing a legacy no-send receipt from a spent claim."""
     case = broker_capture
     before = list(case.env.destination.effects)
-    original = case.invoke({"captureActionChanges": False})
-    assert original["receipt"]["effectState"] == "unknown"
-    assert case.env.destination.effects == [*before, {"amount": 1}]
+    original = case.invoke({"captureActionChanges": False, "omitActionCredential": True})
+    assert original["receipt"]["effectState"] == "confirmed_not_applied"
+    assert case.env.destination.effects == before
+    task = case.env.job["context"]["taskRef"]["taskId"]
+    ledger = {"operation": "actionLedger", "taskId": task}
+    assert case.invoke(ledger)["error"] == "journal_capture_pending"
+    assert (
+        case.env.broker.inspect(case.env.session, UUID(original["actionId"])).receipt
+        == (original["receipt"])
+    )
     assert case.invoke({}) == original
     assert case.invoke({}) == original
+    assert case.invoke(ledger)["receiptRefs"] == [
+        {
+            "ownerAgentId": case.env.authority.agent_settings.instance_id,
+            "artifactId": original["receipt"]["receiptId"],
+        }
+    ]
     observations = case.terminals("outcome_legacy")
     assert len(observations) == 1
     plan = observations[0]["plan"]
     assert plan["subjectId"] == original["actionId"]
     assert plan["occurredAt"] == original["receipt"]["observedAt"]
     assert plan["observation"]["claimId"] != original["actionId"]
-    assert plan["observation"]["effectState"] == "unknown"
-    assert case.env.destination.effects == [*before, {"amount": 1}]
+    assert plan["observation"]["effectState"] == "confirmed_not_applied"
+    assert case.env.destination.effects == before
 
 
-@pytest.mark.parametrize(
-    "authority_environment,step",
-    [("broker-unclaimed-denial", "intent"), ("broker-prepare-denial", "proposal-terminal")],
-    indirect=["authority_environment"],
-    scope="module",
-)
+@pytest.mark.parametrize("authority_environment", ["broker-unclaimed-denial"], indirect=True)
 def test_policy_denial_before_claim_sql_records_a_local_no_send(
-    broker_capture: _ActionCase, tmp_path: Path, step: str
+    broker_capture: _ActionCase, tmp_path: Path
 ) -> None:
     """Retain a definite local denial while the original claim remains unowned."""
     case = broker_capture
@@ -248,45 +260,22 @@ def test_policy_denial_before_claim_sql_records_a_local_no_send(
             case.request
             | {
                 "gate": "old",
-                "gateIntent": step == "intent",
-                "gateProposalTerminal": step == "proposal-terminal",
+                "gateIntent": True,
                 "gateMembership": False,
+                "omitProfile": False,
             },
             gate_directory=gate,
         ) as actor,
     ):
         wait_action_gate(gate, "old-ready", actor)
         (gate / "old-start").touch()
-        wait_action_gate(gate, f"old-{step}", actor)
-        with env.authority.authority.store.pools.ordinary.begin() as connection:
-            current, replacement = env.policy.current(connection, "policy")
-        replacement["name"] = f"deny-{uuid4().hex}"
-        replacement["rules"][0]["effect"] = "deny"
-        policy_ref = definition_reference(replacement)
-        identity = AuthenticatedIdentity(
-            UUID(int=301), UUID(env.authority.agent_settings.instance_id), "harness", "fresh"
-        )
-        env.policy.register(
-            identity,
-            rfc8785.dumps({"commandId": str(uuid4()), "kind": "policy", "body": replacement}),
-        )
-        env.policy.change(
-            identity,
-            rfc8785.dumps(
-                {
-                    "commandId": str(uuid4()),
-                    "kind": "policy",
-                    "command": "activate",
-                    "expectedRevision": current["revision"],
-                    "definitionRef": policy_ref,
-                }
-            ),
-        )
-        (gate / f"old-{step}-release").touch()
+        wait_action_gate(gate, "old-intent", actor)
+        case.configure_policy("deny")
+        (gate / "old-intent-release").touch()
         assert actor.result()["error"] == "policy_denied"
     assert env.destination.effects == before
 
-    retained = case.invoke({})
+    retained = case.invoke({"omitProfile": False})
     assert retained["receipt"]["effectState"] == "confirmed_not_applied"
     outcomes = case.terminals("outcome_unclaimed")
     assert len(outcomes) == 1
@@ -298,3 +287,38 @@ def test_policy_denial_before_claim_sql_records_a_local_no_send(
     assert plan["observation"]["responseStatus"] is None
     assert not case.terminals("effect_reconciled")
     assert env.destination.effects == before
+
+
+@pytest.mark.parametrize("authority_environment", ["broker-approved-outage-denial"], indirect=True)
+def test_approval_resume_records_definite_refusal_while_custody_is_unavailable(
+    broker_capture: _ActionCase,
+) -> None:
+    """Keep a mandatory local no-send decision when the original approval cannot run."""
+    case = broker_capture
+    before = list(case.env.destination.effects)
+    case.configure_policy("require_approval")
+    proposal = case.invoke({"omitProfile": False})
+    assert proposal["receipt"] is None
+    action = UUID(proposal["actionId"])
+    case.configure_policy("deny")
+    command = {"operation": "resume", "actionId": str(action), "omitProfile": False}
+    case.journal.stop_custodian()
+    try:
+        assert case.invoke(command)["error"] == "journal_capture_pending"
+        with case.env.authority.operator.begin() as connection:
+            row = connection.execute(
+                text(
+                    "SELECT a.claim_id,a.receipt,a.recovery_receipt_id,g.subject FROM "
+                    "control.broker_actions a LEFT JOIN control.recovery_action_change_gaps g "
+                    "ON g.change_id=a.recovery_receipt_id WHERE a.action_id=:id"
+                ),
+                {"id": action},
+            ).one()
+        assert row.claim_id is None and row.receipt["effectState"] == "confirmed_not_applied"
+        assert row.recovery_receipt_id is not None and row.subject == action
+        assert case.env.destination.effects == before
+    finally:
+        case.journal.start_custodian()
+    assert case.invoke(command)["error"] == "journal_capture_pending"
+    assert not case.terminals("outcome_unclaimed")
+    assert case.env.destination.effects == before

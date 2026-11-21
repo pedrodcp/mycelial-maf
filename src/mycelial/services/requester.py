@@ -382,7 +382,9 @@ class WorkRequester:
         if len(encoded) > 12288:
             raise ServiceFault("payload_too_large", 413)
         statement = (
-            "UPDATE control.work_attempts SET record=CAST(:record AS jsonb) WHERE action_id=:action"
+            "UPDATE control.work_attempts SET record=CAST(:record AS jsonb),"
+            "recovery_action_change_id=coalesce(:change,recovery_action_change_id) "
+            "WHERE action_id=:action"
             if attempt
             else "UPDATE control.work_searches SET record=CAST(:record AS jsonb) WHERE "
             "goal_id=:goal AND operation_id=:operation"
@@ -392,6 +394,7 @@ class WorkRequester:
             {
                 "record": encoded.decode(),
                 "action": row.get("action_id"),
+                "change": row.get("recovery_action_change_id"),
                 "goal": row["goal_id"],
                 "operation": row["operation_id"],
             },
@@ -1344,6 +1347,8 @@ class WorkRequester:
                 if not isinstance(prepared.plan, RequesterActionChangePlan):
                     raise ServiceFault("journal_capture_pending")
                 plan = prepared.plan
+                if datetime.now(UTC) >= datetime.fromisoformat(plan.acceptBy):
+                    raise ServiceFault("authority_expired", 403)
                 dispatched_at = plan.occurredAt
             if approval_id is not None and binding is not None:
                 self.approvals.consume(
@@ -1360,16 +1365,11 @@ class WorkRequester:
                 attemptCharged=True,
             )
             current_search["record"]["attemptsUsed"] += 1
+            if plan is not None:
+                current["recovery_action_change_id"] = UUID(plan.changeId)
             self._save(connection, current_search)
             self._save(connection, current, attempt=True)
             if plan is not None:
-                connection.execute(
-                    text("""
-                        UPDATE control.work_attempts SET recovery_action_change_id=:change
-                        WHERE action_id=:action
-                    """),
-                    {"action": action, "change": UUID(plan.changeId)},
-                )
                 observed = (
                     self.approvals.observe_consumption(connection, plan.approval, claim)
                     if plan.approval is not None

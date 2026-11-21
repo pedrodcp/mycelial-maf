@@ -572,3 +572,15 @@ before reuse. Stable quota owners preserve exact retries. Mandatory cleanup
 stages metadata charges and retains confirmed refunds for separate publication.
 See the [independent reviews](reviews/44-code-review.md). The `accounting` scope
 stays uncovered for restore enablement.
+
+## Ticket 45 action producer update
+
+[Ticket 45](issues/45-recovery-action-capture.md) supplements the frozen action
+row. The [action matrix](45-action-matrix.md) links approvals, broker proposals
+and observations, disclosure claims, and grant consumption to their owners.
+The [validation record](45-validation.md) records the installed evidence.
+
+The installed reconciliation boundary retains authoritative evidence for the
+original spent claim. HTTP results retain their transport classification.
+The signed prefix keeps unresolved evidence. Tickets 49 and 50 own scope
+qualification and fresh work.

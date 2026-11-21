@@ -40,6 +40,79 @@ docker buildx prune --force --filter id=r149gxfol6m8ix145tiirt2n3
 df -P /var/lib/docker
 ```
 
-The first diagnostics retry keeps the same wheel and image. The broker source
-restarts after a committed effect observation and publishes the same receipt.
-The destination receives one effect. Record the remaining cases with the final run.
+The first diagnostics retry keeps the same wheel and image. Five of seven
+cases pass in 499.90 seconds. They cover the broker proposal, legacy receipt,
+authoritative reconciliation, original disclosure claim, and disclosure send.
+The broker source restarts after a committed reconciliation and publishes
+the same receipt. The destination receives one effect.
+
+The no-send case fails at policy registration with `journal_profile_required`.
+The test uses an unconfigured writer after the source enrolls for capture.
+The configuration claim returns `temporarily_unavailable` on its first SDK call.
+Review identifies the missing narrow marker update grant.
+
+The `087eebc` native run passes 525 tests with 831 opt-in skips in 182.06
+seconds. The full quality check takes 209.43 seconds. The second review
+identifies additional source corrections before the next VM run.
+
+After the diagnostics run, remove only the unused `mycelial-ticket45-c6e90e5:local`
+image and its verified unshared cache records
+`wzxf2gktodqvcpstxistgrvul` and `lqybab8mabheqrfus5co1eybu`.
+The source archive and logs stay available. VM disk use falls to 76 percent.
+
+## Pinned native commands
+
+Use the source commit in the results below. Install the wheel from a full
+archive.
+
+```sh
+git archive --format=tar.gz -o "/tmp/mycelial-ticket45-$pin.tar.gz" "$pin"
+project='/Users/pepinhei/Documents/ChatGPT/multi-agent-framework'
+archive="/tmp/mycelial-ticket45-$pin.tar.gz"
+candidate=$(mktemp -d "/tmp/mycelial-ticket45-$pin-native.XXXXXX")
+shasum -a 256 "$archive"
+tar -xzf "$archive" -C "$candidate"
+cd "$candidate"
+export UV_CACHE_DIR="$project/.runtime/uv-cache"
+"$project/.venv/bin/uv" sync --quiet --frozen --all-groups --offline \
+  --no-editable --no-build-isolation --python "$project/.venv/bin/python"
+.venv/bin/uv build --wheel --offline --no-build-isolation
+.venv/bin/uv pip install --quiet --offline --reinstall --no-deps --python .venv/bin/python dist/mycelial_maf-*.whl
+.venv/bin/python /tmp/mycelial-ticket44-verify-package.py
+shasum -a 256 dist/mycelial_maf-*.whl
+PYTEST_ADDOPTS="--tb=short --no-showlocals -p no:cacheprovider --junitxml=/tmp/mycelial-ticket45-$pin-native.xml" \
+  /usr/bin/time -p .venv/bin/python tools/check.py
+```
+
+## Pinned compatibility VM commands
+
+Copy the same archive and run inside the existing VM under its validation lock.
+
+```sh
+limactl copy "/tmp/mycelial-ticket45-$pin.tar.gz" \
+  "mycelial-qualification:/tmp/mycelial-ticket45-$pin.tar.gz"
+```
+
+```sh
+source "$HOME/mycelial-qualification/toolchain-env.sh"
+exec 9>"$HOME/mycelial-qualification/.ticket44-validation.lock"
+flock -w 120 9
+archive="/tmp/mycelial-ticket45-$pin.tar.gz"
+candidate="$HOME/mycelial-qualification/src/ticket45-$pin"
+export MYCELIAL_SERVICE_IMAGE="mycelial-ticket45-$pin:local"
+sha256sum "$archive"
+mkdir -p "$candidate"
+tar -xzf "$archive" -C "$candidate"
+ln -s "$HOME/mycelial-qualification/src/ticket44-db4428d/.venv" "$candidate/.venv"
+cd "$candidate"
+uv sync --quiet --frozen --all-groups --offline --no-editable --no-build-isolation
+.venv/bin/python -c 'from tools.service_image import prepare_image; import os; print(prepare_image(image=os.environ["MYCELIAL_SERVICE_IMAGE"]))'
+uv pip install --quiet --offline --reinstall --no-deps --python .venv/bin/python dist/mycelial_maf-*.whl
+.venv/bin/python /tmp/mycelial-ticket44-verify-package.py "$MYCELIAL_SERVICE_IMAGE"
+sha256sum dist/mycelial_maf-*.whl
+docker image inspect --format '{{.Id}}' "$MYCELIAL_SERVICE_IMAGE"
+df -P /var/lib/docker
+```
+
+The package verifier compares each tracked file to the wheel and service
+container. The archive pins both the test code and the fixture settings.

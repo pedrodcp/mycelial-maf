@@ -24,3 +24,25 @@ record the following corrections for the next candidate.
 
 The [validation record](../45-validation.md) records installed evidence and
 qualification limits. Both axes recheck the corrected source.
+
+## Recheck at `087eebc`
+
+### Standards
+
+- Grant only the configuration claim marker update. Check that privilege at
+  readiness. Keep the request digest immutable to the runtime role.
+- Add the v78 physical backup catalog. Keep the safe archive views.
+- Save the requester claim and its marker in one write. Verify its attempt
+  charge in the same transaction.
+- Validate the legacy claim pin before enrolling another action profile.
+- Permit a deferred gap for a definite unclaimed refusal.
+- Read local policy revocation through the existing activation slot query.
+- Bound the task view's action evidence scan and retain uncertainty on overflow.
+
+### Spec
+
+- Retain an explicit no-send gap during custody outage.
+- Classify an explicit policy denial before the approval-path mismatch.
+- Require published supplemental proof before using a known legacy receipt
+  for a dependent decision. Preserve read-only inspection.
+- Link the new action boundaries to evidence in the source inventory.

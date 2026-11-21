@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from mycelial.services.recovery_action_changes import PreparedActionChange
     from mycelial.services.store import ControlStore
 
+MAX_TASK_EFFECT_ROWS = 128
+
 
 def _sha256(value: Any) -> str:
     return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
@@ -205,12 +207,9 @@ def require_broker_outcome(
     marker = row["recovery_receipt_id"]
     if marker is None:
         if (
-            row["receipt"] is not None
+            (row["receipt"] is not None or row["result_sha256"] is not None)
             and row["claim_id"] != row["action_id"]
-            and (
-                store.actions.active(connection)
-                and store.actions.has_event(connection, _change_id(row, _outcome_operation(row)))
-            )
+            and store.actions.active(connection)
         ):
             raise ServiceFault("journal_capture_pending")
         return
@@ -235,14 +234,18 @@ def publish_broker_history(broker: ProtectedBroker, action: UUID) -> None:
         if not changes.active(connection):
             return
         row = broker._control_row(connection, action)
+        if row["claim_id"] == action:
+            return
         receipt = row["receipt"]
-        if receipt is None or row["claim_id"] == action:
+        if receipt is None and row["result_sha256"] is not None:
+            receipt = broker._read(connection, action)[0].receipt
+        if receipt is None:
             return
         change = _change_id(row, _outcome_operation(row))
         if row["recovery_receipt_id"] is None:
             if changes.has_event(connection, change):
                 raise ServiceFault("journal_capture_pending")
-            broker._control_record(row, "unavailable")
+            broker._control_record({**row, "receipt": receipt}, "unavailable")
             plan = broker_observation_plan(
                 row,
                 _outcome_operation(row),
@@ -256,10 +259,11 @@ def publish_broker_history(broker: ProtectedBroker, action: UUID) -> None:
                 raise ServiceFault("journal_capture_pending")
             connection.execute(
                 text(
-                    "UPDATE control.broker_actions SET recovery_receipt_id=:change "
+                    "UPDATE control.broker_actions SET recovery_receipt_id=:change,"
+                    "receipt=COALESCE(receipt,CAST(:receipt AS jsonb)) "
                     "WHERE action_id=:id"
                 ),
-                {"id": action, "change": change},
+                {"id": action, "change": change, "receipt": rfc8785.dumps(receipt).decode()},
             )
             changes.record(connection, prepared, broker_receipt_digest(row, receipt))
     changes.publish(change)
@@ -292,25 +296,36 @@ def require_effect_reconciliation(
 
 def task_effect_state(store: ControlStore, connection: Connection, task: UUID) -> str:
     """Project only independently usable effects and keep uncertainty visible."""
-    rows = connection.execute(
-        text(
-            "SELECT a.action_id,a.job_id,a.task_id,a.operation_id,a.generation,"
-            "a.action_key_sha256,a.request_sha256,a.body_sha256,a.claim_id,a.claimed_at,"
-            "r.receipt,r.recovery_change_id FROM control.broker_actions a "
-            "LEFT JOIN control.action_reconciliations r ON r.action_id=a.action_id "
-            "AND r.request_sha256=a.request_sha256 WHERE a.task_id=:task "
-            "AND a.claim_id IS NOT NULL ORDER BY r.action_id NULLS FIRST"
-        ),
-        {"task": task},
-    ).mappings()
+    rows = (
+        connection.execute(
+            text(
+                "SELECT a.action_id,a.job_id,a.task_id,a.operation_id,a.generation,"
+                "a.action_key_sha256,a.request_sha256,a.body_sha256,a.claim_id,a.claimed_at,"
+                "a.receipt,a.result_sha256,a.recovery_receipt_id,"
+                "r.receipt AS known_effect,r.recovery_change_id "
+                "FROM (SELECT * FROM control.broker_actions WHERE task_id=:task LIMIT :take) a "
+                "LEFT JOIN control.action_reconciliations r ON r.action_id=a.action_id "
+                "AND r.request_sha256=a.request_sha256"
+            ),
+            {"task": task, "take": MAX_TASK_EFFECT_ROWS + 1},
+        )
+        .mappings()
+        .all()
+    )
+    if len(rows) > MAX_TASK_EFFECT_ROWS:
+        return "unknown"
     applied = False
-    for row in rows:
-        receipt = row["receipt"]
+    for item in rows:
+        if item["claim_id"] is None:
+            continue
+        row = dict(item)
+        receipt = row["known_effect"]
         if receipt is None:
             return "unknown"
         try:
+            require_broker_outcome(store, connection, row)
             require_effect_reconciliation(
-                store, connection, dict(row), receipt, row["recovery_change_id"]
+                store, connection, row, receipt, row["recovery_change_id"]
             )
         except ServiceFault:
             # Read-only cancellation must keep showing a possible effect while

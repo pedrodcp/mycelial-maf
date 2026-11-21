@@ -39,6 +39,7 @@ from mycelial.services.recovery_broker_changes import (
     require_broker_proposal,
 )
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_policy import activation_slot
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
@@ -242,10 +243,9 @@ class ProtectedBroker:
         }
         snapshot = self.policy.decide(connection, "action.execute", facts)
         approval_ref = intent.get("approvalRef")
-        if phase == "propose":
-            if snapshot.decision.effect == "deny":
-                raise ServiceFault("policy_denied", 403)
-        elif approval_ref is not None:
+        if snapshot.decision.effect == "deny":
+            raise ServiceFault("policy_denied", 403)
+        if phase != "propose" and approval_ref is not None:
             if snapshot.decision.effect != "require_approval":
                 raise ServiceFault("approval_path_changed", 403)
             if phase == "dispatch":
@@ -259,7 +259,7 @@ class ProtectedBroker:
                     approval_seconds=limits["approvalSeconds"],
                 )
                 deadline = min(deadline, expiry)
-        else:
+        elif phase != "propose":
             self.policy.assert_current(connection, snapshot)
         if permit is not None:
             if self.authority is None or {agent for agent, _ in permit.members} != {
@@ -899,7 +899,13 @@ class ProtectedBroker:
         """Keep a definite original no-send decision separate from pending authority."""
         terminal = {"authority_expired", "membership_removed", "policy_denied"}
         if self.store.settings.recovery_action_journal_profile is None or error.code not in (
-            terminal | {"approval_unavailable", "membership_not_approved", "policy_unavailable"}
+            terminal
+            | {
+                "approval_unavailable",
+                "journal_capture_pending",
+                "membership_not_approved",
+                "policy_unavailable",
+            }
         ):
             return
         with self.store.pools.ordinary.begin() as connection:
@@ -931,15 +937,9 @@ class ProtectedBroker:
                     {"local": self.agent, "peer": UUID(body["peerAgentId"])},
                 ).scalar_one()
             )
-        if code == "policy_unavailable":
-            return bool(
-                connection.execute(
-                    text(
-                        "SELECT EXISTS(SELECT 1 FROM control.activation_slots "
-                        "WHERE slot='policy' AND record->>'state'='revoked')"
-                    )
-                ).scalar_one()
-            )
+        if code in {"journal_capture_pending", "policy_unavailable"}:
+            slot = activation_slot(connection, "policy")
+            return slot is not None and slot["record"]["state"] == "revoked"
         approval = body["intent"].get("approvalRef")
         if approval is None:
             return False

@@ -122,6 +122,7 @@ class ActionChanges:
         path = Path(configured)
         try:
             profile = ClientProfile.model_validate(protected_json(path, 65536))
+            prior = profile
             prior_path = settings.recovery_journal_profile
             if prior_path is not None and Path(prior_path) != path:
                 prior = ClientProfile.model_validate(protected_json(Path(prior_path), 65536))
@@ -130,6 +131,12 @@ class ActionChanges:
                     raise ServiceFault("journal_identity_mismatch", 403)
         except OSError, ValueError, ValidationError:
             raise ServiceFault("journal_invalid_request", 400) from None
+        prior_digest = connection.execute(
+            text("SELECT profile_sha256 FROM control.recovery_action_enrollment WHERE singleton")
+        ).scalar_one_or_none()
+        expected_prior = hashlib.sha256(canonical(prior)).hexdigest()
+        if prior_digest is not None and prior_digest != expected_prior:
+            raise ServiceFault("journal_identity_mismatch", 403)
         actual = connection.execute(
             text("""
                 SELECT kind,instance_id::text,owner_id::text,network_id::text,current_user
