@@ -35,6 +35,7 @@ from mycelial.services.disclosure_broker import (
     DisclosureTarget,
 )
 from mycelial.services.disclosure_client import DisclosureClient
+from mycelial.services.goal_work import require_goal_work_publication
 from mycelial.services.goals import GoalStore
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.network_client import NetworkClient
@@ -68,22 +69,6 @@ from mycelial.services.wire import decode_body
 from mycelial.services.work import WorkStore, digest, timestamp
 from mycelial.services.work_client import WorkClient
 from mycelial.work import allocation_binding, disclosure_content, request_context, work_terms
-
-
-def _require_goal_work_publication(
-    store: ControlStore, connection: Connection, action: UUID
-) -> None:
-    """Call the goal-work owner's N4 publication guard when it is installed.
-
-    Ticket 46 wires N4 in ``goal_work.py`` in a parallel change. Until that
-    guard lands this wrapper is a no-op; it is reconciled to a direct call at
-    merge. Looking the function up by name keeps this module importable alone.
-    """
-    from mycelial.services import goal_work
-
-    guard = getattr(goal_work, "require_goal_work_publication", None)
-    if guard is not None:
-        guard(store, connection, action)
 
 
 @dataclass(frozen=True)
@@ -656,7 +641,7 @@ class WorkRequester:
         self._child_history(connection, scope)
         # N4: root goal-work controls (close, withdraw, cancel) must be published
         # before the closed check below may be trusted.
-        _require_goal_work_publication(self.store, connection, attempt["action_id"])
+        require_goal_work_publication(self.store, connection, attempt["action_id"])
         closed = connection.execute(
             text(
                 "SELECT 1 FROM control.goal_work WHERE action_id=:id AND "

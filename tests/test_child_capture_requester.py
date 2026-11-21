@@ -916,18 +916,9 @@ def test_delegation_records_on_the_same_attempt_share_its_publication_gate(
     assert FakeBroker.instances[-1].dispatched == [attempt["action_id"]]
 
 
-def test_goal_work_publication_guard_is_called_when_installed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_requester_guard_uses_the_goal_work_publication_guard() -> None:
+    """The requester calls the N4 owner guard directly, not a local copy."""
     from mycelial.services import goal_work
 
-    calls: list[UUID] = []
-    monkeypatch.setattr(
-        goal_work,
-        "require_goal_work_publication",
-        lambda store, connection, action: calls.append(action),
-        raising=False,
-    )
-    action = uuid4()
-    requester_module._require_goal_work_publication(cast(Any, None), NO_CONNECTION, action)
-    assert calls == [action]
+    imported = vars(requester_module)["require_goal_work_publication"]
+    assert imported is goal_work.require_goal_work_publication
