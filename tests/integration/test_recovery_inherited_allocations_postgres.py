@@ -21,6 +21,7 @@ from mycelial.services.goals import timestamp
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
 from mycelial.work import allocation_binding
+from tests.integration.test_cancellation_postgres import wait_cancel
 from tests.integration.test_goals_postgres import request_binding
 from tests.integration.test_scheduling_postgres import task
 from tests.integration.test_work_postgres import WorkEnvironment, decided, request_with_disclosure
@@ -338,11 +339,14 @@ def test_first_stopped_task_observation_keeps_continuation_closed_until_settleme
         tls=base.fixture.tls,
     )
     try:
-        owner.cancel(task_id, owner.task(task_id)["revision"], command_id=uuid4())
-        stopped = owner.task(task_id)
+        requested = owner.cancel(task_id, owner.task(task_id)["revision"], command_id=uuid4())
+        assert requested["cancellation"]["state"] == "requested"
+        stopped = wait_cancel(owner, task_id)
     finally:
         owner.close()
     assert stopped["lifecycle"] == "cancelled"
+    assert stopped["cancellation"]["state"] == "confirmed"
+    assert stopped["executionObservation"]["state"] == "not_started"
     accepted = e.client.request(UUID(terms["requestId"]))
 
     journal.stop_custodian()
@@ -429,10 +433,16 @@ def test_narrowed_claim_waits_for_own_proof_and_joins_observation_and_settlement
         control=False,
     )
     policies = e.disclosure.policies
-    active = max(
-        (item for item in policies.activations()["items"] if item["kind"] == "limits"),
-        key=lambda item: item["revision"],
-    )
+    # The shared fixture installed this exact active limits profile. Read its
+    # revision without depending on unrelated definition-history records.
+    with operator.begin() as connection:
+        active = connection.execute(
+            text("""
+                SELECT a.record FROM control.activation_slots s
+                JOIN control.definition_activations a USING(activation_id)
+                WHERE s.slot='limits'
+            """)
+        ).scalar_one()
     original = policies.read(active["definitionRef"])["body"]
 
     def activate(depth: int, revision: int) -> int:
@@ -531,8 +541,11 @@ def test_narrowed_claim_waits_for_own_proof_and_joins_observation_and_settlement
         )
         try:
             owner.cancel(task_id, owner.task(task_id)["revision"], command_id=uuid4())
+            stopped = wait_cancel(owner, task_id)
         finally:
             owner.close()
+        assert stopped["lifecycle"] == "cancelled"
+        assert stopped["cancellation"]["state"] == "confirmed"
         settled = e.units.reconcile(allocation)
         assert settled["revision"] == accepted_limits["revision"] + 1
         assert settled["claimedAt"] == first["claimedAt"]

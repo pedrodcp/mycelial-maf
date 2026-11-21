@@ -1512,11 +1512,9 @@ class PlanningStore:
             text("""
                 SELECT c.*,s.attempt_id,s.step_id,s.operation_id,s.started_at,s.accept_by,
                     s.input_due_by,s.complete_by,s.released,r.goal_id AS source_goal,
-                    (EXISTS(SELECT 1 FROM control.recovery_accounting_gaps g
-                            WHERE g.family='goals' AND g.subject=c.subject)
-                    OR EXISTS(SELECT 1 FROM control.recovery_accounting_changes p
-                              WHERE p.family='goals' AND p.subject=c.subject
-                              AND p.terminal_receipt IS NULL)) AS incomplete
+                    EXISTS(SELECT 1 FROM control.recovery_accounting_gaps g
+                           WHERE g.family='goals' AND g.subject=c.subject
+                           AND g.first_change_id=c.change_id) AS exact_gap
                 FROM control.recovery_accounting_changes c
                 LEFT JOIN control.plan_steps s
                     ON s.attempt_id=(c.capsule->'after'->>'attemptId')::uuid
@@ -1534,7 +1532,7 @@ class PlanningStore:
                 after, operation = capsule.after, capsule.plan.operation
                 prepares = operation == "plan_step_prepare"
                 if (
-                    source["incomplete"]
+                    source["exact_gap"]
                     or not source["released"]
                     or not isinstance(after, PlanAccountingState)
                     or after.step is None
@@ -1961,6 +1959,7 @@ class PlanningStore:
     def abandon_step(self, identity: AuthenticatedIdentity, session: PlanStepSession) -> None:
         """Close never-sent work under its dispatch fence; unknown sends cannot be abandoned."""
         capture = self.goals.accounting
+        observed_release: UUID | None = None
         with self.store.pools.control.begin() as connection:
             self._manage(connection, identity)
             run = (
@@ -1986,7 +1985,9 @@ class PlanningStore:
             operation, goal = step["operation_id"], run["goal_id"]
             key = uuid5(operation, "plan_step_abandon")
             captured = capture.active(connection)
-            if not step["released"] or not captured:
+            if step["released"] and captured:
+                observed_release = uuid5(operation, "plan_step_release")
+            else:
                 search = connection.execute(
                     text(
                         "SELECT record FROM control.work_searches WHERE goal_id=:goal AND "
@@ -2022,6 +2023,10 @@ class PlanningStore:
                         ),
                     )
         capture.publish(key)
+        # Readiness can release the same held operation before this exact retry.
+        # A legacy release has neither relay; a captured one must publish its own pair.
+        if observed_release is not None:
+            capture.publish(observed_release)
 
     def _no_unknown_attempts(
         self, connection: Connection, goal: UUID, operation: UUID, *, current: str | None = None

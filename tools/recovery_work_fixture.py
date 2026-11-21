@@ -96,6 +96,11 @@ JournalClient.commit_intent=observed_commit
 if mode=='block_capacity_admission_terminal':
     from threading import Lock
     from mycelial.services.work import WorkStore
+    # Hold asynchronous request acceptance. The poll still handles publication
+    # and the peer API still enforces the original request and capacity guards.
+    def hold_provider_acceptance(store,sender,request):
+        return None
+    WorkStore.process=hold_provider_acceptance
     capacity_receive=WorkStore.receive
     capacity_fault_lock=Lock()
     capacity_faults=0

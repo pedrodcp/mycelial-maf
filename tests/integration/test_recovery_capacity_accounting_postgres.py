@@ -159,9 +159,9 @@ def test_capacity_admission_waits_for_proof_before_acknowledgement_and_reuse(
         assert acknowledged["state"] == "recorded"
         assert e.client.deliver(original, disclosure_receipt=receipt) == acknowledged
         assert owner.capacity()["revision"] == held["revision"]
-        # Provider acceptance has its own SQL and quota publication. Wait for
-        # that original operation to settle before asserting no other hold gates retry.
-        assert published_decision(e, request_id)["decision"] == "accepted"
+        # The admission fixture holds the provider scheduler. The original hold
+        # stays occupied while the same eligible contender retries.
+        assert e.client.request(request_id)["decision"] == "pending"
         try:
             contender_acknowledged = e.client.deliver(
                 competing, disclosure_receipt=competing_receipt

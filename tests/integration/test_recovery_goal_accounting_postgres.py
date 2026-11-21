@@ -69,6 +69,7 @@ def _invalid_release_signature(h: _Harness, goal: str, operation: str) -> Iterat
                 SELECT change_id,terminal_receipt->>'signature'
                 FROM control.recovery_accounting_changes WHERE family='goals' AND subject=:goal
                 AND capsule->'plan'->>'operation'=:operation
+                ORDER BY ordinal DESC LIMIT 1
             """),
             {"goal": goal, "operation": operation},
         ).one()
@@ -189,7 +190,7 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
                 },
             }
         )
-        goal = _setup(h)
+        goal = _setup(h, requestLimit=2)
         goal_type = h.call({"operation": "goal_read", "goalId": goal})["goalTypeRef"]
         competing_goal = str(uuid4())
         assert (
@@ -298,7 +299,54 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
                     connection.execute(text("SELECT count(*) FROM control.plan_steps")).scalar_one()
                     == 1
                 )
-        assert h.call(contender)["stepId"] == "only"
+        shorter = {**limits, "name": "release-observation-window", "acceptanceSeconds": 5}
+        assert "error" not in h.call(
+            {
+                "operation": "register_configuration",
+                "registration": {"commandId": str(uuid4()), "kind": "limits", "body": shorter},
+            }
+        )
+        assert "error" not in h.call(
+            {
+                "operation": "activate_definition",
+                "command": {
+                    "commandId": str(uuid4()),
+                    "expectedRevision": 1,
+                    "kind": "limits",
+                    "definitionRef": definition_reference(shorter),
+                    "command": "activate",
+                },
+            }
+        )
+        goal_revision = h.call({"operation": "goal_read", "goalId": goal})["revision"]
+        unrelated = _increase(goal, revision=goal_revision)
+        assert h.call(
+            unrelated
+            | {"interruptBeforeTerminal": True, "interruptAccountingOperation": "goal_change"}
+        ) == {"interruptedBeforeTerminal": True}
+        contender_session = h.call(contender)
+        assert contender_session.get("stepId") == "only", contender_session
+        assert h.call(unrelated)["workBudget"]["requestLimit"] == 4
+
+        # Let the second prepared step reach its real acceptance deadline without sending it.
+        with h.operator.begin() as connection:
+            deadline = connection.execute(
+                text("SELECT accept_by FROM control.plan_steps WHERE attempt_id=:id"),
+                {"id": contender_session["attemptId"]},
+            ).scalar_one()
+        wait = max(0, (deadline - datetime.now(UTC)).total_seconds())
+        assert wait <= 5
+        time.sleep(wait + 0.05)
+        observed = {"operation": "plan_ready", "goalId": competing_goal}
+        observation_fault = {
+            "interruptBeforeTerminal": True,
+            "interruptAccountingOperation": "plan_step_release",
+        }
+        assert h.call(observed | observation_fault) == {"interruptedBeforeTerminal": True}
+        abandon_observed = {"operation": "abandon_step", **contender_session}
+        assert h.call(abandon_observed | observation_fault) == {"interruptedBeforeTerminal": True}
+        assert h.call(abandon_observed) == {"released": True}
+        assert h.call(observed) == {"steps": []}
 
         goal_revision = h.call({"operation": "goal_read", "goalId": goal})["revision"]
         suspend = {
