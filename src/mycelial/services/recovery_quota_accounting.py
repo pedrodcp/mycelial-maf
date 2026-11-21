@@ -19,6 +19,11 @@ QUOTA_CAPTURE = "mycelial_quota_capture"
 QuotaKind = Literal["storage", "publisher"]
 
 
+def quota_change_id(owner: UUID, instance: UUID, kind: QuotaKind, subject: UUID) -> UUID:
+    """Return the original charge identity for one authenticated owner and quota subject."""
+    return uuid5(owner, f"mycelial:quota:v1:{instance}:{kind}:{subject}")
+
+
 @dataclass(frozen=True)
 class QuotaOwner:
     """Identify the business operation that owns one group of quota changes."""
@@ -153,7 +158,7 @@ class QuotaCaptureTransaction:
             xid = connection.execute(text("SELECT pg_current_xact_id()::text")).scalar_one()
             key = uuid5(NAMESPACE_URL, f"mycelial:quota:v1:{self.instance}:{xid}:{kind}:{subject}")
         else:
-            key = uuid5(owner.operation, f"mycelial:quota:v1:{self.instance}:{kind}:{subject}")
+            key = quota_change_id(owner.operation, self.instance, kind, subject)
         prepared = self.capture.prepare(
             connection,
             "storage_adjustment" if kind == "storage" else "publisher_adjustment",

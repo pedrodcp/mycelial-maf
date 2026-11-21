@@ -33,7 +33,7 @@ from mycelial.services.recovery_goal_accounting_types import (
     PlanCheckAccountingFacts,
     PlanStepAccountingFacts,
 )
-from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -799,10 +799,16 @@ class PlanningStore:
             self._goal(connection, goal, check_accounting=False)
             active = self._run(connection, goal, "active")
         if active is not None:
-            self.goals.accounting.publish(uuid5(active["attempt_id"], "plan_activate"))
-            publish_records(
-                self.store, (RecordAdmission("plan_body", str(active["attempt_id"]), "0" * 64),)
-            )
+            self._publish_activation(active["attempt_id"])
+
+    def _publish_activation(self, attempt: UUID) -> None:
+        """Recover the exact activation charge, goal transition and retained plan body."""
+        owner = uuid5(attempt, "plan_activate")
+        capture = self.goals.accounting
+        agent = self.goals.agent
+        capture.publish(quota_change_id(owner, agent, "storage", agent))
+        capture.publish(owner)
+        publish_records(self.store, (RecordAdmission("plan_body", str(attempt), "0" * 64),))
 
     def _activated(
         self,
@@ -836,8 +842,7 @@ class PlanningStore:
                 or dict(active["condition_inputs"] or {}) != conditions
             ):
                 raise ServiceFault("conflict", 409)
-        self.goals.accounting.publish(uuid5(attempt, "plan_activate"))
-        publish_records(self.store, (RecordAdmission("plan_body", str(attempt), "0" * 64),))
+        self._publish_activation(attempt)
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             current = self._run(connection, active["goal_id"], "active")

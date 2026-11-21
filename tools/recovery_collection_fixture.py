@@ -17,7 +17,7 @@ _SOURCE = """
 import json,os,sys
 from datetime import datetime
 from pathlib import Path
-from uuid import UUID,uuid4
+from uuid import UUID,uuid4,uuid5
 import rfc8785
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import definition_reference
@@ -49,6 +49,15 @@ if value.get('interruptBeforeTerminal') or value.get('interruptAfterRemovalTermi
         operation=value.get('interruptAccountingOperation')
         target=(operation is None or
                 (kind=='accounting_changed' and operation==capsule.plan.operation))
+        if value.get('interruptActivationQuota') and target:
+            from sqlalchemy import text
+            with pools.ordinary.connect() as connection:
+                active=connection.execute(text("SELECT attempt_id FROM control.plan_runs "
+                    "WHERE goal_id=:goal AND state='active'"),
+                    {'goal':UUID(value['goalId'])}).scalar_one_or_none()
+            target=(active is not None and kind=='accounting_changed'
+                    and capsule.plan.operation=='storage_adjustment'
+                    and capsule.plan.ownerOperationId==str(uuid5(active,'plan_activate')))
         if value.get('interruptBeforeTerminal') and (selected is None or selected==kind) and target:
             print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
             os._exit(8)

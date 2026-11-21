@@ -212,7 +212,17 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
             )["lifecycle"]
             == "active"
         )
-        result = h.call({"operation": "plan", "goalId": goal})
+        plan_request = {"operation": "plan", "goalId": goal}
+        interrupted_activation = plan_request | {
+            "interruptBeforeTerminal": True,
+            "interruptActivationQuota": True,
+            "interruptAccountingOperation": "storage_adjustment",
+        }
+        assert h.call(interrupted_activation) == {"interruptedBeforeTerminal": True}
+        active = _counters(h, goal)
+        assert h.call(interrupted_activation) == {"interruptedBeforeTerminal": True}
+        assert _counters(h, goal) == active
+        result = h.call(plan_request)
         assert "planId" in result, result
         other_plan = h.call({"operation": "plan", "goalId": competing_goal})
         assert "planId" in other_plan, other_plan
