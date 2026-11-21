@@ -18,7 +18,14 @@ from mycelial.schema_validation import validate_instance
 from mycelial.services.allocation_client import AllocationClient
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority, MembershipPermit
-from mycelial.services.cancellation import TaskCancellation
+from mycelial.services.cancellation import (
+    TASK_FAMILY,
+    ChildStep,
+    TaskCancellation,
+    begin_child_change,
+    child_attempts,
+    complete_child_change,
+)
 from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import require_delegation_depth
 from mycelial.services.delegation_tracker import DelegationTracker
@@ -36,6 +43,8 @@ from mycelial.services.recovery_capacity_accounting import (
     capacity_state,
 )
 from mycelial.services.recovery_capacity_accounting_types import CapacityAccountingState
+from mycelial.services.recovery_child_change_types import ChildOperation, ProviderDecisionState
+from mycelial.services.recovery_child_changes import MAX_HISTORY_SUBJECTS
 from mycelial.services.recovery_first_bound import require_first_bound
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
@@ -88,6 +97,37 @@ def timestamp(value: datetime) -> str:
 def digest(value: Any) -> str:
     """Hash the exact canonical contract representation, excluding no semantic fields."""
     return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+def provider_decision_state(
+    row: dict[str, Any],
+    decision: dict[str, Any],
+    *,
+    message_sha256: str | None = None,
+    withdrawal_recorded: bool = False,
+) -> ProviderDecisionState:
+    """Project a RequestDecision onto closed N3 facts; never its free text or metadata.
+
+    ``message_sha256`` overrides the request message digest only for a withdrawal
+    tombstone that precedes the original request; it then binds the withdrawal.
+    """
+    state = decision["decision"]
+    return ProviderDecisionState(
+        requesterId=str(row["requester_id"]),
+        requestId=str(row["request_id"]),
+        messageSha256=message_sha256 or row["message_sha256"],
+        decision=state,
+        declineCode=decision["decline"]["code"] if state == "declined" else None,
+        revision=decision["revision"],
+        decidedAt=None if state == "pending" else decision["decidedAt"],
+        taskId=decision["taskRef"]["taskId"] if state == "accepted" else None,
+        withdrawalRecorded=withdrawal_recorded and state == "withdrawn",
+    )
+
+
+def decision_operation(state: str) -> ChildOperation:
+    """Select the N3 operation recorded for one negative provider decision."""
+    return "request_withdrawn" if state == "withdrawn" else "provider_decision_closed"
 
 
 class WorkStore:
@@ -158,6 +198,9 @@ class WorkStore:
             self.store, connection, task["requester_id"], task["request_id"]
         )
         require_launch_publication(self.store, connection, task["task_id"])
+        # S2/S5: cancellation intent, settlement and every delegated child record
+        # of this parent must be published and authenticated before fresh use.
+        self.require_child_history(connection, task)
         require_record(self.store, connection, "task_input", str(task["task_id"]))
         if task["input_received"]:
             require_record(self.store, connection, "task_input", f"{task['task_id']}/input")
@@ -299,6 +342,81 @@ class WorkStore:
             },
         )
 
+    def _withdrawal_recorded(self, connection: Connection, row: dict[str, Any]) -> bool:
+        return bool(
+            connection.execute(
+                text(
+                    "SELECT EXISTS(SELECT FROM control.work_withdrawals "
+                    "WHERE requester_id=:sender AND request_id=:request)"
+                ),
+                {"sender": row["requester_id"], "request": row["request_id"]},
+            ).scalar_one()
+        )
+
+    @staticmethod
+    def _lock_decision(connection: Connection, row: dict[str, Any]) -> None:
+        """Pin the request row; a decision another owner already changed is a conflict."""
+        stored = connection.execute(
+            text(
+                "SELECT CAST(decision->>'revision' AS bigint) FROM control.work_requests "
+                "WHERE requester_id=:sender AND request_id=:request FOR UPDATE"
+            ),
+            {"sender": row["requester_id"], "request": row["request_id"]},
+        ).scalar_one_or_none()
+        if stored != row["decision"]["revision"]:
+            raise ServiceFault("conflict", 409)
+
+    def _begin_decision(
+        self, connection: Connection, row: dict[str, Any], operation: ChildOperation
+    ) -> ChildStep | None:
+        """Reserve N3 custody for a pending request before its decision closes."""
+        before = dict(row["decision"])
+        return begin_child_change(
+            self.store,
+            connection,
+            operation,
+            row["request_id"],
+            lambda: provider_decision_state(row, before),
+            fallback=f"{row['requester_id']}:{before['revision']}",
+            lock=lambda: self._lock_decision(connection, row),
+        )
+
+    def _complete_decision(
+        self, connection: Connection, row: dict[str, Any], step: ChildStep | None
+    ) -> None:
+        complete_child_change(
+            self.store,
+            connection,
+            step,
+            lambda: provider_decision_state(
+                row,
+                row["decision"],
+                withdrawal_recorded=self._withdrawal_recorded(connection, row),
+            ),
+        )
+
+    def _require_child_published(self, subject: UUID) -> None:
+        """Publish committed task-family relays, then require their terminal proof.
+
+        Mandatory restrictions commit before this check. A custody outage or a
+        durable gap therefore leaves the restriction in force and the dependent
+        read or acknowledgement denied with explicit pending proof.
+        """
+        self.store.child.publish_scope(TASK_FAMILY, subject)
+        with self.store.pools.control.begin() as connection:
+            self.store.child.require(connection, TASK_FAMILY, subject)
+
+    def require_child_history(self, connection: Connection, task: dict[str, Any]) -> None:
+        """S5: deny parent authority while any task or child-attempt record is unproven."""
+        if not self.store.child.active(connection):
+            return
+        subjects: list[tuple[Any, UUID]] = [(TASK_FAMILY, task["task_id"])]
+        subjects.extend(
+            ("work_attempts", attempt["action_id"])
+            for attempt in child_attempts(connection, task["task_id"], MAX_HISTORY_SUBJECTS)
+        )
+        self.store.child.require_child_history(connection, subjects)
+
     def require_capacity_accounting(self, connection: Connection) -> None:
         """Require published provider occupancy before a dependent fresh operation."""
         if not self.accounting.active(connection):
@@ -403,6 +521,10 @@ class WorkStore:
                 require_acceptance_publication(
                     self.store, connection, row["requester_id"], row["request_id"]
                 )
+                # S3: capacity is reused only after the confirmed stop is published.
+                self.store.child.require(
+                    connection, TASK_FAMILY, UUID(stopped["taskRef"]["taskId"])
+                )
             key = capacity_key(row["requester_id"], row["request_id"], release=True)
             prepared = self.accounting.prepare(
                 connection,
@@ -425,6 +547,13 @@ class WorkStore:
 
     def _close(self, connection: Connection, row: dict[str, Any], state: str, code: str) -> None:
         decision = row["decision"]
+        # N3: a negative decision is a mandatory restriction; it still commits
+        # during custody outage and then leaves a durable gap.
+        step = (
+            self._begin_decision(connection, row, decision_operation(state))
+            if decision["decision"] == "pending"
+            else None
+        )
         now = timestamp(datetime.now(UTC))
         decision.update(
             decision=state, decidedAt=now, updatedAt=now, revision=decision["revision"] + 1
@@ -433,6 +562,7 @@ class WorkStore:
             decision["decline"] = {"code": code}
         self._release(connection, row)
         self._save(connection, row)
+        self._complete_decision(connection, row, step)
 
     def _advance(self, connection: Connection, row: dict[str, Any]) -> None:
         if row["decision"]["decision"] == "pending" and datetime.now(UTC) >= min(
@@ -598,6 +728,11 @@ class WorkStore:
             reason = "content_expired"
         if reason is None:
             return
+        # S2: expiry sets mandatory cancellation intent before the task changes.
+        step = self.cancellation.begin_change(connection, row, "task_cancel_requested")
+        # With capture active an existing intent keeps its original closed
+        # reason and first clock; expiry only re-arms the stop request.
+        preserve = step is not None and view["cancellation"]["state"] != "none"
         view.update(
             lifecycle="expired",
             outcomeReason=reason,
@@ -606,7 +741,10 @@ class WorkStore:
         )
         for key in ("progress", "waitReasons", "readyAt"):
             view.pop(key, None)
-        view["cancellation"].update(state="requested", reason=reason, updatedAt=timestamp(now))
+        if preserve:
+            view["cancellation"]["state"] = "requested"
+        else:
+            view["cancellation"].update(state="requested", reason=reason, updatedAt=timestamp(now))
         if view["executionObservation"]["state"] in {
             "not_started",
             "stopped",
@@ -619,8 +757,11 @@ class WorkStore:
         else:
             # Expiry cannot fabricate supervisor stopping or reclaim uncertain
             # physical capacity. Worker tickets supply the actual stop evidence.
-            view["cancellation"].update(state="requested", updatedAt=timestamp(now))
+            view["cancellation"]["state"] = "requested"
+            if not preserve:
+                view["cancellation"]["updatedAt"] = timestamp(now)
         self._save_task(connection, row)
+        self.cancellation.complete_change(connection, row, step)
 
     def _known_receipt(
         self, identity: AuthenticatedIdentity, message: dict[str, Any]
@@ -766,17 +907,6 @@ class WorkStore:
                 len(content),
                 safety=True,
             )
-            if prior is None:
-                # A peer cannot create unbounded delayed-message tombstones.
-                # The shared publisher cap and global control cap remain independent.
-                charge(connection, 1024, 0, safety=True)
-                connection.execute(
-                    text(
-                        "INSERT INTO control.work_withdrawals "
-                        "VALUES (:sender,:request,clock_timestamp())"
-                    ),
-                    key,
-                )
             existing = connection.execute(
                 text(
                     "SELECT 1 FROM control.work_requests WHERE requester_id=:sender "
@@ -784,6 +914,53 @@ class WorkStore:
                 ),
                 key,
             ).scalar_one_or_none()
+            if prior is None:
+                # N3: a tombstone that precedes the original request is itself the
+                # withdrawn decision a later read returns. It binds the withdrawal
+                # message digest because the request message is not yet known.
+                tombstone = {
+                    "requester_id": sender,
+                    "request_id": request,
+                    "message_sha256": request_digest,
+                }
+                step = (
+                    begin_child_change(
+                        self.store,
+                        connection,
+                        "request_withdrawn",
+                        request,
+                        lambda: provider_decision_state(
+                            tombstone, {"decision": "pending", "revision": 0}
+                        ),
+                        fallback=f"{sender}:tombstone",
+                    )
+                    if existing is None
+                    else None
+                )
+                # A peer cannot create unbounded delayed-message tombstones.
+                # The shared publisher cap and global control cap remain independent.
+                charge(connection, 1024, 0, safety=True)
+                withdrawn_at = connection.execute(
+                    text(
+                        "INSERT INTO control.work_withdrawals "
+                        "VALUES (:sender,:request,clock_timestamp()) RETURNING withdrawn_at"
+                    ),
+                    key,
+                ).scalar_one()
+                complete_child_change(
+                    self.store,
+                    connection,
+                    step,
+                    lambda: provider_decision_state(
+                        tombstone,
+                        {
+                            "decision": "withdrawn",
+                            "revision": 1,
+                            "decidedAt": timestamp(withdrawn_at),
+                        },
+                        withdrawal_recorded=True,
+                    ),
+                )
             if existing is not None:
                 row = self._load(connection, sender, request)
                 if row["decision"]["decision"] == "pending":
@@ -1036,6 +1213,17 @@ class WorkStore:
                     ),
                 ),
             )
+        # N3/S2: initial decisions, withdrawals and cancellation intent are
+        # published before the receipt acknowledges them.
+        child_subject = (
+            UUID(message["payload"]["taskRef"]["taskId"])
+            if message["kind"] == "task.cancel"
+            else UUID(message["payload"]["requestId"])
+            if message["kind"] in {"work.request", "work.withdraw"}
+            else None
+        )
+        if child_subject is not None:
+            self.store.child.publish_scope(TASK_FAMILY, child_subject)
         with self.store.pools.control.begin() as connection:
             require_peer(
                 self.store,
@@ -1046,6 +1234,8 @@ class WorkStore:
             )
             self.store.require_quota_publication(connection, identity.principal_id)
             require_first_bound(self.store, connection, "inbox", identifier)
+            if child_subject is not None:
+                self.store.child.require(connection, TASK_FAMILY, child_subject)
         return result
 
     def _receive(
@@ -1265,6 +1455,22 @@ class WorkStore:
                             )
                             row["reserved"] = True
                     validate_record("RequestDecision", decision)
+                    # N3: an initial negative decision is recorded as the closure
+                    # of the implicit pending revision 0 before the row exists.
+                    initial = (
+                        begin_child_change(
+                            self.store,
+                            connection,
+                            decision_operation(decision["decision"]),
+                            row["request_id"],
+                            lambda: provider_decision_state(
+                                row, {"decision": "pending", "revision": 0}
+                            ),
+                            fallback=f"{sender}:initial",
+                        )
+                        if decision["decision"] != "pending"
+                        else None
+                    )
                     row["delete_by"] = complete_record(
                         self.store,
                         connection,
@@ -1304,6 +1510,14 @@ class WorkStore:
                             "request": row["request_id"],
                             "message": rfc8785.dumps(message).decode(),
                         },
+                    )
+                    complete_child_change(
+                        self.store,
+                        connection,
+                        initial,
+                        lambda: provider_decision_state(
+                            row, decision, withdrawal_recorded=withdrawn is not None
+                        ),
                     )
                 else:
                     row = self._load(connection, sender, UUID(request["requestId"]))
@@ -1808,7 +2022,22 @@ class WorkStore:
     def request(
         self, identity: AuthenticatedIdentity, request: UUID, requester: UUID | None = None
     ) -> dict[str, Any]:
-        """Read only the requester's record; a request ID is not an access credential."""
+        """Read only the requester's record; a request ID is not an access credential.
+
+        A non-pending decision is returned only after its N3 terminal exists. An
+        expiry closed by this read commits first, so custody loss cannot reopen it.
+        """
+        result = self._request_decision(identity, request, requester)
+        if result["decision"] != "pending":
+            try:
+                self._require_child_published(request)
+            except SQLAlchemyError:
+                raise ServiceFault("storage_unavailable") from None
+        return result
+
+    def _request_decision(
+        self, identity: AuthenticatedIdentity, request: UUID, requester: UUID | None
+    ) -> dict[str, Any]:
         try:
             with self.store.pools.ordinary.begin() as connection:
                 sender = require_peer(self.store, connection, identity, "peer:task:read")
@@ -1887,7 +2116,11 @@ class WorkStore:
                 require_acceptance_publication(self.store, connection, actual, row["request_id"])
                 require_launch_publication(self.store, connection, task)
                 validate_record("TaskView", row["record"])
-                return self.cancellation.view(connection, row)
+                view = self.cancellation.view(connection, row)
+            # S2/S3: expiry committed by this read and any earlier cancellation or
+            # settlement are published before the view is returned.
+            self._require_child_published(task)
+            return view
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -1898,6 +2131,9 @@ class WorkStore:
             row = self.cancellation.load(connection, task)
             requester = row["requester_id"]
         membership = self._membership(requester)
+        # Resume committed S2/S3 relays outside the SQL lock; continuation then
+        # requires the whole bounded task and child history (S5).
+        self.store.child.publish_scope(TASK_FAMILY, task)
         with self.store.pools.ordinary.begin() as connection:
             require_peer(self.store, connection, identity, "peer:task:read", agent=str(sender))
             self._current(connection, membership)
@@ -1925,6 +2161,11 @@ class WorkStore:
     def poll(self) -> None:
         """Rotate bounded admission fairly; one unavailable request cannot block the batch."""
         try:
+            try:
+                self.store.child.publish_due()
+            except ServiceFault:
+                # Pending child proof keeps dependents denied; expiry still runs.
+                pass
             with self.store.pools.ordinary.begin() as connection:
                 self.fence(connection, None)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))

@@ -667,3 +667,39 @@ def test_child_history_scan_is_bounded_and_denies_rather_than_truncating() -> No
     idle = _Connection()
     _capture(None).require_child_history(cast(Connection, idle), too_many)
     assert len(idle.statements) == 1
+
+
+def test_expiry_may_rearm_intent_only_with_its_original_reason_and_clock() -> None:
+    task = TaskCancellationState(
+        taskId=_id(),
+        requesterId=_id(),
+        requestId=_id(),
+        revision=2,
+        lifecycle="open",
+        cancellationState="unconfirmed",
+        reason="owner_cancelled",
+        cancellationUpdatedAt=NOW,
+        childrenStopState="unconfirmed",
+        updatedAt=NOW,
+    )
+    plan = _plan("task_cancel_requested", task)
+    rearmed = task.model_copy(
+        update={"revision": 3, "lifecycle": "expired", "cancellationState": "requested"}
+    )
+    plan.validate_completion(rearmed)
+    with pytest.raises(ValueError, match="child_cancellation_request"):
+        plan.validate_completion(rearmed.model_copy(update={"reason": "deadline_elapsed"}))
+    with pytest.raises(ValueError, match="child_cancellation_request"):
+        plan.validate_completion(rearmed.model_copy(update={"cancellationUpdatedAt": LATER}))
+
+
+def test_withdrawal_closure_records_whether_a_tombstone_exists() -> None:
+    decision = ProviderDecisionState(
+        requesterId=_id(), requestId=_id(), messageSha256="c" * 64, decision="pending", revision=1
+    )
+    plan = _plan("request_withdrawn", decision)
+    closed = decision.model_copy(update={"decision": "withdrawn", "revision": 2, "decidedAt": NOW})
+    plan.validate_completion(closed)
+    plan.validate_completion(closed.model_copy(update={"withdrawalRecorded": True}))
+    with pytest.raises(ValueError, match="child_provider_withdrawal"):
+        plan.validate_completion(closed.model_copy(update={"decision": "expired"}))

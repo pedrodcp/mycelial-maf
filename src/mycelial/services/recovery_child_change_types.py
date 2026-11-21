@@ -600,7 +600,10 @@ def _validate_provider_decision(
     ):
         raise ValueError("child_provider_decision_change")
     if operation == "request_withdrawn":
-        if after.decision != "withdrawn" or not after.withdrawalRecorded:
+        # ``withdrawalRecorded`` reports whether the bounded tombstone exists. A
+        # withdrawal whose history capture was unavailable closes the request
+        # without a new tombstone, and that closure must still commit.
+        if after.decision != "withdrawn":
             raise ValueError("child_provider_withdrawal")
     elif after.decision not in {"declined", "expired"}:
         raise ValueError("child_provider_negative_decision")
@@ -668,8 +671,15 @@ def _validate_cancellation(
     ):
         raise ValueError("child_cancellation_change")
     if operation == "task_cancel_requested":
-        if (
+        # Expiry may re-arm an existing intent, but only with its original
+        # closed reason and first intent clock.
+        rearmed = (
             before.cancellationState != "none"
+            and after.reason == before.reason
+            and after.cancellationUpdatedAt == before.cancellationUpdatedAt
+        )
+        if (
+            (before.cancellationState != "none" and not rearmed)
             or after.cancellationState != "requested"
             or after.revision != before.revision + 1
         ):
