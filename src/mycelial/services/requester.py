@@ -606,6 +606,9 @@ class WorkRequester:
     def _resume_child(self, session: object) -> None:
         """Publish committed but unacknowledged relays of this operation and its parent.
 
+        Besides the attempts' own (R) and the parent's (S) relays, this covers the
+        root ``goal_work`` relays of the same attempts: the root tracker commits
+        them independently, and ``_guard`` denies while one is unpublished.
         This only completes custody of changes whose owning SQL already committed;
         it never repeats a mutation and grants no authority by itself. It runs
         before the authenticated scope checks because those checks deny while the
@@ -620,7 +623,8 @@ class WorkRequester:
             pending = connection.execute(
                 text(
                     "SELECT DISTINCT family,subject FROM control.recovery_child_changes "
-                    "WHERE terminal_receipt IS NULL AND ((family='work_attempts' AND subject IN "
+                    "WHERE terminal_receipt IS NULL AND ((family IN ('work_attempts','goal_work') "
+                    "AND subject IN "
                     "(SELECT action_id FROM control.work_attempts WHERE goal_id=:goal "
                     "AND operation_id=:operation)) OR (family='work_tasks' "
                     "AND subject=CAST(:parent AS uuid))) LIMIT :limit"
