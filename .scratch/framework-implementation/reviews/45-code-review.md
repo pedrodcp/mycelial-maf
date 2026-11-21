@@ -46,3 +46,19 @@ qualification limits. Both axes recheck the corrected source.
 - Require published supplemental proof before using a known legacy receipt
   for a dependent decision. Preserve read-only inspection.
 - Link the new action boundaries to evidence in the source inventory.
+
+## Later review findings
+
+Standards identifies pending publication before mandatory expiry and an
+unbounded continuation scan at `474c024`. The retry now commits local
+restriction before proof use. The continuation ledger refuses overflow.
+Standards verifies both fixes at `1e59b94`.
+
+Spec at `474c024` requires historical grant replay to use its own terminal.
+It requires the disclosure restriction before private reads and spent-only
+action scanning. It verifies these fixes at `1e59b94` and verifies the
+authorized control-only broker refusal at `04e6823`.
+
+Standards at `04e6823` requires that the broker preserve the owning approval
+restriction when it records a no-send outcome. The outage case checks both
+local restrictions and their pending gaps.

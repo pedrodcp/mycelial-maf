@@ -851,12 +851,15 @@ class ProtectedBroker:
             context = self._context(connection, session)
             job = context.job
             binding = job["context"]
-            action = connection.execute(
+            needs_receipt = connection.execute(
                 text(
-                    "SELECT 1 FROM control.broker_actions WHERE action_id=:id AND job_id=:job "
+                    "SELECT receipt IS NULL FROM control.broker_actions "
+                    "WHERE action_id=:id AND job_id=:job "
                     "AND task_id=:task AND operation_id=:operation AND generation=:generation "
                     "AND state='recorded' AND claim_id IS NULL AND claimed_at IS NULL "
-                    "AND receipt IS NULL AND result_sha256 IS NULL FOR UPDATE"
+                    "AND result_sha256 IS NULL AND response_status IS NULL "
+                    "AND (receipt IS NULL OR (receipt->>'outcome'='failed' "
+                    "AND receipt->>'effectState'='confirmed_not_applied')) FOR UPDATE"
                 ),
                 {
                     "id": identifier,
@@ -866,7 +869,7 @@ class ProtectedBroker:
                     "generation": job["generation"],
                 },
             ).scalar_one_or_none()
-            if action is None:
+            if needs_receipt is None:
                 return
             approval_id = record_id(
                 "broker_action", self.store.settings.instance_id, f"{identifier}/approval"
@@ -881,10 +884,22 @@ class ProtectedBroker:
                 or not self._approval_closed(connection, row)
             ):
                 return
-        # The original grant cannot regain a revoked epoch or an elapsed clock.
-        # The receipt transaction also rechecks that no claim has been spent.
-        self._finish(identifier, None, "failed", "confirmed_not_applied", None)
-        raise ServiceFault("approval_unavailable", 403)
+        proof_fault = None
+        if row["record"]["state"] in {"pending", "granted"}:
+            try:
+                self.approvals.persist_denials({approval_id})
+            except ServiceFault as error:
+                if error.code not in {"journal_capture_pending", "journal_unavailable"}:
+                    raise
+                # Approval SQL can commit while its publication stays pending.
+                # Keep the broker's own mandatory refusal independent of that proof.
+                proof_fault = error
+        if needs_receipt:
+            # The receipt transaction also rechecks that no claim has been spent.
+            self._finish(identifier, None, "failed", "confirmed_not_applied", None)
+            raise proof_fault or ServiceFault("approval_unavailable", 403)
+        if proof_fault is not None:
+            raise proof_fault
 
     def _publish_retained(self, record: BrokerRecord) -> None:
         from mycelial.services.recovery_action import ActionClaimCapture, ActionObservationCapture

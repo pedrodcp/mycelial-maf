@@ -360,14 +360,21 @@ def test_approval_resume_records_definite_refusal_while_custody_is_unavailable(
             with case.env.authority.operator.begin() as connection:
                 row = connection.execute(
                     text(
-                        "SELECT a.claim_id,a.receipt,a.recovery_receipt_id,g.subject FROM "
+                        "SELECT a.claim_id,a.receipt,a.recovery_receipt_id,g.subject,"
+                        "p.approval_id,p.record AS approval,d.subject AS approval_gap FROM "
                         "control.broker_actions a LEFT JOIN control.recovery_action_change_gaps g "
-                        "ON g.change_id=a.recovery_receipt_id WHERE a.action_id=:id"
+                        "ON g.change_id=a.recovery_receipt_id "
+                        "JOIN control.approvals p ON p.action_id=a.action_id "
+                        "LEFT JOIN control.recovery_action_change_gaps d "
+                        "ON d.change_id=p.recovery_change_id WHERE a.action_id=:id"
                     ),
                     {"id": identifier},
                 ).one()
             assert row.claim_id is None and row.receipt["effectState"] == "confirmed_not_applied"
             assert row.recovery_receipt_id is not None and row.subject == identifier
+            assert row.approval["state"] == "revoked"
+            assert row.approval["reasonCode"] == "policy_changed"
+            assert row.approval_gap == row.approval_id
         assert case.env.destination.effects == before
     finally:
         case.journal.start_custodian()
