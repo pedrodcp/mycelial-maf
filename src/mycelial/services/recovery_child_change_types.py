@@ -519,8 +519,10 @@ def _validate_attempt(
     prior, search = before.search, after.search
     if any(getattr(prior, name) != getattr(search, name) for name in _ORIGINAL_CLOCKS):
         raise ValueError("child_attempt_original_clock")
-    if prior.retryStartedAt is not None and (
-        prior.retryStartedAt != search.retryStartedAt or prior.retryOf != search.retryOf
+    if (
+        operation != "attempt_retry_authorized"
+        and prior.retryStartedAt is not None
+        and (prior.retryStartedAt != search.retryStartedAt or prior.retryOf != search.retryOf)
     ):
         raise ValueError("child_attempt_retry_clock")
     if search.candidateCount < prior.candidateCount or search.requestCount < prior.requestCount:
@@ -531,9 +533,15 @@ def _validate_attempt(
         raise ValueError("child_attempt_claim_immutable")
     used = search.attemptsUsed - prior.attemptsUsed
     if operation == "attempt_retry_authorized":
+        # A later retry binds the attempt it replaces and never moves its clock back.
         if (
             search.state != "seeking"
-            or search.retryOf is None
+            or search.retryOf != before.requestId
+            or search.retryStartedAt is None
+            or (
+                prior.retryStartedAt is not None
+                and _instant(search.retryStartedAt) < _instant(prior.retryStartedAt)
+            )
             or used != 0
             or after != before.model_copy(update={"search": search})
         ):
