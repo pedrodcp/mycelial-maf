@@ -1,12 +1,32 @@
-"""Reconcile recorded children without treating delivery or local stopping as remote cessation."""
+"""Reconcile recorded children without treating delivery or local stopping as remote cessation.
+
+Ticket 46 captures the parent's view of each delegated child attempt as a closed
+``DelegationState`` in journal family ``work_attempts`` with the child attempt's
+``action_id`` as subject (the same subject as the requester's attempt records):
+
+* N5 ``child_stop_intent`` (always mandatory): the persisted ``stopMessage``
+  (``work.withdraw``/``task.cancel``) and ``childState="never_accepted"`` from the
+  local no-claim fact. ``client.deliver`` runs only after its terminal proof.
+* S1 ``child_observed``: the observed ``childState``, ``childTaskRef``,
+  ``childExternalEffectState``, ``rootReconciled`` and provider task revision.
+  It is mandatory only when the result is ``never_accepted``. An older provider
+  revision, or a regressing state at an equal revision, is rejected.
+
+``TaskCancellation.children_state`` may count a child as stopped only from a
+published relay in that family/subject whose ``capsule.after.kind`` is
+``delegation`` and whose ``childState`` is ``finished`` or ``never_accepted``.
+"""
 
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
+from pydantic import ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -15,11 +35,63 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import task_settled, task_stopped
 from mycelial.services.history_retention import history_available
 from mycelial.services.pagination import PageQuery
+from mycelial.services.recovery_child_change_types import (
+    ChildFamily,
+    ChildOperation,
+    DelegationState,
+)
 from mycelial.services.recovery_records import record_available
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
+    from mycelial.services.recovery_child_changes import PreparedChild
     from mycelial.services.work import WorkStore
+
+# Journal family of every captured delegation change; the subject is the action ID.
+DELEGATION_FAMILY: ChildFamily = "work_attempts"
+
+
+def delegation_state(
+    parent: UUID,
+    row: Mapping[str, Any],
+    record: Mapping[str, Any],
+    *,
+    provider_revision: int | None,
+) -> DelegationState:
+    """Project a child attempt record onto closed IDs, states and the provider revision.
+
+    The stop message body, decision terms and contracts stay in the protected row;
+    only the stop kind and message ID are retained.
+    """
+    stop = record.get("stopMessage")
+    task = record.get("childTaskRef")
+    if task is None and stop is not None and stop.get("kind") == "task.cancel":
+        task = stop["payload"]["taskRef"]
+    try:
+        return DelegationState(
+            parentTaskId=str(parent),
+            actionId=str(row["action_id"]),
+            requestId=str(row["request_id"]),
+            providerId=str(row["provider_id"]),
+            claimed="claimId" in record,
+            stopKind="none" if stop is None else stop["kind"],
+            stopMessageId=None if stop is None else stop["messageId"],
+            childState=record.get("childState"),
+            childTaskId=None if task is None else task["taskId"],
+            childExternalEffectState=record.get("childExternalEffectState"),
+            rootReconciled=record.get("rootReconciled", False),
+            providerRevision=provider_revision,
+        )
+    except KeyError, TypeError, ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+
+
+def _change_key(action: UUID, operation: ChildOperation, before: DelegationState) -> UUID:
+    """Derive one stable change identity so an exact retry reuses the same intent."""
+    before_sha = hashlib.sha256(
+        rfc8785.dumps(before.model_dump(mode="json", exclude_none=True))
+    ).hexdigest()
+    return uuid5(action, f"mycelial:delegation:v1:{operation}:{before_sha}")
 
 
 class DelegationTracker:
@@ -205,6 +277,7 @@ class DelegationTracker:
         client = self.work.remote.get(row["provider_id"])
         if client is None:
             raise ServiceFault("child_authority_unavailable")
+        keys: list[UUID] = []
         if stopping:
             with self.store.pools.control.begin() as connection:
                 self.work.fence(connection, generation)
@@ -214,20 +287,42 @@ class DelegationTracker:
                 if "claimId" not in record:
                     # The local non-reclaimable dispatch claim is absent under
                     # the same lock that now blocks every fresh parent action.
+                    before = dict(record)
                     record["childState"] = "never_accepted"
-                    self._save(connection, action, record)
+                    self._remember(
+                        keys,
+                        self._captured_save(
+                            connection, "child_stop_intent", parent, current, before, record
+                        ),
+                    )
                     task = self.work.cancellation.load(connection, parent)
                     self.work.cancellation.children_state(connection, task)
                     self.work._save_task(connection, task)
                     self.work.cancellation.settle_pending(connection, task)
-                    return
-                if "stopMessage" not in record:
-                    # Withdraw first, even if acceptance is still unknown. A
-                    # subsequent accepted decision is cancelled using its real task.
-                    record["stopMessage"] = self._message(
-                        row["provider_id"], "work.withdraw", {"requestId": str(row["request_id"])}
-                    )
-                    self._save(connection, action, record)
+                    stopped_unclaimed = True
+                else:
+                    stopped_unclaimed = False
+                    if "stopMessage" not in record:
+                        # Withdraw first, even if acceptance is still unknown. A
+                        # subsequent accepted decision is cancelled using its real task.
+                        before = dict(record)
+                        record["stopMessage"] = self._message(
+                            row["provider_id"],
+                            "work.withdraw",
+                            {"requestId": str(row["request_id"])},
+                        )
+                        self._remember(
+                            keys,
+                            self._captured_save(
+                                connection, "child_stop_intent", parent, current, before, record
+                            ),
+                        )
+            if stopped_unclaimed:
+                self._publish_best_effort(keys)
+                return
+            # The stop intent must hold terminal proof before the message leaves.
+            self._require_published(action, keys)
+            keys = []
             client.deliver(record["stopMessage"])
         decision = client.request(row["request_id"])
         child_state, task_ref = "uncertain", None
@@ -245,10 +340,18 @@ class DelegationTracker:
                     current = self._load(connection, parent, action)
                     record = dict(current["record"])
                     if record.get("stopMessage", {}).get("kind") != "task.cancel":
+                        before = dict(record)
                         record["stopMessage"] = self._message(
                             row["provider_id"], "task.cancel", {"taskRef": task_ref}
                         )
-                        self._save(connection, action, record)
+                        self._remember(
+                            keys,
+                            self._captured_save(
+                                connection, "child_stop_intent", parent, current, before, record
+                            ),
+                        )
+                self._require_published(action, keys)
+                keys = []
                 client.deliver(record["stopMessage"])
             child_view = client.task(UUID(task_ref["taskId"]))
             child_state = "finished" if task_stopped(child_view) else "accepted"
@@ -273,6 +376,7 @@ class DelegationTracker:
             self.work.policy._lock_authority(connection)
             current = self._load(connection, parent, action)
             record = dict(current["record"])
+            before = dict(record)
             record["childState"] = child_state
             record["rootReconciled"] = root_reconciled
             if task_ref is not None:
@@ -281,7 +385,19 @@ class DelegationTracker:
                 record["childExternalEffectState"] = child_view.get(
                     "externalEffectState", "unknown"
                 )
-            self._save(connection, action, record)
+            # S1: the parent's observed child, bound to the provider task revision.
+            self._remember(
+                keys,
+                self._captured_save(
+                    connection,
+                    "child_observed",
+                    parent,
+                    current,
+                    before,
+                    record,
+                    observed_revision=None if child_view is None else child_view["revision"],
+                ),
+            )
             task = self.work.cancellation.load(connection, parent)
             prior_children = task["record"]["cancellation"]["childrenStopState"]
             self.work.cancellation.children_state(connection, task)
@@ -297,6 +413,118 @@ class DelegationTracker:
                 and cancellation["childrenStopState"] == "confirmed"
             ):
                 self.work.cancellation.settle_pending(connection, task)
+        self._publish_best_effort(keys)
+
+    @staticmethod
+    def _remember(keys: list[UUID], key: UUID | None) -> None:
+        if key is not None:
+            keys.append(key)
+
+    def _prior_revision(self, connection: Connection, action: UUID) -> int | None:
+        """Return the provider revision carried by the latest retained delegation change.
+
+        The relay table is written only by owning transactions under the source
+        role, so it is as trustworthy as the source row that forms ``before``.
+        Non-mandatory changes additionally authenticate the latest relay in
+        ``prepare``; dependents authenticate before fresh use.
+        """
+        value = connection.execute(
+            text("""
+                SELECT capsule->'after'->>'providerRevision'
+                FROM control.recovery_child_changes
+                WHERE family=:family AND subject=:subject
+                    AND capsule->'after'->>'kind'='delegation'
+                ORDER BY ordinal DESC LIMIT 1
+            """),
+            {"family": DELEGATION_FAMILY, "subject": action},
+        ).scalar_one_or_none()
+        return None if value is None else int(value)
+
+    def _captured_save(
+        self,
+        connection: Connection,
+        operation: ChildOperation,
+        parent: UUID,
+        row: Mapping[str, Any],
+        before_record: Mapping[str, Any],
+        record: dict[str, Any],
+        *,
+        observed_revision: int | None = None,
+    ) -> UUID | None:
+        """Bind one attempt record write to custody intent and an immutable relay.
+
+        Prepares before the owning UPDATE, then saves the relay (or a mandatory
+        gap) in the same transaction. Returns the key to publish after commit, or
+        ``None`` when capture is inactive or the closed state did not change.
+        """
+        capture = self.store.child
+        prepared: PreparedChild | None = None
+        after: DelegationState | None = None
+        action = row["action_id"]
+        if capture.active(connection):
+            prior = self._prior_revision(connection, action)
+            before = delegation_state(parent, row, before_record, provider_revision=prior)
+            if observed_revision is not None and prior is not None:
+                # Mirror AllocationTaskState.require_successor: never accept an
+                # older provider revision, nor a regressing stop at the same one.
+                if observed_revision < prior or (
+                    observed_revision == prior
+                    and before.childState == "finished"
+                    and record.get("childState") != "finished"
+                ):
+                    raise ServiceFault("task_revision_conflict", 409)
+            after = delegation_state(
+                parent,
+                row,
+                record,
+                provider_revision=prior if observed_revision is None else observed_revision,
+            )
+            if after != before:
+                prepared = capture.prepare(
+                    connection,
+                    operation,
+                    action,
+                    _change_key(action, operation, before),
+                    before,
+                    # never_accepted is a mandatory restriction; stop intent always is.
+                    mandatory=after.childState == "never_accepted",
+                )
+        self._save(connection, action, record)
+        if prepared is None or after is None:
+            return None
+        capture.save(connection, prepared, after)
+        return prepared.key
+
+    def _publish(self, key: UUID) -> None:
+        try:
+            self.store.child.publish(key)
+        except OSError:
+            raise ServiceFault("journal_unavailable") from None
+
+    def _publish_best_effort(self, keys: list[UUID]) -> None:
+        """Publish after commit; failures stay pending for ``publish_due`` and dependents."""
+        for key in keys:
+            try:
+                self._publish(key)
+            except ServiceFault:
+                return
+
+    def _require_published(self, action: UUID, keys: list[UUID]) -> None:
+        """Publish this pass's changes and require terminal proof for the attempt row."""
+        capture = self.store.child
+        for key in keys:
+            self._publish(key)
+        with self.store.pools.control.begin() as connection:
+            if not capture.active(connection):
+                return
+            pending = capture.pending(connection, DELEGATION_FAMILY, action)
+        if pending:
+            try:
+                capture.publish_scope(DELEGATION_FAMILY, action)
+            except OSError:
+                raise ServiceFault("journal_unavailable") from None
+        with self.store.pools.control.begin() as connection:
+            capture.require(connection, DELEGATION_FAMILY, action)
 
     def _message(self, recipient: UUID, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         result = {

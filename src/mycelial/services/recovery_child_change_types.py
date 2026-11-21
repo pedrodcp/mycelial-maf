@@ -260,9 +260,13 @@ class GoalWorkState(_ChildFacts):
         """Keep provider observation facts paired and stop messages typed."""
         if (self.providerRevision is None) != (self.providerSha256 is None):
             raise ValueError("child_goal_work_provider_facts")
-        if self.withdrawalState != "none" and self.withdrawMessageId is None:
+        # A stop is recorded before its message exists (goal close persists the
+        # withdrawal state; reconciliation later persists the fixed envelope),
+        # and an unsent request is withdrawn without any message. A persisted
+        # message ID therefore implies the stop, not the reverse.
+        if self.withdrawMessageId is not None and self.withdrawalState == "none":
             raise ValueError("child_goal_work_withdraw_message")
-        if self.cancellationState != "none" and self.cancelMessageId is None:
+        if self.cancelMessageId is not None and self.cancellationState == "none":
             raise ValueError("child_goal_work_cancel_message")
         return self
 
