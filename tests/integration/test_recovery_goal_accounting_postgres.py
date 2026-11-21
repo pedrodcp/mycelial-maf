@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
@@ -61,8 +61,10 @@ def _counters(harness: _Harness, goal: str) -> tuple[int, int, int]:
 
 
 @contextmanager
-def _invalid_release_signature(h: _Harness, goal: str, operation: str) -> Iterator[None]:
-    """Corrupt only the local signature in the disposable database, then put it back."""
+def _damage_local_release(
+    h: _Harness, goal: str, operation: str, *, hidden: bool = False
+) -> Iterator[None]:
+    """Make the exact local proof invalid or unavailable in the disposable database."""
     with h.operator.begin() as connection:
         change, original = connection.execute(
             text("""
@@ -75,7 +77,7 @@ def _invalid_release_signature(h: _Harness, goal: str, operation: str) -> Iterat
         ).one()
     assert isinstance(original, str) and original
 
-    def replace(signature: str) -> None:
+    def replace(previous: UUID, identifier: UUID, signature: str) -> None:
         with h.operator.begin() as connection:
             connection.execute(
                 text(
@@ -83,14 +85,16 @@ def _invalid_release_signature(h: _Harness, goal: str, operation: str) -> Iterat
                     "DISABLE TRIGGER immutable_accounting_relay"
                 )
             )
-            connection.execute(
+            result = connection.execute(
                 text("""
-                    UPDATE control.recovery_accounting_changes SET terminal_receipt=jsonb_set(
-                        terminal_receipt,'{signature}',to_jsonb(CAST(:signature AS text)),false)
-                    WHERE change_id=:change
+                    UPDATE control.recovery_accounting_changes SET change_id=:identifier,
+                        terminal_receipt=jsonb_set(terminal_receipt,'{signature}',
+                            to_jsonb(CAST(:signature AS text)),false)
+                    WHERE change_id=:previous
                 """),
-                {"change": change, "signature": signature},
+                {"previous": previous, "identifier": identifier, "signature": signature},
             )
+            assert result.rowcount == 1
             connection.execute(
                 text(
                     "ALTER TABLE control.recovery_accounting_changes "
@@ -98,11 +102,13 @@ def _invalid_release_signature(h: _Harness, goal: str, operation: str) -> Iterat
                 )
             )
 
-    replace(("A" if original[0] != "A" else "B") + original[1:])
+    replacement = uuid4() if hidden else change
+    signature = original if hidden else ("A" if original[0] != "A" else "B") + original[1:]
+    replace(change, replacement, signature)
     try:
         yield
     finally:
-        replace(original)
+        replace(replacement, change, original)
 
 
 def test_pending_goal_budget_blocks_planner_until_exact_publication() -> None:
@@ -292,7 +298,7 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
         assert h.call(release) == {"released": True}
         assert h.call(prepare) == {"error": "plan_step_closed", "status": 409}
         assert h.call(observe) == {"steps": []}
-        with _invalid_release_signature(h, goal, "plan_step_abandon"):
+        with _damage_local_release(h, goal, "plan_step_abandon"):
             assert h.call(contender) == {"error": "journal_identity_mismatch", "status": 403}
             with h.operator.begin() as connection:
                 assert (
@@ -347,6 +353,9 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
         assert h.call(abandon_observed | observation_fault) == {"interruptedBeforeTerminal": True}
         assert h.call(abandon_observed) == {"released": True}
         assert h.call(observed) == {"steps": []}
+        with _damage_local_release(h, competing_goal, "plan_step_release", hidden=True):
+            assert h.call(abandon_observed) == {"error": "journal_capture_pending", "status": 503}
+        assert h.call(abandon_observed) == {"released": True}
 
         goal_revision = h.call({"operation": "goal_read", "goalId": goal})["revision"]
         suspend = {
@@ -369,7 +378,7 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
         ) == {"interruptedBeforeTerminal": True}
         assert h.call(newcomer) == {"error": "rate_limited", "status": 429}
         assert h.call(suspend)["lifecycle"] == "suspended"
-        with _invalid_release_signature(h, goal, "goal_change"):
+        with _damage_local_release(h, goal, "goal_change"):
             assert h.call(newcomer) == {"error": "journal_identity_mismatch", "status": 403}
             with h.operator.begin() as connection:
                 assert (
