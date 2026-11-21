@@ -105,6 +105,9 @@ def relay(generation):
 """
 
 _PENDING_DELIVERY = """
+from mycelial.services import coordinator as coordinator_runtime
+
+
 def run():
     request = json.loads(sys.stdin.read(65537))
     principal = UUID(int=301)
@@ -127,6 +130,18 @@ def run():
     previous.prepare_outgoing((queued, fresh))
     enqueue(previous, queued)
     previous.publish_outgoing((queued,))
+    # Model a live SQL generation with a missing relay. Roll back only the
+    # fixture fault so the same eligible intent can exercise the real next lease.
+    with pools.ordinary.begin() as connection:
+        connection.execute(text('SELECT singleton FROM control.coordinator FOR UPDATE'))
+        connection.execute(text('SELECT singleton FROM control.storage_usage FOR UPDATE'))
+        with connection.begin_nested() as probe:
+            connection.execute(text('UPDATE control.coordinator SET generation=generation+1'))
+            missing = attempt(lambda: previous.enqueue(connection, fresh))
+            leaked = connection.execute(text(
+                'SELECT count(*) FROM control.outbox WHERE intent_id=:id'
+            ), {'id': fresh.intent_id}).scalar_one()
+            probe.rollback()
     wait_until_expired()
     expired = attempt(previous.renew)
     holder = coordinator()
@@ -180,6 +195,7 @@ def run():
     resumed = attempt(holder.acquire)
     after_retry = {'lease': lease(), 'relay': relay(source[0])}
     result = {
+        'missingProof': {'enqueue': missing, 'outboxRows': leaked},
         'expired': expired,
         'failed': failed,
         'source': source,
@@ -214,6 +230,24 @@ def run():
                 'SELECT state,claim_generation,attempt_generation FROM control.outbox '
                 'ORDER BY state'
             ))]
+        require_record = coordinator_runtime.require_record
+
+        def reacquire_before_transport(store, connection, kind, key):
+            # Inject source lease loss after the attempt commits. Reacquisition
+            # uses the same object and the actual coordinator and custody owners.
+            with pools.ordinary.begin() as other:
+                other.execute(text("UPDATE control.coordinator SET expires_at='-infinity'"))
+            result['reacquired'] = attempt(holder.acquire)
+            require_record(store, connection, kind, key)
+
+        with patch.object(coordinator_runtime, 'require_record', reacquire_before_transport):
+            result['staleDispatch'] = attempt(lambda: holder.dispatch_one(send))
+        with pools.ordinary.begin() as connection:
+            result['staleClaim'] = list(connection.execute(text(
+                'SELECT state,claim_generation,attempt_generation FROM control.outbox '
+                'WHERE intent_id=:id'
+            ), {'id': fresh.intent_id}).one())
+        result['replacementGeneration'] = lease()[0]
     return dict(result, handled=handled, sent=sent)
 
 
@@ -264,6 +298,62 @@ def run():
             'relay': relay(1),
             'reservations': reservations,
         }
+
+
+try:
+    print(json.dumps(run()))
+finally:
+    pools.close()
+"""
+
+_ELAPSED_ACQUISITION_RACE = """
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from types import SimpleNamespace
+
+from mycelial.services import recovery_capture
+
+
+def run():
+    elapsed_holder = coordinator()
+    reserve = JournalClient.reserve_intent
+    lost_intents = []
+
+    def lose_reply(client, request):
+        lost_intents.append(reserve(client, request).transactionId)
+        raise ServiceFault('journal_unavailable')
+
+    initial = lease()
+    with patch.object(JournalClient, 'reserve_intent', lose_reply):
+        lost_reply = attempt(elapsed_holder.acquire)
+        # Advance only the producer's monotonic guard clock. Custody request
+        # deadlines and PostgreSQL lease time remain real.
+        elapsed = SimpleNamespace(monotonic=lambda: time.monotonic() + 11)
+        with patch.object(recovery_capture, 'time', elapsed):
+            retry = attempt(elapsed_holder.acquire)
+    result = {
+        'lostReply': lost_reply,
+        'retry': retry,
+        'unmodifiedLease': initial == lease(),
+        'lostIntents': lost_intents,
+    }
+
+    both_reserved = Barrier(2)
+    intents = []
+
+    def reserve_before_race(client, request):
+        receipt = reserve(client, request)
+        intents.append(receipt.transactionId)
+        both_reserved.wait(timeout=5)
+        return receipt
+
+    def acquire(holder):
+        return {'holder': str(holder.holder), 'result': attempt(holder.acquire)}
+
+    with patch.object(JournalClient, 'reserve_intent', reserve_before_race):
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts = list(executor.map(acquire, (coordinator(), coordinator())))
+    return dict(result, attempts=attempts, intents=intents, lease=lease(), relay=relay(1))
 
 
 try:
@@ -326,6 +416,10 @@ def test_pending_coordinator_publication_blocks_eligible_delivery_and_renewal() 
             content=json.dumps({"event": json.loads(event()), "queued": queued, "fresh": fresh}),
             timeout=45,
         )
+        assert result.get("missingProof") == {
+            "enqueue": "journal_capture_pending",
+            "outboxRows": 0,
+        }, result
         assert result.get("expired") == "coordinator_fenced", result
         assert result["failed"] == "journal_unavailable"
         assert result["source"][0] == 2 and result["source"][3] is True
@@ -353,6 +447,9 @@ def test_pending_coordinator_publication_blocks_eligible_delivery_and_renewal() 
         assert result["sent"] == [queued["messageId"]]
         assert result["inbox"] == [["processed", 2]]
         assert result["outbox"] == [["pending", 0, 0], ["recorded", 2, 1]]
+        assert result["reacquired"] is True and result["replacementGeneration"] == 3
+        assert result["staleDispatch"] == "coordinator_fenced"
+        assert result["staleClaim"] == ["uncertain", 2, 1]
         retained = journal.sdk("transaction", role="reader", transactionId=transaction)
         assert retained["state"] == "committed"
         assert (
@@ -386,6 +483,37 @@ def test_coordinator_reuses_intent_after_reservation_reply_loss() -> None:
         assert journal.sdk("transaction", role="reader", transactionId=transaction) == pending
         checkpoint = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert checkpoint["unresolvedCount"] == 1 and checkpoint["coverageScopes"] == []
+
+
+def test_elapsed_coordinator_retry_and_concurrent_winner_preserve_unresolved_intents() -> None:
+    """Expired replay and a conflicting holder cannot claim work or erase custody evidence."""
+    with _fencing_source("fence_concurrent_race") as fixture:
+        journal, _, volume, _, _ = fixture
+        result = run_captured_source_sdk(
+            journal, volume, _COORDINATOR_SOURCE + _ELAPSED_ACQUISITION_RACE
+        )
+        assert result["lostReply"] == "journal_unavailable"
+        assert result["retry"] == "coordinator_fenced", result
+        assert result["unmodifiedLease"] is True
+        (elapsed,) = result["lostIntents"]
+        winner = [entry["holder"] for entry in result["attempts"] if entry["result"] is True]
+        assert len(winner) == 1
+        (denial,) = [entry["result"] for entry in result["attempts"] if entry["result"] is not True]
+        assert denial is False or denial == "journal_capture_pending"
+        assert result["lease"][:2] == [1, winner[0]]
+        committed, terminal_present = result["relay"]
+        assert terminal_present is True
+        intents = set(result["intents"])
+        assert len(intents) == 2 and committed in intents and elapsed not in intents
+        (loser,) = intents - {committed}
+        assert journal.sdk("transaction", role="reader", transactionId=committed)["state"] == (
+            "committed"
+        )
+        for transaction in (elapsed, loser):
+            pending = journal.sdk("transaction", role="reader", transactionId=transaction)
+            assert pending["state"] == "pending" and pending["terminalReceipt"] is None
+        checkpoint = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+        assert checkpoint["unresolvedCount"] == 2 and checkpoint["coverageScopes"] == []
 
 
 def test_coordinator_acquire_requires_independent_intent_and_terminal_custody() -> None:

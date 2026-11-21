@@ -691,14 +691,14 @@ class JournalCustodian:
                         or baseline.manifest.checkpointRevision > anchor.checkpointRevision
                     ):
                         raise ServiceFault("journal_unavailable")
-        # Restore old pending reservations before charging new registry evidence.
-        # Do not open a newly proposed authority's stream before publication.
+        # Restore anchored reservations before charging new registry evidence.
+        # A pending floor can already name an authority without a published stream.
         if self._floor is not None:
             previous_streams = {(value.streamId, value.epoch) for value in self._floor.authorities}
             for registration in registry.authorities:
                 key = (registration.streamId, registration.activeEpoch)
                 if key in previous_streams and key not in self._ledgers:
-                    self._load(registration, self._floor.registryRevision)
+                    self._load(registration, self._floor.registryRevision, allow_genesis=False)
         updated = _RegistryFloor(
             registryRevision=registry.registryRevision,
             registrySha256=registry_hash,
@@ -708,7 +708,7 @@ class JournalCustodian:
         for registration in registry.authorities:
             key = (registration.streamId, registration.activeEpoch)
             if key not in self._ledgers:
-                self._load(registration, registry.registryRevision)
+                self._load(registration, registry.registryRevision, allow_genesis=True)
             self._ledgers[key].registration = registration
             self._registration_floor(self._ledgers[key])
             self._validate_baseline_head(self._ledgers[key])
@@ -1411,7 +1411,10 @@ class JournalCustodian:
         elif record.phase == "commit" and record.transactionId is not None:
             ledger.transactions[record.transactionId].terminal = entry
 
-    def _load(self, registration: AuthorityRegistration, registry_revision: int) -> None:
+    def _load(
+        self, registration: AuthorityRegistration, registry_revision: int, *, allow_genesis: bool
+    ) -> None:
+        """Load anchored history, creating an empty stream only after publication."""
         prefix = self._prefix(registration)
         raw = self._read_owned(self.anchors, prefix + ".anchor.json", CHECKPOINT_RESERVE)
         anchor = (
@@ -1439,8 +1442,11 @@ class JournalCustodian:
         numbered.sort()
         if [index for index, _ in numbered] != list(range(1, len(numbered) + 1)):
             raise ServiceFault("journal_unavailable")
-        if raw is None and numbered:
-            raise ServiceFault("journal_unavailable")
+        if raw is None:
+            if numbered:
+                raise ServiceFault("journal_unavailable")
+            if not allow_genesis:
+                return
         loaded_records = sum(len(item.entries) for item in self._ledgers.values())
         for _, name in numbered:
             descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.storage)
@@ -1470,8 +1476,9 @@ class JournalCustodian:
             or anchor.headHash != actual_hash
         ):
             raise ServiceFault("journal_unavailable")
-        self._ledgers[(registration.streamId, registration.activeEpoch)] = ledger
         if raw is None:
+            # Genesis adds both a segment and its independent anchor.
+            self._usage(additional_files=2)
             data = EpochOpenData(registryRevision=registry_revision)
             genesis = JournalRecord(
                 authorityRef=registration.authorityRef,
@@ -1491,6 +1498,7 @@ class JournalCustodian:
             )
             self._append(ledger, self._entry(genesis), pending_delta=0)
         self._validate_checkpoint(ledger)
+        self._ledgers[(registration.streamId, registration.activeEpoch)] = ledger
 
     def _registration_floor(self, ledger: _Ledger) -> None:
         registration, anchor = ledger.registration, ledger.anchor

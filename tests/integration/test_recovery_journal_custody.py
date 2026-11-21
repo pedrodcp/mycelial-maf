@@ -445,6 +445,14 @@ def test_registry_revision_requires_terminal_before_custody_use(
         if source["serviceId"] == journal.producer_service_id
     )
     producer["state"] = "revoked"
+    new_stream = str(uuid4())
+    changed["authorities"].append(
+        {
+            **prior_registry["authorities"][0],
+            "authorityRef": {"kind": "agent", "id": str(uuid4())},
+            "streamId": new_stream,
+        }
+    )
     journal.replace_registry(changed)
     segments = journal.snapshot_journal("segments")
     assert checkpoint() == {"error": "journal_unavailable"}
@@ -467,7 +475,14 @@ def test_registry_revision_requires_terminal_before_custody_use(
     assert journal.snapshot_journal("segments") == segments
 
     journal.replace_registry(changed)
-    journal.restart_custodian()
+    journal.stop_custodian()
+    journal.start_must_fail(registry_fault=registry_fault)
+    assert journal.snapshot_journal("segments", stream_id=new_stream) == {}
+    new_anchor = f"{new_stream}.1.anchor.json"
+    assert new_anchor not in journal.snapshot_journal("anchors", stream_id=new_stream)
+    journal.start_custodian()
+    assert journal.snapshot_journal("segments", stream_id=new_stream)
+    assert new_anchor in journal.snapshot_journal("anchors", stream_id=new_stream)
     after = checkpoint()
     assert read_reservation() == initial_reservation
     assert after["headHash"] == before["headHash"] == reserved["recordHash"]

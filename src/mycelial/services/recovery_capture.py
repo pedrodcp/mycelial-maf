@@ -40,7 +40,7 @@ LEASE_SECONDS = 10
 
 @dataclass
 class PendingAcquisition:
-    """Keep the original process deadline if owning SQL outlives its acknowledgement."""
+    """Keep the process deadline for the same intended generation across retries."""
 
     generation: int | None = None
     started: float = 0.0
@@ -62,8 +62,8 @@ def _profile(settings: ServiceSettings) -> tuple[ClientProfile, str]:
     return profile, hashlib.sha256(rfc8785.dumps(profile.model_dump())).hexdigest()
 
 
-def _enrollment(connection: Connection, settings: ServiceSettings) -> str | None:
-    """Bind even unenrolled guards to actual SQL identity, never settings alone."""
+def _require_source_identity(connection: Connection, settings: ServiceSettings) -> None:
+    """Check the source identity before any coordinator-specific SQL access."""
     actual = connection.execute(
         text(
             "SELECT kind,instance_id::text,owner_id::text,network_id::text "
@@ -77,6 +77,11 @@ def _enrollment(connection: Connection, settings: ServiceSettings) -> str | None
         settings.network_id,
     ):
         raise ServiceFault("journal_identity_mismatch", 403)
+
+
+def _enrollment(connection: Connection, settings: ServiceSettings) -> str | None:
+    """Bind even unenrolled guards to actual SQL identity, never settings alone."""
+    _require_source_identity(connection, settings)
     # Validate a supplied profile before either enrollment or legacy fresh use.
     # An omitted profile is permitted only while no permanent pin exists.
     supplied = _profile(settings)[1] if settings.recovery_journal_profile is not None else None
@@ -130,7 +135,7 @@ def require_capture_barrier(
     for row in rows:
         _, capsule = _validated_relay(profile, row, require_terminal=True)
         if row["after_generation"] == generation:
-            found = holder is None or capsule.holderId == str(holder)
+            found = holder is not None and capsule.holderId == str(holder)
     if not found:
         raise ServiceFault("journal_capture_pending")
 
@@ -234,8 +239,9 @@ def _publish(store: ControlStore, client: JournalClient) -> None:
         )
 
 
-def lock_coordinator(connection: Connection) -> None:
+def lock_coordinator(connection: Connection, settings: ServiceSettings) -> None:
     """Serialize lease checks and mutations before taking the storage lock."""
+    _require_source_identity(connection, settings)
     connection.execute(text("SELECT singleton FROM control.coordinator FOR UPDATE")).scalar_one()
 
 
@@ -245,7 +251,7 @@ def enroll_coordinator_capture(
     """Pin the exact source profile without granting an epoch or a lease."""
     require_schema(connection, runtime=True)
     profile, profile_digest = _profile(settings)
-    lock_coordinator(connection)
+    lock_coordinator(connection, settings)
     connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
     enrolled = _enrollment(connection, settings)
     if enrolled is None:
@@ -269,10 +275,10 @@ def enroll_coordinator_capture(
     return profile, profile_digest
 
 
-def _confirm_live_acquisition(
+def require_published_lease(
     connection: Connection, settings: ServiceSettings, holder: UUID, generation: int
 ) -> int:
-    """Use only the original live row after its exact terminal is authenticated."""
+    """Require a live SQL lease for the exact holder and published generation."""
     require_capture_barrier(connection, settings, generation, holder=holder)
     live = connection.execute(
         text(
@@ -286,9 +292,7 @@ def _confirm_live_acquisition(
     return int(live)
 
 
-def acquire_captured(
-    store: ControlStore, holder: UUID, pending: PendingAcquisition | None = None
-) -> int | None:
+def acquire_captured(store: ControlStore, holder: UUID, pending: PendingAcquisition) -> int | None:
     """Reserve independently, commit once, and confirm the same live source lease."""
     started = time.monotonic()
     path = store.settings.recovery_journal_profile
@@ -300,7 +304,7 @@ def acquire_captured(
         _publish(store, client)
         with store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
-            lock_coordinator(connection)
+            lock_coordinator(connection, store.settings)
             current = connection.execute(
                 text(
                     "SELECT generation,holder,expires_at>clock_timestamp() AS live "
@@ -310,18 +314,24 @@ def acquire_captured(
             if (
                 current.live
                 and current.holder == holder
-                and pending is not None
                 and pending.generation == current.generation
             ):
-                return _confirm_live_acquisition(
+                return require_published_lease(
                     connection, store.settings, holder, current.generation
                 )
             require_capture_barrier(connection, store.settings)
-        if current.live:
-            return None
-        before = current.generation
-        if type(before) is not int or not 0 <= before < MAX_SAFE:
-            raise ServiceFault("journal_invalid_request", 400)
+            if current.live:
+                return None
+            before = current.generation
+            if type(before) is not int or not 0 <= before < MAX_SAFE:
+                raise ServiceFault("journal_invalid_request", 400)
+            # A lost reserve response or rolled-back SQL must use the same window.
+            if pending.generation != before + 1:
+                pending.generation = before + 1
+                pending.started = started
+            started = pending.started
+        if time.monotonic() >= started + LEASE_SECONDS:
+            raise ServiceFault("coordinator_fenced")
         capsule = FenceCapsule(
             kind="coordinator_fenced",
             intentHash="0" * 64,
@@ -340,7 +350,8 @@ def acquire_captured(
         capsule = capsule.model_copy(update={"intentHash": intent.recordHash})
         with store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
-            lock_coordinator(connection)
+            lock_coordinator(connection, store.settings)
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             require_capture_barrier(connection, store.settings)
             if _enrollment(connection, store.settings) != profile_digest:
                 raise ServiceFault("journal_identity_mismatch", 403)
@@ -357,7 +368,6 @@ def acquire_captured(
             if generation is None:
                 # No abort protocol: the independent intent remains visibly unresolved.
                 return None
-            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             count = connection.execute(
                 text("SELECT count(*) FROM control.recovery_journal_outbox")
             ).scalar_one()
@@ -379,11 +389,10 @@ def acquire_captured(
                     "capsule": capsule.model_dump_json(),
                 },
             )
-            if pending is not None:
-                pending.generation = int(generation)
-                pending.started = started
+            if time.monotonic() >= started + LEASE_SECONDS:
+                raise ServiceFault("coordinator_fenced")
         _publish(store, client)
         with store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
-            lock_coordinator(connection)
-            return _confirm_live_acquisition(connection, store.settings, holder, int(generation))
+            lock_coordinator(connection, store.settings)
+            return require_published_lease(connection, store.settings, holder, int(generation))

@@ -47,6 +47,108 @@ pytestmark = [
 ]
 
 
+def test_operator_fence_keeps_independent_baseline_after_source_loss(tmp_path: Path) -> None:
+    """Fence the source during custody outage and retain its unresolved generation."""
+    from mycelial.services.recovery_baseline import capture_fenced_baseline, read_fenced_baseline
+    from tools.recovery_baseline_fixture import fetch_baseline_as, install_captured_baseline
+
+    journal = RecoveryJournalFixture.start()
+    source = None
+    try:
+        journal.start_custodian()
+        source = RestoreDrillDatabase.start()
+        assert isinstance(source, RestoreDrillDatabase)
+        settings, _ = source.provision(
+            "fencing_baseline",
+            owner=uuid4().int,
+            agent=UUID(journal.authority_id).int,
+            network=uuid4().int,
+        )
+        password = source.directory / "baseline-exporter.password"
+        write_private(password, secrets.token_urlsafe(32))
+        exporter = settings.database.model_copy(
+            update={"role": "baseline_exporter", "password_file": str(password)}
+        )
+        operator = source.operator_settings()
+        provision_backup_exporter(operator.model_copy(update={"name": exporter.name}), exporter)
+        with source_profile(journal, settings) as volume:
+            held = acquire_as_producer(journal, volume, interrupt_before_terminal=True)
+        assert held.get("interruptedBeforeTerminal") is True, held
+        checkpoint = JournalCheckpoint.model_validate(
+            journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+        )
+        assert checkpoint.unresolvedCount == 1
+        journal.stop_custodian()
+
+        directory = tmp_path / "baseline"
+        directory.mkdir(mode=0o700)
+        runtime_pool = create_pool(settings.database, 1, control=False)
+        try:
+            with runtime_pool.connect() as writer:
+                assert writer.execute(text("SELECT 1")).scalar_one() == 1
+                writer.rollback()
+                captured = capture_fenced_baseline(
+                    operator=operator,
+                    exporter=exporter,
+                    authority=AuthorityRef(kind="agent", id=settings.instance_id),
+                    checkpoint=checkpoint,
+                    directory=directory,
+                    enrollment_id=uuid4(),
+                )
+                with pytest.raises(DBAPIError):
+                    writer.execute(text("SELECT 1"))
+            runtime_pool.dispose()
+            with pytest.raises(DBAPIError), runtime_pool.connect():
+                pytest.fail("Source accepted a new connection after the operator fence")
+        finally:
+            runtime_pool.dispose()
+
+        baseline = read_fenced_baseline(captured.path)
+        assert baseline.manifest.headHash == checkpoint.headHash
+        assert baseline.manifest.fence.connectionsAllowed is False
+        assert baseline.manifest.fence.otherConnections == 0
+        assert baseline.manifest.fence.preparedTransactions == 0
+        records = list(baseline.iter_records())
+        (coordinator,) = (row for family, row in records if family == "coordinator")
+        assert coordinator["holder"] == held["holder"]
+        assert coordinator["generation"] == held["generation"]
+        install_captured_baseline(journal, captured)
+        registry = journal.read_registry()
+        registry["registryRevision"] += 1
+        for registration in registry["authorities"][0]["sources"]:
+            if registration["role"] == "reader":
+                registration["scopes"] = [
+                    "accounting",
+                    "action",
+                    "child",
+                    "deletion",
+                    "delivery",
+                    "fencing",
+                    "revocation",
+                    "session",
+                ]
+        journal.replace_registry(registry)
+        journal.start_custodian()
+        pinned = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+        assert pinned["baselineHash"] == captured.file_sha256
+        assert pinned["headHash"] == checkpoint.headHash
+
+        source.destroy_database_volume()
+        captured.path.unlink()
+        journal.restart_custodian()
+        fetched = fetch_baseline_as(journal)
+        assert fetched.get("fileSha256") == captured.file_sha256, fetched
+        assert fetched["baselineHash"] == captured.file_sha256
+        assert fetched["instances"] == [row for family, row in records if family == "instance"]
+        assert fetched["coverageScopes"] == [] and fetched["unresolvedCount"] == 1
+        pending = journal.sdk("transaction", role="reader", transactionId=held["transactionId"])
+        assert pending["state"] == "pending" and pending["terminalReceipt"] is None
+    finally:
+        if source is not None:
+            source.close()
+        journal.close()
+
+
 def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections(
     tmp_path: Path,
 ) -> None:

@@ -351,6 +351,24 @@ budget and checks signatures, transaction/capsule bindings and exact requested
 generation. Invalid evidence denies use after lease expiry; it does not become
 an abort, stopping proof or permission to discard the older independent intent.
 
+With fencing capture enabled, acquisition reserves a stable intent for the
+exact holder and next generation. The generation and its relay commit together.
+Pending publication denies renewal, inbox processing, enqueue and dispatch.
+The original process can recover its acknowledgement within the original lease
+deadlines. Another process can publish the relay and wait for lease expiry.
+Renewal extends only the current live holder's deadline.
+Expiry denies use locally and preserves unresolved evidence.
+
+The installed `enroll_coordinator_capture` hook pins the protected profile to
+the actual source database. Qualified epoch activation joins this pin with the
+protected baseline and independent journal.
+
+The custodian retains signed proof of each effective protected registry revision
+after the initial registry floor. The proof contains the exact prior and next
+revision and registry digest. The custodian writes the intent, atomically
+advances the floor and then publishes the signed terminal. Pending proof blocks
+RPCs. Keep the exact protected proposal in place for retry.
+The separate proof files preserve per-authority journal heads.
 
 Membership approved-use and new management-plan guards verify the affected
 member's entire retained receipt history, bounded by the existing 4,096-relay

@@ -496,7 +496,9 @@ raise SystemExit(7)
         self.stop_custodian()
         self.start_custodian()
 
-    def snapshot_journal(self, kind: Literal["segments", "anchors"]) -> dict[str, str]:
+    def snapshot_journal(
+        self, kind: Literal["segments", "anchors"], *, stream_id: str | None = None
+    ) -> dict[str, str]:
         """Copy only bounded opaque journal/anchor bytes as the privileged fixture operator.
 
         This is fault injection, not a producer/read API. No key or configuration
@@ -540,7 +542,7 @@ print(json.dumps(result))
             "-c",
             snapshot,
             kind,
-            self.stream_id,
+            stream_id if stream_id is not None else self.stream_id,
         )
         value = json.loads(result.stdout)
         if not isinstance(value, dict) or any(
@@ -596,8 +598,11 @@ os.close(directory)
             content=json.dumps(snapshot),
         )
 
-    def start_must_fail(self) -> None:
+    def start_must_fail(
+        self, *, registry_fault: Literal["floor", "terminal"] | None = None
+    ) -> None:
         """Require the real operator daemon to reject custody, not merely time out a client."""
+        args = (registry_fault,) if registry_fault is not None else ()
         try:
             result = self._run(
                 "exec",
@@ -608,6 +613,7 @@ os.close(directory)
                 "-I",
                 "-c",
                 _SERVER,
+                *args,
                 check=False,
                 timeout=5,
             )
