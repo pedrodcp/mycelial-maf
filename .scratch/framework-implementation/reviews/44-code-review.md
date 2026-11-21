@@ -1,5 +1,27 @@
 # Ticket 44 independent reviews
 
+## PR #46 blocker follow-up
+
+Standards and Spec review `8ffefbac06e3b7010bf11027ea6c70630f077661` through
+the follow-up commits. Both independently pass the final source changes at
+`4549048b45869387e9162929f02a0a3a99729bfd`.
+They also pass the fixture-only delta at `7957116a347ea449e2d4c9daa6da507479788c79`.
+
+| Finding | Disposition |
+| --- | --- |
+| PostgreSQL transaction IDs can replace a quota intent after rollback. | Owning transactions bind stable operation IDs before charge. Fresh ownerless intents fail closed. Old signed records remain readable. |
+| Cleanup changes the balance of an earlier pending quota intent. | V77 stages confirmed metadata costs inside the live cap and outside the signed business starting balance. A separate publisher incorporates the exact costs. |
+| Content, authority, and action retries can expose a result before its quota terminal. | Exact received and owned phases require their quota proof. Membership and activation publication share the owning quota key. Repeated mandatory gaps keep later receipts pending. |
+| Scheduled wakes can change their signed batch after a rollback. | Each due watch owns one occurrence. Its original due time survives reconfiguration. An evaluation verifies its creation and event quota. |
+| Decision and planning retries can strand a later eligible condition. | Live retries reuse transient closed outcomes. The scheduler preserves the original holder, method and deadlines. It resumes exact begin, condition and activation phases. A replacement holder stays fenced, and process loss keeps pending quota. |
+| Granular grants may omit a local cleanup update. | Runtime readiness checks the writable health fields and prohibits access to staged accounting fields and private proof helpers. |
+
+Both reviews use the [installed validation record](../44-validation.md) for
+runtime evidence. Scope qualification and holder-loss reconciliation remain
+with the existing later tickets.
+
+## Earlier review history
+
 Standards and Spec use independent reviewers. Both review the change from
 `9cc7867738512cf432450bcc23cfdf04e0627974` to `eb30207` in parallel.
 Both recheck `e910338` after the first corrections.
@@ -41,6 +63,15 @@ The [validation record](../44-validation.md) records the installed checks.
 | Activation retry could acknowledge a plan whose quota proof stays pending. | `01ed85d` publishes the exact storage relay before the plan receipts. `f41d3a5` also requires the returned active attempt to match the verified attempt if a concurrent revision changes the selection. Both reviewers close those source findings. |
 | The source trigger rejects a signed observation for an already stopped task. | The new migration allows an accepted observation to retain its hold with continuation closed. It still rejects continuation for other states. State and Boolean shape checks preserve the trigger's validation. |
 | Installed fault coverage remains incomplete across the full matrix. | Open. The validation record lists the case and review boundaries. Restore stays in quarantine. |
+
+### Periodic watch reconfiguration
+
+The Spec recheck confirms the conflict update writes `interval_seconds` and
+preserves `due_at`. The due occurrence keeps its original quota operation after
+an interval change. The installed regression interrupts after custody intent and
+changes the interval from 600 to 900 seconds. It checks that retry retains the
+original operation and schedules the next occurrence at the new interval.
+[Installed regression](../../../tests/integration/test_recovery_reassessment_postgres.py)
 
 ## Quota review follow-up
 

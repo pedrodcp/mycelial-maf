@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Draft [PR #46](https://github.com/pedrodcp/mycelial-maf/pull/46).
+Execution: [PR #46](https://github.com/pedrodcp/mycelial-maf/pull/46) targets `develop`.
 Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `accounting` producer/guard matrix
@@ -64,11 +64,22 @@ passed. Existing source specification requirements remain authoritative.
 at the owning transactions listed in the [matrix](../44-accounting-matrix.md).
 The [validation record](../44-validation.md) records exact settings and case
 results. [Independent reviews](../reviews/44-code-review.md) record corrections
-and open findings.
+and remaining qualification gaps.
 
 The owner selects a separate replay-byte measurement within the existing live
-storage cap. Authenticated rollback coverage verifies exact command quota retry
-with a fresh proof. Other quota owners still need stable operation identities.
-Confirmed cleanup refunds keep their charges until signed release. Positive
-metadata charges during mandatory cleanup still need a capture path. Keep the
-PR in draft. Tickets 49 and 50 own epoch linkage and restore enablement.
+storage cap. Runtime quota intents use stable operation IDs. Exact TLS retries
+use fresh DPoP and the original signed quota intents.
+
+Mandatory cleanup stages its confirmed metadata charges within the live cap.
+This leaves the business starting balance intact. Separate publication adds the
+exact charges to signed accounting and releases only confirmed refunds.
+
+The owner keeps decision results transient. A live original holder can retry
+the same eligible condition or plan. Process loss retains unresolved quota.
+Tickets 49 and 50 own epoch linkage, reconciliation and restore enablement.
+
+Native quality passes with 525 tests and 819 opt-in skips at `7957116`.
+All 16 selected serial Linux cases pass across `4549048` and `7957116`.
+Standards and Spec pass the runtime changes and both corrected fixtures.
+The results verify Q1, Q2 and Q3 in the matrix. The full transition fault
+matrix and worst-case aggregate lock timing remain open.

@@ -1,5 +1,235 @@
 # Ticket 44 validation
 
+## PR #46 blocker follow-up candidates
+
+The follow-up removes transaction-based quota identities and stages mandatory
+cleanup charges within the live storage cap. It uses the existing Linux VM
+and exercises the installed wheel and compatible service image.
+
+| Candidate | Archive SHA-256 | Native | Linux |
+| --- | --- | --- | --- |
+| `9ed867eb2ce505dbbd79558b852a1cc38ec106db` | `9f21faff07aec648f04134831cb0ac7cb9ce84d8eab375e9a8f18bb657649a75` | 525 pass, 813 opt-in skips in 201.83 s. Lock, format, lint, types, imports and contracts pass. | Original collection rollback passes in 24.53 s. Cleanup and refund publication pass in 36.44 s. Both installed network enrollments fail at `fixture_postgres_disk_pressure_80`. Interrupt the superseded cohort after four results at 231.08 s. |
+| `6d72d1857b4adf018fbd05529e0ceb37a30d35dc` | `a0da99614a92f735062e1bba0e0cca1d39b0a8847f90eaeb5aba19b355d26ef2` | 525 pass, 817 opt-in skips in 195.67 s. Lock, format, lint, types, imports and contracts pass. | Eight quota cases pass in 285.94 s. This includes both enrollment retries. The broader cohort reports five passes and four failures in 678.78 s. |
+| `469de282991c7f4e1d90f601507ae9f8ad86098f` | `3b2090f596d69b34581afc898a228bd3d324ac3f01612e5f5bd2d61f30b587f3` | 525 pass, 819 opt-in skips in 173.11 s. The complete native check takes 202.22 s. | Five focused cases pass in 123.34 s. These cover transient decision results, membership receipts, accounting-only owner content, received results and the due watch. |
+
+The candidate VM starts at 78 percent disk use. Network provisioning reaches
+the 80-percent guard before either enrollment request. A proposed cleanup that
+included the interrupted run's PostgreSQL volume receives an automatic approval
+rejection. The retry preserves fixture containers and volumes. It prunes only
+verified unshared build cache and removes two unused compatibility image tags.
+The full source archives remain available. Disk use falls to 75 percent before
+the next image build and is 77 percent at the start of the retry.
+
+`docker buildx history inspect` identifies the completed build contexts.
+`docker buildx du --format=json` checks each cache record before
+`docker buildx prune --force --filter "id=$id"`. After checking no containers
+use either tag, run the following command on the VM.
+
+```sh
+docker image rm mycelial-pr46-9ed867e:local mycelial-ticket44-959a2f2:local
+df -P /var/lib/docker
+```
+
+The cache records are `i607zur41wzfjvygsx3k3obi7`, `s3ulez8a5y3c57dc6svz3fw46`,
+`1iawlb7xj7m04xvbfjg8370t6`, `ilha1hki0rmtfj9e9a0bc3wdv`,
+`yo5f0fif9deffhfkcifzbh56h`, `oiufkig27ohsr57huvvb1oa0s`,
+`cljle6t58omt9iaizm4awv0mm`, `2xwccdwkdgsnt6ddnegyjzn5e`,
+`f4cei4ixu6tcuwtob8wbu4xqi`, `nt0v36x2k15p1lspr41e71ohk`,
+`o0nwfu03j9xatytcvo3pnq9e9`, `u9e9h3lkp57ilw1ep5f6eu58r`,
+`42a44ipfe1a76m1vftmd1qoab`, `gpjndb2cytqao5anrzlrh0g1q`,
+`k15cpfwkgidckxx8b19gut7u8`, `ostb1z6lsjg8elmxg9486qiou`,
+`2n4t0b9332by2llgh9bc5vnw0`, `omychlo41ooy47pvwvsivremi`,
+`em5tef07pixj65vw8k7w33ely`, `uqkv5fzja998nn1ia9tfbacg9`,
+`m4cp1s6dfxc2d0ve1qvnfb4n2`, `ncib534x51gxrqlku7akwj1vc` and
+`5hq2qi25cl12v4rotnwyhwosx`.
+
+| Candidate | Wheel SHA-256 | Image ID | Source package digest |
+| --- | --- | --- | --- |
+| `9ed867e` | `add430cda2922719c954787738652403d8e535294e203514ef39c267440180d5` | `sha256:7fc2845fcb03649e75200893d7827b5f05a7299ca596bad8811c934e5731093e` | `374f6c329ad2df7c739b1275b2cb325096b0816a5bea9e8acd4b690eb85fae2e` |
+| `6d72d18` | `5e658067ea28a407c892390a1fde3336be3d33b3c200e51f2003f6aec4d1c328` | `sha256:990ba87739c5c4ecc298fbe9f0182d6ff93d432dd69665c4af62e372ffcc270e` | `6bd3e6a4324a33e402e59ade460f52b4426fca24a7a2ca96abbb31e79982d5bf` |
+| `469de28` | `fe34073147a27007aac7151e92a91bf6634d7ea1985d7334ab271104cd902d70` | `sha256:5a1c5b300af8a4348d845a984a3b06cfb3e30cbc75c1b3fb74ff392e0bb80623` | `982a89ec327145243d4746f4b610097cf0a1aef2909183fa152ba48a0f54726c` |
+
+Each candidate matches all 344 installed package files and image package files
+to its tracked archive. The verification checks the wheel before pytest.
+
+| `6d72d18` broader failure | Diagnosis and retry boundary |
+| --- | --- |
+| File completion with live and expired content | Both finish the owning restore and retry checks. The final checkpoint assertion expects `headSequence == completeThrough` and reports `14 == 1`. Three retained setup records hold pending removal intents. The retry verifies this prefix and the exact terminal for the file. |
+| Received file collection | The fixture returns SDK HTTP 503 `temporarily_unavailable` while installing deferred task input. Collection intake stays unrun. A single-case run with redacted diagnostics confirms `journal_capacity_exceeded` in 93.90 s. Give that provider 64 MiB of custody instead of 16 MiB. Remove the observer before the pinned rerun. |
+| Broker action claim | The fixture returns `journal_forbidden` before HTTPS. The action first-bound reservation needs `deletion` scope. Add it to the fixture producer and reader. Check custody of the exact quota and action before the destination effect. |
+
+## Final blocker follow-up commands
+
+Use source commit `4549048b45869387e9162929f02a0a3a99729bfd`. The archive SHA-256
+is `02260ec0bf7412bb297794c658db2dbbb374c7886ed69ed7b8fd7d8b43bc27bd`.
+Both independent source reviews pass at this commit. The user keeps decision
+results transient. Loss of the holder retains unresolved quota.
+
+```sh
+pin=4549048
+git archive --format=tar.gz -o "/tmp/mycelial-pr46-$pin.tar.gz" "$pin"
+mycelial_repo=$(git rev-parse --show-toplevel)
+native_case=$(mktemp -d "/tmp/mycelial-pr46-$pin-native.XXXXXX")
+tar -xzf "/tmp/mycelial-pr46-$pin.tar.gz" -C "$native_case"
+cd "$native_case"
+export UV_CACHE_DIR="$mycelial_repo/.runtime/uv-cache"
+"$mycelial_repo/.venv/bin/uv" sync --quiet --frozen --all-groups --offline \
+  --no-editable --no-build-isolation --python "$mycelial_repo/.venv/bin/python"
+.venv/bin/uv build --wheel --offline --no-build-isolation
+.venv/bin/uv pip install --quiet --offline --reinstall --no-deps --python .venv/bin/python dist/mycelial_maf-*.whl
+.venv/bin/python /tmp/mycelial-ticket44-verify-package.py
+shasum -a 256 dist/mycelial_maf-*.whl
+PYTEST_ADDOPTS="--tb=short --no-showlocals -p no:cacheprovider --junitxml=/tmp/mycelial-pr46-$pin-native.xml" \
+  /usr/bin/time -p .venv/bin/python tools/check.py
+```
+
+Copy the same archive to the Ubuntu ARM64 compatibility VM. Its four vCPUs and
+6 GiB RAM use the existing toolchain. The 80-percent PostgreSQL guard stays active.
+
+```sh
+limactl copy /tmp/mycelial-pr46-4549048.tar.gz mycelial-qualification:/tmp/mycelial-pr46-4549048.tar.gz
+```
+
+Run inside the VM under the existing lock.
+
+```sh
+pin=4549048
+source "$HOME/mycelial-qualification/toolchain-env.sh"
+exec 9>"$HOME/mycelial-qualification/.ticket44-validation.lock"
+flock -w 120 9
+archive="/tmp/mycelial-pr46-$pin.tar.gz"
+candidate="$HOME/mycelial-qualification/src/pr46-$pin"
+mkdir -p "$candidate"
+sha256sum "$archive"
+tar -xzf "$archive" -C "$candidate"
+ln -s "$HOME/mycelial-qualification/src/ticket44-db4428d/.venv" "$candidate/.venv"
+cd "$candidate"
+uv sync --quiet --frozen --all-groups --offline --no-editable --no-build-isolation
+export MYCELIAL_SERVICE_IMAGE="mycelial-pr46-$pin:local"
+.venv/bin/python -c 'from tools.service_image import prepare_image; import os; print(prepare_image(image=os.environ["MYCELIAL_SERVICE_IMAGE"]))'
+uv pip install --quiet --offline --reinstall --no-deps --python .venv/bin/python dist/mycelial_maf-*.whl
+.venv/bin/python /tmp/mycelial-ticket44-verify-package.py "$MYCELIAL_SERVICE_IMAGE"
+sha256sum dist/mycelial_maf-*.whl
+docker image inspect --format '{{.Id}}' "$MYCELIAL_SERVICE_IMAGE"
+df -P /var/lib/docker
+export MYCELIAL_FIXTURE_DATABASE_MIB=512 MYCELIAL_FIXTURE_AGENT_CPUS=2
+export MYCELIAL_RECOVERY_QUOTA_ACCOUNTING_INTEGRATION=1 MYCELIAL_RECOVERY_CAPACITY_ACCOUNTING_INTEGRATION=1
+export MYCELIAL_RECOVERY_ACCOUNTING_INTEGRATION=1 MYCELIAL_RECOVERY_GOAL_ACCOUNTING_INTEGRATION=1
+export MYCELIAL_RECOVERY_FILE_COLLECTION_INTEGRATION=1 MYCELIAL_RECOVERY_RECEIVED_INTEGRATION=1
+export MYCELIAL_AUTHORITY_INTEGRATION=1 MYCELIAL_RECOVERY_WORKER_RETURN_INTEGRATION=1
+export MYCELIAL_RECOVERY_WORKER_STOP_INTEGRATION=1 MYCELIAL_RECOVERY_ACTION_INTEGRATION=1
+export MYCELIAL_RECOVERY_PAYLOAD_PLANNING_INTEGRATION=1
+result=0
+run_group() {
+    label=$1
+    shift
+    /usr/bin/time -p .venv/bin/python -m pytest -vv --tb=short --no-showlocals \
+        -p no:cacheprovider --durations=20 --junitxml="/tmp/mycelial-pr46-$pin-$label-linux.xml" "$@" || result=1
+}
+run_group reviews \
+  tests/integration/test_recovery_payload_planning_postgres.py::test_live_planning_holder_retries_original_condition_before_dispatch \
+  tests/integration/test_recovery_authority_quota_postgres.py \
+  tests/integration/test_recovery_content_quota_postgres.py \
+  tests/integration/test_recovery_reassessment_postgres.py \
+  tests/integration/test_recovery_quota_accounting_postgres.py::test_policy_check_rollback_preserves_decision_invocation
+run_group core \
+  tests/integration/test_recovery_quota_accounting_postgres.py::test_pending_quota_blocks_competing_enrollment_and_exact_retry_reuses_charge \
+  tests/integration/test_recovery_quota_accounting_postgres.py::test_enrollment_rollback_reuses_signed_quota_intents_with_a_fresh_proof \
+  tests/integration/test_recovery_quota_accounting_postgres.py::test_original_collection_rollback_reuses_signed_quota_intent \
+  tests/integration/test_recovery_retention_quota_postgres.py
+run_group compat \
+  tests/integration/test_recovery_file_collection_postgres.py::test_available_file_survives_custody_outage_and_publishes_retained_completion \
+  tests/integration/test_recovery_received_postgres.py::test_received_collection_has_prior_intent_and_available_proof_before_acknowledgement \
+  tests/integration/test_recovery_action_postgres.py::test_action_claim_is_independently_durable_before_destination_effect \
+  tests/integration/test_live_authority.py::test_administrator_suspension_and_removal_survive_ordinary_storage_pressure
+exit "$result"
+```
+
+The installed TLS enrollment and received-file custody fixtures use 64 MiB.
+The original collection, mandatory cleanup, and authority SDK fixtures use
+16 MiB. The planning fixture sets `plannerSeconds=20`. The due-watch test
+changes its 600-second interval to 900 seconds after the first intent.
+
+### Corrected fixtures and source identity
+
+`4549048` passes four reviews-group cases. Two cases fail in 159.42 seconds.
+The planning replacement receives `journal_capture_pending` while begin stays
+unpublished. Check that denial and its unchanged attempt, jobs and claim. The
+authority fixture passes a synthetic UUID without version 4 to the signed
+policy plan. Register and use a UUIDv4 principal for that case.
+
+`7957116a347ea449e2d4c9daa6da507479788c79` changes only those two test files.
+Standards and Spec independently pass this fixture delta. The archive SHA-256
+is `38efdaed796c74d07c12beea92df1db5b8e7b5602e763724168ef7dd1e20251b`.
+
+```sh
+git diff --name-only 4549048 7957116
+git diff --exit-code 4549048 7957116 -- src tools deploy pyproject.toml uv.lock
+limactl copy /tmp/mycelial-pr46-7957116.tar.gz mycelial-qualification:/tmp/mycelial-pr46-7957116.tar.gz
+```
+
+Run the native command above with `pin=7957116`. For the two Linux retries,
+extract the `7957116` archive under the same VM lock. Build and install its wheel
+with `uv` and the same frozen environment. Verify both installed package copies
+against the new source archive. The original `4549048` image supplies the same
+package because production files are identical.
+
+```sh
+export MYCELIAL_SERVICE_IMAGE=mycelial-pr46-4549048:local
+.venv/bin/python /tmp/mycelial-ticket44-verify-package.py "$MYCELIAL_SERVICE_IMAGE"
+export MYCELIAL_FIXTURE_DATABASE_MIB=512 MYCELIAL_FIXTURE_AGENT_CPUS=2
+export MYCELIAL_RECOVERY_PAYLOAD_PLANNING_INTEGRATION=1 MYCELIAL_RECOVERY_QUOTA_ACCOUNTING_INTEGRATION=1
+/usr/bin/time -p .venv/bin/python -m pytest -vv --tb=short --no-showlocals -p no:cacheprovider \
+  --durations=20 --junitxml=/tmp/mycelial-pr46-7957116-retry-linux.xml \
+  tests/integration/test_recovery_payload_planning_postgres.py::test_live_planning_holder_retries_original_condition_before_dispatch \
+  tests/integration/test_recovery_authority_quota_postgres.py::test_stale_membership_event_retry_waits_for_its_quota_terminal
+```
+
+### Results and acceptance criteria
+
+| Run | Result |
+| --- | --- |
+| `4549048` native | 525 pass and 819 opt-in skips in 171.27 seconds. Complete native checks take 196.18 seconds. |
+| `7957116` native | 525 pass and 819 opt-in skips in 171.71 seconds. Complete native checks take 197.66 seconds. Frozen lock, format, lint, strict types, imports and contracts pass. |
+| `4549048` Linux core | Four pass in 158.62 seconds. Both TLS enrollment cases, original collection rollback and cleanup use independent custody. |
+| `4549048` Linux compatibility | Six pass in 330.68 seconds. All three file variants, the 64 MiB received-file fixture, the broker fixture and live authority pressure pass. |
+| `4549048` Linux review cases | Four pass. The two fixture failures above occur in the same 159.42-second run. |
+| `7957116` Linux fixture retries | Both pass in 69.11 seconds. The run takes 69.76 seconds and exits successfully. The VM starts the run at 78 percent disk use. |
+
+All 16 selected Linux cases pass across these serial runs. Only the two
+corrected test files change between the tested commits. The evidence commit
+keeps the tested source, tools, configuration and tests intact.
+
+The native wheel, VM wheel and service image match all 344 package files from
+the verified sources. The common source manifest SHA-256 is
+`84ad083578d31dd96fd9f13d9108705dddf2da379084ac41e595ff334160119d`.
+The wheel SHA-256 is
+`e1317742414d9f8be529762157995a09af55973819b255e0ddb82e9cef8f77b5`.
+The image ID is
+`sha256:74d4b1b16542622a34f8222ad916d288871e1cb50d5fe71b70d3649cc665ca84`.
+
+Check the evidence commit before pushing the final PR head.
+
+```sh
+git diff --exit-code 7957116 HEAD -- . ':(exclude).scratch/framework-implementation/**'
+git diff --check origin/develop...HEAD
+.venv/bin/python docs/contracts/v1/verify_spec.py
+```
+
+| Matrix criterion | Verified boundary |
+| --- | --- |
+| Q1 | A fresh SQL transaction reuses the original storage intent after an installed SDK rollback. Pending proof withholds reads and acknowledgements. The exact eligible retry publishes once. The decision, authority, watch and planning cases check the related owning phases. |
+| Q2 | Fresh DPoP preserves replay protection and permits the same eligible TLS enrollment. A competing enrollment leaves its membership and publisher usage absent while the original proofs stay pending. |
+| Q3 | Cleanup physically removes expired content during custody outage and keeps its charge occupied. It stages 5,120 control bytes. The original business retry succeeds before that staged charge publishes. The signed release incorporates the metadata and gates dependent reuse. |
+| Ticket 44 retention and privacy | Signed quota payloads carry numeric bounds and request digests. Synthetic payload bytes and classifications stay out of the journal. File recovery confirms removal and preserves incomplete prefix evidence. |
+
+These runs cover the listed component slices of A55, A77 and A82. Hosted
+Actions and other opt-in Linux cases remain skipped. Topology, workload, sandbox
+and release qualification stay with their existing gates. Restore stays
+quarantined. Apply `0077_retention_metadata` and refresh runtime grants.
+
+## Earlier PR evidence
+
 [PR #46](https://github.com/pedrodcp/mycelial-maf/pull/46) targets `develop`.
 The branch starts at `9cc7867738512cf432450bcc23cfdf04e0627974`.
 GitHub reports ticket 31 merged in PR #33 and ticket 43 merged in PR #45.

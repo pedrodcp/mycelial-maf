@@ -568,7 +568,7 @@ goal, plan, capacity and quota owners to installed checks.
 The [validation record](44-validation.md) identifies the exact tested sources.
 
 The new source captures additional transitions and verifies signed slot releases
-before reuse. It holds confirmed cleanup refunds until publication. Positive
-cleanup metadata charges and quota retries without stable owners remain open.
+before reuse. Stable quota owners preserve exact retries. Mandatory cleanup
+stages metadata charges and retains confirmed refunds for separate publication.
 See the [independent reviews](reviews/44-code-review.md). The `accounting` scope
 stays uncovered for restore enablement.
