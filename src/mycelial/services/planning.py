@@ -692,7 +692,9 @@ class PlanningStore:
                         complete_by=datetime.fromisoformat(first.completeBy),
                     )
                     current_bound = run["created_at"] + timedelta(seconds=limits["plannerSeconds"])
-                    if run["complete_by"] > min([current_bound, *bounds]):
+                    if datetime.now(UTC) >= run["complete_by"] or run["complete_by"] > min(
+                        [current_bound, *bounds]
+                    ):
                         raise ServiceFault("planning_authority_unavailable", 403)
                     advanced["updatedAt"] = first.createdAt
                     if _plan_accounting_state(run, row | {"record": advanced}) != first:
@@ -1154,6 +1156,7 @@ class PlanningStore:
         key = uuid5(attempt, "plan_abandon")
         with self.store.pools.control.begin() as connection:
             self._manage(connection, identity)
+            capturing = capture.active(connection)
             row = (
                 connection.execute(
                     text("SELECT * FROM control.plan_runs WHERE attempt_id=:id"), {"id": attempt}
@@ -1162,15 +1165,19 @@ class PlanningStore:
                 .one_or_none()
             )
             if row is None or (
-                row["state"] != "planning"
-                and not (row["state"] == "obstacle" and capture.active(connection))
+                row["state"] != "planning" and not (row["state"] == "obstacle" and capturing)
             ):
                 raise ServiceFault("conflict", 409)
             if row["holder"] != self.holder and datetime.now(UTC) < row["complete_by"]:
                 raise ServiceFault("planning_in_progress", 409)
             if row["state"] == "planning":
                 self.close_attempt(connection, dict(row), reason)
+            goal = row["goal_id"]
         capture.publish(key)
+        if capturing:
+            with self.store.pools.control.begin() as connection:
+                self._manage(connection, identity)
+                capture.require(connection, "goals", goal)
 
     def close_attempt(self, connection: Connection, run: dict[str, Any], reason: str) -> UUID:
         """Close one spent attempt for either its holder or the elapsed-attempt controller."""

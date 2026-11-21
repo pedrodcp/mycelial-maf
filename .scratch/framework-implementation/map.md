@@ -650,3 +650,14 @@ maps them to the installed checks and preserves the diagnostic runs.
 Native quality passes 524 tests with 798 explicit opt-in skips.
 All 20 selected Linux cases pass. Both independent reviews report zero findings.
 Ticket 49 owns epoch linkage. Ticket 50 owns fresh work after restore.
+
+## Ticket 44 accounting capture
+
+[Ticket 44](issues/44-recovery-accounting-capture.md) starts from `9cc7867`
+after ticket 43 merges in PR #45. Ticket 31 supplies the merged prerequisite.
+[Draft PR #46](https://github.com/pedrodcp/mycelial-maf/pull/46) targets `develop`.
+
+The [accounting matrix](44-accounting-matrix.md) maps the owning transitions.
+The [validation record](44-validation.md) records the runs and exact sources.
+[Independent reviews](reviews/44-code-review.md) keep the quota, receipt and
+compatibility blockers open. Restored authority stays quarantined.

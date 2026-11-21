@@ -7,6 +7,7 @@ this module launches a worker or refunds an issued request unit.
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4, uuid5
@@ -367,9 +368,10 @@ class GoalStore:
                     {"limit": GOAL_EXPIRY_BATCH},
                 ).mappings()
                 keys = [self._expiry_key(dict(row)) for row in expired]
+        deadline = time.monotonic() + 3
         for key in keys:
             if key is not None:
-                self.accounting.publish(key)
+                self.accounting.publish(key, deadline=deadline)
         return True
 
     @staticmethod
@@ -600,9 +602,10 @@ class GoalStore:
                     if items is None
                     else []
                 )
+            deadline = time.monotonic() + 3
             for key in expiry_keys:
                 if key is not None:
-                    self.accounting.publish(key)
+                    self.accounting.publish(key, deadline=deadline)
             if items is None:
                 with self.store.pools.control.begin() as connection:
                     self._owner(connection, identity)
@@ -688,6 +691,14 @@ class GoalStore:
                 record["lifecycle"] = "blocked" if record.get("blockers") else "active"
             else:
                 record["lifecycle"] = "suspended" if command == "suspend" else "cancelled"
+            now = datetime.now(UTC)
+            record.update(revision=record["revision"] + 1, updatedAt=timestamp(now))
+            previous_cutoff = retained["scope_closed_at"]
+            changes_scope = command in {"suspend", "cancel", "resume"}
+            if changes_scope:
+                retained["scope_closed_at"] = (
+                    None if command == "resume" else previous_cutoff or now
+                )
             prepared = self.accounting.prepare(
                 connection,
                 "goal_change",
@@ -696,14 +707,25 @@ class GoalStore:
                 before,
                 request_sha256=command_digest(target, body),
                 mandatory=restrictive,
+                proposal=goal_accounting_state(retained) if before is not None else None,
             )
-            now = datetime.now(UTC)
-            record.update(revision=record["revision"] + 1, updatedAt=timestamp(now))
+            if prepared is not None:
+                pinned = prepared.plan.proposal
+                if not isinstance(pinned, GoalAccountingState):
+                    raise ServiceFault("journal_capture_pending")
+                now = datetime.fromisoformat(pinned.updatedAt)
+                record["updatedAt"] = pinned.updatedAt
+                if changes_scope:
+                    retained["scope_closed_at"] = (
+                        None if command == "resume" else previous_cutoff or now
+                    )
+                if goal_accounting_state(retained) != pinned:
+                    raise ServiceFault("journal_conflict", 409)
             if command in {"suspend", "cancel"}:
                 self.close_unanswered(
                     connection, goal, root_only=command == "suspend", closed_at=now
                 )
-            if command in {"suspend", "cancel", "resume"}:
+            if changes_scope:
                 connection.execute(
                     text(
                         "UPDATE control.goals SET scope_closed_at="
@@ -711,9 +733,6 @@ class GoalStore:
                         "WHERE goal_id=:id"
                     ),
                     {"id": goal, "resume": command == "resume", "at": now},
-                )
-                retained["scope_closed_at"] = (
-                    None if command == "resume" else retained["scope_closed_at"] or now
                 )
             self.save(connection, retained)
             if prepared is not None:

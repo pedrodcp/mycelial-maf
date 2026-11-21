@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Claimed on `codex/44-recovery-accounting-capture`.
+Execution: Draft [PR #46](https://github.com/pedrodcp/mycelial-maf/pull/46).
 Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `accounting` producer/guard matrix
@@ -57,3 +57,16 @@ passed. Existing source specification requirements remain authoritative.
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
 - 2026-11-21: GitHub confirms ticket 31 merged in PR #33. Ticket 43 merged in PR #45. Claim ticket 44 from `9cc7867` with no open feature PR.
+
+## Answer
+
+[PR #46](https://github.com/pedrodcp/mycelial-maf/pull/46) captures accounting
+at the owning transactions listed in the [matrix](../44-accounting-matrix.md).
+The [validation record](../44-validation.md) records exact settings and case
+results. [Independent reviews](../reviews/44-code-review.md) record corrections
+and open findings.
+
+Direct quota updates and SQL rollback retry still need accounting evidence.
+Cross-goal slot reuse still needs signed proof for each contributing release.
+The new subgoal reference limit also needs resolution. Keep the PR in draft.
+Epoch and restore enablement stay with tickets 49 and 50.

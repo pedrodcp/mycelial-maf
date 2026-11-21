@@ -200,9 +200,11 @@ class GoalOutcomeStore:
         with self.store.pools.ordinary.begin() as connection:
             self.planner._manage(connection, identity)
             row = self.goals.load(connection, goal)
-            self.goals.advance(connection, row)
+            expiry = self.goals.advance(connection, row)
             if row["record"]["lifecycle"] in TERMINAL_GOALS:
-                return self.goals._view(connection, row)
+                if expiry is None:
+                    self.goals.require_accounting(connection, goal)
+                return self.goals._view(connection, row, advance=False)
             self.goals.require_accounting(connection, goal)
             try:
                 facts = self._facts(connection, goal)

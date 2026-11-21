@@ -559,3 +559,15 @@ The installed source pin and the existing operator connection fence supply the
 producer boundaries for ticket 49.
 [Validation](43-validation.md) links each boundary to installed evidence.
 Restore quarantine stays in effect.
+
+## Ticket 44 accounting producer update
+
+[Ticket 44](issues/44-recovery-accounting-capture.md) supplements the frozen
+accounting row. Its [matrix](44-accounting-matrix.md) links inherited allocation,
+goal, plan, capacity and quota owners to installed checks.
+The [validation record](44-validation.md) identifies the exact tested sources.
+
+The new source captures several transitions beyond ticket 31. Direct SQL quota
+adjustments, exact quota retry after rollback and aggregate slot proof remain
+open. The [independent reviews](reviews/44-code-review.md) record those gaps.
+The `accounting` scope stays uncovered for restore enablement.
