@@ -379,6 +379,7 @@ def _delegation(parent: dict[str, Any], action: UUID, **changes: Any) -> Delegat
         "childState": "finished",
         "childTaskId": str(uuid4()),
         "providerRevision": 3,
+        "providerSha256": "c" * 64,
     }
     return DelegationState.model_validate(values | changes)
 

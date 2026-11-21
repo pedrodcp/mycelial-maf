@@ -767,7 +767,7 @@ class GoalWorkTracker:
                         else None
                     )
                     self.work._save(staged, record)
-                    self._remember(keys, self.work._commit(connection, staged))
+                    self._remember(keys, self._commit_observed(connection, staged))
                 if cancellation:
                     self._deliver(client, row["action_id"], keys, cancellation)
                     keys = []
@@ -791,7 +791,7 @@ class GoalWorkTracker:
                 else:
                     record["requestState"] = "uncertain"
                 self.work._save(staged, record)
-                self._remember(keys, self.work._commit(connection, staged))
+                self._remember(keys, self._commit_observed(connection, staged))
             unit = row["record"].get("terms", {}).get("requestUnitRef")
             if unit is None and message is not None:
                 unit = message["payload"].get("requestUnitRef")
@@ -822,6 +822,23 @@ class GoalWorkTracker:
     def _remember(keys: list[UUID], key: UUID | None) -> None:
         if key is not None:
             keys.append(key)
+
+    def _commit_observed(self, connection: Connection, staged: _GoalWorkRow) -> UUID | None:
+        """Commit a provider answer; a journal fault is not provider unavailability.
+
+        The provider did answer. A custody outage, a pending earlier change or
+        a full journal therefore leaves the pass uncommitted and is routed past
+        the availability handler, exactly as ``_deliver`` does, instead of
+        fabricating ``availability="unavailable"`` (and a sticky mandatory gap).
+        """
+        try:
+            return self.work._commit(connection, staged)
+        except ServiceFault as error:
+            if error.code.startswith("journal_"):
+                raise _PublicationPending(error) from None
+            raise
+        except OSError:
+            raise _PublicationPending(ServiceFault("journal_unavailable")) from None
 
     def _publish_best_effort(self, keys: list[UUID]) -> None:
         """Publish after commit; failures stay pending for ``publish_due`` and dependents."""
