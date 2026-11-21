@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: Implemented on branch `claude/46-e` from `5b6e2b7`. No feature PR yet.
+Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `child` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -29,12 +29,12 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 ## Finite exit criteria
 
-- [ ] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
-- [ ] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
+- [x] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
+- [x] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
 - [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
-- [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
+- [x] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
 - [ ] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
-- [ ] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
+- [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
 
 ## Verification scope
 
@@ -55,3 +55,10 @@ passed. Existing source specification requirements remain authoritative.
 ## Comments
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+- 2026-11-21: Claim ticket 46 from `5b6e2b7` after ticket 44 merges in PR #46. The [matrix](../46-child-matrix.md) freezes rows R1–R4, N1–N5 and S1–S5. The user directs the recommended option for each open question. The matrix records these decisions:
+  1. The existing `recovery_journal_profile` signs child records. A v0078 enrollment table pins its digest, role and UID. No new profile setting is added.
+  2. N2 refunds a spent attempt only for an authenticated provider decline. A timeout or missing decision never refunds it.
+  3. An approved dispatch claim uses one `["action", "child"]` capsule. Ticket 48 keeps message delivery.
+  4. S1 is the parent's child-scope view. The accounting `allocation_task_reconciled` capsule stays authoritative for capacity.
+  5. `childrenStopState` becomes `confirmed` only from published S1 rows. A parent stays `unconfirmed` while custody is pending.
+- 2026-11-21: `recovery_child_change_types.py` and `recovery_child_changes.py` add the closed typed capture. Migration `0078_child_changes` adds the relay, enrollment and gap tables and control backup `control-v78`. The owners in `requester.py`, `work.py`, `goal_work.py`, `delegation_tracker.py` and `cancellation.py` use it. Provider-decision subjects bind the (requester, request) pair. Mandatory restrictions commit with a durable gap during custody outage and stay denied. `MAX_PENDING_RELAYS` bounds only pending relays and gaps. History scans are bounded per subject set. Unit tests cover the typed records, the bounds, the gaps and the review fixes. The [review](../reviews/46-code-review.md) records F1–F10. `ce8419c` and `dfe0dc3` fix F1–F9. F10 stays open. Installed PostgreSQL evidence is recorded in [46-validation.md](../46-validation.md). Installed coverage of every matrix row and Standards/Spec review stay open, so those criteria stay unticked. `coverageScopes` stays empty and restored work stays quarantined.

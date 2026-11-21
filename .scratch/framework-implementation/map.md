@@ -666,3 +666,17 @@ Native quality passes 525 tests with 819 opt-in skips. All 16 selected serial
 Linux cases pass across the final test commits. Both reviews pass the source
 and corrected fixtures.
 Restored authority stays quarantined.
+
+## Ticket 46 child capture
+
+[Ticket 46](issues/46-recovery-child-capture.md) starts from `5b6e2b7` after
+ticket 44 merges in PR #46. Ticket 31 supplies the merged prerequisite.
+The work is on branch `claude/46-e`. No feature PR exists yet.
+
+The [child matrix](46-child-matrix.md) maps the owning transitions R1–R4,
+N1–N5 and S1–S5. The [validation record](46-validation.md) records the runs and
+exact sources. The [independent review](reviews/46-code-review.md) records
+findings F1–F10. Fixes for F1–F9 are in `ce8419c` and `dfe0dc3`. F10 stays open.
+Mandatory restrictions commit with a gap during custody outage and stay denied.
+Provider-decision subjects bind the (requester, request) pair.
+Restored work stays quarantined.

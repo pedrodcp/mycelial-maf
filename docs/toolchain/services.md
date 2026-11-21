@@ -113,6 +113,63 @@ rows and preserves the live total. It refuses inconsistent totals. Control
 archives report the combined control total in `storage_usage` and use the
 existing bounded replay view. The new measurement stays in source storage.
 
+### Child-task capture
+
+Child-task capture is active for every agent that sets
+`recovery_journal_profile`. It uses that profile. There is no separate setting.
+In the custodian registry, give the producer of that profile the `child` scope.
+Also give it the `action` scope for approved dispatch claims. Without these
+scopes, child changes fail closed with `journal_forbidden`.
+Keep the profile and its source binding after enrollment. Capture stays active
+after enrollment or after a gap, even if you remove the profile setting.
+
+Capture covers these owners:
+
+- Requester attempts: start, retry, preparation, parent-child binding, the
+  dispatch claim and the observed provider decision.
+- Provider decisions: declines, expiry and withdrawal.
+- Root goal-work controls and root child observations.
+- Delegation stop intent and observed child state.
+- Task cancellation intent and settlement, including `childrenStopState`.
+
+Each change reserves a signed intent before the owning SQL runs. The owning
+transaction commits the change and an immutable relay. The service publishes
+the signed terminal before it acknowledges the change or uses it again. A
+timeout or a missing decision stays `uncertain` and does not refund an attempt.
+Records hold only typed IDs, revisions, digests, closed states and UTC clocks.
+Message bodies, contracts, credentials and free-text explanations stay in
+their owners.
+
+Mandatory restrictions still commit during custody loss. These are withdrawal,
+expiry, provider declines, cancellation intent, stop intent, `never_accepted`
+and goal close. Each one leaves a durable gap. The affected row stays denied
+with `journal_capture_pending`. A parent stays `childrenStopState=unconfirmed`
+until the child observation is published.
+
+Migration `0078_child_changes` adds `control.recovery_child_changes`,
+`control.recovery_child_changes_enrollment` and `control.recovery_child_gaps`.
+A trigger pins each relay to the enrolled role and transaction. It allows one
+terminal update and forbids deletion. The runtime role gets `SELECT` and
+`INSERT` on the three tables and `UPDATE(terminal_receipt)` on the relay table.
+Startup checks these grants. Control archives use table set `control-v78`.
+
+Limits:
+
+- `MAX_PENDING_RELAYS` (4,096) bounds unpublished relays plus gaps together.
+  Published relays do not count. Storage charging bounds them.
+- `MAX_HISTORY_SUBJECTS` (1,024) and `MAX_HISTORY_RELAYS` (4,096) bound a
+  dependent history scan. A larger scan is denied. It is never truncated.
+- Background publication handles 16 relays per batch.
+
+A provider-decision subject is a UUIDv5 over the (requester, request) pair. One
+peer cannot block another requester's decisions by reusing its request ID.
+
+Installed fixtures size custody at 64 MiB for producers with several scopes.
+Each open removal-plan intent reserves about 1.06 MiB (`MAX_FRAME` + 64 KiB).
+
+Capture is producer evidence only. Restored work stays quarantined, and
+`coverageScopes` stays empty.
+
 ## Provision, migrate and bootstrap
 
 Use a dedicated, separately controlled PostgreSQL cluster per owner, with a
