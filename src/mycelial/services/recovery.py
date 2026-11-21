@@ -19,8 +19,18 @@ from sqlalchemy import Connection, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance, validate_schemas
 from mycelial.services.contracts import validate_record
+from mycelial.services.recovery_action import published_claim_evidence, require_action_publication
+from mycelial.services.recovery_action_change_base import action_change_id
+from mycelial.services.recovery_broker_changes import (
+    broker_observation_plan,
+    broker_receipt_digest,
+    require_effect_reconciliation,
+)
 from mycelial.services.recovery_journal import WorkerCapacity, WorkerReconcileStopPlan
-from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota_after_commit,
+)
 from mycelial.services.recovery_work import require_work_profile
 from mycelial.services.recovery_worker_checkpoint import (
     CheckpointProposal,
@@ -107,14 +117,21 @@ class ExecutionRecovery:
         fingerprints, refs = [], []
         for identifier in rows:
             record, _, row = self.workers.broker._read(connection, identifier)
-            receipt = connection.execute(
+            require_action_publication(self.store, connection, identifier)
+            reconciliation = connection.execute(
                 text(
-                    "SELECT receipt FROM control.action_reconciliations WHERE action_id=:id "
+                    "SELECT receipt,recovery_change_id FROM control.action_reconciliations "
+                    "WHERE action_id=:id "
                     "AND request_sha256=:sha"
                 ),
                 {"id": identifier, "sha": row["request_sha256"]},
-            ).scalar_one_or_none()
-            receipt = receipt or record.receipt
+            ).one_or_none()
+            receipt = record.receipt
+            if reconciliation is not None:
+                receipt = reconciliation.receipt
+                require_effect_reconciliation(
+                    self.store, connection, row, receipt, reconciliation.recovery_change_id
+                )
             if row["claim_id"] is not None and (
                 receipt is None or receipt["effectState"] == "unknown"
             ):
@@ -430,52 +447,120 @@ class ExecutionRecovery:
         """
         self.enabled()
         validate_record("ActionReceipt", receipt)
+        encoded = rfc8785.dumps(receipt)
+        observed_at = datetime.fromisoformat(receipt["observedAt"])
         if (
             receipt["actionId"] != str(action_id)
             or receipt["agentId"] != self.store.settings.instance_id
             or receipt["effectState"] == "unknown"
-            or datetime.fromisoformat(receipt["observedAt"]) > datetime.now(UTC)
+            or observed_at > datetime.now(UTC)
             or not receipt["evidenceRefs"]
+            or len(encoded) > 4096
         ):
             raise ServiceFault("reconciliation_unavailable", 409)
-        operation = uuid5(action_id, "action-reconciliation")
+        legacy_operation = uuid5(action_id, "action-reconciliation")
+        change_id = action_change_id(action_id, "effect_reconciled")
+        changes = self.store.actions
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
             self.work.policy._lock_authority(connection)
-            record, _, row = self.workers.broker._read(connection, action_id)
-            self.workers.broker.registry.resolve(adapter_ref)
-            if (
-                record.intent["adapterRef"] != adapter_ref
-                or record.intent["parametersSha256"] != parameters_sha256
-                or row["claim_id"] is None
-                or datetime.fromisoformat(receipt["observedAt"]) < row["claimed_at"]
-            ):
+            broker = self.workers.broker
+            row = broker._control_row(connection, action_id)
+            broker.registry.resolve(adapter_ref)
+            if row["claim_id"] is None or observed_at < row["claimed_at"]:
                 raise ServiceFault("reconciliation_binding_changed", 409)
+            captured = changes.active(connection)
+            parent = published_claim_evidence(self.store, connection, row) if captured else None
+            if captured:
+                require_action_publication(self.store, connection, action_id)
+            if parent is not None:
+                original, parent_hash = parent
+                if (digest(adapter_ref), parameters_sha256) != (
+                    original.adapterSha256,
+                    original.parametersSha256,
+                ):
+                    raise ServiceFault("reconciliation_binding_changed", 409)
+            else:
+                parent_hash = None
+                record, _, _ = broker._read(connection, action_id)
+                if (record.intent.get("adapterRef"), record.intent.get("parametersSha256")) != (
+                    adapter_ref,
+                    parameters_sha256,
+                ):
+                    raise ServiceFault("reconciliation_binding_changed", 409)
             prior = connection.execute(
-                text("SELECT receipt FROM control.action_reconciliations WHERE action_id=:id"),
-                {"id": action_id},
-            ).scalar_one_or_none()
-            if prior is not None:
-                if prior != receipt:
-                    raise ServiceFault("conflict", 409)
-                instance = UUID(self.store.settings.instance_id)
-                self.store.accounting.publish_after_commit(
-                    connection, quota_change_id(operation, instance, "storage", instance)
-                )
-                return
-            bind_quota_owner(connection, operation, digest(receipt))
-            charge(connection, 4096, 0)
-            connection.execute(
                 text(
-                    "INSERT INTO control.action_reconciliations "
-                    "VALUES (:id,:sha,CAST(:receipt AS jsonb))"
+                    "SELECT receipt,request_sha256,recovery_change_id "
+                    "FROM control.action_reconciliations WHERE action_id=:id"
                 ),
-                {
-                    "id": action_id,
-                    "sha": row["request_sha256"],
-                    "receipt": rfc8785.dumps(receipt).decode(),
-                },
-            )
+                {"id": action_id},
+            ).one_or_none()
+            if prior is not None:
+                if prior.receipt != receipt or prior.request_sha256 != row["request_sha256"]:
+                    raise ServiceFault("conflict", 409)
+                operation = prior.recovery_change_id or legacy_operation
+                publish_storage_quota_after_commit(self.store, connection, operation)
+                if prior.recovery_change_id not in (None, change_id):
+                    raise ServiceFault("journal_capture_pending")
+            if prior is not None and prior.recovery_change_id is not None:
+                prepared = None
+            elif captured:
+                if changes.has_event(connection, change_id):
+                    raise ServiceFault("journal_capture_pending")
+                plan = broker_observation_plan(
+                    row,
+                    "effect_reconciled",
+                    receipt,
+                    preexisting=True,
+                    claim_record_hash=parent_hash,
+                    adapter_sha256=digest(adapter_ref),
+                    parameters_sha256=parameters_sha256,
+                )
+                bind_quota_owner(connection, change_id, digest(receipt))
+                prepared = changes.prepare(connection, plan)
+                if prepared is None:
+                    raise ServiceFault("journal_capture_pending")
+            else:
+                prepared = None
+            if prior is None:
+                bind_quota_owner(connection, legacy_operation, digest(receipt))
+                charge(connection, 4096, 0)
+                connection.execute(
+                    text(
+                        "INSERT INTO control.action_reconciliations "
+                        "(action_id,request_sha256,receipt,recovery_change_id) "
+                        "VALUES (:id,:sha,CAST(:receipt AS jsonb),:change)"
+                    ),
+                    {
+                        "id": action_id,
+                        "sha": row["request_sha256"],
+                        "receipt": encoded.decode(),
+                        "change": change_id if prepared is not None else None,
+                    },
+                )
+            elif prepared is not None:
+                connection.execute(
+                    text(
+                        "UPDATE control.action_reconciliations SET recovery_change_id=:change "
+                        "WHERE action_id=:id"
+                    ),
+                    {"id": action_id, "change": change_id},
+                )
+            if prepared is not None:
+                changes.record(connection, prepared, broker_receipt_digest(row, receipt))
+        if captured:
+            changes.publish(change_id)
+            with self.store.pools.control.begin() as connection:
+                current = broker._control_row(connection, action_id)
+                marker = connection.execute(
+                    text(
+                        "SELECT recovery_change_id FROM control.action_reconciliations "
+                        "WHERE action_id=:id AND request_sha256=:sha "
+                        "AND receipt=CAST(:receipt AS jsonb)"
+                    ),
+                    {"id": action_id, "sha": current["request_sha256"], "receipt": encoded.decode()},
+                ).scalar_one_or_none()
+                require_effect_reconciliation(self.store, connection, current, receipt, marker)
 
     def decision(
         self,

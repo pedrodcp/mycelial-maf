@@ -480,6 +480,12 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
             "GRANT SELECT,INSERT ON control.recovery_authority_enrollment,"
             f"control.recovery_authority_outbox TO {role}",
             f"GRANT UPDATE(terminal_receipt) ON control.recovery_authority_outbox TO {role}",
+            "GRANT SELECT,INSERT ON control.recovery_action_change_enrollment,"
+            f"control.recovery_action_changes,control.recovery_action_change_gaps TO {role}",
+            f"GRANT SELECT ON control.recovery_action_change_health TO {role}",
+            f"GRANT UPDATE(gap_overflow) ON control.recovery_action_change_health TO {role}",
+            f"GRANT UPDATE(terminal_receipt) ON control.recovery_action_changes TO {role}",
+            f"GRANT UPDATE(recovery_change_id) ON control.action_reconciliations TO {role}",
             "REVOKE ALL ON control.recovery_membership_enrollment,"
             f"control.recovery_membership_changes FROM {role}",
             f"REVOKE UPDATE(terminal_receipt) ON control.recovery_membership_changes FROM {role}",

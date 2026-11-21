@@ -17,8 +17,9 @@ from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFau
 
 if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture
+    from mycelial.services.recovery_action_changes import ActionChanges
 
-SCHEMA_REVISION = "0077_retention_metadata"
+SCHEMA_REVISION = "0078_action_lifecycle"
 
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:
@@ -41,16 +42,21 @@ def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engi
 
 
 class RuntimePool:
-    """Publish quota evidence after committing the owning runtime transaction."""
+    """Publish recovery evidence after committing the owning runtime transaction."""
 
     def __init__(self, engine: Engine) -> None:
         """Keep the existing pool limits and connection lifecycle."""
         self._engine = engine
         self.accounting: AccountingCapture | None = None
+        self.actions: ActionChanges | None = None
 
     @contextmanager
     def begin(self) -> Iterator[Connection]:
         """Bind charges to this SQL transaction and acknowledge after custody."""
+        from mycelial.services.recovery_action_changes import (
+            ACTION_PUBLICATIONS,
+            ActionPublications,
+        )
         from mycelial.services.recovery_quota_accounting import (
             QUOTA_CAPTURE,
             QuotaCaptureTransaction,
@@ -62,17 +68,23 @@ class RuntimePool:
                 yield connection
             return
         quota = QuotaCaptureTransaction(capture)
+        actions = ActionPublications()
         with self._engine.begin() as connection:
             connection.info[QUOTA_CAPTURE] = quota
+            connection.info[ACTION_PUBLICATIONS] = actions
             try:
                 yield connection
                 keys, gap = quota.save(connection)
             finally:
                 connection.info.pop(QUOTA_CAPTURE, None)
+                connection.info.pop(ACTION_PUBLICATIONS, None)
         deadline = time.monotonic() + 5
         for key in keys:
             capture.publish(key, deadline=deadline)
-        if gap:
+        if self.actions is not None:
+            for key in actions.keys:
+                self.actions.publish(key, deadline=deadline)
+        if gap or actions.gap:
             raise ServiceFault("journal_capture_pending")
 
     def connect(self) -> Connection:

@@ -55,6 +55,9 @@ value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':
     None if value.get('omitProfile') else '/producer/profile.json'})
+if value.get('captureActionChanges'):
+    settings=settings.model_copy(update={'recovery_action_journal_profile':
+        '/producer/profile.json'})
 if value.get('captureAccounting'):
     settings=settings.model_copy(update={'recovery_accounting_journal_profile':
         '/producer/profile.json'})
@@ -155,7 +158,7 @@ if value.get('gateIntent'):
         return result
     JournalClient.reserve_intent=controlled_reserve
 if (value.get('gateCommit') or value.get('interruptAfterTerminal')
-        or value.get('interruptBeforeTerminal')):
+        or value.get('interruptBeforeTerminal') or value.get('interruptActionChange')):
     # Inject loss/delay only at the approved public custody SDK boundary. The
     # original real signed RPC runs unless the source exits first; no receipt
     # or transaction outcome is fabricated.
@@ -165,6 +168,12 @@ if (value.get('gateCommit') or value.get('interruptAfterTerminal')
                              'first_retention_bound'}:
         raise ValueError('invalid_fixture_terminal_kind')
     def controlled_commit(client,receipt,capsule):
+        change_plan=getattr(capsule,'plan',None)
+        if (value.get('interruptActionChange')
+                and getattr(change_plan,'operation',None)==value['interruptActionChange']):
+            print(json.dumps({'interruptedActionChange':change_plan.operation,
+                              'actionId':change_plan.subjectId}),flush=True)
+            os._exit(8)
         selected=terminal_kind is None or capsule.kind==terminal_kind
         if value.get('captureKind') and capsule.kind=='first_retention_bound':
             selected=selected and capsule.boundPlan.recordRef.recordKind==value['captureKind']
@@ -216,6 +225,30 @@ try:
     if gate:
         Path('/gate/'+gate+'-ready').touch(mode=0o600)
         wait_flag(gate+'-start',60)
+    if value.get('operation') in {'reconcileEffect','actionLedger'}:
+        from types import SimpleNamespace
+        from mycelial.services.recovery import ExecutionRecovery
+        def fence(connection,expected):
+            # The installed broker compatibility source uses SQL-backed job authority.
+            # The recovery fixture adds the same exact job/context check under the lock.
+            broker._lock(connection)
+            generation=context(connection,value['session']).job['generation']
+            if expected is not None and generation!=expected:
+                raise ServiceFault('coordinator_fenced')
+            return generation
+        work=SimpleNamespace(policy=broker.policy,fence=fence)
+        workers=SimpleNamespace(store=store,work=work,broker=broker)
+        recovery=ExecutionRecovery(workers,compatibility_only=True)
+        if value['operation']=='reconcileEffect':
+            recovery.reconcile_action(UUID(value['actionId']),value['adapterRef'],
+                value['parametersSha256'],value['receipt'])
+            print(json.dumps({'reconciled':True}))
+        else:
+            with pools.ordinary.begin() as connection:
+                fence(connection,None)
+                _,refs=recovery.ledger(connection,UUID(value['taskId']))
+            print(json.dumps({'receiptRefs':refs}))
+        raise SystemExit(0)
     if value.get('operation')=='resume':
         result=broker.resume_approval(value['session'],UUID(value['actionId']))
     else:
@@ -353,7 +386,11 @@ def action_as_producer(
     )
     allowed = (
         {0, 7, 8}
-        if request.get("interruptAfterTerminal") or request.get("interruptBeforeTerminal")
+        if (
+            request.get("interruptAfterTerminal")
+            or request.get("interruptBeforeTerminal")
+            or request.get("interruptActionChange")
+        )
         else {0, 7}
     )
     if result.returncode not in allowed or len(result.stdout.encode()) > 65536:

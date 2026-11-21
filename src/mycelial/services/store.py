@@ -147,9 +147,12 @@ class ControlStore:
         self._identity_pool = pools.control if control else pools.ordinary
         self._control = control
         from mycelial.services.recovery_accounting_changes import AccountingCapture
+        from mycelial.services.recovery_action_changes import ActionChanges
 
         self.accounting = AccountingCapture(self)
         pools.control.accounting = pools.ordinary.accounting = self.accounting
+        self.actions = ActionChanges(self)
+        pools.control.actions = pools.ordinary.actions = self.actions
 
     def require_quota_publication(
         self, connection: Connection, publisher: UUID | None = None
@@ -412,6 +415,40 @@ class ControlStore:
                         AND has_column_privilege(current_user,'control.recovery_authority_outbox',
                             'terminal_receipt','UPDATE')
                         """)
+                    ).scalar_one()
+                ):
+                    raise ServiceFault("runtime_role_incompatible")
+                if (
+                    self.settings.kind == "agent"
+                    and not connection.execute(
+                        text("""
+                        SELECT has_table_privilege(current_user,
+                            'control.recovery_action_change_enrollment','SELECT')
+                        AND has_table_privilege(current_user,
+                            'control.recovery_action_change_enrollment','INSERT')
+                        AND has_table_privilege(current_user,
+                            'control.recovery_action_change_gaps','SELECT')
+                        AND has_table_privilege(current_user,
+                            'control.recovery_action_change_gaps','INSERT')
+                        AND has_table_privilege(current_user,
+                            'control.recovery_action_changes','SELECT')
+                        AND has_table_privilege(current_user,
+                            'control.recovery_action_changes','INSERT')
+                        AND has_table_privilege(current_user,
+                            'control.recovery_action_change_health','SELECT')
+                        AND has_column_privilege(current_user,
+                            'control.recovery_action_change_health','gap_overflow','UPDATE')
+                        AND has_column_privilege(current_user,
+                            'control.recovery_action_changes','terminal_receipt','UPDATE')
+                        AND NOT has_column_privilege(current_user,
+                            'control.recovery_action_changes','capsule','UPDATE')
+                        AND NOT has_table_privilege(current_user,
+                            'control.recovery_action_changes','DELETE')
+                        AND has_column_privilege(current_user,
+                            'control.action_reconciliations','recovery_change_id','UPDATE')
+                        AND NOT has_column_privilege(current_user,
+                            'control.action_reconciliations','receipt','UPDATE')
+                    """)
                     ).scalar_one()
                 ):
                     raise ServiceFault("runtime_role_incompatible")

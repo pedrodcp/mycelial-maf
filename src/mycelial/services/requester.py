@@ -42,6 +42,12 @@ from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.peer_access import require_peer
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicySnapshot, PolicyStore
+from mycelial.services.recovery_action_change_base import (
+    RequesterActionChangePlan,
+    action_change_id,
+)
+from mycelial.services.recovery_action_changes import PreparedActionChange
+from mycelial.services.recovery_approval_consumption_types import ApprovalConsumptionPlan
 from mycelial.services.recovery_first_bound import publish_first_bounds, record_id
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
@@ -437,6 +443,7 @@ class WorkRequester:
             ):
                 raise ServiceFault("delegation_origins_missing", 403)
         message, record = attempt["message"], attempt["record"]
+        self._require_claim(connection, attempt)
         if message is None or attempt["contract"] is None:
             raise ServiceFault("context_unavailable", 403)
         if not repeating and datetime.now(UTC) >= datetime.fromisoformat(
@@ -510,6 +517,52 @@ class WorkRequester:
             return self.parent_work.inherited_limits(connection, scope.parent_task_id)
         goal = self.goals.load(connection, scope.goal_id)
         return self.policy.limits(connection, [goal["inherited_limits"]])
+
+    @staticmethod
+    def _claim_digest(record: dict[str, Any]) -> str:
+        """Hash the spent request facts that remain after a peer settles it."""
+        return digest([record["claimId"], record["dispatchedAt"], record["messageSha256"]])
+
+    def _require_claim(self, connection: Connection, attempt: dict[str, Any]) -> None:
+        marker = attempt.get("recovery_action_change_id")
+        if marker is not None:
+            self.store.actions.require(
+                connection,
+                "work_attempts",
+                attempt["action_id"],
+                change_id=marker,
+                after_sha256=self._claim_digest(attempt["record"]),
+            )
+
+    def _prepare_claim(
+        self,
+        connection: Connection,
+        attempt: dict[str, Any],
+        claim: UUID,
+        attempts: int,
+        dispatched_at: str,
+        approval: ApprovalConsumptionPlan | None,
+    ) -> PreparedActionChange:
+        action = attempt["action_id"]
+        plan = RequesterActionChangePlan(
+            changeId=str(action_change_id(action, "requester_claim")),
+            subjectId=str(action),
+            requestSha256=attempt["record"]["messageSha256"],
+            beforeSha256=digest(attempt["record"]),
+            occurredAt=dispatched_at,
+            goalId=str(attempt["goal_id"]),
+            requestId=str(attempt["request_id"]),
+            operationId=str(attempt["operation_id"]),
+            recipientId=str(attempt["provider_id"]),
+            claimId=str(claim),
+            acceptBy=attempt["message"]["payload"]["acceptBy"],
+            attemptsBefore=attempts,
+            approval=approval,
+        )
+        prepared = self.store.actions.prepare(connection, plan)
+        if prepared is None:
+            raise ServiceFault("journal_capture_pending")
+        return prepared
 
     def _binding(self, attempt: dict[str, Any]) -> dict[str, Any]:
         message = attempt["message"]
@@ -1063,11 +1116,21 @@ class WorkRequester:
                             bind_quota_owner(
                                 connection, uuid5(action, "work-request-approval"), digest(binding)
                             )
-                            identifier = uuid4()
+                            identifier = record_id(
+                                "work_attempt",
+                                self.store.settings.instance_id,
+                                [str(action), "requester-approval"],
+                            )
                             current["record"]["approvalId"] = str(identifier)
                             self.approvals.propose(connection, identifier, binding, snapshot)
                         self._save(connection, current, attempt=True)
                     attempt = current
+            marker = attempt.get("recovery_action_change_id")
+            if marker is not None:
+                self.store.actions.publish(marker)
+                with self.store.pools.ordinary.begin() as connection:
+                    attempt = self._attempt(connection, action)
+                    self._require_claim(connection, attempt)
             peer = self.peers[attempt["provider_id"]]
             if attempt["record"]["state"] == "prepared":
                 with self.store.pools.ordinary.begin() as connection:
@@ -1244,22 +1307,72 @@ class WorkRequester:
             ):
                 raise ServiceFault("attempt_limit", 409)
             check_disk(connection, dispatch=True)
+            approval_seconds = self._limits(connection, scope)["approvalSeconds"]
+            approval_id = current["record"].get("approvalId")
+            binding = self._binding(current) if approval_id is not None else None
             claim = uuid4()
-            if "approvalId" in current["record"]:
+            dispatched_at = timestamp(datetime.now(UTC))
+            prepared = None
+            plan = None
+            if self.store.actions.active(connection):
+                claim = record_id(
+                    "work_attempt",
+                    self.store.settings.instance_id,
+                    [str(action), "requester-claim"],
+                )
+                approval = (
+                    self.approvals.consumption_plan(
+                        connection,
+                        UUID(approval_id),
+                        binding,
+                        approval_seconds=approval_seconds,
+                    )
+                    if approval_id is not None and binding is not None
+                    else None
+                )
+                prepared = self._prepare_claim(
+                    connection,
+                    current,
+                    claim,
+                    current_search["record"]["attemptsUsed"],
+                    dispatched_at,
+                    approval,
+                )
+                if not isinstance(prepared.plan, RequesterActionChangePlan):
+                    raise ServiceFault("journal_capture_pending")
+                plan = prepared.plan
+                dispatched_at = plan.occurredAt
+            if approval_id is not None and binding is not None:
                 self.approvals.consume(
                     connection,
-                    UUID(current["record"]["approvalId"]),
-                    self._binding(current),
+                    UUID(approval_id),
+                    binding,
                     claim,
-                    approval_seconds=self._limits(connection, scope)["approvalSeconds"],
+                    approval_seconds=approval_seconds,
                 )
             current["record"].update(
                 state="uncertain",
                 claimId=str(claim),
-                dispatchedAt=timestamp(datetime.now(UTC)),
+                dispatchedAt=dispatched_at,
                 attemptCharged=True,
             )
             current_search["record"]["attemptsUsed"] += 1
             self._save(connection, current_search)
             self._save(connection, current, attempt=True)
+            if plan is not None:
+                connection.execute(
+                    text("""
+                        UPDATE control.work_attempts SET recovery_action_change_id=:change
+                        WHERE action_id=:action
+                    """),
+                    {"action": action, "change": UUID(plan.changeId)},
+                )
+                observed = (
+                    self.approvals.observe_consumption(connection, plan.approval, claim)
+                    if plan.approval is not None
+                    else None
+                )
+                self.store.actions.record(
+                    connection, prepared, self._claim_digest(current["record"]), approval=observed
+                )
         broker.dispatch(session, action)

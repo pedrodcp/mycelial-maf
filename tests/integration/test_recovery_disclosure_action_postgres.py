@@ -1,0 +1,250 @@
+"""Verify exact original-authority disclosure across an action publication outage."""
+
+from __future__ import annotations
+
+import os
+import platform
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import rfc8785
+from sqlalchemy import text
+
+from mycelial.services.disclosure_broker import DisclosureOffer, DisclosureRecipient
+from mycelial.services.settings import ServiceFault
+from mycelial.services.wire import PageRequest
+from tests.integration.test_disclosure_postgres import (
+    DisclosureEnvironment,
+    activate_sharing,
+    disclosure_request,
+    registered,
+)
+from tests.integration.test_disclosure_postgres import (
+    disclosure_environment as disclosure_environment,
+)
+from tests.integration.test_goals_postgres import allocation_case as allocation_case
+from tests.integration.test_live_authority import environment as authority_environment
+from tools.recovery_action_publication_fixture import release_action_publication
+from tools.recovery_capture_fixture import source_profile
+from tools.recovery_disclosure_sender_fixture import disclosure_as_source, source_token_file
+from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.recovery_journal_records_fixture import read_record_page
+from tools.service_fixture import start_service
+
+__all__ = ["allocation_case", "authority_environment", "disclosure_environment"]
+
+pytestmark = [
+    pytest.mark.acceptance("A55", "A73", "A77", "A82"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_RECOVERY_ACTION_INTEGRATION") != "1"
+        or platform.system() != "Linux",
+        reason="requires installed disclosure authority and independent action custody",
+    ),
+]
+
+
+@contextmanager
+def captured_disclosure(
+    e: DisclosureEnvironment, *, hold: str | None = None
+) -> Iterator[RecoveryJournalFixture]:
+    """Enable the action profile on the existing authenticated disclosure service."""
+    base = e.case[0]
+    fixture = base.fixture
+    original_service = base.service_container
+    journal = RecoveryJournalFixture.start(
+        authority_id=e.settings.instance_id, total_bytes=64 * 1048576
+    )
+    try:
+        registry = journal.read_registry()
+        registry["registryRevision"] += 1
+        for registration in registry["authorities"][0]["sources"]:
+            registration["scopes"] = sorted({*registration["scopes"], "action"})
+        journal.replace_registry(registry)
+        journal.start_custodian()
+        fixture.docker("stop", "--time", "1", original_service)
+        base.service_container = start_service(
+            fixture,
+            e.settings,
+            journal.image,
+            action_journal=journal,
+            action_publication_fault=hold,
+        )
+        yield journal
+    finally:
+        if base.service_container != original_service:
+            fixture.docker("rm", "--force", "--volumes", base.service_container)
+            fixture.containers.remove(base.service_container)
+            base.service_container = original_service
+        journal.close()
+
+
+@pytest.mark.parametrize("authority_environment", ["recovery-disclosure-action"], indirect=True)
+def test_disclosure_claim_and_approval_are_spent_once_before_acknowledgement(
+    disclosure_environment: DisclosureEnvironment,
+) -> None:
+    e = disclosure_environment
+    base = e.case[0]
+    activate_sharing(e, "require_approval")
+    body = disclosure_request(e, registered(e))
+    with captured_disclosure(e, hold="disclosure_decision_claimed") as journal:
+        requested = e.sender.request(body)
+        assert requested["state"] == "pending" and requested["claimState"] == "unclaimed"
+        identifier = UUID(requested["disclosureId"])
+        approval = next(
+            item
+            for item in e.approvals.approvals(PageRequest(100))["items"]
+            if item["binding"]["actionId"] == body["actionId"]
+        )
+        approval_id = UUID(approval["approvalId"])
+        granted = e.approvals.change(
+            approval_id, approval["revision"], command="grant", command_id=uuid4()
+        )
+        approved = e.sender.read(identifier)
+        assert approved["state"] == "approved" and approved["claimState"] == "unclaimed"
+
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as pending:
+            e.recipient.claim(identifier, body)
+        assert pending.value.status == 503
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+            e.sender.read(identifier)
+        with base.operator.begin() as connection:
+            claim, claim_time, revision, change = connection.execute(
+                text(
+                    "SELECT claim_id,claimed_at,revision,recovery_action_change_id "
+                    "FROM control.disclosure_decisions WHERE disclosure_id=:id"
+                ),
+                {"id": identifier},
+            ).one()
+            spent = connection.execute(
+                text(
+                    "SELECT consumed_claim_id,record->>'state',record->>'revision' "
+                    "FROM control.approvals WHERE approval_id=:id"
+                ),
+                {"id": approval_id},
+            ).one()
+        assert claim is not None and change is not None and revision == approved["revision"] + 1
+        assert tuple(spent) == (claim, "consumed", str(granted["revision"] + 1))
+        pending_records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        pending_phases = [
+            item["record"]["phase"]
+            for item in pending_records
+            if item["record"]["data"].get("plan", {}).get("changeId") == str(change)
+        ]
+        assert pending_phases == ["intent"]
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$"):
+            e.recipient.claim(identifier, body)
+
+        release_action_publication(base.fixture, base.service_container)
+        claimed = e.recipient.claim(identifier, body)
+        assert claimed["claimState"] == "claimed" and claimed["revision"] == revision
+        assert claimed["claimedAt"] == claim_time.isoformat().replace("+00:00", "Z")
+        assert e.sender.read(identifier) == claimed
+        assert e.recipient.claim(identifier, body) == claimed
+        records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        matching = [
+            entry["record"]
+            for entry in records
+            if entry["record"]["phase"] == "commit"
+            and entry["record"]["data"].get("plan", {}).get("changeId") == str(change)
+        ]
+        assert len(matching) == 1 and matching[0]["phase"] == "commit"
+        capsule = matching[0]["data"]
+        assert capsule["plan"]["claimId"] == str(claim)
+        assert capsule["approval"]["approvalId"] == str(approval_id)
+        assert "originRef" not in str(capsule) and "purpose" not in str(capsule)
+
+        # Local elapsed authority must close even while independent custody is down.
+        ends = datetime.now(UTC) + timedelta(seconds=10)
+        elapsed_body = disclosure_request(e, registered(e))
+        elapsed_body["completeBy"] = ends.isoformat().replace("+00:00", "Z")
+        elapsed = e.sender.request(elapsed_body)
+        elapsed_id = UUID(elapsed["disclosureId"])
+        journal.stop_custodian()
+        time.sleep(max(0, (ends - datetime.now(UTC)).total_seconds()) + 0.05)
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as expired:
+            e.sender.read(elapsed_id)
+        assert expired.value.status == 503
+        with base.operator.begin() as connection:
+            row = connection.execute(
+                text(
+                    "SELECT d.state, d.revision, g.change_id "
+                    "FROM control.disclosure_decisions d "
+                    "JOIN control.recovery_action_change_gaps g "
+                    "ON g.change_id=d.recovery_action_change_id WHERE d.disclosure_id=:id"
+                ),
+                {"id": elapsed_id},
+            ).one()
+        assert row.state == "expired" and row.revision == elapsed["revision"] + 1
+        assert row.change_id is not None
+
+
+@pytest.mark.parametrize("authority_environment", ["recovery-disclosure-send"], indirect=True)
+def test_disclosure_send_needs_published_claim_and_never_replays_spent_transport(
+    disclosure_environment: DisclosureEnvironment,
+) -> None:
+    e = disclosure_environment
+    base, _, _, sender, _, goal = e.case
+    activate_sharing(e)
+    content = registered(e)
+    source_files = {
+        "disclosure-sender.json": source_token_file(e.sessions[0]),
+        "disclosure-network.json": source_token_file(base.gate.session),
+    }
+    now = datetime.now(UTC)
+    scope: dict[str, Any] = {
+        "scopeId": str(uuid4()),
+        "senderPrincipal": str(sender.principal_id),
+        "recipientId": base.fixture.second_agent_id,
+        "artifactId": str(content.artifact_id),
+        "context": {"kind": "goal", "goalRef": goal["goalRef"]},
+        "networkOrigin": base.gate.network.origin,
+        "networkPrincipal": str(base.gate.principal),
+        "issuer": base.gate.issuer,
+        "startedAt": now.isoformat(),
+        "completeBy": (now + timedelta(minutes=3)).isoformat(),
+    }
+    recipient = DisclosureRecipient(
+        UUID(scope["recipientId"]), {UUID(e.settings.instance_id): e.recipient}
+    )
+    with (
+        captured_disclosure(e) as journal,
+        source_profile(journal, e.settings, additional_files=source_files) as volume,
+    ):
+        for hold in (True, False):
+            action = str(uuid4())
+            request = scope | {"actionId": action, "transferId": str(uuid4())}
+            prepared = disclosure_as_source(journal, volume, request | {"operation": "prepare"})
+            assert "error" not in prepared, prepared
+            offer = DisclosureOffer(
+                rfc8785.dumps(prepared["binding"]), rfc8785.dumps(prepared["decisions"])
+            )
+            recipient.claim(offer)
+            dispatch = request | {"operation": "dispatch"}
+            first = disclosure_as_source(journal, volume, dispatch | {"holdClaim": hold})
+            retry = disclosure_as_source(journal, volume, dispatch)
+            if hold:
+                assert first == {"error": "journal_unavailable", "status": 503, "observed": []}
+                assert retry["state"] == "uncertain" and retry["outcome"] == "unknown"
+            else:
+                assert first["state"] == retry["state"] == "settled"
+                assert first["outcome"] == retry["outcome"] == "delivered"
+                assert first["claimId"] == retry["claimId"]
+                assert len(first["observed"]) == 1
+                assert first["observed"][0]["claimSequence"] > 0
+                assert first["observed"][0]["dataSha256"] == content.origin_ref["sha256"]
+            assert retry["observed"] == []
+        records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        phases = [
+            item["record"]["data"]["plan"]["operation"]
+            for item in records
+            if item["record"]["phase"] == "commit"
+            and item["record"]["data"].get("plan", {}).get("family") == "disclosure_sends"
+        ]
+        assert phases.count("disclosure_send_prepared") == 2
+        assert phases.count("disclosure_send_claimed") == 2
+        assert phases.count("disclosure_send_observed") == 1

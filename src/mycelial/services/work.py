@@ -36,7 +36,7 @@ from mycelial.services.recovery_capacity_accounting import (
     capacity_state,
 )
 from mycelial.services.recovery_capacity_accounting_types import CapacityAccountingState
-from mycelial.services.recovery_first_bound import require_first_bound
+from mycelial.services.recovery_first_bound import record_id, require_first_bound
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
@@ -1341,6 +1341,22 @@ class WorkStore:
 
     def process(self, sender: UUID, request: UUID) -> None:
         """Accept only after custody pins a task, then publish before dependent use."""
+        if self.store.settings.recovery_action_journal_profile is not None:
+            with self.store.pools.control.begin() as connection:
+                approval = connection.execute(
+                    text(
+                        "SELECT approval_id FROM control.work_requests "
+                        "WHERE requester_id=:sender AND request_id=:request"
+                    ),
+                    {"sender": sender, "request": request},
+                ).scalar_one_or_none()
+            if approval is not None:
+                try:
+                    self.approvals.publish(approval)
+                except ServiceFault as error:
+                    if not error.code.startswith("journal_"):
+                        raise
+                    # Read current denial and deadlines even when proof cannot publish.
         proposal = self._process_acceptance(sender, request, None)
         if proposal is not None:
             prepared = reserve_acceptance(proposal)
@@ -1563,7 +1579,11 @@ class WorkStore:
                             uuid5(request, f"work-approval:{sender}"),
                             digest(approval_binding),
                         )
-                        proposed_id = uuid4()
+                        proposed_id = record_id(
+                            "work_request",
+                            self.store.settings.instance_id,
+                            [str(sender), str(request), "approval"],
+                        )
                         row["approval_id"] = proposed_id
                         self.approvals.propose(connection, proposed_id, approval_binding, snapshot)
                         self._save(connection, row)
@@ -1573,7 +1593,9 @@ class WorkStore:
                             connection, row["approval_id"], approval_binding
                         ):
                             return None
-                    except ServiceFault:
+                    except ServiceFault as error:
+                        if error.code.startswith("journal_"):
+                            raise
                         self._close(connection, row, "declined", "policy_denied")
                         return None
                 else:
@@ -1619,6 +1641,14 @@ class WorkStore:
                 )
                 if proposal is not None and prepared is None:
                     return proposal
+                if (
+                    proposal is None
+                    and snapshot.decision.effect == "require_approval"
+                    and self.approvals.capture.active(connection)
+                ):
+                    # Keep the established atomic approval/task capsule for an
+                    # enrolled approval source. It also requires child custody.
+                    raise ServiceFault("journal_profile_required")
                 bind_quota_owner(
                     connection, uuid5(request, f"work-acceptance:{sender}"), row["request_sha256"]
                 )

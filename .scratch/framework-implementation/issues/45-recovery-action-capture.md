@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: Claimed from `develop` at `5b6e2b7` on `codex/45-recovery-action-capture`.
+Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `action` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -55,3 +55,4 @@ passed. Existing source specification requirements remain authoritative.
 ## Comments
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+- 2026-11-21: Verified that ticket 31 merged and that no feature pull request exists. Freeze the [action transition matrix](../45-action-matrix.md).

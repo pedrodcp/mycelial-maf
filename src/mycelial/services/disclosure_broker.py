@@ -16,8 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
-from uuid import UUID, uuid4, uuid5
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, cast
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -34,6 +34,11 @@ from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.peer_access import require_peer
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_action_change_base import action_clock
+from mycelial.services.recovery_disclosure_changes import (
+    DisclosureActionCapture,
+    disclosure_plan_clock,
+)
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
@@ -51,6 +56,7 @@ if TYPE_CHECKING:
 DECISION_RESERVE_BYTES = 65536
 SEND_CONTROL_BYTES = 8192
 CHUNK_BYTES = 65536
+_ACTION_FAMILY: Final = "disclosure_sends"
 
 
 def _digest(value: dict[str, Any]) -> str:
@@ -340,6 +346,7 @@ class DisclosureBroker:
             PolicyStore(store),
             ApprovalStore(store),
         )
+        self.actions = DisclosureActionCapture(store, _ACTION_FAMILY)
 
     def _scope(self, connection: Connection, session: object) -> DisclosureScope:
         if not self.compatibility_only or self.context_authority is None or self.target is None:
@@ -403,7 +410,42 @@ class DisclosureBroker:
         )
         if row["body"] is None or _digest(dict(row["body"])) != row["body_sha256"]:
             raise ServiceFault("content_expired", 410)
+        self.actions.require(connection, result)
         return result
+
+    def _publish_existing(
+        self,
+        session: object,
+        action: UUID,
+        *,
+        transfer: UUID | None = None,
+        artifact: UUID | None = None,
+    ) -> None:
+        """Publish only the current authorized source relay, with no external dispatch."""
+        with self.store.pools.ordinary.begin() as connection:
+            scope = self._scope(connection, session)
+            row = connection.execute(
+                text(
+                    "SELECT scope_id,principal_id,body_sha256,recovery_action_change_id,"
+                    "approval_id,transfer_id,artifact_id FROM control.disclosure_sends "
+                    "WHERE action_id=:id"
+                ),
+                {"id": action},
+            ).one_or_none()
+            if row is None:
+                return
+            if row.scope_id != scope.scope_id or row.principal_id != scope.identity.principal_id:
+                raise ServiceFault("not_found", 404)
+            if (transfer is not None and row.transfer_id != transfer) or (
+                artifact is not None and row.artifact_id != artifact
+            ):
+                raise ServiceFault("conflict", 409)
+        records = (RecordAdmission("disclosure_send", str(action), row.body_sha256),)
+        publish_records(self.store, records)
+        if row.approval_id is not None:
+            self.approvals.publish(row.approval_id)
+        if row.recovery_action_change_id is not None:
+            self.actions.publish(row.recovery_action_change_id)
 
     @staticmethod
     def _offer(row: dict[str, Any]) -> DisclosureOffer:
@@ -530,8 +572,8 @@ class DisclosureBroker:
         origin. No protected byte is dispatched until a separate durable local
         claim, so a crash during these lookups needs no speculative local tombstone.
         """
-        publish_records(self.store, (RecordAdmission("disclosure_send", str(action), "0" * 64),))
         try:
+            self._publish_existing(session, action, transfer=transfer, artifact=artifact)
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
                 if artifact not in scope.artifact_ids or purpose not in scope.purposes:
@@ -598,7 +640,9 @@ class DisclosureBroker:
                     "policy_activation_id": snapshot.activation_id,
                     "policy_revision": snapshot.revision,
                     "policy_ref": current["definitionRef"],
-                    "approval_id": uuid4()
+                    "approval_id": UUID(
+                        bytes=uuid5(action, "disclosure-send-approval").bytes, version=4
+                    )
                     if snapshot.decision.effect == "require_approval"
                     else None,
                     "claim_id": None,
@@ -607,13 +651,17 @@ class DisclosureBroker:
                     "revision": 1,
                     "body": body,
                     "decisions": None,
+                    "recovery_action_change_id": None,
                 }
                 self._guard(connection, row, scope, phase="prepare")
             decisions = []
             for origin in body["originRefs"]:
-                record = self.authorities.client(origin["authorityAgentId"]).request(
-                    _request(body, origin)
-                )
+                expected = _request(body, origin)
+                record = self.authorities.client(origin["authorityAgentId"]).request(expected)
+                if record["request"] != expected or record["requestSha256"] != disclosure_digest(
+                    expected
+                ):
+                    raise ServiceFault("disclosure_binding_changed", 403)
                 if record["state"] not in {"approved", "pending"}:
                     raise ServiceFault("disclosure_unavailable", 403)
                 decisions.append(
@@ -650,6 +698,15 @@ class DisclosureBroker:
                         raise ServiceFault("conflict", 409)
                     return self._offer(prior)
                 bind_quota_owner(connection, uuid5(action, "disclosure-send"), row["body_sha256"])
+                now = datetime.now(UTC)
+                if now >= ends:
+                    raise ServiceFault("authority_expired", 403)
+                row.update(decisions=decisions, created_at=now)
+                prepared = self.actions.prepare(connection, row, "disclosure_send_prepared", now)
+                if prepared is not None:
+                    row["created_at"] = disclosure_plan_clock(prepared)
+                    if row["created_at"] > now or datetime.now(UTC) >= ends:
+                        raise ServiceFault("authority_expired", 403)
                 if row["approval_id"] is not None:
                     self.approvals.propose(
                         connection, row["approval_id"], self._binding(row), snapshot
@@ -659,7 +716,6 @@ class DisclosureBroker:
                     SEND_CONTROL_BYTES,
                     len(rfc8785.dumps(body)) + DECISION_RESERVE_BYTES,
                 )
-                row["created_at"] = datetime.now(UTC)
                 row["history_delete_by"] = pin_history(
                     connection, row["created_at"], self.store.settings.history_retention_seconds
                 )
@@ -679,10 +735,12 @@ class DisclosureBroker:
                         "INSERT INTO control.disclosure_sends(action_id,scope_id,principal_id,"
                         "artifact_id,transfer_id,recipient_id,body_sha256,policy_activation_id,"
                         "policy_revision,policy_ref,approval_id,claim_id,state,outcome,revision,"
-                        "created_at,history_delete_by) VALUES (:action_id,:scope_id,"
+                        "created_at,history_delete_by,recovery_action_change_id) "
+                        "VALUES (:action_id,:scope_id,"
                         ":principal_id,:artifact_id,:transfer_id,:recipient_id,:body_sha256,"
                         ":policy_activation_id,:policy_revision,CAST(:policy_ref AS jsonb),"
-                        ":approval_id,:claim_id,:state,:outcome,:revision,:created_at,:history_delete_by)"
+                        ":approval_id,:claim_id,:state,:outcome,:revision,:created_at,"
+                        ":history_delete_by,:recovery_action_change_id)"
                     ),
                     {**row, "policy_ref": rfc8785.dumps(row["policy_ref"]).decode()},
                 )
@@ -693,8 +751,8 @@ class DisclosureBroker:
                     ),
                     {"id": action, "body": rfc8785.dumps(body).decode(), "refs": encoded.decode()},
                 )
-                row["decisions"] = decisions
-            publish_records(self.store, records)
+                self.actions.record(connection, prepared, row)
+            self._publish_existing(session, action)
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
                 current = self._load(connection, action, scope)
@@ -720,6 +778,7 @@ class DisclosureBroker:
     def dispatch(self, session: object, action: UUID) -> DisclosureSendRecord:
         """Claim once before I/O; uncertain/failed attempts never create a retry permit."""
         try:
+            self._publish_existing(session, action)
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
                 row = self._load(connection, action, scope)
@@ -744,28 +803,61 @@ class DisclosureBroker:
                 if self.authority is None:
                     raise ServiceFault("disclosure_authority_unavailable")
                 self.authority.assert_current(connection, permit)
-                claim = uuid4()
-                if row["approval_id"] is not None:
+                before = row.copy()
+                now = datetime.now(UTC)
+                if now >= ends:
+                    raise ServiceFault("authority_expired", 403)
+                claim = UUID(bytes=uuid5(action, "disclosure-dispatch-claim").bytes, version=4)
+                row.update(
+                    claim_id=claim,
+                    state="uncertain",
+                    outcome="unknown",
+                    revision=row["revision"] + 1,
+                )
+                approval = row["approval_id"]
+                approval_seconds = self.policy.limits(connection, list(scope.inherited_limits))[
+                    "approvalSeconds"
+                ]
+                consumption = None
+                if approval is not None and self.actions.active(connection):
+                    consumption = self.approvals.consumption_plan(
+                        connection,
+                        approval,
+                        self._binding(row),
+                        approval_seconds=approval_seconds,
+                    )
+                    ends = min(ends, action_clock(consumption.expiresAt))
+                prepared = self.actions.prepare(
+                    connection,
+                    row,
+                    "disclosure_send_claimed",
+                    now,
+                    before=before,
+                    approval=consumption,
+                    claim_ends=ends,
+                )
+                if datetime.now(UTC) >= ends:
+                    raise ServiceFault("authority_expired", 403)
+                observed = None
+                if approval is not None:
                     ends = min(
                         ends,
                         self.approvals.consume(
                             connection,
-                            row["approval_id"],
+                            approval,
                             self._binding(row),
                             claim,
-                            approval_seconds=self.policy.limits(
-                                connection, list(scope.inherited_limits)
-                            )["approvalSeconds"],
+                            approval_seconds=approval_seconds,
                         ),
                     )
-                connection.execute(
-                    text(
-                        "UPDATE control.disclosure_sends SET claim_id=:claim,state='uncertain',"
-                        "outcome='unknown',revision=revision+1 WHERE action_id=:id"
-                    ),
-                    {"id": action, "claim": claim},
-                )
-                row.update(claim_id=claim, state="uncertain", outcome="unknown")
+                    if consumption is not None:
+                        observed = self.approvals.observe_consumption(
+                            connection, consumption, claim
+                        )
+                self._save_transition(connection, row)
+                self.actions.record(connection, prepared, row, observed)
+            if row["recovery_action_change_id"] is not None:
+                self.actions.publish(row["recovery_action_change_id"])
 
             def guard() -> None:
                 if datetime.now(UTC) >= ends:
@@ -788,6 +880,8 @@ class DisclosureBroker:
             # Claim and guard construction precede file I/O. Stream-open failure
             # is a failed consumed dispatch, never permission to retry this action.
             stream: DisclosureStream | None = None
+            entered_transport = False
+            outcome: Literal["delivered", "not_sent", "unknown"]
             try:
                 if content.external:
                     if self.artifacts is None:
@@ -798,31 +892,65 @@ class DisclosureBroker:
                 guard()
                 if self.target is None:
                     raise ServiceFault("execution_boundary_unavailable", 403)
+                entered_transport = True
                 self.target.deliver(offer, stream)
                 outcome = "delivered" if stream.complete else "unknown"
             except Exception:
                 # No exception or untrusted/private payload escapes through receipts.
-                outcome = "not_sent" if stream is None or stream.position == 0 else "unknown"
+                outcome = "unknown" if entered_transport else "not_sent"
             finally:
                 if stream is not None:
                     stream.close()
-            with self.store.pools.ordinary.begin() as connection:
-                self.origins.lock(connection)
-                connection.execute(
-                    text(
-                        "UPDATE control.disclosure_sends SET state=:state,outcome=:outcome,"
-                        "revision=revision+1 WHERE action_id=:id AND claim_id=:claim"
-                    ),
-                    {
-                        "id": action,
-                        "claim": claim,
-                        "state": "uncertain" if outcome == "unknown" else "settled",
-                        "outcome": outcome,
-                    },
-                )
-                row.update(
-                    state="uncertain" if outcome == "unknown" else "settled", outcome=outcome
-                )
-            return self._record(row)
+            return self._observe(session, row, outcome)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    @staticmethod
+    def _save_transition(connection: Connection, row: dict[str, Any]) -> None:
+        updated = connection.execute(
+            text(
+                "UPDATE control.disclosure_sends SET claim_id=:claim,state=:state,outcome=:outcome,"
+                "revision=:revision,recovery_action_change_id=:marker WHERE action_id=:id "
+                "AND revision=:before AND (claim_id IS NULL OR claim_id=:claim) "
+                "RETURNING action_id"
+            ),
+            {
+                "claim": row["claim_id"],
+                "state": row["state"],
+                "outcome": row["outcome"],
+                "revision": row["revision"],
+                "before": row["revision"] - 1,
+                "marker": row["recovery_action_change_id"],
+                "id": row["action_id"],
+            },
+        ).scalar_one_or_none()
+        if updated is None:
+            raise ServiceFault("journal_capture_pending")
+
+    def _observe(
+        self,
+        session: object,
+        row: dict[str, Any],
+        outcome: Literal["delivered", "not_sent", "unknown"],
+    ) -> DisclosureSendRecord:
+        """Record only local transport evidence. A spent send has no replay permission."""
+        with self.store.pools.ordinary.begin() as connection:
+            self.origins.lock(connection)
+            self.actions.require(connection, row)
+            before = row.copy()
+            row.update(
+                state="uncertain" if outcome == "unknown" else "settled",
+                outcome=outcome,
+                revision=row["revision"] + 1,
+            )
+            prepared = self.actions.prepare(
+                connection, row, "disclosure_send_observed", datetime.now(UTC), before=before
+            )
+            self._save_transition(connection, row)
+            self.actions.record(connection, prepared, row)
+        if row["recovery_action_change_id"] is not None:
+            self.actions.publish(row["recovery_action_change_id"])
+            with self.store.pools.ordinary.begin() as connection:
+                scope = self._scope(connection, session)
+                row = self._load(connection, row["action_id"], scope)
+        return self._record(row)

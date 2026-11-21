@@ -30,7 +30,20 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 from mycelial.services.contracts import validate_record
 from mycelial.services.control_backup_v29 import LIMITS
 from mycelial.services.recovery_accounting_change_types import AccountingChangePlan, AccountingState
+from mycelial.services.recovery_action_change_base import RequesterActionChangePlan
 from mycelial.services.recovery_allocation_limit_types import AllocationLimitsState
+from mycelial.services.recovery_approval_change_types import (
+    ApprovalChangePlan,
+    ConfigurationApprovalClaimPlan,
+)
+from mycelial.services.recovery_approval_consumption_types import (
+    ApprovalConsumption as ApprovalConsumption,
+)
+from mycelial.services.recovery_approval_consumption_types import (
+    ApprovalConsumptionPlan as ApprovalConsumptionPlan,
+)
+from mycelial.services.recovery_broker_change_types import BrokerActionChangePlan
+from mycelial.services.recovery_disclosure_change_types import DisclosureActionChangePlan
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.wire import decode_body
 from mycelial.services.worker_launch_controls import LaunchControlObservation, LaunchRecoveryFacts
@@ -424,6 +437,10 @@ class EntityRef(JournalModel):
         "broker_actions",
         "work_tasks",
         "approvals",
+        "configuration_claims",
+        "disclosure_decisions",
+        "disclosure_sends",
+        "work_attempts",
         "work_capacity",
         "worker_jobs",
         "worker_checkpoints",
@@ -851,8 +868,8 @@ AuthorityChangeCapsule = MembershipObservedCapsule | PolicyActivationChangedCaps
 
 
 def authority_completion_hash(data: JournalModel) -> str | None:
-    """Bind actual completion metadata for signed authority and accounting receipts."""
-    if isinstance(data, (AuthorityChangeCapsule, AccountingChangeCapsule)):
+    """Bind actual completion metadata for signed typed receipts."""
+    if isinstance(data, (AuthorityChangeCapsule, AccountingChangeCapsule, ActionChangeCapsule)):
         return hashlib.sha256(canonical(data)).hexdigest()
     return None
 
@@ -931,45 +948,6 @@ class ActionClaimedCapsule(JournalModel):
     def transition_binding(self) -> str:
         """Fingerprint the exact immutable source intent, policy epoch and spent claim."""
         return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
-
-
-class ApprovalConsumptionPlan(JournalModel):
-    """Bind an exact granted before-state and its single permitted revision delta."""
-
-    approvalId: Uuid
-    bindingSha256: Digest
-    beforeRevision: PositiveInt
-    afterRevision: PositiveInt
-    beforeRecordSha256: Digest
-    grantedAt: str = Field(min_length=20, max_length=40)
-    expiresAt: str = Field(min_length=20, max_length=40)
-
-    @model_validator(mode="after")
-    def valid(self) -> Self:
-        """Allow one consumption within the original grant, never a renewed lifetime."""
-        if self.afterRevision != self.beforeRevision + 1 or _utc_instant(
-            self.grantedAt
-        ) >= _utc_instant(self.expiresAt):
-            raise ValueError("journal_invalid_approval_consumption")
-        return self
-
-
-class ApprovalConsumption(ApprovalConsumptionPlan):
-    """Retain the owning SQL transaction's actual consumption clock and after-state."""
-
-    consumedAt: str = Field(min_length=20, max_length=40)
-    afterRecordSha256: Digest
-
-    @model_validator(mode="after")
-    def valid_consumption(self) -> Self:
-        """Reject a consumed observation outside its exact original grant lifetime."""
-        if (
-            not _utc_instant(self.grantedAt)
-            <= _utc_instant(self.consumedAt)
-            < _utc_instant(self.expiresAt)
-        ):
-            raise ValueError("journal_invalid_approval_consumption_clock")
-        return self
 
 
 class ApprovedActionClaimPlan(JournalModel):
@@ -3913,6 +3891,91 @@ class AccountingChangeCapsule(JournalModel):
         return accounting_change_binding(self.plan)
 
 
+ActionChangePlan = Annotated[
+    ApprovalChangePlan
+    | BrokerActionChangePlan
+    | DisclosureActionChangePlan
+    | RequesterActionChangePlan
+    | ConfigurationApprovalClaimPlan,
+    Field(discriminator="family"),
+]
+
+
+def action_change_binding(plan: ActionChangePlan) -> str:
+    """Bind the original action facts before the owning SQL transition."""
+    return hashlib.sha256(canonical(plan)).hexdigest()
+
+
+def action_change_entity(plan: ActionChangePlan) -> EntityRef:
+    """Select the entity from its closed action family."""
+    return EntityRef(family=plan.family, id=plan.subjectId)
+
+
+def action_change_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, change: str
+) -> str:
+    """Use one custody transaction for an action change in this producer epoch."""
+    facts = canonical(
+        {
+            "authority": authority.model_dump(),
+            "stream": stream,
+            "epoch": epoch,
+            "service": service,
+            "key": key,
+            "change": change,
+        }
+    )
+    return str(uuid5(NAMESPACE_URL, "mycelial:action-change:v1:" + facts.decode("utf-8")))
+
+
+class ActionChangeIntent(JournalModel):
+    """Retain typed action evidence independently before source SQL."""
+
+    kind: Literal["action_change_planned"] = "action_change_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["action"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    plan: ActionChangePlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the original plan to the exact authorizing entity."""
+        if self.entities != [action_change_entity(self.plan)] or (
+            self.bindingSha256 != action_change_binding(self.plan)
+        ):
+            raise ValueError("journal_invalid_action_change_intent")
+        return self
+
+
+class ActionChangeCapsule(JournalModel):
+    """Commit exactly one owning result and its optional atomic approval use."""
+
+    kind: Literal["action_changed"] = "action_changed"
+    intentHash: Digest
+    plan: ActionChangePlan
+    afterSha256: Digest
+    approval: ApprovalConsumption | None = None
+    quotaChangeId: TransactionId | None = None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Match the observed approval consumption to its original grant."""
+        before = self.plan.approval
+        after = self.approval
+        if (before is None) != (after is None) or (
+            before is not None
+            and after is not None
+            and before.model_dump() != after.model_dump(exclude={"consumedAt", "afterRecordSha256"})
+        ):
+            raise ValueError("journal_invalid_action_change_approval")
+        return self
+
+    def transition_binding(self) -> str:
+        """Keep the binding of the independently retained intent."""
+        return action_change_binding(self.plan)
+
+
 TransitionCapsule = (
     FenceCapsule
     | IdentityRevokedCapsule
@@ -3947,6 +4010,7 @@ TransitionCapsule = (
     | ApprovedTaskAcceptedCapsule
     | OriginalRetentionFloorCapsule
     | AccountingChangeCapsule
+    | ActionChangeCapsule
 )
 CAPSULE_SCOPES = {
     "accounting_changed": ("accounting", "storage_usage"),
@@ -3969,6 +4033,7 @@ CAPSULE_SCOPES = {
     "action_claimed": ("action", "broker_actions"),
     "approved_action_claimed": ("action", "broker_actions"),
     "action_observed": ("action", "broker_actions"),
+    "action_changed": ("action", "broker_actions"),
     "content_expiry_obligated": ("deletion", "registered_content"),
     "content_local_removed": ("deletion", "registered_content"),
     "content_consent_changed": ("deletion", "registered_content"),
@@ -4773,6 +4838,7 @@ class AllocationClaimIntent(JournalModel):
 
 CAPSULE_TYPES = (
     AccountingChangeCapsule,
+    ActionChangeCapsule,
     FenceCapsule,
     IdentityRevokedCapsule,
     MembershipChangedCapsule,
@@ -5048,6 +5114,7 @@ class JournalRecord(JournalModel):
         EpochOpenData
         | IntentRequest
         | AccountingChangeIntent
+        | ActionChangeIntent
         | TransitionCapsule
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
@@ -5100,6 +5167,7 @@ class JournalRecord(JournalModel):
                 (
                     IntentRequest,
                     AccountingChangeIntent,
+                    ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -5131,6 +5199,8 @@ class JournalRecord(JournalModel):
             raise ValueError("journal_invalid_intent")
         elif self.phase == "intent" and isinstance(self.data, AccountingChangeIntent):
             self._require_accounting_owner(self.data.plan)
+        elif self.phase == "intent" and isinstance(self.data, ActionChangeIntent):
+            self._require_action_change_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, CollectionPlanIntent):
             if self.transactionId != collection_transaction_id(
                 self.authorityRef, self.data.inputs.contentId
@@ -5261,6 +5331,9 @@ class JournalRecord(JournalModel):
             scope, family = CAPSULE_SCOPES[self.data.kind]
             if isinstance(self.data, AccountingChangeCapsule):
                 self._require_accounting_owner(self.data.plan)
+                family = self.data.plan.family
+            if isinstance(self.data, ActionChangeCapsule):
+                self._require_action_change_owner(self.data.plan)
                 family = self.data.plan.family
             if isinstance(self.data, WorkerCheckpointCreatedCapsule) and (
                 self.authorityRef.kind != "agent"
@@ -5461,7 +5534,9 @@ class JournalRecord(JournalModel):
                 )
             ):
                 raise ValueError("journal_scope_family_mismatch")
-        if self.scopes == ["action"]:
+        if self.scopes == ["action"] and not isinstance(
+            self.data, (ActionChangeIntent, ActionChangeCapsule)
+        ):
             if (
                 self.producerServiceId is None
                 or self.producerKeyId is None
@@ -5491,6 +5566,24 @@ class JournalRecord(JournalModel):
         if len(canonical(self)) > MAX_CAPSULE:
             raise ValueError("journal_record_too_large")
         return self
+
+    def _require_action_change_owner(self, plan: ActionChangePlan) -> None:
+        if (
+            self.authorityRef.kind != "agent"
+            or self.producerServiceId is None
+            or self.producerKeyId is None
+            or self.entities != [action_change_entity(plan)]
+            or self.transactionId
+            != action_change_transaction_id(
+                self.authorityRef,
+                self.streamId,
+                self.epoch,
+                self.producerServiceId,
+                self.producerKeyId,
+                plan.changeId,
+            )
+        ):
+            raise ValueError("journal_invalid_action_change_transaction")
 
     def _require_accounting_owner(self, plan: AccountingChangePlan) -> None:
         if (
@@ -5801,6 +5894,9 @@ class TransactionState(JournalModel):
     accountingPlan: AccountingChangePlan | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    actionPlan: ActionChangePlan | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -5813,6 +5909,11 @@ class TransactionState(JournalModel):
             accounting_change_binding(self.accountingPlan) != self.intentReceipt.bindingSha256
         ):
             raise ValueError("journal_invalid_accounting_intent")
+        if self.actionPlan is not None and (
+            self.accountingPlan is not None
+            or action_change_binding(self.actionPlan) != self.intentReceipt.bindingSha256
+        ):
+            raise ValueError("journal_invalid_action_change_intent")
         terminal = self.terminalReceipt
         if terminal is not None and (
             terminal.phase != "commit"
@@ -6506,6 +6607,7 @@ class RpcRequest(JournalModel):
     intent: (
         IntentRequest
         | AccountingChangeIntent
+        | ActionChangeIntent
         | FileStagingIntent
         | TaskDerivationPlanIntent
         | ReceivedCollectionIntent
@@ -7042,6 +7144,10 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                         "broker_actions",
                         "work_tasks",
                         "approvals",
+                        "configuration_claims",
+                        "disclosure_decisions",
+                        "disclosure_sends",
+                        "work_attempts",
                         "work_capacity",
                         "publication_usage",
                         "worker_jobs",
@@ -7383,6 +7489,19 @@ class JournalClient:
     def reserve_accounting_change(self, request: AccountingChangeIntent) -> AppendReceipt:
         """Reserve an independently durable, typed source accounting mutation."""
         request = AccountingChangeIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_action_change(self, request: ActionChangeIntent) -> AppendReceipt:
+        """Reserve the exact typed action change independently of owning SQL."""
+        request = ActionChangeIntent.model_validate(request.model_dump())
         result = self._rpc("reserve", intent=request.model_dump())
         if (
             not isinstance(result, AppendReceipt)

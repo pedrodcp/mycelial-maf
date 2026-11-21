@@ -11,6 +11,7 @@ from sqlalchemy import Connection, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget
 from mycelial.services.contracts import validate_record
+from mycelial.services.recovery_broker_changes import task_effect_state
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_body
 
@@ -127,32 +128,7 @@ class TaskCancellation:
         result = dict(task["record"])
         self.children_state(connection, task)
         result["cancellation"] = dict(task["record"]["cancellation"])
-        possible = connection.execute(
-            text(
-                "SELECT 1 FROM control.broker_actions WHERE task_id=:task "
-                "AND claim_id IS NOT NULL AND NOT EXISTS "
-                "(SELECT 1 FROM control.action_reconciliations r "
-                "WHERE r.action_id=broker_actions.action_id "
-                "AND r.request_sha256=broker_actions.request_sha256) LIMIT 1"
-            ),
-            {"task": task["task_id"]},
-        ).scalar_one_or_none()
-        known = connection.execute(
-            text(
-                "SELECT 1 FROM control.action_reconciliations r "
-                "JOIN control.broker_actions a USING(action_id) WHERE a.task_id=:task "
-                "AND r.request_sha256=a.request_sha256 "
-                "AND r.receipt->>'effectState'='confirmed_applied' LIMIT 1"
-            ),
-            {"task": task["task_id"]},
-        ).scalar_one_or_none()
-        result["externalEffectState"] = (
-            "unknown"
-            if possible is not None
-            else "confirmed_applied"
-            if known is not None
-            else "none"
-        )
+        result["externalEffectState"] = task_effect_state(self.store, connection, task["task_id"])
         validate_record("TaskView", result)
         return result
 
