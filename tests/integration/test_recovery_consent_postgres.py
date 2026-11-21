@@ -57,6 +57,7 @@ class _Harness:
     settings: ServiceSettings
     migrator: DatabaseSettings
     capture_policy_authority: bool = False
+    capture_accounting: bool = False
 
     def call(self, request: dict[str, Any]) -> dict[str, Any]:
         return collection_call(
@@ -65,6 +66,7 @@ class _Harness:
             {
                 "principalId": str(self.principal),
                 "capturePolicyAuthority": self.capture_policy_authority,
+                "captureAccounting": self.capture_accounting,
                 **request,
             },
         )
@@ -116,6 +118,7 @@ def _harness(
     captured_policy: bool = True,
     custody_bytes: int = 16777216,
     capture_policy_authority: bool = False,
+    capture_accounting: bool = False,
 ) -> Iterator[_Harness]:
     journal = RecoveryJournalFixture.start(total_bytes=custody_bytes)
     source = None
@@ -125,6 +128,8 @@ def _harness(
         registry["registryRevision"] += 1
         for producer in registry["authorities"][0]["sources"]:
             producer["scopes"] = ["deletion", "fencing"]
+            if capture_accounting:
+                producer["scopes"].insert(0, "accounting")
             if capture_policy_authority:
                 producer["scopes"].append("revocation")
                 if producer["role"] == "producer":
@@ -162,6 +167,7 @@ def _harness(
                 settings,
                 migrator,
                 capture_policy_authority,
+                capture_accounting,
             )
             assert "error" not in harness.call(
                 {"operation": "setup", "policy": policy, "omitProfile": not captured_policy}

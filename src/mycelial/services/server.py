@@ -46,6 +46,7 @@ from mycelial.services.policy import PolicyStore
 from mycelial.services.received_artifacts import ReceivedArtifacts
 from mycelial.services.received_results import ReceivedResults
 from mycelial.services.received_transfer import ReceivedTransfers
+from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_authority import AuthorityCapture
 from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
@@ -192,6 +193,7 @@ async def _serve(
     workers: WorkerStore | None = None,
     retention: RetentionStore | None = None,
     authority_capture: AuthorityCapture | None = None,
+    accounting_capture: AccountingCapture | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -317,6 +319,22 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(publish_authority_evidence()))
+        if accounting_capture is not None:
+
+            async def publish_accounting_evidence() -> None:
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(
+                            accounting_capture.publish_due, control=False
+                        )
+                    except ServiceFault, SQLAlchemyError:
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(publish_accounting_evidence()))
         if workers is not None:
 
             async def execute_work() -> None:
@@ -419,6 +437,8 @@ def serve(settings: ServiceSettings) -> None:
             confinement_check=launcher.ready if launcher is not None else None,
         )
         runtime.startup()
+        if settings.recovery_accounting_journal_profile is not None:
+            store.accounting.enroll()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
             logging.getLogger(name).disabled = True
         if settings.membership_publisher_profile is not None:
@@ -577,6 +597,7 @@ def serve(settings: ServiceSettings) -> None:
                 workers,
                 retention,
                 AuthorityCapture(store) if settings.recovery_authority_journal_profile else None,
+                store.accounting if settings.recovery_accounting_journal_profile else None,
             )
         )
     finally:

@@ -27,7 +27,7 @@ pytestmark = [
 ]
 
 
-def _setup(h: _Harness) -> str:
+def _setup(h: _Harness, *, goal_kind: str = "finite", **submission: Any) -> str:
     with h.operator.begin() as connection:
         connection.execute(
             text(
@@ -41,7 +41,7 @@ def _setup(h: _Harness) -> str:
     ).registration
     goal: dict[str, Any] = {
         "definitionRef": {"name": "capture-goal", "version": "1", "sha256": "0" * 64},
-        "kind": "finite",
+        "kind": goal_kind,
         "inputSchema": {"type": "object"},
         "satisfactionCheckRefs": [handler["handlerRef"]],
     }
@@ -87,6 +87,7 @@ def _setup(h: _Harness) -> str:
                 "commandId": str(uuid4()),
                 "goalId": identifier,
                 "goalTypeRef": goal["definitionRef"],
+                **submission,
             },
         }
     )

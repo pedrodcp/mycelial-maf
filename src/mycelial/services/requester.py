@@ -220,6 +220,8 @@ class WorkRequester:
             raise ServiceFault("context_unavailable", 403)
         if dispatch and scope.dispatch_guard is not None:
             scope.dispatch_guard(connection)
+        if dispatch:
+            self.store.require_quota_publication(connection)
         if scope.parent_task_id is not None:
             parent = self._parent(connection, scope)
             if dispatch:
@@ -255,6 +257,7 @@ class WorkRequester:
             record = goal["record"]
             if record["lifecycle"] not in {"active", "blocked"}:
                 raise ServiceFault("goal_stopped", 403)
+            self.goals.require_accounting(connection, scope.goal_id)
             self.policy.require_definition(
                 connection, "goal_type", record["goalTypeRef"], pinned=True
             )

@@ -200,6 +200,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0071_recovery_task_input_parent", "agent-control-v71"),
         ("0072_recovery_record_removal", "agent-control-v72"),
         ("0073_recovery_authority", "agent-control-v73"),
+        ("0074_accounting_changes", "agent-control-v74"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)

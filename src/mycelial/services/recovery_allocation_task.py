@@ -22,6 +22,7 @@ from mycelial.services.authority import MembershipPermit
 from mycelial.services.peer_access import require_peer
 from mycelial.services.recovery_accounting import _profile, require_issued_allocation_publication
 from mycelial.services.recovery_allocation_claim import require_allocation_claim_publication
+from mycelial.services.recovery_allocation_limits import latest_allocation_limits
 from mycelial.services.recovery_allocation_observation import _observation, _verify_observation
 from mycelial.services.recovery_journal import (
     AllocationObservationTransactionState,
@@ -123,7 +124,12 @@ def _history(
                 verify_append_receipt(profile, accepted.terminalReceipt)
                 parents[key] = (accepted.observation, accepted.terminalReceipt)
             parent, receipt = parents[key]
-            validate_allocation_task_parent(capsule, parent)
+            limits = None
+            if isinstance(parent, AllocationObservedCapsule):
+                limit_state = latest_allocation_limits(store, connection, UUID(key))
+                if limit_state is not None and limit_state.anchorRecordHash == receipt.recordHash:
+                    limits = limit_state
+            validate_allocation_task_parent(capsule, parent, limits)
             if (capsule.previousTransactionId, capsule.previousRecordHash) != (
                 receipt.transactionId,
                 receipt.recordHash,
@@ -206,6 +212,7 @@ class AllocationTaskCapture:
         _profile(self.store, connection)
         require_issued_allocation_publication(self.store, connection, allocation)
         require_allocation_claim_publication(self.store, connection, allocation)
+        self.store.accounting.require(connection, "request_allocations", allocation)
         accepted = _observation(connection, allocation)
         if accepted is None or not isinstance(
             accepted.capsule.acceptanceObservation, ProviderAcceptedObservation
@@ -307,7 +314,14 @@ class AllocationTaskCapture:
                             unitsCharged=1,
                             taskState=facts,
                         )
-                        validate_allocation_task_parent(proposal, parent)
+                        prior_limits = latest_allocation_limits(self.store, connection, allocation)
+                        limits = (
+                            prior_limits
+                            if prior_limits is not None
+                            and prior_limits.anchorRecordHash == receipt.recordHash
+                            else None
+                        )
+                        validate_allocation_task_parent(proposal, parent, limits)
                 with JournalClient(profile.path) as client:
                     if relay is None:
                         transaction = allocation_task_transaction_id(

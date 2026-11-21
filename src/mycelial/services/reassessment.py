@@ -304,13 +304,8 @@ class GoalController:
             plan = self.planner._body(connection, active)[0] if active else None
             interrupted = self.planner._run(connection, goal, "planning")
             if interrupted and interrupted["complete_by"] <= datetime.now(UTC):
-                connection.execute(
-                    text(
-                        "UPDATE control.plan_runs SET state='obstacle',"
-                        "reason='planning_interrupted' WHERE attempt_id=:id"
-                    ),
-                    {"id": interrupted["attempt_id"]},
-                )
+                key = self.planner.close_attempt(connection, interrupted, "planning_interrupted")
+                self.goals.accounting.publish_after_commit(connection, key)
             outcome = None
             prior = (
                 connection.execute(
@@ -323,14 +318,8 @@ class GoalController:
             if prior and prior["state"] == "planning":
                 if prior["complete_by"] > datetime.now(UTC):
                     return False
-                connection.execute(
-                    text(
-                        "UPDATE control.plan_runs SET state='obstacle',"
-                        "reason='planning_interrupted' "
-                        "WHERE attempt_id=:id"
-                    ),
-                    {"id": prior["attempt_id"]},
-                )
+                key = self.planner.close_attempt(connection, dict(prior), "planning_interrupted")
+                self.goals.accounting.publish_after_commit(connection, key)
                 self._done(connection, identifier, "planning_interrupted")
                 return True
             if prior:

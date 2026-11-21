@@ -452,6 +452,8 @@ def start_service(
     *,
     recovery_journal: RecoveryJournalFixture | None = None,
     authority_journal: RecoveryJournalFixture | None = None,
+    accounting_journal: RecoveryJournalFixture | None = None,
+    hold_publisher_quota: bool = False,
     authority_publication_fault: AuthorityPublicationSlot | None = None,
     work_acceptance_fault: WorkAcceptanceFault | None = None,
     worker_launch_fault: WorkerLaunchFault | None = None,
@@ -467,15 +469,14 @@ def start_service(
 
     from tools.identity_fixture import ROOT
 
-    if (
-        authority_journal is not None
-        and recovery_journal is not None
-        and authority_journal is not recovery_journal
+    journal = recovery_journal or authority_journal or accounting_journal
+    if any(
+        value is not None and value is not journal
+        for value in (recovery_journal, authority_journal, accounting_journal)
     ):
         raise ValueError("fixture_requires_one_journal_per_source")
     if authority_publication_fault is not None and authority_journal is None:
         raise ValueError("authority_fixture_requires_registered_source")
-    journal = recovery_journal or authority_journal
     directory = fixture.directory / f"service-{settings.database.name}-{uuid4().hex[:8]}"
     directory.mkdir(mode=0o700)
     for source, name in (
@@ -580,6 +581,8 @@ def start_service(
             data["recovery_journal_profile"] = "/producer/profile.json"
         if authority_journal is not None:
             data["recovery_authority_journal_profile"] = "/producer/profile.json"
+        if accounting_journal is not None:
+            data["recovery_accounting_journal_profile"] = "/producer/profile.json"
         service_uid = f"{PRODUCER_UID}:{PRODUCER_UID}"
         service_mounts = ["--mount", "type=volume,destination=/service,readonly"]
         journal_mounts = [
@@ -663,6 +666,12 @@ def start_service(
         entrypoint, command = authority_fault_command(
             authority_publication_fault, entrypoint, command
         )
+    if hold_publisher_quota:
+        from tools.recovery_quota_fixture import quota_fault_command
+
+        if accounting_journal is None or entrypoint:
+            raise ValueError("quota_fixture_requires_exclusive_accounting_source")
+        entrypoint, command = quota_fault_command()
     fixture.docker(
         *(["run", "--detach"] if journal is None else ["create"]),
         "--name",

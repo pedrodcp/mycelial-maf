@@ -89,6 +89,18 @@ can commit locally and return `journal_capture_pending`. The affected authority
 stays blocked when the source cannot prove prior intent.
 Capture does not enable work in a restored database.
 
+### Accounting capture
+
+Set `recovery_accounting_journal_profile` to an absolute protected profile path.
+Grant the registered producer the `accounting` scope in independent custody.
+Retain the existing `recovery_journal_profile` for allocation and worker evidence.
+Use the same registered stream and producer for captured allocation limit changes.
+Keep the accounting profile and source binding after enrollment.
+
+The service requires signed publication before it acknowledges covered changes
+or uses the new accounting state. During custody loss, mandatory denials take
+effect and unresolved reservations stay held. Restore stays in quarantine.
+
 ## Provision, migrate and bootstrap
 
 Use a dedicated, separately controlled PostgreSQL cluster per owner, with a

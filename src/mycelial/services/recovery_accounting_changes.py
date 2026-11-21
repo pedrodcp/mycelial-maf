@@ -1,0 +1,422 @@
+"""Bind typed accounting changes to independent intent and terminal custody."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from pydantic import ValidationError
+from sqlalchemy import Connection, text
+
+from mycelial.services.recovery_accounting_change_types import (
+    AccountingChangePlan,
+    AccountingFamily,
+    AccountingOperation,
+    AccountingState,
+)
+from mycelial.services.recovery_journal import (
+    AccountingChangeCapsule,
+    AccountingChangeIntent,
+    AppendReceipt,
+    ClientProfile,
+    JournalClient,
+    accounting_change_binding,
+    accounting_change_entity,
+    accounting_change_transaction_id,
+    authority_completion_hash,
+    canonical,
+    protected_json,
+    verify_append_receipt,
+)
+from mycelial.services.settings import ServiceFault
+
+if TYPE_CHECKING:
+    from mycelial.services.store import ControlStore
+
+RELAY_BYTES = 16_384
+MAX_RELAYS = 4096
+MAX_PUBLICATION_BATCH = 16
+
+
+@dataclass(frozen=True)
+class _Profile:
+    path: Path
+    value: ClientProfile
+    digest: str
+
+    def transaction(self, plan: AccountingChangePlan) -> str:
+        value = self.value
+        return accounting_change_transaction_id(
+            value.authorityRef,
+            value.streamId,
+            value.epoch,
+            value.serviceId,
+            value.keyId,
+            plan.changeId,
+        )
+
+
+@dataclass(frozen=True)
+class PreparedAccounting:
+    """Keep the authenticated intent or the explicitly unresolved mandatory change."""
+
+    plan: AccountingChangePlan
+    profile: _Profile | None
+    receipt: AppendReceipt | None
+    mandatory: bool
+
+
+@dataclass(frozen=True)
+class _Relay:
+    capsule: AccountingChangeCapsule
+    intent: AppendReceipt
+    terminal: AppendReceipt | None
+
+
+class AccountingCapture:
+    """Capture owning SQL mutations without conferring live or restored authority."""
+
+    def __init__(self, store: ControlStore) -> None:
+        """Use the source role and profile from the installed service."""
+        self.store = store
+
+    def active(self, connection: Connection) -> bool:
+        """Keep a previously enrolled or degraded source fail-closed after restart."""
+        if self.store.settings.recovery_accounting_journal_profile is not None:
+            return True
+        return bool(
+            connection.execute(
+                text("""
+            SELECT EXISTS(SELECT FROM control.recovery_accounting_changes_enrollment)
+                OR EXISTS(SELECT FROM control.recovery_accounting_gaps)
+        """)
+            ).scalar_one()
+        )
+
+    def enroll(self) -> None:
+        """Pin the configured producer before an installed service accepts work."""
+        with self.store.pools.control.begin() as connection:
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            self._profile(connection, enroll=True)
+
+    def _profile(self, connection: Connection, *, enroll: bool = False) -> _Profile:
+        settings = self.store.settings
+        configured = settings.recovery_accounting_journal_profile
+        if configured is None:
+            raise ServiceFault("journal_profile_required")
+        path = Path(configured)
+        try:
+            profile = ClientProfile.model_validate(protected_json(path, 65_536))
+        except OSError, TypeError, ValueError, ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        actual = connection.execute(
+            text("""
+            SELECT kind,instance_id::text,owner_id::text,network_id::text,current_user
+            FROM control.instance WHERE singleton
+        """)
+        ).one()
+        if (
+            tuple(actual[:4])
+            != (settings.kind, settings.instance_id, settings.owner_id, settings.network_id)
+            or (profile.authorityRef.kind, profile.authorityRef.id) != tuple(actual[:2])
+            or profile.custodianUid == os.getuid()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        digest = hashlib.sha256(canonical(profile)).hexdigest()
+        pin = (digest, actual[4], os.getuid())
+        if enroll:
+            connection.execute(
+                text("""
+                    INSERT INTO control.recovery_accounting_changes_enrollment
+                        (profile_sha256,database_role,source_uid)
+                    VALUES (:digest,:role,:uid) ON CONFLICT DO NOTHING
+                """),
+                {"digest": digest, "role": actual[4], "uid": os.getuid()},
+            )
+        recorded = connection.execute(
+            text("""
+            SELECT profile_sha256,database_role,source_uid
+            FROM control.recovery_accounting_changes_enrollment WHERE singleton
+        """)
+        ).one_or_none()
+        if recorded is not None and tuple(recorded) != pin:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return _Profile(path, profile, digest)
+
+    @staticmethod
+    def _scope(family: AccountingFamily, subject: UUID) -> dict[str, Any]:
+        return {"family": family, "subject": subject}
+
+    def pending(self, connection: Connection, family: AccountingFamily, subject: UUID) -> bool:
+        """Check whether an owning change still needs proof or reconciliation."""
+        return bool(
+            connection.execute(
+                text("""
+                SELECT EXISTS(SELECT FROM control.recovery_accounting_gaps
+                    WHERE family=:family AND subject=:subject)
+                OR EXISTS(SELECT FROM control.recovery_accounting_changes
+                    WHERE family=:family AND subject=:subject AND terminal_receipt IS NULL)
+            """),
+                self._scope(family, subject),
+            ).scalar_one()
+        )
+
+    def require(self, connection: Connection, family: AccountingFamily, subject: UUID) -> None:
+        """Require authenticated terminal proof before using fresh authority."""
+        if not self.active(connection):
+            return
+        if self.pending(connection, family, subject):
+            raise ServiceFault("journal_capture_pending")
+        profile = self._profile(connection)
+        latest = (
+            connection.execute(
+                text("""
+                SELECT change_id,family,subject,profile_sha256,capsule,intent_receipt,
+                    terminal_receipt
+                FROM control.recovery_accounting_changes WHERE family=:family AND subject=:subject
+                ORDER BY ordinal DESC LIMIT 1
+            """),
+                self._scope(family, subject),
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if latest is not None:
+            self._validate_relay(latest, profile)
+
+    def prepare(
+        self,
+        connection: Connection,
+        operation: AccountingOperation,
+        subject: UUID,
+        key: UUID,
+        before: AccountingState | None,
+        *,
+        mandatory: bool = False,
+        request_sha256: str | None = None,
+        deadline: float | None = None,
+    ) -> PreparedAccounting | None:
+        """Reserve under the caller's owner lock with a short custody deadline."""
+        if not self.active(connection):
+            return None
+        try:
+            plan = AccountingChangePlan(
+                operation=operation,
+                changeId=str(key),
+                subjectId=str(subject),
+                requestSha256=request_sha256,
+                before=before,
+            )
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        try:
+            if not mandatory:
+                self.require(connection, plan.family, subject)
+            if (
+                connection.execute(
+                    text("SELECT count(*) FROM control.recovery_accounting_changes")
+                ).scalar_one()
+                >= MAX_RELAYS
+            ):
+                raise ServiceFault("journal_capacity_exceeded", 429)
+            profile = self._profile(connection, enroll=True)
+            intent = AccountingChangeIntent(
+                transactionId=profile.transaction(plan),
+                bindingSha256=accounting_change_binding(plan),
+                scopes=["accounting"],
+                entities=[accounting_change_entity(plan)],
+                plan=plan,
+            )
+            custody_deadline = time.monotonic() + 0.75
+            if deadline is not None:
+                custody_deadline = min(deadline, custody_deadline)
+            with JournalClient(profile.path, deadline=custody_deadline) as client:
+                receipt = client.reserve_accounting_change(intent)
+            return PreparedAccounting(plan, profile, receipt, mandatory)
+        except ServiceFault, OSError:
+            if not mandatory:
+                raise
+            return PreparedAccounting(plan, None, None, True)
+
+    def save(
+        self,
+        connection: Connection,
+        prepared: PreparedAccounting | None,
+        after: AccountingState,
+        *,
+        prepaid: bool = False,
+    ) -> None:
+        """Commit an immutable relay or durable gap within the owning transaction."""
+        if prepared is None:
+            return
+        plan, profile, receipt = prepared.plan, prepared.profile, prepared.receipt
+        values = self._scope(plan.family, UUID(plan.subjectId)) | {"change": UUID(plan.changeId)}
+        if profile is None or receipt is None:
+            connection.execute(
+                text("""
+                    INSERT INTO control.recovery_accounting_gaps(family,subject,first_change_id)
+                    VALUES(:family,:subject,:change) ON CONFLICT DO NOTHING
+                """),
+                values,
+            )
+            return
+        try:
+            capsule = AccountingChangeCapsule(intentHash=receipt.recordHash, plan=plan, after=after)
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        if not prepaid:
+            from mycelial.services.store import charge
+
+            charge(connection, RELAY_BYTES, 0, safety=prepared.mandatory, admission=False)
+        connection.execute(
+            text("""
+                INSERT INTO control.recovery_accounting_changes
+                    (change_id,family,subject,profile_sha256,mutation_xid,capsule,intent_receipt)
+                VALUES(:change,:family,:subject,:digest,pg_current_xact_id()::text,
+                    CAST(:capsule AS jsonb),CAST(:intent AS jsonb))
+            """),
+            values
+            | {
+                "digest": profile.digest,
+                "capsule": capsule.model_dump_json(),
+                "intent": receipt.model_dump_json(),
+            },
+        )
+
+    @staticmethod
+    def _validate_relay(row: Any, profile: _Profile) -> _Relay:
+        try:
+            capsule = AccountingChangeCapsule.model_validate(row["capsule"])
+            intent = AppendReceipt.model_validate(row["intent_receipt"])
+            terminal = (
+                None
+                if row["terminal_receipt"] is None
+                else AppendReceipt.model_validate(row["terminal_receipt"])
+            )
+        except ValidationError:
+            raise ServiceFault("journal_capture_pending") from None
+        verify_append_receipt(profile.value, intent)
+        if (
+            row["profile_sha256"] != profile.digest
+            or str(row["change_id"]) != capsule.plan.changeId
+            or row["family"] != capsule.plan.family
+            or str(row["subject"]) != capsule.plan.subjectId
+            or intent.phase != "intent"
+            or intent.transactionId != profile.transaction(capsule.plan)
+            or intent.recordHash != capsule.intentHash
+            or intent.bindingSha256 != capsule.transition_binding()
+        ):
+            raise ServiceFault("journal_capture_pending")
+        if terminal is not None:
+            verify_append_receipt(profile.value, terminal)
+            if (
+                terminal.phase != "commit"
+                or terminal.transactionId != intent.transactionId
+                or terminal.bindingSha256 != intent.bindingSha256
+                or terminal.completionSha256 != authority_completion_hash(capsule)
+                or terminal.sequence <= intent.sequence
+            ):
+                raise ServiceFault("journal_capture_pending")
+        return _Relay(capsule, intent, terminal)
+
+    def _load(self, connection: Connection, key: UUID) -> tuple[_Profile, _Relay] | None:
+        row = (
+            connection.execute(
+                text("""
+                SELECT change_id,family,subject,profile_sha256,capsule,intent_receipt,
+                    terminal_receipt
+                FROM control.recovery_accounting_changes WHERE change_id=:change
+            """),
+                {"change": key},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        profile = self._profile(connection)
+        return profile, self._validate_relay(row, profile)
+
+    def publish(self, key: UUID, *, deadline: float | None = None) -> None:
+        """Publish a committed relay and never repeat the underlying mutation."""
+        with self.store.pools.control.begin() as connection:
+            result = self._load(connection, key)
+            if (
+                result is None
+                and connection.execute(
+                    text(
+                        "SELECT 1 FROM control.recovery_accounting_gaps WHERE first_change_id=:key"
+                    ),
+                    {"key": key},
+                ).scalar_one_or_none()
+                is not None
+            ):
+                raise ServiceFault("journal_capture_pending")
+        if result is None or result[1].terminal is not None:
+            return
+        profile, relay = result
+        with JournalClient(profile.path, deadline=deadline) as client:
+            receipt = client.commit_intent(relay.intent, relay.capsule)
+        with self.store.pools.control.begin() as connection:
+            connection.execute(
+                text("""
+                    UPDATE control.recovery_accounting_changes
+                    SET terminal_receipt=CAST(:receipt AS jsonb)
+                    WHERE change_id=:change AND terminal_receipt IS NULL
+                """),
+                {"change": key, "receipt": receipt.model_dump_json()},
+            )
+            stored = self._load(connection, key)
+            if stored is None or stored[0] != profile or stored[1].terminal != receipt:
+                raise ServiceFault("journal_capture_pending")
+
+    def publish_scope(self, family: AccountingFamily, subject: UUID) -> None:
+        """Resume a bounded set of committed but unacknowledged source changes."""
+        with self.store.pools.control.begin() as connection:
+            keys = (
+                connection.execute(
+                    text("""
+                    SELECT change_id FROM control.recovery_accounting_changes
+                    WHERE family=:family AND subject=:subject AND terminal_receipt IS NULL
+                    ORDER BY ordinal LIMIT :limit
+                """),
+                    self._scope(family, subject) | {"limit": MAX_PUBLICATION_BATCH},
+                )
+                .scalars()
+                .all()
+            )
+        deadline = time.monotonic() + 5
+        for key in keys:
+            self.publish(key, deadline=deadline)
+
+    @staticmethod
+    def publish_after_commit(connection: Connection, key: UUID) -> None:
+        """Schedule a nested owning relay on the actual runtime transaction."""
+        from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
+
+        transaction = connection.info.get(QUOTA_CAPTURE)
+        if transaction is not None:
+            transaction.publish(key)
+
+    def publish_due(self) -> None:
+        """Resume source relays after interruption without retrying the source mutation."""
+        with self.store.pools.control.begin() as connection:
+            keys = (
+                connection.execute(
+                    text("""
+                SELECT change_id FROM control.recovery_accounting_changes
+                WHERE terminal_receipt IS NULL ORDER BY ordinal LIMIT :limit
+            """),
+                    {"limit": MAX_PUBLICATION_BATCH},
+                )
+                .scalars()
+                .all()
+            )
+        deadline = time.monotonic() + 5
+        for key in keys:
+            self.publish(key, deadline=deadline)

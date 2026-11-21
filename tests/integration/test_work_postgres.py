@@ -687,10 +687,14 @@ def work_environment(
     provider_journal = None
     if isinstance(configuration, dict) and configuration.get("capture_provider"):
         provider_scopes = ["child", "fencing"]
+        if configuration.get("capture_provider_accounting") or configuration.get(
+            "capture_provider_worker"
+        ):
+            provider_scopes.append("accounting")
         if configuration.get("capture_provider_approval"):
             provider_scopes.append("action")
         if configuration.get("capture_provider_worker"):
-            provider_scopes.extend(["accounting", "session"])
+            provider_scopes.append("session")
         if configuration.get("capture_provider_checkpoint"):
             provider_scopes.append("deletion")
         provider_scopes.sort()
@@ -704,6 +708,9 @@ def work_environment(
         settings,
         os.environ["MYCELIAL_SERVICE_IMAGE"],
         recovery_journal=provider_journal,
+        accounting_journal=provider_journal
+        if isinstance(configuration, dict) and configuration.get("capture_provider_accounting")
+        else None,
         work_acceptance_fault=configuration.get("provider_acceptance_fault")
         if isinstance(configuration, dict)
         else None,
@@ -790,7 +797,9 @@ def work_environment(
     acceptance_seconds: int = (
         configuration["acceptance"] if isinstance(configuration, dict) else configuration
     )
-    candidate_limit: int = configuration["candidates"] if isinstance(configuration, dict) else 3
+    candidate_limit: int = (
+        configuration.get("candidates", 3) if isinstance(configuration, dict) else 3
+    )
     try:
         if acceptance_seconds != 15:
             from mycelial.limits import reference_limits

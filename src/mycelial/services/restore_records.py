@@ -72,6 +72,7 @@ SUPPORTED_CATALOGS = {
     "0071_recovery_task_input_parent": "control-v71",
     "0072_recovery_record_removal": "control-v72",
     "0073_recovery_authority": "control-v73",
+    "0074_accounting_changes": "control-v74",
 }
 _METADATA_COLUMNS = (
     "body_id",

@@ -21,6 +21,12 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
+from mycelial.services.recovery_allocation_limit_history import (
+    latest_limit_state,
+    require_no_pending_limits,
+    validate_limit_parent,
+)
+from mycelial.services.recovery_allocation_limit_types import require_inherited_limits
 from mycelial.services.recovery_baseline import FencedBaseline, read_fenced_baseline
 from mycelial.services.recovery_journal import (
     CAPSULE_TYPES,
@@ -33,6 +39,8 @@ from mycelial.services.recovery_journal import (
     REQUEST_DOMAIN,
     RESPONSE_DOMAIN,
     TERMINAL_RESERVE,
+    AccountingChangeCapsule,
+    AccountingChangeIntent,
     AllocationClaimClosedCapsule,
     AllocationClaimCloseIntent,
     AllocationClaimedCapsule,
@@ -84,6 +92,7 @@ from mycelial.services.recovery_journal import (
     RecordLocalRemovedCapsule,
     RecordPage,
     RecordRemovalIntent,
+    RecoverableAllocationIssuePlan,
     RemovedRecordPart,
     ReserveAllocationClaimRpcRequest,
     ReserveAllocationCloseRpcRequest,
@@ -181,6 +190,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
     validate_allocation_observation_records,
+    validate_allocation_parent,
     validate_allocation_task_parent,
     validate_captured_task_parent,
     validate_derived_parent_record,
@@ -915,6 +925,7 @@ class JournalCustodian:
                     record.data,
                     (
                         IntentRequest,
+                        AccountingChangeIntent,
                         CollectionPlanIntent,
                         DerivedCollectionPlanIntent,
                         TaskDerivationPlanIntent,
@@ -958,6 +969,25 @@ class JournalCustodian:
                 record.data.inputs.requestId,
             ):
                 raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, AllocationPlanIntent):
+                self._allocation_parent(ledger, record.data, record)
+            if isinstance(record.data, AccountingChangeIntent):
+                try:
+                    validate_limit_parent(
+                        record,
+                        (
+                            tx.intent.signed
+                            for tx in ledger.transactions.values()
+                            if tx.terminal is None
+                        ),
+                        (
+                            tx.terminal.signed
+                            for tx in ledger.transactions.values()
+                            if tx.terminal is not None
+                        ),
+                    )
+                except ValueError:
+                    raise ServiceFault("journal_conflict", 409) from None
             if isinstance(record.data, OriginalRetentionFloorIntent) and (
                 record.transactionId
                 != retention_floor_transaction_id(
@@ -1047,6 +1077,10 @@ class JournalCustodian:
             or record.entities != intent.record.entities
             or record.producerServiceId != intent.record.producerServiceId
             or record.producerKeyId != intent.record.producerKeyId
+        ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, AccountingChangeIntent) != isinstance(
+            record.data, AccountingChangeCapsule
         ):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, WorkerCheckpointIntent):
@@ -1212,7 +1246,7 @@ class JournalCustodian:
 
     @staticmethod
     def _observation_parents(ledger: _Ledger, record: JournalRecord) -> None:
-        """Require committed typed issue and claim before a first observed decision."""
+        """Require the exact issued or claimed state before a first decision."""
         planned = record.data
         if not isinstance(planned, AllocationObservationIntent):
             raise ServiceFault("journal_unavailable")
@@ -1231,15 +1265,33 @@ class JournalCustodian:
         if (
             issue is None
             or issue.terminal is None
-            or claim is None
-            or claim.terminal is None
             or not isinstance(issue.intent.signed.record.data, AllocationPlanIntent)
-            or not isinstance(claim.intent.signed.record.data, AllocationClaimIntent)
+            or allocation_close_transaction_id(record.authorityRef, observation.allocationId)
+            in ledger.transactions
         ):
             raise ServiceFault("journal_conflict", 409)
+        claim_record = None
+        if claim is not None:
+            if claim.terminal is None or not isinstance(
+                claim.intent.signed.record.data, AllocationClaimIntent
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            claim_record = claim.terminal.signed.record
         try:
+            require_no_pending_limits(
+                (tx.intent.signed for tx in ledger.transactions.values() if tx.terminal is None),
+                observation.allocationId,
+            )
+            limits = latest_limit_state(
+                (
+                    tx.terminal.signed
+                    for tx in ledger.transactions.values()
+                    if tx.terminal is not None
+                ),
+                observation.allocationId,
+            )
             validate_allocation_observation_records(
-                observation, issue.terminal.signed.record, claim.terminal.signed.record, record
+                observation, issue.terminal.signed.record, claim_record, record, limits
             )
         except ValueError:
             raise ServiceFault("journal_conflict", 409) from None
@@ -1272,7 +1324,21 @@ class JournalCustodian:
         ):
             raise ServiceFault("journal_conflict", 409)
         try:
-            validate_allocation_task_parent(capsule, data)
+            require_no_pending_limits(
+                (tx.intent.signed for tx in ledger.transactions.values() if tx.terminal is None),
+                capsule.allocationId,
+            )
+            limits = latest_limit_state(
+                (
+                    tx.terminal.signed
+                    for tx in ledger.transactions.values()
+                    if tx.terminal is not None
+                ),
+                capsule.allocationId,
+            )
+            if limits is not None and limits.anchorRecordHash != parent.recordHash:
+                limits = None
+            validate_allocation_task_parent(capsule, data, limits)
         except ValueError:
             raise ServiceFault("journal_conflict", 409) from None
 
@@ -1413,6 +1479,8 @@ class JournalCustodian:
         if (
             allocation_close_transaction_id(record.authorityRef, claim.allocationId)
             in ledger.transactions
+            or allocation_observation_transaction_id(record.authorityRef, claim.allocationId)
+            in ledger.transactions
         ):
             raise ServiceFault("journal_conflict", 409)
         transaction = ledger.transactions.get(
@@ -1435,12 +1503,47 @@ class JournalCustodian:
             raise ServiceFault("journal_conflict", 409) from None
 
     @staticmethod
+    def _allocation_parent(
+        ledger: _Ledger, allocation: AllocationPlanIntent, record: JournalRecord
+    ) -> None:
+        """Require the child's signed observation link to name the exact accepted parent."""
+        plan = allocation.allocationPlan
+        if not isinstance(plan, RecoverableAllocationIssuePlan) or plan.replayFacts.parent is None:
+            return
+        parent = plan.replayFacts.parent
+        transaction = ledger.transactions.get(
+            allocation_observation_transaction_id(record.authorityRef, parent.allocationId)
+        )
+        if transaction is None or transaction.terminal is None:
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            require_no_pending_limits(
+                (tx.intent.signed for tx in ledger.transactions.values() if tx.terminal is None),
+                parent.allocationId,
+            )
+            validate_allocation_parent(allocation, record, transaction.terminal.signed)
+            limits = latest_limit_state(
+                (
+                    tx.terminal.signed
+                    for tx in ledger.transactions.values()
+                    if tx.terminal is not None
+                ),
+                parent.allocationId,
+            )
+            if limits is not None:
+                require_inherited_limits(limits.numericLimits, plan.replayFacts.numericLimits)
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
     def _closure_issue(
         ledger: _Ledger, closure: AllocationClaimClosedCapsule, record: JournalRecord
     ) -> None:
         """Require an earlier committed first issuance by the same pinned producer."""
         if (
             allocation_claim_transaction_id(record.authorityRef, closure.allocationId)
+            in ledger.transactions
+            or allocation_observation_transaction_id(record.authorityRef, closure.allocationId)
             in ledger.transactions
         ):
             raise ServiceFault("journal_conflict", 409)
@@ -1775,6 +1878,7 @@ class JournalCustodian:
         | ReserveAllocationClaimRpcRequest
         | ReserveAllocationObservationRpcRequest,
         data: IntentRequest
+        | AccountingChangeIntent
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
         | TaskDerivationPlanIntent
@@ -1807,6 +1911,7 @@ class JournalCustodian:
                 data,
                 (
                     IntentRequest,
+                    AccountingChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -1844,6 +1949,7 @@ class JournalCustodian:
                 stored_intent,
                 (
                     IntentRequest,
+                    AccountingChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -1886,6 +1992,7 @@ class JournalCustodian:
                 data,
                 (
                     IntentRequest,
+                    AccountingChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -2194,8 +2301,10 @@ class JournalCustodian:
                 elif entity.family == "retention_records":
                     if not isinstance(intent, (FirstRetentionBoundIntent, RecordRemovalIntent)):
                         raise ServiceFault("journal_invalid_request", 400)
-                elif entity.family not in {"registered_content", "broker_actions"} and (
-                    entity.id != request.authorityRef.id
+                elif (
+                    not isinstance(intent, AccountingChangeIntent)
+                    and (entity.family not in {"registered_content", "broker_actions"})
+                    and (entity.id != request.authorityRef.id)
                 ):
                     raise ServiceFault("journal_invalid_request", 400)
             if any(scope not in source.scopes for scope in intent.scopes):
@@ -2239,6 +2348,10 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, AccountingChangeIntent) != isinstance(
+                capsule, AccountingChangeCapsule
+            ):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, FirstRetentionBoundIntent):
                 if not isinstance(capsule, FirstRetentionBoundCapsule) or (
                     capsule.boundPlan != planned_commit.boundPlan

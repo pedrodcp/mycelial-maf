@@ -29,6 +29,8 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from mycelial.services.contracts import validate_record
 from mycelial.services.control_backup_v29 import LIMITS
+from mycelial.services.recovery_accounting_change_types import AccountingChangePlan, AccountingState
+from mycelial.services.recovery_allocation_limit_types import AllocationLimitsState
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.wire import decode_body
 from mycelial.services.worker_launch_controls import LaunchControlObservation, LaunchRecoveryFacts
@@ -425,6 +427,7 @@ class EntityRef(JournalModel):
         "worker_jobs",
         "worker_checkpoints",
         "storage_usage",
+        "publication_usage",
         "retention_records",
     ]
     id: Uuid
@@ -847,8 +850,8 @@ AuthorityChangeCapsule = MembershipObservedCapsule | PolicyActivationChangedCaps
 
 
 def authority_completion_hash(data: JournalModel) -> str | None:
-    """Bind actual completion metadata for the new authority receipt types."""
-    if isinstance(data, AuthorityChangeCapsule):
+    """Bind actual completion metadata for signed authority and accounting receipts."""
+    if isinstance(data, (AuthorityChangeCapsule, AccountingChangeCapsule)):
         return hashlib.sha256(canonical(data)).hexdigest()
     return None
 
@@ -1519,6 +1522,13 @@ class AllocationIssueInputs(JournalModel):
         return hashlib.sha256(canonical(self)).hexdigest()
 
 
+class AllocationParentReplay(JournalModel):
+    """Bind a descendant's original parent allocation and published acceptance."""
+
+    allocationId: Uuid
+    observationRecordHash: Digest
+
+
 class AllocationReplayFacts(JournalModel):
     """Retain only the frozen control binding and named numeric inherited limits.
 
@@ -1528,20 +1538,25 @@ class AllocationReplayFacts(JournalModel):
 
     binding: dict[str, Any]
     numericLimits: dict[str, Annotated[int, Field(ge=-MAX_SAFE, le=MAX_SAFE)]]
+    parent: AllocationParentReplay | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject unknown/missing control limits and oversized or untyped bindings."""
-        if (
-            set(self.numericLimits) != set(LIMITS)
-            or len(rfc8785.dumps(self.binding)) > 4096
-            or self.binding.get("scope") != "goal_plan"
-        ):
+        if set(self.numericLimits) != set(LIMITS) or len(rfc8785.dumps(self.binding)) > 4096:
             raise ValueError("journal_invalid_allocation_replay")
         try:
             validate_record("AllocationBinding", self.binding)
         except ServiceFault:
             raise ValueError("journal_invalid_allocation_replay") from None
+        delegated = self.binding["scope"] == "accepted_task"
+        if delegated != (self.parent is not None) or (
+            delegated
+            and self.binding["parentTaskRef"]["agentId"] != self.binding["requesterAgentId"]
+        ):
+            raise ValueError("journal_invalid_allocation_replay")
         for key in ("name", "version"):
             value = self.binding["capabilityRef"][key]
             # Match the frozen control catalogue's bounded identity strings;
@@ -1655,7 +1670,13 @@ def allocation_capsule(
         if (
             hashlib.sha256(rfc8785.dumps(binding)).hexdigest() != inputs.bindingSha256
             or binding["rootGoalRef"]["goalId"] != inputs.goalId
-            or binding["rootGoalRef"]["agentId"] != inputs.requesterAgentId
+            or (
+                binding["scope"] == "goal_plan"
+                and (
+                    binding["rootGoalRef"]["agentId"] != inputs.requesterAgentId or plan.depth != 1
+                )
+            )
+            or (binding["scope"] == "accepted_task" and plan.depth < 2)
             or any(
                 binding[key] != getattr(inputs, key)
                 for key in ("requestId", "operationId", "requesterAgentId", "recipientAgentId")
@@ -1956,12 +1977,12 @@ class AllocationObservedCapsule(JournalModel):
 
     @model_validator(mode="after")
     def valid(self) -> Self:
-        """Release only definite negative decisions and advance exactly one source revision."""
+        """Retain the accepted hold and allow an already stopped task to stay closed."""
         accepted = self.acceptanceObservation.state == "accepted"
         if (
             self.afterAllocationRevision != self.beforeAllocationRevision + 1
             or self.reservationHeld is not accepted
-            or self.continuationOpen is not accepted
+            or (self.continuationOpen and not accepted)
         ):
             raise ValueError("journal_invalid_allocation_observation")
         return self
@@ -1997,11 +2018,22 @@ def allocation_observation_transaction_id(authority: AuthorityRef, allocation_id
 def validate_allocation_observation_parents(
     observation: AllocationObservedCapsule,
     issue: AllocationIssuedCapsule,
-    claim: AllocationClaimedCapsule,
+    claim: AllocationClaimedCapsule | None,
+    limits: AllocationLimitsState | None = None,
 ) -> None:
-    """Bind the decision to the exact captured issuance and unchanged claimed record."""
-    validate_allocation_claim_issue(claim, issue)
+    """Bind the decision to the exact issued or claimed state it follows."""
     decision = observation.acceptanceObservation
+    if claim is None:
+        if decision.state == "accepted" or limits is not None:
+            raise ValueError("journal_acceptance_requires_claim")
+        revision, record_hash = 1, issue.allocationRecordSha256
+    else:
+        validate_allocation_claim_issue(claim, issue)
+        revision, record_hash = claim.afterAllocationRevision, claim.afterRecordSha256
+        if limits is not None:
+            if limits.phase != "claimed" or limits.allocationId != claim.allocationId:
+                raise ValueError("journal_allocation_observation_parent_mismatch")
+            revision, record_hash = limits.revision, limits.recordSha256
     if (
         observation.goalId != issue.goalId
         or observation.allocationId != issue.allocationId
@@ -2009,8 +2041,8 @@ def validate_allocation_observation_parents(
         or observation.requestId != issue.requestId
         or observation.bindingSha256 != issue.bindingSha256
         or observation.minimumRequestsUsed != issue.afterRequestsUsed
-        or observation.beforeAllocationRevision != claim.afterAllocationRevision
-        or observation.beforeRecordSha256 != claim.afterRecordSha256
+        or observation.beforeAllocationRevision != revision
+        or observation.beforeRecordSha256 != record_hash
         or decision.reportedByAgentId != issue.recipientAgentId
         or _utc_instant(decision.observedAt) < _utc_instant(issue.issuedAt)
         or (
@@ -2722,6 +2754,7 @@ def allocation_task_transaction_id(
 def validate_allocation_task_parent(
     capsule: AllocationTaskReconciledCapsule,
     parent: AllocationObservedCapsule | AllocationTaskReconciledCapsule,
+    limits: AllocationLimitsState | None = None,
 ) -> None:
     """Join unchanged task/accounting identity and the exact prior source state."""
     if isinstance(parent, AllocationObservedCapsule):
@@ -2731,14 +2764,24 @@ def validate_allocation_task_parent(
     else:
         task = parent.taskRef
         parent.taskState.require_successor(capsule.taskState)
+    revision, record_hash = parent.afterAllocationRevision, parent.afterRecordSha256
+    if limits is not None:
+        if (
+            not isinstance(parent, AllocationObservedCapsule)
+            or limits.phase != "accepted"
+            or limits.allocationId != parent.allocationId
+            or limits.anchorRecordHash != capsule.previousRecordHash
+        ):
+            raise ValueError("journal_allocation_task_parent_mismatch")
+        revision, record_hash = limits.revision, limits.recordSha256
     if (
         capsule.goalId != parent.goalId
         or capsule.allocationId != parent.allocationId
         or capsule.bindingSha256 != parent.bindingSha256
         or capsule.taskRef != task
         or capsule.minimumRequestsUsed != parent.minimumRequestsUsed
-        or capsule.beforeAllocationRevision != parent.afterAllocationRevision
-        or capsule.beforeRecordSha256 != parent.afterRecordSha256
+        or capsule.beforeAllocationRevision != revision
+        or capsule.beforeRecordSha256 != record_hash
         or capsule.beforeReservationHeld != parent.reservationHeld
         or capsule.beforeContinuationOpen != parent.continuationOpen
     ):
@@ -3803,6 +3846,72 @@ def validate_worker_stop_parent(
         raise ValueError("journal_invalid_worker_stop_parent")
 
 
+def accounting_change_entity(plan: AccountingChangePlan) -> EntityRef:
+    """Select the scope entity from the typed owning operation."""
+    return EntityRef(family=plan.family, id=plan.subjectId)
+
+
+def accounting_change_binding(plan: AccountingChangePlan) -> str:
+    """Bind the full closed plan before any accounting mutation."""
+    return hashlib.sha256(canonical(plan)).hexdigest()
+
+
+def accounting_change_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, change: str
+) -> str:
+    """Keep exact retries within the registered authority and producer epoch."""
+    value = canonical(
+        {
+            "authority": authority.model_dump(),
+            "stream": stream,
+            "epoch": epoch,
+            "service": service,
+            "key": key,
+            "change": change,
+        }
+    ).decode("utf-8")
+    return str(uuid5(NAMESPACE_URL, "mycelial:accounting-change:v1:" + value))
+
+
+class AccountingChangeIntent(JournalModel):
+    """Retain independently authenticated source accounting intent."""
+
+    kind: Literal["accounting_change_planned"] = "accounting_change_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    plan: AccountingChangePlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Enforce exact binding and restrict the scope to its named owner."""
+        if self.bindingSha256 != accounting_change_binding(self.plan) or self.entities != [
+            accounting_change_entity(self.plan)
+        ]:
+            raise ValueError("journal_invalid_accounting_intent")
+        return self
+
+
+class AccountingChangeCapsule(JournalModel):
+    """Retain the exact typed before and after states committed by the owner."""
+
+    kind: Literal["accounting_changed"] = "accounting_changed"
+    intentHash: Digest
+    plan: AccountingChangePlan
+    after: AccountingState
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep source facts in the accounting family reserved by the intent."""
+        self.plan.validate_completion(self.after)
+        return self
+
+    def transition_binding(self) -> str:
+        """Return the binding shared with the retained intent."""
+        return accounting_change_binding(self.plan)
+
+
 TransitionCapsule = (
     FenceCapsule
     | IdentityRevokedCapsule
@@ -3836,8 +3945,10 @@ TransitionCapsule = (
     | TaskAcceptedCapsule
     | ApprovedTaskAcceptedCapsule
     | OriginalRetentionFloorCapsule
+    | AccountingChangeCapsule
 )
 CAPSULE_SCOPES = {
+    "accounting_changed": ("accounting", "storage_usage"),
     "first_retention_bound": ("deletion", "retention_records"),
     "record_local_removed": ("deletion", "retention_records"),
     "worker_checkpoint_created": ("session", "worker_checkpoints"),
@@ -4660,6 +4771,7 @@ class AllocationClaimIntent(JournalModel):
 
 
 CAPSULE_TYPES = (
+    AccountingChangeCapsule,
     FenceCapsule,
     IdentityRevokedCapsule,
     MembershipChangedCapsule,
@@ -4934,6 +5046,7 @@ class JournalRecord(JournalModel):
     data: (
         EpochOpenData
         | IntentRequest
+        | AccountingChangeIntent
         | TransitionCapsule
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
@@ -4985,6 +5098,7 @@ class JournalRecord(JournalModel):
                 self.data,
                 (
                     IntentRequest,
+                    AccountingChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -5014,6 +5128,8 @@ class JournalRecord(JournalModel):
             or self.data.entities != self.entities
         ):
             raise ValueError("journal_invalid_intent")
+        elif self.phase == "intent" and isinstance(self.data, AccountingChangeIntent):
+            self._require_accounting_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, CollectionPlanIntent):
             if self.transactionId != collection_transaction_id(
                 self.authorityRef, self.data.inputs.contentId
@@ -5060,8 +5176,15 @@ class JournalRecord(JournalModel):
                 raise ValueError("journal_invalid_file_transaction")
         elif self.phase == "intent" and isinstance(self.data, AllocationPlanIntent):
             inputs = self.data.inputs
+            plan = self.data.allocationPlan
             if self.transactionId != allocation_transaction_id(
                 self.authorityRef, inputs.goalId, inputs.requesterAgentId, inputs.requestId
+            ) or (
+                isinstance(plan, RecoverableAllocationIssuePlan)
+                and (
+                    self.authorityRef.kind != "agent"
+                    or plan.replayFacts.binding["rootGoalRef"]["agentId"] != self.authorityRef.id
+                )
             ):
                 raise ValueError("journal_invalid_allocation_transaction")
         elif self.phase == "intent" and isinstance(self.data, OriginalRetentionFloorIntent):
@@ -5135,6 +5258,9 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
+            if isinstance(self.data, AccountingChangeCapsule):
+                self._require_accounting_owner(self.data.plan)
+                family = self.data.plan.family
             if isinstance(self.data, WorkerCheckpointCreatedCapsule) and (
                 self.authorityRef.kind != "agent"
                 or self.authorityRef.id != self.data.providerAgentId
@@ -5365,6 +5491,33 @@ class JournalRecord(JournalModel):
             raise ValueError("journal_record_too_large")
         return self
 
+    def _require_accounting_owner(self, plan: AccountingChangePlan) -> None:
+        if (
+            self.authorityRef.kind not in {"agent", "network"}
+            or (
+                plan.family in {"goals", "work_capacity", "request_allocations"}
+                and self.authorityRef.kind != "agent"
+            )
+            or (
+                plan.family in {"work_capacity", "storage_usage"}
+                and plan.subjectId != self.authorityRef.id
+            )
+            or self.entities != [accounting_change_entity(plan)]
+            or self.scopes != ["accounting"]
+            or self.producerServiceId is None
+            or self.producerKeyId is None
+            or self.transactionId
+            != accounting_change_transaction_id(
+                self.authorityRef,
+                self.streamId,
+                self.epoch,
+                self.producerServiceId,
+                self.producerKeyId,
+                plan.changeId,
+            )
+        ):
+            raise ValueError("journal_invalid_accounting_transaction")
+
 
 def validate_received_completion(
     completion: ReceivedCollectionCompletionCapsule,
@@ -5561,20 +5714,28 @@ def validate_transitive_ancestry(
 def validate_allocation_observation_records(
     observation: AllocationObservedCapsule,
     issue: JournalRecord,
-    claim: JournalRecord,
+    claim: JournalRecord | None,
     child: JournalRecord,
+    limits: AllocationLimitsState | None = None,
 ) -> None:
     """Validate already authenticated original source pins and complete parent facts."""
     if (
         not isinstance(issue.data, AllocationIssuedCapsule)
-        or not isinstance(claim.data, AllocationClaimedCapsule)
         or issue.producerServiceId != child.producerServiceId
         or issue.producerKeyId != child.producerKeyId
-        or claim.producerServiceId != child.producerServiceId
-        or claim.producerKeyId != child.producerKeyId
     ):
         raise ValueError("journal_allocation_observation_provenance_mismatch")
-    validate_allocation_observation_parents(observation, issue.data, claim.data)
+    claim_data = None
+    if claim is not None:
+        if (
+            not isinstance(claim.data, AllocationClaimedCapsule)
+            or claim.producerServiceId != child.producerServiceId
+            or claim.producerKeyId != child.producerKeyId
+            or (limits is not None and limits.anchorRecordHash != digest(RECORD_DOMAIN, claim))
+        ):
+            raise ValueError("journal_allocation_observation_provenance_mismatch")
+        claim_data = claim.data
+    validate_allocation_observation_parents(observation, issue.data, claim_data, limits)
 
 
 class SignedRecord(JournalModel):
@@ -5583,6 +5744,34 @@ class SignedRecord(JournalModel):
     record: JournalRecord
     signature: str
     recordHash: Digest
+
+
+def validate_allocation_parent(
+    allocation: AllocationPlanIntent, child: JournalRecord, observed: SignedRecord
+) -> None:
+    """Bind a descendant intent to the earlier accepted parent in the same journal."""
+    plan = allocation.allocationPlan
+    terminal, capsule = observed.record, observed.record.data
+    if (
+        not isinstance(plan, RecoverableAllocationIssuePlan)
+        or plan.replayFacts.parent is None
+        or not isinstance(capsule, AllocationObservedCapsule)
+        or terminal.phase != "commit"
+        or terminal.sequence >= child.sequence
+        or terminal.authorityRef != child.authorityRef
+        or terminal.streamId != child.streamId
+        or terminal.epoch != child.epoch
+        or terminal.producerServiceId != child.producerServiceId
+        or terminal.producerKeyId != child.producerKeyId
+        or capsule.allocationId != plan.replayFacts.parent.allocationId
+        or capsule.goalId != allocation.inputs.goalId
+        or observed.recordHash != plan.replayFacts.parent.observationRecordHash
+        or capsule.acceptanceObservation.state != "accepted"
+        or not capsule.continuationOpen
+        or capsule.acceptanceObservation.taskRef.model_dump()
+        != plan.replayFacts.binding["parentTaskRef"]
+    ):
+        raise ValueError("journal_allocation_parent_mismatch")
 
 
 class AppendReceipt(JournalModel):
@@ -6308,6 +6497,7 @@ class RpcRequest(JournalModel):
     operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
     intent: (
         IntentRequest
+        | AccountingChangeIntent
         | FileStagingIntent
         | TaskDerivationPlanIntent
         | ReceivedCollectionIntent
@@ -7173,6 +7363,19 @@ class JournalClient:
                 result.transactionId != request.transactionId
                 or result.bindingSha256 != request.bindingSha256
             )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_accounting_change(self, request: AccountingChangeIntent) -> AppendReceipt:
+        """Reserve an independently durable, typed source accounting mutation."""
+        request = AccountingChangeIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result

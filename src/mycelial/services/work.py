@@ -27,6 +27,14 @@ from mycelial.services.disclosure_offers import DisclosureAdmission, DisclosureI
 from mycelial.services.peer_access import require_peer
 from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_accounting_changes import PreparedAccounting
+from mycelial.services.recovery_capacity_accounting import (
+    CAPACITY_FAMILY,
+    capacity_key,
+    capacity_release_due,
+    capacity_row,
+    capacity_state,
+)
 from mycelial.services.recovery_first_bound import require_first_bound
 from mycelial.services.recovery_records import (
     RecordAdmission,
@@ -51,6 +59,7 @@ from mycelial.services.recovery_work import (
     retain_acceptance,
 )
 from mycelial.services.recovery_worker_launch import require_launch_publication
+from mycelial.services.recovery_worker_stop import require_capacity_publication
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_publisher
@@ -108,6 +117,8 @@ class WorkStore:
         self.fence = fence
         self.fence_under_storage = fence_under_storage or fence
         self._pending_after: tuple[datetime, UUID, UUID] | None = None
+        self.accounting = store.accounting
+        self._capacity_subject = UUID(store.settings.instance_id)
         self.approvals = ApprovalStore(store)
         self.cancellation = TaskCancellation(self)
         self.delegation = DelegationTracker(self)
@@ -286,13 +297,68 @@ class WorkStore:
             },
         )
 
+    def require_capacity_accounting(self, connection: Connection) -> None:
+        """Require published provider occupancy before a dependent fresh operation."""
+        if not self.accounting.active(connection):
+            return
+        self.store.require_quota_publication(connection)
+        self.accounting.require(connection, CAPACITY_FAMILY, self._capacity_subject)
+        if capacity_release_due(connection) is not None:
+            raise ServiceFault("journal_capture_pending")
+
+    def _release(self, connection: Connection, row: dict[str, Any]) -> None:
+        # Restrictive owner state must commit when custody is unavailable. A
+        # closed decision with a retained hold lets the coordinator retry only
+        # that known release. It cannot reuse the slot from the denial alone.
+        if row["reserved"] and not self.accounting.active(connection):
+            self._release_pending(connection, row)
+
     @staticmethod
-    def _release(connection: Connection, row: dict[str, Any]) -> None:
+    def _release_pending(connection: Connection, row: dict[str, Any]) -> None:
         if row["reserved"]:
             connection.execute(
                 text("UPDATE control.work_capacity SET pending=pending-1 WHERE singleton")
             )
             row["reserved"] = False
+
+    def _publish_capacity(self) -> None:
+        """Retry one eligible release of a held slot without inferring a worker stop."""
+        self.accounting.publish_scope(CAPACITY_FAMILY, self._capacity_subject)
+        with self.store.pools.ordinary.begin() as connection:
+            generation = self.fence(connection, None)
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            if not self.accounting.active(connection):
+                return
+            self.accounting.require(connection, CAPACITY_FAMILY, self._capacity_subject)
+            require_capacity_publication(self.store, connection)
+            due = capacity_release_due(connection)
+            if due is None:
+                return
+            row = dict(due)
+            stopped = row.pop("stopped_task")
+            if stopped is not None:
+                require_acceptance_publication(
+                    self.store, connection, row["requester_id"], row["request_id"]
+                )
+            key = capacity_key(row["requester_id"], row["request_id"], release=True)
+            prepared = self.accounting.prepare(
+                connection,
+                "work_reservation_released",
+                self._capacity_subject,
+                key,
+                capacity_state(capacity_row(connection), row, stopped_task=stopped),
+            )
+            if prepared is None:
+                raise ServiceFault("journal_capture_pending")
+            self.fence(connection, generation)
+            self._release_pending(connection, row)
+            self._save(connection, row)
+            self.accounting.save(
+                connection,
+                prepared,
+                capacity_state(capacity_row(connection), row, stopped_task=stopped),
+            )
+        self.accounting.publish(key)
 
     def _close(self, connection: Connection, row: dict[str, Any], state: str, code: str) -> None:
         decision = row["decision"]
@@ -630,6 +696,7 @@ class WorkStore:
                 identity.principal_id,
                 2048 + (1024 if prior is None else 0),
                 len(content),
+                safety=True,
             )
             if prior is None:
                 # A peer cannot create unbounded delayed-message tombstones.
@@ -873,6 +940,8 @@ class WorkStore:
         if not result:
             raise ServiceFault("journal_capture_pending")
         identifier = UUID(result["receiptId"])
+        self.accounting.publish_scope("storage_usage", self._capacity_subject)
+        self.accounting.publish_scope("publication_usage", identity.principal_id)
         publish_records(self.store, (RecordAdmission("inbox", str(identifier), "0" * 64),))
         message = decode_body(content)
         if message["kind"] == "work.request":
@@ -885,6 +954,9 @@ class WorkStore:
                         "0" * 64,
                     ),
                 ),
+            )
+            self.accounting.publish(
+                capacity_key(UUID(message["senderAgentId"]), UUID(message["payload"]["requestId"]))
             )
         elif message["kind"] == "task.input":
             publish_records(
@@ -903,6 +975,7 @@ class WorkStore:
                 MESSAGE_SCOPES[message["kind"]],
                 agent=message["senderAgentId"],
             )
+            self.store.require_quota_publication(connection, identity.principal_id)
             require_first_bound(self.store, connection, "inbox", identifier)
         return result
 
@@ -970,6 +1043,7 @@ class WorkStore:
                 ).scalar_one_or_none()
                 if existing is not None and existing != digest(request):
                     raise ServiceFault("conflict", 409)
+                self.require_capacity_accounting(connection)
             permission = self._permission(identity, message, receipt)
             decline = None
             try:
@@ -1021,6 +1095,7 @@ class WorkStore:
                     self.store, connection, identity, "peer:work:request", agent=str(sender)
                 )
                 self.disclosures.assert_current(connection, identity, permission)
+                self.require_capacity_accounting(connection)
                 existing = connection.execute(
                     text(
                         "SELECT request_id FROM control.work_requests WHERE "
@@ -1028,6 +1103,7 @@ class WorkStore:
                     ),
                     {"sender": sender, "request": UUID(request["requestId"])},
                 ).scalar_one_or_none()
+                prepared: PreparedAccounting | None = None
                 if existing is None:
                     limits = self.policy.limits(connection)
                     if len(rfc8785.dumps(request["decisionMetadata"])) > limits["metadataBytes"]:
@@ -1083,24 +1159,38 @@ class WorkStore:
                             decision="declined", decidedAt=timestamp(now), decline={"code": decline}
                         )
                     else:
-                        from mycelial.services.recovery_worker_stop import (
-                            require_capacity_publication,
-                        )
-
                         require_capacity_publication(self.store, connection)
-                        capacity = connection.execute(
-                            text(
-                                "SELECT pending+return_reserved FROM control.work_capacity "
-                                "WHERE singleton"
-                            )
-                        ).scalar_one()
-                        if capacity >= limits["pendingTaskLimit"]:
+                        capacity = capacity_row(connection)
+                        if (
+                            capacity["pending"] + capacity["return_reserved"]
+                            >= limits["pendingTaskLimit"]
+                        ):
                             decision.update(
                                 decision="declined",
                                 decidedAt=timestamp(now),
                                 decline={"code": "busy"},
                             )
                         else:
+                            if self.accounting.active(connection):
+                                prepared = self.accounting.prepare(
+                                    connection,
+                                    "work_reservation_admitted",
+                                    self._capacity_subject,
+                                    capacity_key(sender, row["request_id"]),
+                                    capacity_state(capacity, row, limits=limits, absent=True),
+                                )
+                                if prepared is None:
+                                    raise ServiceFault("journal_capture_pending")
+                                require_peer(
+                                    self.store,
+                                    connection,
+                                    identity,
+                                    "peer:work:request",
+                                    agent=str(sender),
+                                )
+                                self.disclosures.assert_current(connection, identity, permission)
+                                if datetime.now(UTC) >= min(ends, row["delete_by"]):
+                                    raise ServiceFault("content_expired", 410)
                             connection.execute(
                                 text(
                                     "UPDATE control.work_capacity SET pending=pending+1 WHERE "
@@ -1154,6 +1244,12 @@ class WorkStore:
                     if row["request_sha256"] != digest(request):
                         raise ServiceFault("conflict", 409)
                 result = self._receipt(connection, identity, content)
+                if prepared is not None:
+                    self.accounting.save(
+                        connection,
+                        prepared,
+                        capacity_state(capacity_row(connection), row, limits=limits),
+                    )
             # Admission runs through the bounded durable coordinator. Remote
             # root/approval availability must not delay a recorded delivery reply.
             return result
@@ -1274,6 +1370,7 @@ class WorkStore:
                 self._advance(connection, row)
                 if row["decision"]["decision"] != "pending":
                     return None
+                self.require_capacity_accounting(connection)
                 receipt_id = connection.execute(
                     text(
                         "SELECT receipt_id FROM control.inbox WHERE principal_id=:principal "
@@ -1359,6 +1456,7 @@ class WorkStore:
                 self._advance(connection, row)
                 if row["decision"]["decision"] != "pending":
                     return None
+                self.require_capacity_accounting(connection)
                 payload = message["payload"]
                 entry = self._admission_contract(connection, row)
                 if entry is None:
@@ -1684,6 +1782,8 @@ class WorkStore:
                     raise ServiceFault("not_found", 404)
                 row = self._load(connection, actual, request)
                 self._advance(connection, row)
+                if row["decision"]["decision"] == "pending":
+                    self.require_capacity_accounting(connection)
                 if row["decision"]["decision"] == "accepted":
                     require_acceptance_publication(self.store, connection, actual, request)
                 return dict(row["decision"])
@@ -1788,7 +1888,16 @@ class WorkStore:
                     row = self._task_row(connection, item["requester_id"], item["task_id"])
                     self._advance_task(connection, row)
                     self.cancellation.settle_pending(connection, row)
-            publish_pending_acceptance(self.store)
+            try:
+                publish_pending_acceptance(self.store)
+            except ServiceFault:
+                # Pending business proof cannot stop mandatory request expiry.
+                pass
+            try:
+                self._publish_capacity()
+            except ServiceFault:
+                # Custody loss must not prevent the pending-request expiry loop.
+                pass
             with self.store.pools.ordinary.begin() as connection:
                 self.fence(connection, None)
                 query = (

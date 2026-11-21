@@ -328,6 +328,9 @@ class ExecutionRecovery:
                 generation,
                 prepared,
             )
+            if proposal is None and self.work.accounting.active(connection):
+                # A known stop alone cannot refund an uncaptured running hold.
+                raise ServiceFault("journal_profile_required")
             if proposal is not None and prepared is None:
                 return proposal
             before_capacity = (

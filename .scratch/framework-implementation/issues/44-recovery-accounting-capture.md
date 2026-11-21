@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: Claimed on `codex/44-recovery-accounting-capture`.
+Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `accounting` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -56,3 +56,4 @@ passed. Existing source specification requirements remain authoritative.
 ## Comments
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+- 2026-11-21: GitHub confirms ticket 31 merged in PR #33. Ticket 43 merged in PR #45. Claim ticket 44 from `9cc7867` with no open feature PR.

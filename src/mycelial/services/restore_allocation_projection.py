@@ -14,7 +14,9 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from mycelial.services.recovery_allocation_limit_types import AllocationLimitsState
 from mycelial.services.recovery_journal import (
+    AccountingChangeCapsule,
     AllocationClaimClosedCapsule,
     AllocationClaimedCapsule,
     AllocationIssuedCapsule,
@@ -44,6 +46,15 @@ def _conflict() -> ServiceFault:
     return ServiceFault("restore_projection_conflict", 409)
 
 
+def allocation_subject(data: object) -> tuple[str, str] | None:
+    """Return the goal and allocation named by a supported terminal fact."""
+    if isinstance(data, ALLOCATION_CAPSULE_TYPES):
+        return data.goalId, data.allocationId
+    if isinstance(data, AccountingChangeCapsule) and isinstance(data.after, AllocationLimitsState):
+        return data.after.goalId, data.after.allocationId
+    return None
+
+
 def _initial(issue: RecoverableAllocationIssuedCapsule) -> dict[str, Any]:
     """Recreate the frozen source SQL first control record, excluding private limits metadata."""
     return {
@@ -56,7 +67,7 @@ def _initial(issue: RecoverableAllocationIssuedCapsule) -> dict[str, Any]:
         "continuation_open": False,
         "record": {
             "allocationId": issue.allocationId,
-            "authorityAgentId": issue.requesterAgentId,
+            "authorityAgentId": issue.replayFacts.binding["rootGoalRef"]["agentId"],
             "binding": copy.deepcopy(issue.replayFacts.binding),
             "revision": 1,
             "unitsCharged": 1,
@@ -105,9 +116,30 @@ def _allocation(
     for signed in history[1:]:
         guard()
         capsule = signed.record.data
+        record = row["record"]
+        if isinstance(capsule, AccountingChangeCapsule):
+            before, after = capsule.plan.before, capsule.after
+            if (
+                not isinstance(before, AllocationLimitsState)
+                or not isinstance(after, AllocationLimitsState)
+                or before.goalId != issue.goalId
+                or before.allocationId != issue.allocationId
+                or before.bindingSha256 != issue.bindingSha256
+                or before.minimumRequestsUsed != issue.afterRequestsUsed
+                or record["state"] != "claimed"
+                or record["revision"] != before.revision
+                or source_hash != before.recordSha256
+                or record["inheritedLimits"] != before.numericLimits
+                or not row["reservation_held"]
+                or (before.phase == "accepted") != row["continuation_open"]
+            ):
+                raise _conflict()
+            record.update(revision=after.revision, inheritedLimits=dict(after.numericLimits))
+            source_hash = after.recordSha256
+            anchor()
+            continue
         if not isinstance(capsule, ALLOCATION_DELTA_TYPES):
             raise _conflict()
-        record = row["record"]
         if (
             capsule.goalId != issue.goalId
             or capsule.bindingSha256 != issue.bindingSha256
@@ -175,8 +207,9 @@ class AllocationReplay:
         for signed in snapshot.suffix:
             guard()
             data = signed.record.data
-            if signed.record.phase == "commit" and isinstance(data, ALLOCATION_CAPSULE_TYPES):
-                affected.add(data.goalId)
+            subject = allocation_subject(data)
+            if signed.record.phase == "commit" and subject is not None:
+                affected.add(subject[0])
                 if isinstance(data, AllocationIssuedCapsule):
                     suffix_issues.setdefault(data.goalId, []).append(data)
         if not affected:
@@ -204,16 +237,18 @@ class AllocationReplay:
         for signed in snapshot.journal.records:
             guard()
             journal_record, data = signed.record, signed.record.data
+            subject = allocation_subject(data)
             if journal_record.phase == "intent":
                 intents[str(journal_record.transactionId)] = journal_record.sequence
-            elif journal_record.phase == "commit" and isinstance(data, ALLOCATION_CAPSULE_TYPES):
-                prior = owners.setdefault(data.allocationId, data.goalId)
-                if prior != data.goalId:
+            elif journal_record.phase == "commit" and subject is not None:
+                goal_id, allocation_id = subject
+                prior = owners.setdefault(allocation_id, goal_id)
+                if prior != goal_id:
                     raise _conflict()
-                if data.goalId in affected:
-                    histories.setdefault(data.allocationId, []).append(signed)
+                if goal_id in affected:
+                    histories.setdefault(allocation_id, []).append(signed)
                     if journal_record.sequence > cut:
-                        active_allocations.add(data.allocationId)
+                        active_allocations.add(allocation_id)
         by_goal: dict[str, list[str]] = {}
         for allocation in active_allocations:
             by_goal.setdefault(owners[allocation], []).append(allocation)
@@ -265,10 +300,14 @@ class AllocationReplay:
                         or record["revision"] != issue.beforeGoalRevision
                     ):
                         raise _Deferred()
-                    if (
+                    if issue.replayFacts.binding["scope"] == "goal_plan" and (
                         record["lifecycle"] not in {"active", "blocked"}
                         or goal["scope_closed_at"] is not None
                     ):
+                        raise _conflict()
+                    if issue.replayFacts.binding["scope"] == "accepted_task" and record[
+                        "lifecycle"
+                    ] in {"failed", "cancelled", "expired"}:
                         raise _conflict()
                     budget["requestsUsed"] = issue.afterRequestsUsed
                     record.update(revision=issue.afterGoalRevision, updatedAt=issue.issuedAt)

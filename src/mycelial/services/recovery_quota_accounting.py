@@ -1,0 +1,195 @@
+"""Collect exact quota deltas in the SQL transaction that retains the record."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+from typing import TYPE_CHECKING, Literal
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from sqlalchemy import Connection, RowMapping, text
+
+from mycelial.services.recovery_accounting_change_types import QuotaAccountingState
+from mycelial.services.settings import ServiceFault
+
+if TYPE_CHECKING:
+    from mycelial.services.recovery_accounting_changes import AccountingCapture, PreparedAccounting
+
+QUOTA_CAPTURE = "mycelial_quota_capture"
+QuotaKind = Literal["storage", "publisher"]
+
+
+def _read(connection: Connection, kind: QuotaKind, subject: UUID) -> QuotaAccountingState:
+    totals: RowMapping | None
+    if kind == "storage":
+        totals = (
+            connection.execute(
+                text("SELECT control_bytes,payload_bytes FROM control.storage_usage FOR UPDATE")
+            )
+            .mappings()
+            .one()
+        )
+    else:
+        totals = (
+            connection.execute(
+                text("""
+                SELECT control_bytes,payload_bytes FROM control.publication_usage
+                WHERE principal_id=:principal FOR UPDATE
+            """),
+                {"principal": subject},
+            )
+            .mappings()
+            .one_or_none()
+        )
+    return QuotaAccountingState(
+        kind=kind,
+        controlBytes=totals["control_bytes"] if totals else 0,
+        payloadBytes=totals["payload_bytes"] if totals else 0,
+    )
+
+
+class QuotaCaptureTransaction:
+    """Reserve before modifying quota and persist the net effect before SQL commit."""
+
+    def __init__(self, capture: AccountingCapture) -> None:
+        """Bind this collector to one connection transaction and source."""
+        self.capture = capture
+        self.instance = UUID(capture.store.settings.instance_id)
+        self._active: bool | None = None
+        self._changes: dict[tuple[QuotaKind, UUID], PreparedAccounting] = {}
+        self._publication: dict[UUID, None] = {}
+        self._deadline: float | None = None
+        self._has_fresh_charge = False
+
+    def publish(self, key: UUID) -> None:
+        """Publish a nested owner relay only if this transaction commits."""
+        self._publication[key] = None
+
+    def prepare(
+        self,
+        connection: Connection,
+        kind: QuotaKind,
+        subject: UUID,
+        control: int,
+        payload: int,
+        limits: tuple[int, int],
+        *,
+        safety: bool = False,
+    ) -> None:
+        """Bind the first count before applying any part of the net charge."""
+        if not (control or payload):
+            return
+        if self._active is None:
+            self._active = self.capture.active(connection)
+        if not self._active:
+            return
+        if not safety:
+            self._has_fresh_charge = True
+        previous = self._changes.get((kind, subject))
+        if previous is not None:
+            # A mandatory stop can proceed during a gap. Ordinary work within
+            # that SQL transaction still requires authoritative accounting.
+            if not safety and previous.receipt is None:
+                raise ServiceFault("journal_capture_pending")
+            if not safety and previous.mandatory:
+                self.capture.require(connection, previous.plan.family, subject)
+                self._changes[(kind, subject)] = replace(previous, mandatory=False)
+            return
+        if len(self._changes) >= 16:
+            raise ServiceFault("journal_capacity_exceeded", 429)
+        # Publisher and instance quota changes use the same owning order.
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        before = _read(connection, kind, subject)
+        control_bytes, payload_bytes = limits
+        if not (
+            0 <= before.controlBytes + control <= control_bytes
+            and 0 <= before.payloadBytes + payload <= payload_bytes
+        ):
+            raise ServiceFault("rate_limited", 429)
+        xid = connection.execute(text("SELECT pg_current_xact_id()::text")).scalar_one()
+        key = uuid5(NAMESPACE_URL, f"mycelial:quota:v1:{self.instance}:{xid}:{kind}:{subject}")
+        if self._deadline is None:
+            self._deadline = time.monotonic() + 2
+        prepared = self.capture.prepare(
+            connection,
+            "storage_adjustment" if kind == "storage" else "publisher_adjustment",
+            subject,
+            key,
+            before,
+            mandatory=safety,
+            deadline=self._deadline,
+        )
+        if prepared is not None:
+            self._changes[(kind, subject)] = prepared
+
+    def save(self, connection: Connection) -> tuple[list[UUID], bool]:
+        """Write each immutable net effect, then return its publication obligations."""
+        from mycelial.services.recovery_accounting_changes import RELAY_BYTES
+        from mycelial.services.store import charge
+
+        changed = [
+            ((kind, subject), prepared)
+            for (kind, subject), prepared in self._changes.items()
+            if _read(connection, kind, subject) != prepared.plan.before
+        ]
+        # The one storage record accounts for both payload/record charges and
+        # the cost of retaining the batch's accounting relays.
+        prepaid = len([prepared for _, prepared in changed if prepared.receipt]) * RELAY_BYTES
+        storage_key: tuple[QuotaKind, UUID] = ("storage", self.instance)
+        storage = self._changes.get(storage_key)
+        if prepaid and storage is None:
+            self.prepare(
+                connection,
+                "storage",
+                self.instance,
+                prepaid + RELAY_BYTES,
+                0,
+                (128 * 1048576 if not self._has_fresh_charge else 124 * 1048576, 256 * 1048576),
+                safety=not self._has_fresh_charge,
+            )
+            storage = self._changes.get(storage_key)
+        if prepaid and storage is not None and not any(key == storage_key for key, _ in changed):
+            changed.append((storage_key, storage))
+            if storage.receipt is not None:
+                prepaid += RELAY_BYTES
+        lost_capacity = False
+        if prepaid:
+            try:
+                charge(
+                    connection,
+                    prepaid,
+                    0,
+                    safety=not self._has_fresh_charge,
+                    admission=False,
+                    capture=False,
+                )
+            except ServiceFault:
+                if self._has_fresh_charge:
+                    raise
+                lost_capacity = True
+        keys = []
+        gap = False
+        for (kind, subject), prepared in changed:
+            before = prepared.plan.before
+            if not isinstance(before, QuotaAccountingState):
+                raise ServiceFault("journal_invalid_request", 400)
+            if lost_capacity:
+                prepared = replace(prepared, receipt=None, profile=None)
+            current = _read(connection, kind, subject)
+            control_delta = current.controlBytes - before.controlBytes
+            payload_delta = current.payloadBytes - before.payloadBytes
+            final = QuotaAccountingState(
+                kind=kind,
+                controlBytes=current.controlBytes,
+                payloadBytes=current.payloadBytes,
+                controlCharged=max(control_delta, 0),
+                controlReleased=max(-control_delta, 0),
+                payloadCharged=max(payload_delta, 0),
+                payloadReleased=max(-payload_delta, 0),
+            )
+            self.capture.save(connection, prepared, final, prepaid=True)
+            if prepared.receipt is None:
+                gap = True
+            else:
+                keys.append(UUID(prepared.plan.changeId))
+        return list(dict.fromkeys([*keys, *self._publication])), gap

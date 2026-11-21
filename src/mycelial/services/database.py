@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from alembic import command
 from alembic.config import Config
@@ -12,7 +15,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFault
 
-SCHEMA_REVISION = "0073_recovery_authority"
+if TYPE_CHECKING:
+    from mycelial.services.recovery_accounting_changes import AccountingCapture
+
+SCHEMA_REVISION = "0074_accounting_changes"
 
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:
@@ -34,14 +40,58 @@ def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engi
     )
 
 
+class RuntimePool:
+    """Publish quota evidence after committing the owning runtime transaction."""
+
+    def __init__(self, engine: Engine) -> None:
+        """Keep the existing pool limits and connection lifecycle."""
+        self._engine = engine
+        self.accounting: AccountingCapture | None = None
+
+    @contextmanager
+    def begin(self) -> Iterator[Connection]:
+        """Bind charges to this SQL transaction and acknowledge after custody."""
+        from mycelial.services.recovery_quota_accounting import (
+            QUOTA_CAPTURE,
+            QuotaCaptureTransaction,
+        )
+
+        capture = self.accounting
+        if capture is None:
+            with self._engine.begin() as connection:
+                yield connection
+            return
+        quota = QuotaCaptureTransaction(capture)
+        with self._engine.begin() as connection:
+            connection.info[QUOTA_CAPTURE] = quota
+            try:
+                yield connection
+                keys, gap = quota.save(connection)
+            finally:
+                connection.info.pop(QUOTA_CAPTURE, None)
+        deadline = time.monotonic() + 5
+        for key in keys:
+            capture.publish(key, deadline=deadline)
+        if gap:
+            raise ServiceFault("journal_capture_pending")
+
+    def connect(self) -> Connection:
+        """Open an unwrapped connection for readiness and read-only callers."""
+        return self._engine.connect()
+
+    def dispose(self) -> None:
+        """Dispose the original bounded pool."""
+        self._engine.dispose()
+
+
 class DatabasePools:
     """Keep safety/management connections separate from ordinary work."""
 
     def __init__(self, settings: DatabaseSettings, kind: Literal["agent", "network"]) -> None:
         """Create lazily connecting pools, never an implicit schema or migration."""
         profile = PoolProfile.for_service(kind)
-        self.ordinary = create_pool(settings, profile.ordinary, control=False)
-        self.control = create_pool(settings, profile.control, control=True)
+        self.ordinary = RuntimePool(create_pool(settings, profile.ordinary, control=False))
+        self.control = RuntimePool(create_pool(settings, profile.control, control=True))
 
     def close(self) -> None:
         """Dispose both pools after ingress and coordinator shutdown."""

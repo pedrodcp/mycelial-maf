@@ -19,6 +19,8 @@ WorkAcceptanceFault = Literal[
     "after_terminal",
     "pause_after_intent",
     "pause_before_terminal",
+    "block_capacity_admission_terminal",
+    "block_capacity_release_terminal",
     "without_worker_poll",
 ]
 
@@ -26,8 +28,13 @@ _SERVICE = """
 import json,os,sys,time
 from pathlib import Path
 from mycelial.services.recovery_journal import JournalClient
+from mycelial.services.settings import ServiceFault
 mode=sys.argv[1]
 sys.argv=['mycelial',*sys.argv[2:]]
+capacity_operation={
+    'block_capacity_admission_terminal':'work_reservation_admitted',
+    'block_capacity_release_terminal':'work_reservation_released',
+}.get(mode)
 def boundary(point,receipt,task):
     print('WORK_ACCEPTANCE_BOUNDARY '+json.dumps({
         'point':point,'transactionId':receipt.transactionId,'taskRef':task.model_dump()
@@ -47,7 +54,33 @@ def observed_reserve(client,request):
     if mode in {'after_intent','pause_after_intent'}:
         boundary(mode,result.intentReceipt,result.acceptance.taskRef)
     return result
+def observed_accounting_reserve(client,request):
+    result=reserve_accounting(client,request)
+    if (request.plan.operation==capacity_operation
+            and not Path('/tmp/work-capacity-sql-allowed').exists()):
+        try:
+            Path('/tmp/work-capacity-intent-observed').touch(mode=0o600,exist_ok=False)
+        except FileExistsError:
+            pass
+        else:
+            print('WORK_CAPACITY_INTENT '+json.dumps({
+                'transactionId':result.transactionId, 'requestId':request.plan.before.requestId,
+            }),flush=True)
+        raise ServiceFault('journal_unavailable')
+    return result
 def observed_commit(client,receipt,capsule):
+    if (capacity_operation is not None and capsule.kind=='accounting_changed'
+            and capsule.plan.operation==capacity_operation
+            and not Path('/tmp/work-acceptance-release').exists()):
+        try:
+            Path('/tmp/work-capacity-observed').touch(mode=0o600,exist_ok=False)
+        except FileExistsError:
+            pass
+        else:
+            print('WORK_CAPACITY_BOUNDARY '+json.dumps({
+                'transactionId':receipt.transactionId, 'requestId':capsule.after.requestId,
+            }),flush=True)
+        raise ServiceFault('journal_unavailable')
     acceptance=capsule.kind in {'task_accepted','approved_task_accepted'}
     if acceptance and mode in {'before_terminal','pause_before_terminal'}:
         boundary(mode,receipt,capsule.taskRef)
@@ -56,6 +89,9 @@ def observed_commit(client,receipt,capsule):
         boundary(mode,receipt,capsule.taskRef)
     return result
 JournalClient.reserve_task_acceptance=observed_reserve
+if capacity_operation is not None:
+    reserve_accounting=JournalClient.reserve_accounting_change
+    JournalClient.reserve_accounting_change=observed_accounting_reserve
 JournalClient.commit_intent=observed_commit
 if mode=='without_worker_poll':
     # Qualify WorkStore.poll independently of the optional worker scheduler.
@@ -77,6 +113,8 @@ def acceptance_fault_command(point: WorkAcceptanceFault) -> tuple[list[str], lis
         "after_terminal",
         "pause_after_intent",
         "pause_before_terminal",
+        "block_capacity_admission_terminal",
+        "block_capacity_release_terminal",
         "without_worker_poll",
     }:
         raise ValueError("invalid_work_acceptance_fixture_point")
@@ -123,3 +161,40 @@ def release_acceptance_boundary(fixture: ServiceFixture, container: str) -> None
         "-c",
         "from pathlib import Path; Path('/tmp/work-acceptance-release').touch(mode=0o600)",
     )
+
+
+def allow_capacity_sql(fixture: ServiceFixture, container: str) -> None:
+    """Resume only SQL after the first independently durable accounting intent."""
+    fixture.docker(
+        "exec",
+        "--user",
+        "10001:10001",
+        container,
+        "python",
+        "-I",
+        "-c",
+        "from pathlib import Path; Path('/tmp/work-capacity-sql-allowed').touch(mode=0o600)",
+    )
+
+
+def wait_capacity_boundary(
+    fixture: ServiceFixture, container: str, *, intent: bool = False
+) -> dict[str, Any]:
+    """Read the pending real capacity transition from an authenticated source fixture."""
+    deadline = time.monotonic() + 20
+    prefix = "WORK_CAPACITY_INTENT " if intent else "WORK_CAPACITY_BOUNDARY "
+    while time.monotonic() < deadline:
+        markers = [
+            line
+            for line in fixture.docker("logs", container).splitlines()
+            if line.startswith(prefix)
+        ]
+        if markers:
+            if len(markers) > 8 or len(set(markers)) != 1 or len(markers[0].encode()) > 4096:
+                raise RuntimeError("work_capacity_fixture_marker_invalid")
+            value = json.loads(markers[0].split(" ", 1)[1])
+            if not isinstance(value, dict):
+                raise RuntimeError("work_capacity_fixture_marker_invalid")
+            return value
+        time.sleep(0.05)
+    raise RuntimeError("work_capacity_fixture_boundary_not_observed")

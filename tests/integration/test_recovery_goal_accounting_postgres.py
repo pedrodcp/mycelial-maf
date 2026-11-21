@@ -1,0 +1,268 @@
+"""Check signed goal budget evidence through the installed owner SDK."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+
+from mycelial.limits import reference_limits
+from mycelial.policy import definition_reference
+from tests.integration.test_recovery_consent_postgres import _Harness, _harness
+from tests.integration.test_recovery_payload_planning_postgres import _setup
+from tools.recovery_journal_records_fixture import read_restore_prefix
+
+pytestmark = [
+    pytest.mark.acceptance("A55", "A77", "A82"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_RECOVERY_GOAL_ACCOUNTING_INTEGRATION") != "1"
+        or platform.system() != "Linux",
+        reason="requires installed goals and planner, TLS PostgreSQL, and independent custody",
+    ),
+]
+
+
+def _increase(goal: str, *, revision: int = 1, limit: int = 4) -> dict[str, Any]:
+    return {
+        "operation": "goal_change",
+        "goalId": goal,
+        "body": {
+            "commandId": str(uuid4()),
+            "goalId": goal,
+            "expectedRevision": revision,
+            "command": "increase_request_limit",
+            "newRequestLimit": limit,
+        },
+    }
+
+
+def _counters(harness: _Harness, goal: str) -> tuple[int, int, int]:
+    with harness.operator.begin() as connection:
+        revision, budget = connection.execute(
+            text(
+                "SELECT record->'revision',record->'workBudget' FROM control.goals "
+                "WHERE goal_id=:id"
+            ),
+            {"id": goal},
+        ).one()
+        runs = connection.execute(
+            text("SELECT count(*) FROM control.plan_runs WHERE goal_id=:id"), {"id": goal}
+        ).scalar_one()
+        return int(revision), int(budget["requestLimit"]), int(runs)
+
+
+def test_pending_goal_budget_blocks_planner_until_exact_publication() -> None:
+    with _harness("goal_budget_publication", custody_bytes=67108864, capture_accounting=True) as h:
+        goal = _setup(h, requestLimit=2)
+        request = _increase(goal)
+        planner = {"operation": "begin_plan", "goalId": goal}
+        assert h.call(
+            request
+            | {"interruptBeforeTerminal": True, "interruptAccountingOperation": "goal_change"}
+        ) == {"interruptedBeforeTerminal": True}
+        assert _counters(h, goal) == (2, 4, 0)
+        assert h.call({"operation": "goal_read", "goalId": goal}) == {
+            "error": "journal_capture_pending",
+            "status": 503,
+        }
+        assert h.call(planner) == {"error": "journal_capture_pending", "status": 503}
+        assert h.call(_increase(goal, revision=2, limit=6)) == {
+            "error": "journal_capture_pending",
+            "status": 503,
+        }
+        assert _counters(h, goal) == (2, 4, 0)
+        result = h.call(request)
+        assert result["workBudget"]["requestLimit"] == 4
+        assert result["workBudget"]["requestsUsed"] == 0
+        assert h.call(request) == result
+        attempt = h.call(planner)
+        assert attempt["revision"] == 1
+        assert _counters(h, goal) == (3, 4, 1)
+        records = h.records()
+        accounting = [record for record in records if "accounting" in record["record"]["scopes"]]
+        serialized = json.dumps(accounting)
+        assert "goal_change" in serialized and "plan_begin" in serialized
+        assert "capture-method" not in serialized and "capture-goal" not in serialized
+        h.operator.dispose()
+        h.source.destroy_database_volume()
+        restored = read_restore_prefix(h.journal)
+        assert restored["records"] == records
+        assert restored["checkpoint"]["coverageScopes"] == []
+
+
+def test_custody_outage_preserves_budget_and_same_eligible_request_applies_once() -> None:
+    with _harness("goal_budget_unavailable", custody_bytes=67108864, capture_accounting=True) as h:
+        goal = _setup(h, requestLimit=2)
+        request = _increase(goal)
+        h.journal.stop_custodian()
+        try:
+            failure = h.call(request)
+            assert failure.get("error") == "journal_unavailable", failure
+            assert _counters(h, goal) == (1, 2, 0)
+        finally:
+            h.journal.start_custodian()
+        result = h.call(request)
+        assert result["workBudget"]["requestLimit"] == 4
+        assert h.call(request) == result
+        assert _counters(h, goal) == (2, 4, 0)
+
+
+def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
+    with _harness("plan_step_publication", custody_bytes=67108864, capture_accounting=True) as h:
+        limits = reference_limits()
+        limits.update(name="recovery-plan-window", plannerSeconds=20, acceptanceSeconds=45)
+        reference = definition_reference(limits)
+        assert "error" not in h.call(
+            {
+                "operation": "register_configuration",
+                "registration": {"commandId": str(uuid4()), "kind": "limits", "body": limits},
+            }
+        )
+        assert "error" not in h.call(
+            {
+                "operation": "activate_definition",
+                "command": {
+                    "commandId": str(uuid4()),
+                    "expectedRevision": 0,
+                    "kind": "limits",
+                    "definitionRef": reference,
+                    "command": "activate",
+                },
+            }
+        )
+        goal = _setup(h)
+        result = h.call({"operation": "plan", "goalId": goal})
+        assert "planId" in result, result
+        artifact = str(uuid4())
+        original = h.call(
+            {
+                "operation": "register",
+                "contentId": artifact,
+                "privateValue": json.dumps(
+                    {
+                        "decisionMetadata": {},
+                        "inputDelivery": {"mode": "inline", "input": {}},
+                        "constraints": {},
+                    }
+                ),
+                "classification": "internal",
+                "contentClass": "input",
+                "allowControl": True,
+                "deleteBy": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+            }
+        )
+        assert original.get("readable") is True, original
+        prepare = {
+            "operation": "prepare_step",
+            "goalId": goal,
+            "stepId": "only",
+            "artifactId": artifact,
+        }
+        observe = {"operation": "plan_ready", "goalId": goal}
+        assert h.call(
+            prepare
+            | {
+                "interruptBeforeTerminal": True,
+                "interruptAccountingOperation": "plan_step_prepare",
+            }
+        ) == {"interruptedBeforeTerminal": True}
+        assert h.call(observe) == {"error": "journal_capture_pending", "status": 503}
+        conflict = h.call(prepare | {"artifactId": str(uuid4())})
+        assert conflict == {"error": "conflict", "status": 409}
+        session = h.call(prepare)
+        assert session.get("stepId") == "only", session
+        assert h.call(prepare) == session
+        release = {"operation": "abandon_step", **session}
+        assert h.call(
+            release
+            | {
+                "interruptBeforeTerminal": True,
+                "interruptAccountingOperation": "plan_step_abandon",
+            }
+        ) == {"interruptedBeforeTerminal": True}
+        assert h.call(observe) == {"error": "journal_capture_pending", "status": 503}
+        assert h.call(release) == {"released": True}
+        assert h.call(prepare) == {"error": "plan_step_closed", "status": 409}
+        assert h.call(observe) == {"steps": []}
+
+
+def test_standing_renewal_reuses_the_original_interval_after_publication() -> None:
+    with _harness(
+        "standing_renewal_accounting", custody_bytes=67108864, capture_accounting=True
+    ) as h:
+        goal = _setup(h, goal_kind="standing", requestLimit=2, revisionLimit=2)
+        anchor = datetime.now(UTC) - timedelta(hours=1, seconds=12)
+        period = 20
+        policy = {
+            "name": "private-renewal-policy",
+            "version": "1",
+            "ownerId": h.settings.owner_id,
+            "agentId": h.settings.instance_id,
+            "goalRef": {"agentId": h.settings.instance_id, "goalId": goal},
+            "enabled": True,
+            "intervalSeconds": period,
+            "anchorAt": anchor.isoformat().replace("+00:00", "Z"),
+            "targetRequestRemaining": 4,
+            "targetRevisionRemaining": 3,
+        }
+        registration = h.call(
+            {
+                "operation": "register_configuration",
+                "registration": {
+                    "commandId": str(uuid4()),
+                    "kind": "renewal_policy",
+                    "body": policy,
+                },
+            }
+        )
+        assert "error" not in registration, registration
+        activated = h.call(
+            {
+                "operation": "activate_definition",
+                "command": {
+                    "commandId": str(uuid4()),
+                    "expectedRevision": 0,
+                    "kind": "renewal_policy",
+                    "definitionRef": definition_reference(policy),
+                    "command": "activate",
+                },
+            }
+        )
+        assert "error" not in activated, activated
+        with h.operator.begin() as connection:
+            floor = connection.execute(
+                text("SELECT interval_floor FROM control.goal_renewal_policies WHERE goal_id=:id"),
+                {"id": goal},
+            ).scalar_one()
+        earned = anchor + timedelta(seconds=period * (floor + 1))
+        time.sleep(max(0, (earned - datetime.now(UTC)).total_seconds() + 0.1))
+        request = {"operation": "renew_goal", "goalId": goal}
+        assert h.call(
+            request
+            | {
+                "interruptBeforeTerminal": True,
+                "interruptAccountingOperation": "goal_renewal",
+            }
+        ) == {"interruptedBeforeTerminal": True}
+        assert h.call({"operation": "goal_read", "goalId": goal}) == {
+            "error": "journal_capture_pending",
+            "status": 503,
+        }
+        result = h.call(request)["renewal"]
+        assert result["requestsBefore"] == {"ceiling": 2, "used": 0}
+        assert result["requestsAfter"] == {"ceiling": 4, "used": 0}
+        assert result["revisionsAfter"] == {"ceiling": 3, "used": 0}
+        with h.operator.begin() as connection:
+            retained = connection.execute(
+                text("SELECT record FROM control.goal_renewals WHERE goal_id=:id"),
+                {"id": goal},
+            ).scalar_one()
+        assert retained == result
+        assert "private-renewal-policy" not in json.dumps(h.records())

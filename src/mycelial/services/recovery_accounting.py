@@ -1,8 +1,8 @@
 """Pin request-unit issuance before SQL and publish its cumulative charge before ACK.
 
 An independently retained plan survives source rollback; it is no execution grant.
-Only goal-plan issuance is captured here. Claims, stopping and external acceptance
-retain their owning checks, and this slice advertises no complete capture baseline.
+Issuance covers goal plans and authenticated accepted-task descendants. Claims,
+stopping and external acceptance retain their owning checks.
 """
 
 from __future__ import annotations
@@ -16,19 +16,22 @@ from uuid import UUID, uuid4
 
 import rfc8785
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.services.authority import MembershipPermit
 from mycelial.services.contracts import validate_record
 from mycelial.services.control_backup_v29 import LIMITS
 from mycelial.services.goals import timestamp
 from mycelial.services.recovery_journal import (
     AllocationIssueInputs,
     AllocationIssuePlan,
+    AllocationParentReplay,
     AllocationPlan,
     AllocationPlanRequest,
     AllocationReplayFacts,
+    AllocationTransactionState,
     AppendReceipt,
     ClientProfile,
     JournalClient,
@@ -36,12 +39,13 @@ from mycelial.services.recovery_journal import (
     allocation_capsule,
     allocation_transaction_id,
     protected_json,
+    verify_append_receipt,
 )
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
 if TYPE_CHECKING:
-    from mycelial.services.allocations import AllocationStore
+    from mycelial.services.allocations import AllocationStore, ParentAuthority
 
 RELAY_BYTES = 16384
 MAX_RELAYS = 4096
@@ -104,13 +108,7 @@ def require_issued_allocation_publication(
     store: ControlStore, connection: Connection, allocation: UUID
 ) -> None:
     """Require issued-unit custody and closed-slot evidence, including for claim recovery."""
-    pending = connection.execute(
-        text(
-            "SELECT terminal_receipt IS NULL FROM control.recovery_accounting_outbox "
-            "WHERE allocation_id=:id"
-        ),
-        {"id": allocation},
-    ).scalar_one_or_none()
+    relay = _relay(connection, allocation)
     from mycelial.services.recovery_allocation_closure import require_goal_closure_publication
 
     goal = connection.execute(
@@ -119,11 +117,32 @@ def require_issued_allocation_publication(
     ).scalar_one_or_none()
     if goal is not None:
         require_goal_closure_publication(store, connection, goal)
-    if pending is None:
+    if relay is None:
         return  # No retrospective proof is invented for legacy allocations.
-    _profile(store, connection)
-    if pending:
+    _verify_issuance(_profile(store, connection).value, relay)
+
+
+def require_goal_issuance_publication(
+    store: ControlStore, connection: Connection, goal: UUID
+) -> None:
+    """Protect shared grant and reservation use until charged issuances have terminal proof."""
+    rows = list(
+        connection.execute(
+            text("""
+            SELECT r.allocation_id, r.inputs, r.issuance_plan, r.intent_receipt, r.terminal_receipt
+            FROM control.request_allocations a JOIN control.recovery_accounting_outbox r
+                USING (allocation_id)
+            WHERE a.goal_id=:goal ORDER BY r.allocation_id LIMIT :limit
+        """),
+            {"goal": goal, "limit": MAX_RELAYS + 1},
+        ).mappings()
+    )
+    if len(rows) > MAX_RELAYS:
         raise ServiceFault("journal_capture_pending")
+    if rows:
+        profile = _profile(store, connection).value
+        for row in rows:
+            _verify_issuance(profile, _parse_relay(row, row["allocation_id"]))
 
 
 def require_allocation_publication(
@@ -135,6 +154,7 @@ def require_allocation_publication(
 
     require_issued_allocation_publication(store, connection, allocation)
     require_allocation_claim_publication(store, connection, allocation)
+    store.accounting.require(connection, "request_allocations", allocation)
     require_observation_publication(store, connection, allocation)
 
 
@@ -152,23 +172,34 @@ def _relay(connection: Connection, allocation: UUID) -> _Relay | None:
     )
     if row is None:
         return None
+    return _parse_relay(row, allocation)
+
+
+def _parse_relay(row: RowMapping, allocation: UUID) -> _Relay:
+    """Require an exact intent, plan and terminal pair for source loads."""
     try:
         inputs = AllocationIssueInputs.model_validate(row["inputs"])
         plan = TypeAdapter(AllocationPlan).validate_python(row["issuance_plan"])
-        intent = AppendReceipt.model_validate(row["intent_receipt"])
-        terminal = (
-            AppendReceipt.model_validate(row["terminal_receipt"])
-            if row["terminal_receipt"] is not None
-            else None
+        state = AllocationTransactionState(
+            state="pending" if row["terminal_receipt"] is None else "committed",
+            inputs=inputs,
+            allocationPlan=plan,
+            requestBindingSha256=inputs.stable_binding(),
+            intentReceipt=row["intent_receipt"],
+            terminalReceipt=row["terminal_receipt"],
         )
-        if (
-            plan.allocationId != str(allocation)
-            or allocation_capsule(inputs, plan).transition_binding() != intent.bindingSha256
-        ):
+        if plan.allocationId != str(allocation):
             raise ValueError
-        return _Relay(inputs, plan, intent, terminal)
+        return _Relay(inputs, plan, state.intentReceipt, state.terminalReceipt)
     except ValueError, TypeError, ValidationError:
         raise ServiceFault("journal_invalid_request", 400) from None
+
+
+def _verify_issuance(profile: ClientProfile, relay: _Relay) -> None:
+    verify_append_receipt(profile, relay.intent)
+    if relay.terminal is None:
+        raise ServiceFault("journal_capture_pending")
+    verify_append_receipt(profile, relay.terminal)
 
 
 def _revisions(connection: Connection) -> tuple[int, int]:
@@ -255,7 +286,11 @@ class AllocationCapture:
         return row["allocation_id"] if row is not None else None
 
     def _admission(
-        self, connection: Connection, binding: dict[str, Any], row: dict[str, Any]
+        self,
+        connection: Connection,
+        binding: dict[str, Any],
+        row: dict[str, Any],
+        parent: ParentAuthority | None,
     ) -> tuple[dict[str, Any], int, ServiceFault | None]:
         from mycelial.services.recovery_allocation_closure import require_goal_closure_publication
         from mycelial.services.recovery_allocation_observation import (
@@ -264,10 +299,13 @@ class AllocationCapture:
 
         require_goal_closure_publication(self.store, connection, row["goal_id"])
         require_goal_observation_publication(self.store, connection, row["goal_id"])
-        limits, depth = self.allocations._scope(connection, row, binding, new=True)
+        require_goal_issuance_publication(self.store, connection, row["goal_id"])
+        limits, depth = self.allocations._scope(
+            connection, row, binding, new=True, parent_state=parent
+        )
         budget = row["record"]["workBudget"]
         ceiling = budget["requestLimit"]
-        if row["record"]["kind"] != "standing":
+        if row["record"]["kind"] != "standing" or binding["scope"] != "goal_plan":
             ceiling = min(ceiling, limits["goalRequestUnits"])
         if budget["requestsUsed"] >= ceiling:
             return limits, depth, ServiceFault("request_allowance_exhausted", 409)
@@ -281,6 +319,69 @@ class AllocationCapture:
         if outstanding >= limits["rootOutstandingLimit"]:
             raise ServiceFault("rate_limited", 429)
         return limits, depth, None
+
+    def _observe_parent(
+        self,
+        identity: AuthenticatedIdentity,
+        binding: dict[str, Any],
+        goal: UUID,
+        permits: tuple[MembershipPermit, MembershipPermit],
+        parent_state: ParentAuthority | None,
+    ) -> None:
+        """Publish the exact provider decision that allows the child to use the parent."""
+        if parent_state is None:
+            return
+        from mycelial.services.recovery_allocation_observation import (
+            AllocationObservationCapture,
+            _observation,
+        )
+
+        with self.store.pools.ordinary.begin() as connection:
+            self.allocations._peer(
+                connection, identity, "peer:budget:allocate", binding["requesterAgentId"]
+            )
+            self.allocations._current(connection, permits)
+            parent, state = self.allocations._bound_parent(
+                connection,
+                self.goals.load(connection, goal),
+                binding,
+                parent_state,
+                publish_observation=True,
+            )
+            allocation = parent["allocation_id"]
+            observation = {
+                "state": "accepted",
+                "reportedByAgentId": binding["requesterAgentId"],
+                "observedAt": state["acceptedAt"],
+                "taskRef": state["task"]["taskRef"],
+            }
+            captured = _observation(connection, allocation)
+            if captured is not None and captured.terminal is not None:
+                require_allocation_publication(self.store, connection, allocation)
+                if parent["record"]["acceptanceObservation"] != observation:
+                    raise ServiceFault("parent_task_authority_unavailable", 403)
+                return
+        AllocationObservationCapture(self.allocations, reconciliation=permits).observe(
+            identity, allocation, observation
+        )
+
+    @staticmethod
+    def _parent_replay(
+        connection: Connection, parent: ParentAuthority | None
+    ) -> AllocationParentReplay | None:
+        """Retain the immutable parent proof already verified by source admission."""
+        if parent is None:
+            return None
+        from mycelial.services.recovery_allocation_observation import _observation
+
+        reference = parent[0]["task"]["acceptedTerms"]["requestUnitRef"]
+        observed = _observation(connection, UUID(reference["allocationId"]))
+        if observed is None or observed.terminal is None:
+            raise ServiceFault("journal_capture_pending")
+        return AllocationParentReplay(
+            allocationId=reference["allocationId"],
+            observationRecordHash=observed.terminal.recordHash,
+        )
 
     def _publish(
         self,
@@ -334,17 +435,25 @@ class AllocationCapture:
                     connection, identity, "peer:budget:allocate", binding["requesterAgentId"]
                 )
                 profile = _profile(self.store, connection)
-                if binding["scope"] != "goal_plan":
-                    raise ServiceFault("accounting_scope_unavailable", 409)
                 self._enroll(connection, profile)
+                existing_id = self._existing(connection, binding, digest)
+                if existing_id is None:
+                    require_goal_issuance_publication(self.store, connection, goal)
             # Membership queries and custody calls never retain a SQL transaction.
             permits = self.allocations._members(binding)
             from mycelial.services.recovery_allocation_closure import AllocationClosure
 
-            AllocationClosure(self).close_elapsed(identity, binding, permits)
-            # Closing a bounded batch may outlive the original membership permits.
-            # Requery outside SQL before considering new issuance authority.
-            permits = self.allocations._members(binding)
+            parent = None
+            if existing_id is None:
+                parent = self.allocations._parent(binding)
+                self._observe_parent(identity, binding, goal, permits, parent)
+                if parent is not None:
+                    permits = self.allocations._members(binding)
+                    parent = self.allocations._parent(binding)
+                AllocationClosure(self).close_elapsed(identity, binding, permits, parent)
+                # A bounded closure batch may outlive the original permits.
+                permits = self.allocations._members(binding)
+                parent = self.allocations._parent(binding)
             error = None
             proposal = None
             with self.store.pools.ordinary.begin() as connection:
@@ -358,7 +467,7 @@ class AllocationCapture:
                 existing_id = self._existing(connection, binding, digest)
                 existing = _relay(connection, existing_id) if existing_id is not None else None
                 if existing_id is None:
-                    limits, depth, error = self._admission(connection, binding, row)
+                    limits, depth, error = self._admission(connection, binding, row, parent)
                     if error is not None:
                         # Preserve the existing owner-visible exhausted blocker,
                         # but never reserve an independent issuance for a denial.
@@ -402,6 +511,7 @@ class AllocationCapture:
                                 "replayFacts": AllocationReplayFacts(
                                     binding=binding,
                                     numericLimits={field: limits[field] for field in LIMITS},
+                                    parent=self._parent_replay(connection, parent),
                                 ).model_dump(),
                             }
                         )
@@ -444,6 +554,9 @@ class AllocationCapture:
                     ):
                         raise ServiceFault("journal_identity_mismatch", 403)
                     plan, intent = reserved.allocationPlan, reserved.intentReceipt
+                    if parent is not None:
+                        permits = self.allocations._members(binding)
+                        parent = self.allocations._parent(binding)
                     with self.store.pools.ordinary.begin() as connection:
                         self.allocations._peer(
                             connection,
@@ -469,7 +582,9 @@ class AllocationCapture:
                                 != (plan.policyRevision, plan.limitsRevision)
                             ):
                                 raise ServiceFault("accounting_plan_stale", 409)
-                            limits, depth, denied = self._admission(connection, binding, row)
+                            limits, depth, denied = self._admission(
+                                connection, binding, row, parent
+                            )
                             if denied is not None:
                                 raise denied
                             if (
@@ -482,6 +597,8 @@ class AllocationCapture:
                                         plan.replayFacts.binding != binding
                                         or plan.replayFacts.numericLimits
                                         != {field: limits[field] for field in LIMITS}
+                                        or plan.replayFacts.parent
+                                        != self._parent_replay(connection, parent)
                                     )
                                 )
                             ):

@@ -54,6 +54,8 @@ class WorkScheduler:
         """Serialize observations with admission/start/expiry under the storage lock."""
         generation = self.work.fence(connection, None)
         limits = self.work.policy.limits(connection)
+        if ready:
+            self.work.require_capacity_accounting(connection)
         connection.execute(
             text(
                 "INSERT INTO control.task_scheduling(task_id,base_priority,priority_ceiling,"
@@ -204,6 +206,8 @@ class WorkScheduler:
             self.probe(task)
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
+            self.work.policy._lock_authority(connection)
+            self.work.require_capacity_accounting(connection)
             rows = (
                 connection.execute(
                     text(

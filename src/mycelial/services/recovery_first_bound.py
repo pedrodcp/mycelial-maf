@@ -19,7 +19,7 @@ import rfc8785
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.services.database import require_schema
+from mycelial.services.database import RuntimePool, require_schema
 from mycelial.services.goals import timestamp
 from mycelial.services.recovery_journal import (
     RETENTION_RECORD_ROLES,
@@ -259,7 +259,7 @@ class FirstBoundCapture:
 
     def __init__(self, store: ControlStore) -> None:
         """Use the installed runtime producer and its explicit local retention periods."""
-        self.engine = store.pools.ordinary
+        self.engine: Engine | RuntimePool = store.pools.ordinary
         self.path = (
             Path(store.settings.recovery_journal_profile)
             if store.settings.recovery_journal_profile

@@ -433,6 +433,9 @@ class WorkerStore:
             generation = self.work.fence(connection, None)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             captured = require_work_profile(self.store, connection)
+            if not captured and self.work.accounting.active(connection):
+                # Running/return capacity belongs to the signed worker launch family.
+                raise ServiceFault("journal_profile_required")
             if captured and recovery is not None:
                 # Checkpoint continuation needs its own captured generation/CAS.
                 # An initial launch record can never authorize a second attempt.
@@ -474,6 +477,7 @@ class WorkerStore:
                 is not None
             ):
                 raise ServiceFault("job_already_dispatched", 409)
+            self.work.require_capacity_accounting(connection)
             require_capacity_publication(self.store, connection)
             capacity = (
                 connection.execute(text("SELECT * FROM control.work_capacity FOR UPDATE"))
@@ -1122,6 +1126,9 @@ class WorkerStore:
             proposal = propose_stop(
                 self.store, connection, row, task, outcome, schema, encoded, prepared
             )
+            if proposal is None and self.work.accounting.active(connection):
+                # Keep the running reservation if the original capture is unavailable.
+                raise ServiceFault("journal_profile_required")
             if proposal is not None and prepared is None:
                 return proposal
             before_capacity = (
@@ -1421,6 +1428,8 @@ class WorkerStore:
                 raise ServiceFault("job_authority_unavailable", 403)
             task, request = self._task(connection, row["task_id"])
             proposal = propose_return(self.store, connection, row, task, request, outcome, prepared)
+            if proposal is None and self.work.accounting.active(connection):
+                raise ServiceFault("journal_profile_required")
             if proposal is not None and prepared is None:
                 return proposal
             before_capacity = (

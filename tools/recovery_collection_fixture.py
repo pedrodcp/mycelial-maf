@@ -32,6 +32,9 @@ settings=settings.model_copy(update={'recovery_journal_profile':
 if value.get('capturePolicyAuthority') and not value.get('omitProfile'):
     settings=settings.model_copy(update={'recovery_authority_journal_profile':
         '/producer/profile.json'})
+if value.get('captureAccounting') and not value.get('omitProfile'):
+    settings=settings.model_copy(update={'recovery_accounting_journal_profile':
+        '/producer/profile.json'})
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),'harness','fresh')
@@ -42,7 +45,10 @@ if value.get('interruptBeforeTerminal') or value.get('interruptAfterRemovalTermi
         selected=value.get('interruptKind')
         kind=(capsule.boundPlan.recordRef.recordKind if capsule.kind=='first_retention_bound'
               else capsule.kind)
-        if value.get('interruptBeforeTerminal') and (selected is None or selected==kind):
+        operation=value.get('interruptAccountingOperation')
+        target=(operation is None or
+                (kind=='accounting_changed' and operation==capsule.plan.operation))
+        if value.get('interruptBeforeTerminal') and (selected is None or selected==kind) and target:
             print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
             os._exit(8)
         terminal=actual_commit(client,receipt,capsule)
@@ -192,15 +198,38 @@ try:
         else:
             with pools.control.begin() as connection:
                 result={'ready':approval.ready(connection,identifier,binding)}
-    elif value['operation']=='goal_submit':
+    elif value['operation'] in {'goal_submit','goal_read','goal_change','renew_goal'}:
         from mycelial.services.goals import GoalStore
-        result=GoalStore(store).submit(identity,rfc8785.dumps(value['body']))
-    elif value['operation'] in {'plan','activate_plan'}:
+        goals=GoalStore(store)
+        if value['operation']=='goal_submit':
+            result=goals.submit(identity,rfc8785.dumps(value['body']))
+        elif value['operation']=='goal_read':
+            result=goals.read(identity,UUID(value['goalId']))
+        elif value['operation']=='goal_change':
+            result=goals.change(identity,UUID(value['goalId']),rfc8785.dumps(value['body']))
+        else:
+            from mycelial.services.renewal import RenewalStore
+            result={'renewal':RenewalStore(goals).process(identity,UUID(value['goalId']))}
+    elif value['operation'] in {'plan','activate_plan','begin_plan','plan_ready','prepare_step',
+                              'abandon_step'}:
         from mycelial.services.goals import GoalStore
-        from mycelial.services.planning import PlanningStore
+        from mycelial.services.planning import PlanStepSession,PlanningStore
         planner=PlanningStore(GoalStore(store))
         if value['operation']=='plan':
             result=planner.plan(identity,UUID(value['goalId']))
+        elif value['operation']=='begin_plan':
+            run=planner.begin(identity,UUID(value['goalId']))
+            result={'attemptId':str(run['attempt_id']),'planId':str(run['plan_id']),
+                    'revision':run['revision']}
+        elif value['operation']=='plan_ready':
+            result={'steps':planner.ready(identity,UUID(value['goalId']))}
+        elif value['operation']=='prepare_step':
+            session=planner.prepare_step(identity,UUID(value['goalId']),value['stepId'],
+                UUID(value['artifactId']))
+            result={'attemptId':str(session.attempt_id),'stepId':session.step_id}
+        elif value['operation']=='abandon_step':
+            planner.abandon_step(identity,PlanStepSession(UUID(value['attemptId']),value['stepId']))
+            result={'released':True}
         else:
             from mycelial.planning import ExpandedPlan
             graph=value['graph']
