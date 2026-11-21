@@ -285,6 +285,7 @@ def worker_harness(
         peers,
         authority,
         fence=coordinator.fence,
+        fence_under_storage=coordinator.fence_under_storage,
     )
     received = (
         ReceivedArtifacts(

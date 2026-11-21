@@ -1,13 +1,13 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-20. Original approved breakdown: 40 implementation tickets;
+Updated: 2026-11-21. Original approved breakdown: 40 implementation tickets;
 recovery follow-ups 41–50 and later follow-ups 51–59 are recorded below.
 Status: 01–30 are integrated. Conservative 31 (PR #33), the upgrade slice of 32
 (PR #34), reference logic for 33 (PR #35), received ingress 54 (PR #36), initial
 trusted staging 55 (PR #37) and startup fix 57 (PR #38) have merged. Ticket 55's
 integration/lifecycle closeout merged in PR #41 at `484cd4e`. Full reference
-applications, peer input transfer and bounded result return are implemented and
-component-verified on draft PR #42 (33, 58, 59), pending integration. Restricted
+applications, peer input transfer and bounded result return merged in PR #42
+at `829cf69` (33, 58, 59). Restricted
 artifact input remains with 56.
 Complete recovery capture/reconciliation/reenablement remains with 41–50.
 Historical progress entries retain their original evidence and limits. No hosted
@@ -637,3 +637,16 @@ existing prior-intent requirement.
 record the checked component boundaries. Five Linux cases and 524 native
 tests pass. Ticket 49 owns epoch and live
 reconciliation. Ticket 50 owns fresh work after restore.
+
+PR #44 merges ticket 42 at `7fb1582`.
+
+## Ticket 43 fencing capture
+
+[Ticket 43](issues/43-recovery-fencing-capture.md) follows ticket 42 in the
+recovery producer sequence. [PR #45](https://github.com/pedrodcp/mycelial-maf/pull/45)
+targets `develop`. The [fencing contract](43-fencing-matrix.md) defines the
+coordinator and operator transitions. The [validation record](43-validation.md)
+maps them to the installed checks and preserves the diagnostic runs.
+Native quality passes 524 tests with 798 explicit opt-in skips.
+All 20 selected Linux cases pass. Both independent reviews report zero findings.
+Ticket 49 owns epoch linkage. Ticket 50 owns fresh work after restore.

@@ -544,3 +544,18 @@ The operator producer keeps its existing intent-before-denial rule.
 guards. [Validation](42-validation.md) records the executed checks and limits.
 Ticket 49 still owns baseline linkage and live reconciliation.
 Ticket 50 still owns fresh work after restore.
+
+## Ticket 43 producer inventory, 2026-11-21
+
+[Ticket 43](issues/43-recovery-fencing-capture.md) supplements the frozen
+fencing row. The [v1 contract](43-fencing-matrix.md) identifies each transition.
+The coordinator keeps the exact intent, generation and deadlines until
+publication. Renewal and expiry enforce the live lease. Worker, broker and
+delivery guards use the published generation.
+
+The protected registry retains distinct signed revision proofs. It reserves
+proof and stream capacity before it advances the floor.
+The installed source pin and the existing operator connection fence supply the
+producer boundaries for ticket 49.
+[Validation](43-validation.md) links each boundary to installed evidence.
+Restore quarantine stays in effect.

@@ -64,6 +64,7 @@ from mycelial.services.work_contracts import WorkContracts
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.workers import WorkerStore
 from mycelial.trusted_process import ProcessOutcome
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 settings=load_settings(Path('/service/service.toml'))
 print('WORKER_SESSION_DRIVER_READY',flush=True)
@@ -79,7 +80,7 @@ authority=LiveAuthority(AuthorityStore(store),network,
 coordinator=DeliveryCoordinator(DeliveryStore(store),authority=authority)
 work=WorkStore(store,WorkContracts(settings.instance_id,settings.work_contract_profile),
     DisclosureInbox(store,peers.clients,authority,outgoing_guard=peers.assert_current),
-    peers,authority,fence=coordinator.fence)
+    peers,authority,fence=coordinator.fence,fence_under_storage=coordinator.fence_under_storage)
 workers=WorkerStore(work,WorkerCatalog(settings.worker_catalog))
 stopped=threading.Event()
 def renew():
@@ -424,10 +425,41 @@ try:
             raise
     phase='guard_new'
     workers.guard(new)
+    fencing={}
+    if mode=='normal':
+        phase='guard_expired_process_lease'
+        stopped.set()
+        heartbeat.join(timeout=5)
+        if heartbeat.is_alive():
+            raise RuntimeError('worker_session_fixture_heartbeat_alive')
+        # Expire only the process lease. SQL and its signed terminal stay live.
+        valid_until=coordinator._valid_until
+        coordinator._valid_until=time.monotonic()
+        with pools.ordinary.begin() as connection:
+            fencing['sqlLeaseLive']=connection.execute(text(
+                'SELECT expires_at>clock_timestamp() FROM control.coordinator WHERE singleton'
+            )).scalar_one()
+        try:
+            workers.guard(new)
+        except ServiceFault as error:
+            fencing['processLeaseDenial']=error.code
+        else:
+            fencing['processLeaseDenial']=None
+        # Test the other clock with the unchanged original process deadline.
+        coordinator._valid_until=valid_until
+        with pools.ordinary.begin() as connection:
+            connection.execute(text("UPDATE control.coordinator SET expires_at='-infinity'"))
+        fencing['processLeaseLive']=time.monotonic()<valid_until
+        try:
+            workers.guard(new)
+        except ServiceFault as error:
+            fencing['sqlLeaseDenial']=error.code
+        else:
+            fencing['sqlLeaseDenial']=None
     print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
         'status':'replaced','jobId':str(new.job_id),'previousGeneration':old.generation,
         'generation':new.generation,'oldRejected':True,'newAuthorized':True,
-        'rejectedAttempts':rejected
+        'rejectedAttempts':rejected,**fencing
     }),flush=True)
 except ServiceFault as error:
     failure={'status':'denied','phase':phase,'code':error.code,'httpStatus':error.status}

@@ -472,6 +472,7 @@ def serve(settings: ServiceSettings) -> None:
                 peer_clients,
                 authority,
                 fence=coordinator.fence,
+                fence_under_storage=coordinator.fence_under_storage,
             )
         received: ReceivedArtifacts | None = None
         if (

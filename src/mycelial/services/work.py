@@ -91,8 +91,12 @@ class WorkStore:
         authority: LiveAuthority | None,
         *,
         fence: Callable[[Connection, int | None], int],
+        fence_under_storage: Callable[[Connection, int | None], int] | None = None,
     ) -> None:
-        """Bind installed contract metadata and finite operator-selected original authorities."""
+        """Bind installed authority checks.
+
+        Supply a storage-safe guard when the main fence takes the coordinator lock.
+        """
         self.store, self.contracts, self.disclosures, self.peers = (
             store,
             contracts,
@@ -102,6 +106,7 @@ class WorkStore:
         self.policy, self.delivery = PolicyStore(store), DeliveryStore(store)
         self.authority = authority
         self.fence = fence
+        self.fence_under_storage = fence_under_storage or fence
         self._pending_after: tuple[datetime, UUID, UUID] | None = None
         self.approvals = ApprovalStore(store)
         self.cancellation = TaskCancellation(self)

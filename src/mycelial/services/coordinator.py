@@ -26,7 +26,14 @@ from mycelial.services.database import require_schema
 from mycelial.services.delivery import DeliveryStore, reserve_queue
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.policy import PolicyStore
-from mycelial.services.recovery_capture import acquire_captured, require_capture_barrier
+from mycelial.services.recovery_capture import (
+    LEASE_SECONDS,
+    PendingAcquisition,
+    acquire_captured,
+    lock_coordinator,
+    require_capture_barrier,
+    require_published_lease,
+)
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -69,23 +76,30 @@ class DeliveryCoordinator:
         self.generation = 0
         self._valid_until = 0.0
         self._renew_at = 0.0
+        self._pending_acquisition = PendingAcquisition()
 
     def acquire(self) -> bool:
-        """Acquire an expired lease, or renew this exact unexpired generation."""
+        """Acquire an expired lease or acknowledge this process's pending acquisition."""
         started = time.monotonic()
+        holder = self.holder
         try:
             if self.delivery.store.settings.recovery_journal_profile is not None:
-                row = acquire_captured(self.delivery.store, self.holder)
+                acquired = acquire_captured(self.delivery.store, holder, self._pending_acquisition)
+                row = None
+                if acquired is not None:
+                    row, holder, started = acquired
             else:
                 row = self._acquire_uncaptured()
             if row is None:
                 self._valid_until = 0
                 return False
-            if time.monotonic() >= started + 10:
+            if time.monotonic() >= started + LEASE_SECONDS:
                 raise ServiceFault("coordinator_fenced")
+            self.holder = holder
             self.generation = row
-            self._valid_until = started + 10
+            self._valid_until = started + LEASE_SECONDS
             self._renew_at = started + 2
+            self._pending_acquisition = PendingAcquisition()
             return True
         except ServiceFault:
             self._valid_until = 0
@@ -98,14 +112,16 @@ class DeliveryCoordinator:
         """Keep legacy acquisition only while no capture enrollment exists."""
         with self.delivery.store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
+            lock_coordinator(connection, self.delivery.store.settings)
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             require_capture_barrier(connection, self.delivery.store.settings)
             row = connection.execute(
                 text(
                     "UPDATE control.coordinator SET holder=:holder,generation=generation+1,"
-                    "expires_at=clock_timestamp()+interval '10 seconds' "
+                    "expires_at=clock_timestamp()+:seconds*interval '1 second' "
                     "WHERE singleton AND expires_at<=clock_timestamp() RETURNING generation"
                 ),
-                {"holder": self.holder},
+                {"holder": self.holder, "seconds": LEASE_SECONDS},
             ).scalar_one_or_none()
             return int(row) if row is not None else None
 
@@ -114,15 +130,21 @@ class DeliveryCoordinator:
         started = time.monotonic()
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
-                self.fence(connection)
-                connection.execute(
+                generation = self.fence(connection)
+                renewed = connection.execute(
                     text(
-                        "UPDATE control.coordinator SET expires_at=clock_timestamp()+interval "
-                        "'10 seconds' "
-                        "WHERE singleton"
-                    )
-                )
-            self._valid_until = started + 10
+                        "UPDATE control.coordinator SET "
+                        "expires_at=clock_timestamp()+:seconds*interval '1 second' "
+                        "WHERE singleton AND holder=:holder AND generation=:generation "
+                        "AND expires_at>clock_timestamp() RETURNING generation"
+                    ),
+                    {"holder": self.holder, "generation": generation, "seconds": LEASE_SECONDS},
+                ).scalar_one_or_none()
+                if renewed is None or time.monotonic() >= self._valid_until:
+                    raise ServiceFault("coordinator_fenced")
+            if time.monotonic() >= started + LEASE_SECONDS:
+                raise ServiceFault("coordinator_fenced")
+            self._valid_until = started + LEASE_SECONDS
             self._renew_at = started + 2
         except ServiceFault:
             self._valid_until = 0
@@ -133,27 +155,34 @@ class DeliveryCoordinator:
 
     def fence(self, connection: Connection, expected_generation: int | None = None) -> int:
         """Require the same live generation before and after out-of-transaction peer I/O."""
-        if expected_generation is not None and expected_generation != self.generation:
-            raise ServiceFault("coordinator_fenced")
         require_schema(connection, runtime=True)
+        lock_coordinator(connection, self.delivery.store.settings)
+        return self._require_live_lease(connection, expected_generation)
+
+    def fence_under_storage(
+        self, connection: Connection, expected_generation: int | None = None
+    ) -> int:
+        """Fence while the caller holds the storage lock, without taking the coordinator lock."""
+        require_schema(connection, runtime=True)
+        return self._require_live_lease(connection, expected_generation)
+
+    def _require_live_lease(
+        self, connection: Connection, expected_generation: int | None = None
+    ) -> int:
+        """Validate the signed holder and both clocks under coordinator or storage lock."""
+        generation = self.generation
+        if expected_generation is not None and expected_generation != generation:
+            raise ServiceFault("coordinator_fenced")
         try:
-            require_capture_barrier(connection, self.delivery.store.settings, self.generation)
+            accepted = require_published_lease(
+                connection, self.delivery.store.settings, self.holder, generation
+            )
+            if time.monotonic() >= self._valid_until:
+                raise ServiceFault("coordinator_fenced")
         except ServiceFault:
             self._valid_until = 0
             raise
-        if time.monotonic() >= self._valid_until:
-            raise ServiceFault("coordinator_fenced")
-        accepted = connection.execute(
-            text(
-                "SELECT generation FROM control.coordinator WHERE singleton AND holder=:holder "
-                "AND generation=:generation AND expires_at>clock_timestamp() FOR UPDATE"
-            ),
-            {"holder": self.holder, "generation": self.generation},
-        ).scalar_one_or_none()
-        if accepted is None:
-            self._valid_until = 0
-            raise ServiceFault("coordinator_fenced")
-        return int(accepted)
+        return accepted
 
     @staticmethod
     def _outbox_record(intent: OutgoingDelivery) -> RecordAdmission:
@@ -177,7 +206,7 @@ class DeliveryCoordinator:
                 raise ServiceFault("payload_too_large", 413)
 
         def authorize(connection: Connection) -> None:
-            self.fence(connection)
+            self.fence_under_storage(connection)
             for intent in intents:
                 if (
                     connection.execute(
@@ -291,6 +320,15 @@ class DeliveryCoordinator:
         encoded = rfc8785.dumps(intent.message)
         if len(encoded) > 1048576:
             raise ServiceFault("payload_too_large", 413)
+        require_schema(connection, runtime=True)
+        # Durable staging does not require leadership. It still depends on
+        # published fencing for the exact source generation held under storage.
+        current = connection.execute(
+            text("SELECT generation,holder FROM control.coordinator WHERE singleton")
+        ).one()
+        require_capture_barrier(
+            connection, self.delivery.store.settings, current.generation, holder=current.holder
+        )
         digest = hashlib.sha256(encoded).hexdigest()
         existing = (
             connection.execute(
@@ -383,10 +421,11 @@ class DeliveryCoordinator:
                 raise ServiceFault("policy_unconfigured")
         permit = None
         selected = None
+        generation: int | None = None
         if self.authority is not None:
             try:
                 with self.delivery.store.pools.ordinary.begin() as connection:
-                    self.fence(connection)
+                    generation = self.fence(connection)
                     selected = (
                         connection.execute(
                             text(
@@ -406,7 +445,7 @@ class DeliveryCoordinator:
                                 "ORDER BY o.due_at,o.intent_id LIMIT 1"
                             ),
                             {
-                                "generation": self.generation,
+                                "generation": generation,
                                 "history": self.delivery.store.settings.history_retention_seconds,
                             },
                         )
@@ -423,7 +462,7 @@ class DeliveryCoordinator:
                 raise ServiceFault("storage_unavailable") from None
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
-                self.fence(connection)
+                generation = self.fence(connection, generation)
                 # Keep the global order: coordinator, usage, then disk evidence.
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 check_disk(connection, dispatch=True)
@@ -447,7 +486,7 @@ class DeliveryCoordinator:
                             "ORDER BY o.due_at,o.intent_id LIMIT 1 FOR UPDATE OF o SKIP LOCKED"
                         ),
                         {
-                            "generation": self.generation,
+                            "generation": generation,
                             "history": self.delivery.store.settings.history_retention_seconds,
                         },
                     )
@@ -472,10 +511,10 @@ class DeliveryCoordinator:
                         "seconds',"
                         "due_at=clock_timestamp()+interval '1 second' WHERE intent_id=:id"
                     ),
-                    {"id": row["intent_id"], "generation": self.generation, "attempt": attempt},
+                    {"id": row["intent_id"], "generation": generation, "attempt": attempt},
                 )
             # A slow commit cannot outlive the conservative monotonic lease.
-            if time.monotonic() >= self._valid_until:
+            if time.monotonic() >= self._valid_until or generation != self.generation:
                 raise ServiceFault("coordinator_fenced")
             with self.delivery.store.pools.ordinary.begin() as connection:
                 require_record(self.delivery.store, connection, "outbox", str(row["intent_id"]))
@@ -485,6 +524,9 @@ class DeliveryCoordinator:
                     pinned=row["history_delete_by"],
                     local_seconds=self.delivery.store.settings.history_retention_seconds,
                 )
+                self.fence(connection, generation)
+            if time.monotonic() >= self._valid_until or generation != self.generation:
+                raise ServiceFault("coordinator_fenced")
             receipt = transport(dict(row["body"]))
             validate_record("ApiReceipt", receipt)
             if len(rfc8785.dumps(receipt)) > 1024:
@@ -497,7 +539,7 @@ class DeliveryCoordinator:
             ):
                 raise ServiceFault("invalid_service_response")
             with self.delivery.store.pools.ordinary.begin() as connection:
-                self.fence(connection)
+                self.fence(connection, generation)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 completed = connection.execute(
                     text(
@@ -509,7 +551,7 @@ class DeliveryCoordinator:
                     ),
                     {
                         "id": row["intent_id"],
-                        "generation": self.generation,
+                        "generation": generation,
                         "attempt": attempt,
                         "receipt": rfc8785.dumps(receipt).decode(),
                     },

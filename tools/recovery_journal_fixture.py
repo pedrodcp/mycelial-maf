@@ -46,6 +46,34 @@ os.chmod('/socket',0o750)
 
 _SERVER = """
 import os, runpy, sys
+fault, max_files = sys.argv[1:]
+if max_files:
+    from mycelial.services import recovery_journal_custodian
+
+    recovery_journal_custodian.MAX_FILES = int(max_files)
+if fault == 'terminal_rename':
+    replace = os.replace
+
+    def interrupt_terminal(source, target, **kwargs):
+        if target.startswith('registry-proof-'):
+            os._exit(8)
+        return replace(source, target, **kwargs)
+
+    os.replace = interrupt_terminal
+elif fault:
+    from mycelial.services.recovery_journal_custodian import JournalCustodian
+    from mycelial.services.settings import ServiceFault
+
+    atomic = JournalCustodian._atomic
+
+    def block_publication(self, directory, name, model, limit, **kwargs):
+        floor = name == 'registry-floor.json' and getattr(model, 'transitionId', None) is not None
+        terminal = name.startswith('registry-proof-')
+        if (fault == 'floor' and floor) or (fault == 'terminal' and terminal):
+            raise ServiceFault('journal_unavailable')
+        return atomic(self, directory, name, model, limit, **kwargs)
+
+    JournalCustodian._atomic = block_publication
 with open('/custodian/server.pid','w',encoding='ascii') as target:
     target.write(str(os.getpid()))
 sys.argv = ['recovery-journal','serve','--config','/custodian/serve.json']
@@ -351,7 +379,12 @@ class RecoveryJournalFixture:
             )
         return result
 
-    def start_custodian(self) -> None:
+    def start_custodian(
+        self,
+        *,
+        registry_fault: Literal["floor", "terminal", "terminal_rename"] | None = None,
+        max_files: int | None = None,
+    ) -> None:
         """Launch the real installed server as the separate custodian UID."""
         self._run(
             "exec",
@@ -363,6 +396,8 @@ class RecoveryJournalFixture:
             "-I",
             "-c",
             _SERVER,
+            registry_fault or "",
+            str(max_files) if max_files is not None else "",
         )
         ready = """
 import os, socket, time
@@ -477,7 +512,9 @@ raise SystemExit(7)
         self.stop_custodian()
         self.start_custodian()
 
-    def snapshot_journal(self, kind: Literal["segments", "anchors"]) -> dict[str, str]:
+    def snapshot_journal(
+        self, kind: Literal["segments", "anchors"], *, stream_id: str | None = None
+    ) -> dict[str, str]:
         """Copy only bounded opaque journal/anchor bytes as the privileged fixture operator.
 
         This is fault injection, not a producer/read API. No key or configuration
@@ -492,7 +529,10 @@ result={}
 total=0
 for name in sorted(os.listdir(directory)):
     allowed=(re.fullmatch(re.escape(stream)+r'\.1\.[0-9]{8}\.jsonl',name)
-             if kind=='segments' else name in (stream+'.1.anchor.json','registry-floor.json'))
+             if kind=='segments' else
+             name in (stream+'.1.anchor.json','registry-floor.json','registry-intent.json')
+             or re.fullmatch(r'registry-proof-[0-9]{1,16}\.json',name)
+             or re.fullmatch(r'\.registry-[0-9a-f]{32}\.part',name))
     if not allowed:
         continue
     assert len(result)<32
@@ -519,7 +559,7 @@ print(json.dumps(result))
             "-c",
             snapshot,
             kind,
-            self.stream_id,
+            stream_id if stream_id is not None else self.stream_id,
         )
         value = json.loads(result.stdout)
         if not isinstance(value, dict) or any(
@@ -575,7 +615,9 @@ os.close(directory)
             content=json.dumps(snapshot),
         )
 
-    def start_must_fail(self) -> None:
+    def start_must_fail(
+        self, *, registry_fault: Literal["floor", "terminal"] | None = None
+    ) -> None:
         """Require the real operator daemon to reject custody, not merely time out a client."""
         try:
             result = self._run(
@@ -587,6 +629,8 @@ os.close(directory)
                 "-I",
                 "-c",
                 _SERVER,
+                registry_fault or "",
+                "",
                 check=False,
                 timeout=5,
             )

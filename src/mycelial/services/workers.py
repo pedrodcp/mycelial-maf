@@ -660,15 +660,8 @@ class WorkerStore:
         ):
             raise ServiceFault("job_authority_unavailable", 403)
         session, job = row["session"], row["job"]
-        current = connection.execute(
-            text(
-                "SELECT generation FROM control.coordinator "
-                "WHERE singleton AND expires_at>clock_timestamp()"
-            )
-        ).scalar_one_or_none()
         if (
-            current != row["coordinator_generation"]
-            or opaque.coordinator_generation != current
+            opaque.coordinator_generation != row["coordinator_generation"]
             or session["state"] != "active"
             or session["generation"] != job["generation"]
             or opaque.generation != job["generation"]
@@ -676,6 +669,14 @@ class WorkerStore:
             or job["state"] not in {"starting", "running"}
             or datetime.now(UTC) >= datetime.fromisoformat(session["expiresAt"])
         ):
+            raise ServiceFault("job_authority_unavailable", 403)
+        try:
+            generation = self.work.fence_under_storage(connection, opaque.coordinator_generation)
+        except ServiceFault as error:
+            if error.code == "coordinator_fenced":
+                raise ServiceFault("job_authority_unavailable", 403) from None
+            raise
+        if generation != opaque.coordinator_generation:
             raise ServiceFault("job_authority_unavailable", 403)
         require_launch_publication(self.store, connection, row["task_id"])
         task, request = self._task(connection, row["task_id"])
@@ -1023,7 +1024,7 @@ class WorkerStore:
             raise ServiceFault("payload_too_large", 413)
 
         def authorize(connection: Connection) -> None:
-            self.work.fence(connection, session.coordinator_generation)
+            self.work.fence_under_storage(connection, session.coordinator_generation)
             current = connection.execute(
                 text(
                     "SELECT holder,session_active,session_sha256,job "
@@ -1042,6 +1043,7 @@ class WorkerStore:
                 raise ServiceFault("job_authority_unavailable", 403)
 
         with self.store.pools.ordinary.begin() as connection:
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             authorize(connection)
             row = (
                 connection.execute(
