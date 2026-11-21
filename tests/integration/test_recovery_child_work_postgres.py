@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
+from mycelial.services.recovery_child_change_types import provider_decision_subject
 from tests.integration.test_scheduling_postgres import task
 from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
@@ -84,13 +85,14 @@ def test_withdrawn_decisions_are_published_before_a_read_returns_them(
     # An exact retry returns the same receipt and records no second change.
     assert e.client.deliver(withdrawal) == receipt
     assert e.client.request(request)["decision"] == "withdrawn"
-    first = _relays(e, request)
+    subject = provider_decision_subject(message["senderAgentId"], request)
+    first = _relays(e, subject)
     assert [row["operation"] for row in first] == ["request_withdrawn"]
     assert first[0]["published"] and first[0]["after"]["withdrawalRecorded"] is True
     assert "message" not in first[0]["after"]
     e.client.deliver(message, disclosure_receipt=permission)
     assert e.client.request(request)["decision"] == "withdrawn"
-    second = _relays(e, request)
+    second = _relays(e, subject)
     assert [row["operation"] for row in second] == ["request_withdrawn", "request_withdrawn"]
     assert all(row["published"] for row in second)
     assert second[1]["after"]["messageSha256"] != second[0]["after"]["messageSha256"]

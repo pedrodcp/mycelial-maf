@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, Self
+from uuid import UUID, uuid5
 
 import rfc8785
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -200,8 +201,26 @@ class ParentBindingState(_ChildFacts):
         return self
 
 
+# Dedicated namespace for provider-decision journal subjects (ticket 46, N3).
+PROVIDER_DECISION_NAMESPACE = UUID("6f1d3c2a-9b4e-4f7a-8c1d-2e5b7a9c0d43")
+
+
+def provider_decision_subject(requester: str | UUID, request: str | UUID) -> UUID:
+    """Name one provider decision by its full (requester, request) key.
+
+    ``control.work_requests`` is keyed by both identities, and a requester
+    chooses its own request IDs. Keying the journal subject by the request ID
+    alone would let one authenticated peer pick another requester's request ID
+    and block that requester's decisions with a pending change or gap. The
+    subject is a deterministic UUIDv5 over both canonical identities, re-shaped
+    as a UUIDv4 because journal entity identities accept only version 4.
+    """
+    derived = uuid5(PROVIDER_DECISION_NAMESPACE, f"{UUID(str(requester))}/{UUID(str(request))}")
+    return UUID(bytes=derived.bytes, version=4)
+
+
 class ProviderDecisionState(_ChildFacts):
-    """Provider-side request decision, keyed by the requester's request identity."""
+    """Provider-side request decision; its subject is ``provider_decision_subject``."""
 
     kind: Literal["provider_decision"] = "provider_decision"
     requesterId: ChildId
@@ -484,7 +503,7 @@ def _subject(state: ChildState) -> str:
     if isinstance(state, ParentBindingState):
         return state.parentTaskId
     if isinstance(state, ProviderDecisionState):
-        return state.requestId
+        return str(provider_decision_subject(state.requesterId, state.requestId))
     return state.taskId
 
 

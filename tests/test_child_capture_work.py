@@ -33,6 +33,7 @@ from mycelial.services.recovery_child_change_types import (
     ProviderDecisionState,
     TaskCancellationState,
     mandatory_rule,
+    provider_decision_subject,
 )
 from mycelial.services.recovery_child_changes import ChildCapture, PreparedChild
 from mycelial.services.settings import ServiceFault
@@ -483,6 +484,38 @@ def _request(**decision: Any) -> dict[str, Any]:
     }
 
 
+def _subject(row: dict[str, Any]) -> UUID:
+    return provider_decision_subject(row["requester_id"], row["request_id"])
+
+
+def test_two_requesters_reusing_one_request_id_get_independent_subjects() -> None:
+    capture = FakeCapture(custody=False)
+    work = _work(capture)
+    victim, attacker = _request(), _request()
+    # The attacker reuses the victim's request ID under its own requester ID.
+    attacker["request_id"] = victim["request_id"]
+    attacker["decision"]["requestId"] = victim["decision"]["requestId"]
+    assert _subject(victim) != _subject(attacker)
+    assert _subject(victim) == provider_decision_subject(
+        str(victim["requester_id"]), str(victim["request_id"])
+    )
+    # The attacker's withdrawal commits with a gap during custody outage.
+    work._close(cast(Any, ScriptedConnection()), attacker, "withdrawn", "x")
+    assert capture.gaps == {("work_tasks", _subject(attacker))}
+    # The victim's own negative decision is still recorded and published normally.
+    capture.custody = True
+    work._close(cast(Any, ScriptedConnection()), victim, "declined", "busy")
+    decision = dict(victim["decision"])
+    work._request_decision = lambda *args: decision  # type: ignore[method-assign]
+    assert work.request(cast(Any, None), victim["request_id"])["decision"] == "declined"
+    assert capture.prepared[-1].subjectId == str(_subject(victim))
+    # The attacker's own reads stay denied by its gap.
+    blocked = dict(attacker["decision"])
+    work._request_decision = lambda *args: blocked  # type: ignore[method-assign]
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        work.request(cast(Any, None), attacker["request_id"])
+
+
 def test_provider_decline_is_captured_as_closed_facts_without_free_text() -> None:
     capture = FakeCapture()
     work = _work(capture)
@@ -508,8 +541,8 @@ def test_withdrawal_and_expiry_commit_with_a_gap_during_outage() -> None:
     work._close(cast(Any, ScriptedConnection()), expired, "expired", "deadline_elapsed")
     assert capture.prepared[0].operation == "request_withdrawn"
     assert capture.prepared[1].operation == "provider_decision_closed"
-    assert ("work_tasks", withdrawn["request_id"]) in capture.gaps
-    assert ("work_tasks", expired["request_id"]) in capture.gaps
+    assert ("work_tasks", _subject(withdrawn)) in capture.gaps
+    assert ("work_tasks", _subject(expired)) in capture.gaps
     assert withdrawn["decision"]["decision"] == "withdrawn"
     assert expired["decision"]["decision"] == "expired"
 
@@ -538,7 +571,7 @@ def test_request_read_returns_a_negative_decision_only_after_its_terminal() -> N
     # A pending decision needs no N3 terminal.
     pending = _request()
     work._request_decision = lambda *args: dict(pending["decision"])  # type: ignore[method-assign]
-    capture.gaps.add(("work_tasks", pending["request_id"]))
+    capture.gaps.add(("work_tasks", _subject(pending)))
     assert work.request(cast(Any, None), pending["request_id"])["decision"] == "pending"
 
 
@@ -559,7 +592,7 @@ def test_tombstone_projection_binds_the_withdrawal_message() -> None:
     plan = ChildChangePlan(
         operation="request_withdrawn",
         changeId=str(change_key(request, "request_withdrawn", pending)),
-        subjectId=str(request),
+        subjectId=str(provider_decision_subject(requester, request)),
         mandatory=True,
         before=pending,
     )

@@ -43,7 +43,11 @@ from mycelial.services.recovery_capacity_accounting import (
     capacity_state,
 )
 from mycelial.services.recovery_capacity_accounting_types import CapacityAccountingState
-from mycelial.services.recovery_child_change_types import ChildOperation, ProviderDecisionState
+from mycelial.services.recovery_child_change_types import (
+    ChildOperation,
+    ProviderDecisionState,
+    provider_decision_subject,
+)
 from mycelial.services.recovery_child_changes import MAX_HISTORY_SUBJECTS
 from mycelial.services.recovery_first_bound import require_first_bound
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
@@ -375,7 +379,7 @@ class WorkStore:
             self.store,
             connection,
             operation,
-            row["request_id"],
+            provider_decision_subject(row["requester_id"], row["request_id"]),
             lambda: provider_decision_state(row, before),
             fallback=f"{row['requester_id']}:{before['revision']}",
             lock=lambda: self._lock_decision(connection, row),
@@ -928,7 +932,7 @@ class WorkStore:
                         self.store,
                         connection,
                         "request_withdrawn",
-                        request,
+                        provider_decision_subject(sender, request),
                         lambda: provider_decision_state(
                             tombstone, {"decision": "pending", "revision": 0}
                         ),
@@ -1218,7 +1222,10 @@ class WorkStore:
         child_subject = (
             UUID(message["payload"]["taskRef"]["taskId"])
             if message["kind"] == "task.cancel"
-            else UUID(message["payload"]["requestId"])
+            # N3 subjects carry the requester so one peer cannot block another's.
+            else provider_decision_subject(
+                message["senderAgentId"], message["payload"]["requestId"]
+            )
             if message["kind"] in {"work.request", "work.withdraw"}
             else None
         )
@@ -1462,7 +1469,7 @@ class WorkStore:
                             self.store,
                             connection,
                             decision_operation(decision["decision"]),
-                            row["request_id"],
+                            provider_decision_subject(row["requester_id"], row["request_id"]),
                             lambda: provider_decision_state(
                                 row, {"decision": "pending", "revision": 0}
                             ),
@@ -2030,7 +2037,9 @@ class WorkStore:
         result = self._request_decision(identity, request, requester)
         if result["decision"] != "pending":
             try:
-                self._require_child_published(request)
+                self._require_child_published(
+                    provider_decision_subject(result["requesterAgentId"], request)
+                )
             except SQLAlchemyError:
                 raise ServiceFault("storage_unavailable") from None
         return result

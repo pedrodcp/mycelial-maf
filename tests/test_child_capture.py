@@ -25,6 +25,7 @@ from mycelial.services.recovery_child_change_types import (
     ProviderDecisionState,
     TaskCancellationState,
     mandatory_rule,
+    provider_decision_subject,
 )
 from mycelial.services.recovery_child_changes import ChildCapture, PreparedChild
 from mycelial.services.recovery_journal import (
@@ -121,7 +122,7 @@ def _plan(operation: Any, before: Any, **changes: Any) -> ChildChangePlan:
             if isinstance(before, (AttemptState, GoalWorkState, DelegationState))
             else before.parentTaskId
             if isinstance(before, ParentBindingState)
-            else before.requestId
+            else str(provider_decision_subject(before.requesterId, before.requestId))
             if isinstance(before, ProviderDecisionState)
             else before.taskId
         )
@@ -626,7 +627,11 @@ def test_unavailable_custody_denies_ordinary_changes_and_gaps_mandatory_ones() -
     key = uuid4()
     # The always-mandatory flag is applied even when the caller omits it.
     prepared = capture.prepare(
-        connection, "request_withdrawn", UUID(decision.requestId), key, decision
+        connection,
+        "request_withdrawn",
+        provider_decision_subject(decision.requesterId, decision.requestId),
+        key,
+        decision,
     )
     assert isinstance(prepared, PreparedChild)
     assert prepared.mandatory and prepared.receipt is None and prepared.key == key
@@ -646,7 +651,7 @@ def test_unavailable_custody_denies_ordinary_changes_and_gaps_mandatory_ones() -
     assert "recovery_child_gaps" in sql
     assert parameters == {
         "family": "work_tasks",
-        "subject": UUID(decision.requestId),
+        "subject": provider_decision_subject(decision.requesterId, decision.requestId),
         "change": key,
     }
     # A gap never hides a result that is not the prepared restriction.
@@ -703,3 +708,22 @@ def test_withdrawal_closure_records_whether_a_tombstone_exists() -> None:
     plan.validate_completion(closed.model_copy(update={"withdrawalRecorded": True}))
     with pytest.raises(ValueError, match="child_provider_withdrawal"):
         plan.validate_completion(closed.model_copy(update={"decision": "expired"}))
+
+
+def test_provider_decision_subject_binds_requester_and_request() -> None:
+    requester, other, request = _id(), _id(), _id()
+    subject = provider_decision_subject(requester, request)
+    assert subject == provider_decision_subject(UUID(requester), UUID(request))
+    assert subject.version == 4 and str(subject) not in {requester, request}
+    assert subject != provider_decision_subject(other, request)
+    assert subject != provider_decision_subject(request, requester)
+    decision = ProviderDecisionState(
+        requesterId=requester,
+        requestId=request,
+        messageSha256="c" * 64,
+        decision="pending",
+        revision=1,
+    )
+    with pytest.raises(ValidationError, match="child_subject_mismatch"):
+        _plan("request_withdrawn", decision, subjectId=request)
+    assert _plan("request_withdrawn", decision).subjectId == str(subject)
