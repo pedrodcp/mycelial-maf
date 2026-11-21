@@ -60,6 +60,19 @@ image and its verified unshared cache records
 `wzxf2gktodqvcpstxistgrvul` and `lqybab8mabheqrfus5co1eybu`.
 The source archive and logs stay available. VM disk use falls to 76 percent.
 
+## Candidate `474c024`
+
+The first native check rejects a machine-specific path in this evidence file.
+Resolve the main checkout from Git. Reuse the unchanged installed wheel and
+rerun the full quality check. It passes 525 tests with 831 opt-in skips in
+177.72 seconds. The full retry takes 185.85 seconds.
+
+The first installed group passes the owner approval and configuration claim
+cases. The expiry and source-loss case reaches signed restore replay. Its
+assertion incorrectly compares two challenges and signed checkpoint headers.
+Retry with identical records and stable checkpoint head, completion and scope.
+The group takes 137.39 seconds.
+
 ## Pinned native commands
 
 Use the source commit in the results below. Install the wheel from a full
@@ -67,7 +80,8 @@ archive.
 
 ```sh
 git archive --format=tar.gz -o "/tmp/mycelial-ticket45-$pin.tar.gz" "$pin"
-project='/Users/pepinhei/Documents/ChatGPT/multi-agent-framework'
+project_git=$(git rev-parse --path-format=absolute --git-common-dir)
+project=${project_git%/.git}
 archive="/tmp/mycelial-ticket45-$pin.tar.gz"
 candidate=$(mktemp -d "/tmp/mycelial-ticket45-$pin-native.XXXXXX")
 shasum -a 256 "$archive"
@@ -116,3 +130,37 @@ df -P /var/lib/docker
 
 The package verifier compares each tracked file to the wheel and service
 container. The archive pins both the test code and the fixture settings.
+
+### Serial Linux groups
+
+```sh
+export MYCELIAL_FIXTURE_DATABASE_MIB=512 MYCELIAL_FIXTURE_AGENT_CPUS=2
+export MYCELIAL_RECOVERY_ACTION_LIFECYCLE_INTEGRATION=1 MYCELIAL_RECOVERY_BROKER_CHANGES_INTEGRATION=1
+export MYCELIAL_RECOVERY_ACTION_INTEGRATION=1 MYCELIAL_CONFIGURATION_CLAIMS_INTEGRATION=1
+export MYCELIAL_RECOVERY_APPROVED_ACTION_INTEGRATION=1 MYCELIAL_RECOVERY_ACTION_OUTCOME_INTEGRATION=1
+export MYCELIAL_AUTHORITY_INTEGRATION=1 MYCELIAL_RECOVERY_HISTORY_WORK_INTEGRATION=1
+export MYCELIAL_RECOVERY_APPROVED_ACCEPTANCE_INTEGRATION=1 MYCELIAL_BACKUP_EXPORT_INTEGRATION=1
+result=0
+run_group() {
+    name=$1
+    shift
+    /usr/bin/time -p .venv/bin/python -m pytest -vv --tb=short --no-showlocals \
+        -p no:cacheprovider --durations=20 \
+        --junitxml="/tmp/mycelial-ticket45-$pin-$name-linux.xml" "$@" || result=1
+}
+run_group approval \
+    tests/integration/test_recovery_action_approval_postgres.py \
+    tests/integration/test_configuration_claims_postgres.py::test_copy_claim_waits_for_atomic_approval_terminal
+run_group broker tests/integration/test_recovery_broker_changes_postgres.py
+run_group disclosure tests/integration/test_recovery_disclosure_action_postgres.py
+run_group requester \
+    tests/integration/test_recovery_history_work_postgres.py::test_requester_republishes_exact_approval_and_spends_it_with_claim
+run_group compatibility \
+    tests/integration/test_recovery_action_postgres.py::test_action_claim_is_independently_durable_before_destination_effect \
+    tests/integration/test_recovery_approved_action_postgres.py::test_owner_grant_consumption_and_claim_have_custody_before_effect \
+    tests/integration/test_recovery_action_outcome_postgres.py::test_observed_action_receipt_has_independent_custody_before_acknowledgement \
+    tests/integration/test_recovery_approved_acceptance_postgres.py::test_owner_approval_consumption_and_task_acceptance_share_independent_custody \
+    tests/integration/test_control_backup_export_postgres.py::test_operator_export_streams_bound_configuration_and_denies_private_base_tables \
+    tests/integration/test_control_backup_export_postgres.py::test_network_metadata_export_preserves_identity_pins_without_copying_capability_body
+exit "$result"
+```

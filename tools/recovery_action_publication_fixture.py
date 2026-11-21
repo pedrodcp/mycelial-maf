@@ -18,7 +18,10 @@ _action_release = _ActionPath({release!r})
 
 def _action_hold_terminal(client, receipt, capsule):
     plan = getattr(capsule, 'plan', None)
-    if getattr(plan, 'operation', None) == _action_operation and not _action_release.exists():
+    selected = getattr(plan, 'operation', None)
+    if capsule.kind == 'first_retention_bound':
+        selected = capsule.boundPlan.recordRef.recordKind
+    if selected == _action_operation and not _action_release.exists():
         raise _ActionFault('journal_unavailable')
     return _action_original_commit(client, receipt, capsule)
 

@@ -81,12 +81,13 @@ class DisclosureStore:
         for permit in permits:
             self.authority.assert_current(connection, permit)
 
-    def _load(self, connection: Connection, identifier: UUID) -> dict[str, Any]:
+    @staticmethod
+    def _control(connection: Connection, identifier: UUID) -> dict[str, Any]:
         row = (
             connection.execute(
                 text(
-                    "SELECT d.*,p.request FROM control.disclosure_decisions d LEFT JOIN "
-                    "payload.disclosure_decisions p USING(disclosure_id) WHERE d.disclosure_id=:id"
+                    "SELECT *,expires_at<=clock_timestamp() AS elapsed "
+                    "FROM control.disclosure_decisions WHERE disclosure_id=:id"
                 ),
                 {"id": identifier},
             )
@@ -95,6 +96,10 @@ class DisclosureStore:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
+        return dict(row)
+
+    def _load_request(self, connection: Connection, row: dict[str, Any]) -> dict[str, Any]:
+        identifier = row["disclosure_id"]
         require_record(self.store, connection, "disclosure_decision", str(identifier))
         require_history(
             connection,
@@ -104,10 +109,13 @@ class DisclosureStore:
             until=row["expires_at"],
             origin=row["origin_artifact_id"],
         )
-        if row["request"] is None:
+        stored = connection.execute(
+            text("SELECT request FROM payload.disclosure_decisions WHERE disclosure_id=:id"),
+            {"id": identifier},
+        ).scalar_one_or_none()
+        if stored is None:
             raise ServiceFault("content_expired", 410)
-        result = dict(row)
-        request = dict(result["request"])
+        request = dict(stored)
         validate_record("DisclosureRequest", request)
         if (
             disclosure_digest(request) != row["request_sha256"]
@@ -120,8 +128,7 @@ class DisclosureStore:
             or request["originRef"]["artifactId"] != str(row["origin_artifact_id"])
         ):
             raise ServiceFault("disclosure_unavailable")
-        result["request"] = request
-        return result
+        return {**row, "request": request}
 
     @staticmethod
     def _record(row: dict[str, Any]) -> dict[str, Any]:
@@ -242,8 +249,6 @@ class DisclosureStore:
         now = datetime.now(UTC)
         if now >= row["expires_at"]:
             row["state"] = "expired"
-        elif not self._local_policy_matches(connection, row):
-            row["state"] = "revoked"
         else:
             source = self.origins.describe(connection, row["origin_artifact_id"])
             if (
@@ -288,26 +293,19 @@ class DisclosureStore:
         self._save(connection, row)
         self.actions.record(connection, prepared, row)
 
-    def _expire(self, connection: Connection, identifier: UUID) -> dict[str, Any] | None:
-        """Apply elapsed local denial before requiring private or signed evidence."""
-        row = (
-            connection.execute(
-                text(
-                    "SELECT * FROM control.disclosure_decisions WHERE disclosure_id=:id "
-                    "AND expires_at<=clock_timestamp()"
-                ),
-                {"id": identifier},
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if row is None:
-            return None
-        expired = dict(row)
-        if expired["state"] in {"pending", "approved"}:
-            expired["state"] = "expired"
-            self._commit_advance(connection, dict(row), expired, datetime.now(UTC))
-        return expired
+    def _restrict_local(self, connection: Connection, row: dict[str, Any]) -> bool:
+        """Close a known local denial without loading or proving private history."""
+        if row["state"] not in {"pending", "approved"}:
+            return False
+        before = row.copy()
+        if row["elapsed"]:
+            row["state"] = "expired"
+        elif not self._local_policy_matches(connection, row):
+            row["state"] = "revoked"
+        else:
+            return False
+        self._commit_advance(connection, before, row, datetime.now(UTC))
+        return True
 
     def _refresh(
         self,
@@ -320,12 +318,17 @@ class DisclosureStore:
         for _ in range(3):
             with self.store.pools.ordinary.begin() as connection:
                 authorize(connection)
-                expired = self._expire(connection, identifier)
-                row = expired if expired is not None else self._load(connection, identifier)
+                row = self._control(connection, identifier)
                 if verify is not None:
                     verify(row)
+                if self._restrict_local(connection, row):
+                    # Commit the restrictive write before private proof can fail.
+                    continue
+                expired = row["elapsed"]
+                if not expired:
+                    row = self._load_request(connection, row)
                 try:
-                    if expired is None:
+                    if not expired:
                         self._advance(connection, row)
                     self.actions.require(connection, row)
                 except ServiceFault as error:
@@ -333,7 +336,7 @@ class DisclosureStore:
                     if error.code != "journal_capture_pending" or marker is None:
                         raise
                 else:
-                    if expired is None:
+                    if not expired:
                         return row
                     marker = None
             if marker is None:
@@ -660,10 +663,12 @@ class DisclosureStore:
 
             with self.store.pools.ordinary.begin() as connection:
                 authorize(connection)
-                row = self._load(connection, identifier)
+                row = self._control(connection, identifier)
                 verify(row)
-                if row["revision"] == prior["revision"] and row["claim_id"] is None:
-                    self._claim_current(connection, row)
+                if not self._restrict_local(connection, row) and (
+                    row["revision"] == prior["revision"] and row["claim_id"] is None
+                ):
+                    self._claim_current(connection, self._load_request(connection, row))
             current = self._refresh(identifier, authorize, verify=verify)
             if current["state"] != "approved" or current["claim_id"] is None:
                 raise ServiceFault("disclosure_unavailable", 403)

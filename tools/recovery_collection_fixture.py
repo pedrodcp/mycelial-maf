@@ -247,6 +247,14 @@ try:
         result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
     elif value['operation']=='activate_definition':
         result=PolicyStore(store).change(identity,rfc8785.dumps(value['command']))
+    elif value['operation']=='publish_approval':
+        from mycelial.services.approvals import ApprovalStore
+        identifier=UUID(value['approvalId'])
+        with pools.control.begin() as connection:
+            store.authorize(connection,identity.principal_id,'owner:records:read',identity.receiver_id)
+            store.assert_identity_current(connection,identity)
+        ApprovalStore(store).publish(identifier)
+        result={'published':True}
     elif value['operation']=='list_approvals':
         from mycelial.services.approvals import ApprovalStore
         from mycelial.services.pagination import PageQuery

@@ -303,7 +303,8 @@ def task_effect_state(store: ControlStore, connection: Connection, task: UUID) -
                 "a.action_key_sha256,a.request_sha256,a.body_sha256,a.claim_id,a.claimed_at,"
                 "a.receipt,a.result_sha256,a.recovery_receipt_id,"
                 "r.receipt AS known_effect,r.recovery_change_id "
-                "FROM (SELECT * FROM control.broker_actions WHERE task_id=:task LIMIT :take) a "
+                "FROM (SELECT * FROM control.broker_actions WHERE task_id=:task "
+                "AND claim_id IS NOT NULL LIMIT :take) a "
                 "LEFT JOIN control.action_reconciliations r ON r.action_id=a.action_id "
                 "AND r.request_sha256=a.request_sha256"
             ),
@@ -316,8 +317,6 @@ def task_effect_state(store: ControlStore, connection: Connection, task: UUID) -
         return "unknown"
     applied = False
     for item in rows:
-        if item["claim_id"] is None:
-            continue
         row = dict(item)
         receipt = row["known_effect"]
         if receipt is None:

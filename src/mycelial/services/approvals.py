@@ -271,9 +271,14 @@ class ApprovalStore:
         self._require_capture(connection, self._load(connection, identifier))
 
     def publish(self, identifier: UUID) -> None:
-        """Complete a retained approval relay outside its owning transaction."""
+        """Advance local denials and complete an authorized exact relay."""
         with self.store.pools.control.begin() as connection:
-            key = self._load(connection, identifier)["recovery_change_id"]
+            self._lock(connection)
+            row = self._load(connection, identifier)
+            if self._advance(connection, row):
+                # The new safety transaction publishes after its local commit.
+                return
+            key = row["recovery_change_id"]
         if key is not None:
             self.capture.publish(key)
 
@@ -542,19 +547,26 @@ class ApprovalStore:
             self._save_transition(connection, retained, prepared)
             return record
 
-        def publish() -> None:
-            self.capture.publish(change)
-            with self.store.pools.control.begin() as connection:
-                self._require_capture(connection, self._load(connection, identifier))
-
-        return CommandLedger(self.store, safety=revoking).execute(
+        result = CommandLedger(self.store, safety=revoking).execute(
             identity,
             target,
             content,
             lock_revision=revision,
             mutate=mutate,
-            after_commit=publish,
+            after_commit=lambda: self.capture.publish(change),
         )
+        try:
+            with self.store.pools.control.begin() as connection:
+                current = self._load(connection, identifier)
+                self.capture.require_result(
+                    connection,
+                    change,
+                    _digest(result),
+                    expected=current["recovery_change_id"] == change,
+                )
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+        return result
 
     def ready(self, connection: Connection, identifier: UUID, binding: dict[str, Any]) -> bool:
         """Keep pending proposals pending; terminal or mismatched authority cannot dispatch."""

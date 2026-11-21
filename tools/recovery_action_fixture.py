@@ -240,6 +240,15 @@ try:
             'definitionRef':definition_reference(body),'command':'activate'}).encode())
         print(json.dumps({'configured':True}))
         raise SystemExit(0)
+    if value.get('operation')=='grantApproval':
+        identity=AuthenticatedIdentity(UUID(value['ownerPrincipalId']),UUID(settings.instance_id),
+            'harness','fresh')
+        approval=UUID(value['approvalId'])
+        result=broker.approvals.change(identity,approval,json.dumps({
+            'commandId':str(uuid4()),'approvalId':str(approval),
+            'expectedRevision':value['expectedRevision'],'command':'grant'}).encode())
+        print(json.dumps({'state':result['state']}))
+        raise SystemExit(0)
     if value.get('operation') in {'reconcileEffect','actionLedger'}:
         from types import SimpleNamespace
         from mycelial.services.recovery import ExecutionRecovery

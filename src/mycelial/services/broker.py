@@ -816,20 +816,26 @@ class ProtectedBroker:
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
-                original = self._owned(connection, context, identifier)[0]
+                original, original_body, _ = self._owned(connection, context, identifier)
             # Resume may complete the original committed claim's publication,
             # never consume its grant or dispatch again. No SQL lock spans RPC.
-            self._publish_retained(original)
-            with self.store.pools.ordinary.begin() as connection:
-                self._lock(connection)
-                context = self._context(connection, session)
-                record, body, row = self._owned(connection, context, identifier)
-                self._require_retained(connection, record)
-                if any(row[key] is not None for key in ("claim_id", "receipt", "result_sha256")):
-                    return record
-                if "approvalRef" not in record.intent:
-                    raise ServiceFault("approval_unavailable", 403)
-                manifest = self.registry.resolve(record.intent["adapterRef"])
+            try:
+                self._publish_retained(original)
+                with self.store.pools.ordinary.begin() as connection:
+                    self._lock(connection)
+                    context = self._context(connection, session)
+                    record, body, row = self._owned(connection, context, identifier)
+                    self._require_retained(connection, record)
+                    if any(
+                        row[key] is not None for key in ("claim_id", "receipt", "result_sha256")
+                    ):
+                        return record
+                    if "approvalRef" not in record.intent:
+                        raise ServiceFault("approval_unavailable", 403)
+                    manifest = self.registry.resolve(record.intent["adapterRef"])
+            except ServiceFault as error:
+                self._retain_claim_refusal(identifier, original_body, error, resume_session=session)
+                raise
             return self._dispatch(session, identifier, body, manifest)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -894,18 +900,28 @@ class ProtectedBroker:
         return self.authority.verify(self.agent, UUID(body["peerAgentId"]))
 
     def _retain_claim_refusal(
-        self, identifier: UUID, body: dict[str, Any], error: ServiceFault
+        self,
+        identifier: UUID,
+        body: dict[str, Any],
+        error: ServiceFault,
+        *,
+        resume_session: object | None = None,
     ) -> None:
         """Keep a definite original no-send decision separate from pending authority."""
+        if self.store.settings.recovery_action_journal_profile is None:
+            return
         terminal = {"authority_expired", "membership_removed", "policy_denied"}
-        if self.store.settings.recovery_action_journal_profile is None or error.code not in (
-            terminal
-            | {
+        if resume_session is None:
+            if error.code not in terminal | {
+                "approval_path_changed",
                 "approval_unavailable",
                 "journal_capture_pending",
                 "membership_not_approved",
                 "policy_unavailable",
-            }
+            }:
+                return
+        elif "approvalRef" not in body.get("intent", {}) or not (
+            error.code.startswith("journal_") or error.code == "approval_unavailable"
         ):
             return
         with self.store.pools.ordinary.begin() as connection:
@@ -919,11 +935,35 @@ class ProtectedBroker:
             ):
                 return
             require_broker_proposal(self.store, connection, row, fresh=True)
-            denied = error.code in terminal or self._authority_closed(connection, body, error.code)
+            denied = (
+                self._resume_restriction(connection, resume_session, identifier, body)
+                if resume_session is not None
+                else error.code in terminal or self._authority_closed(connection, body, error.code)
+            )
         if denied:
             # Recheck the absent claim in the receipt's own locked transaction.
             # An independently pending dispatch intent remains untouched.
             self._finish(identifier, None, "failed", "confirmed_not_applied", None)
+
+    def _resume_restriction(
+        self, connection: Connection, session: object, identifier: UUID, body: dict[str, Any]
+    ) -> bool:
+        """Recheck local denial without publishing or spending a pending grant."""
+        context = self._context(connection, session)
+        original = body["intent"]
+        if (
+            original["jobId"] != context.job["jobId"]
+            or original["generation"] != context.job["generation"]
+            or self._owned(connection, context, identifier)[1] != body
+        ):
+            return False
+        if self._authority_closed(connection, body, "approval_unavailable"):
+            return True
+        try:
+            self._guard(connection, context, body, phase="claim")
+        except ServiceFault as error:
+            return error.code in {"authority_expired", "policy_denied"}
+        return False
 
     def _authority_closed(self, connection: Connection, body: dict[str, Any], code: str) -> bool:
         """Recognize explicit restriction instead of consuming a stale or pending proof."""
@@ -950,8 +990,22 @@ class ProtectedBroker:
                 return False
             raise
         record = row["record"]
-        if record["binding"]["actionId"] != body["intent"]["actionId"]:
+        if (
+            record["binding"]["actionId"] != body["intent"]["actionId"]
+            or row["consumed_claim_id"] is not None
+            or record["state"] == "consumed"
+        ):
             return False
+        slot = activation_slot(connection, "policy")
+        if slot is not None and slot["record"]["state"] in {"active", "revoked"}:
+            current = slot["record"]
+            if (
+                current["state"] == "revoked"
+                or current["activationId"] != str(row["policy_activation_id"])
+                or current["revision"] != row["policy_revision"]
+                or current["definitionRef"] != record["binding"]["policyRef"]
+            ):
+                return True
         expiry = record.get("expiresAt", record["binding"]["authorityEndsAt"])
         return record["state"] in {"denied", "revoked", "expired"} or (
             record["state"] in {"pending", "granted"}

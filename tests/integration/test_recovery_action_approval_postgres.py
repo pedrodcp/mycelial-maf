@@ -153,7 +153,8 @@ def test_owner_approval_retries_and_outage_revocation() -> None:
         )
         assert saved["expiresAt"] == granted["expiresAt"]
         assert harness.call(revoke) == {"error": "journal_capture_pending", "status": 503}
-        assert harness.call(grant) == {"error": "journal_capture_pending", "status": 503}
+        assert harness.call(grant) == granted
+        assert harness.call(ready) == {"error": "approval_unavailable", "status": 403}
         assert _terminals(harness) == terms
 
 
@@ -199,10 +200,10 @@ def test_lazy_expiry_retains_original_grant_after_source_loss() -> None:
         )
         assert expired["expiresAt"] == grants[0]["expiresAt"]
 
-        # Lose the second owner's GET reply after its own expiry SQL, then
-        # recover that exact marker through the authorized bounded owner page.
+        # The owning retry must commit local expiry before custody fails.
+        # Recover that exact marker through the authorized owner page.
         assert harness.call(
-            {"operation": "read_approval", "approvalId": second["approvalId"]} | fault
+            {"operation": "publish_approval", "approvalId": second["approvalId"]} | fault
         ) == {"interruptedBeforeTerminal": True}
         page = harness.call({"operation": "list_approvals"})
         saved = {record["approvalId"]: record for record in page["items"]}
@@ -232,5 +233,8 @@ def test_lazy_expiry_retains_original_grant_after_source_loss() -> None:
         assert prefix["checkpoint"]["coverageScopes"] == []
         harness.operator.dispose()
         harness.source.destroy_database_volume()
-        assert read_restore_prefix(harness.journal) == prefix
-        assert PRIVATE_RECIPIENT.encode() not in rfc8785.dumps(prefix)
+        recovered = read_restore_prefix(harness.journal)
+        assert recovered.get("records") == prefix["records"], recovered.keys()
+        for field in ("headSequence", "headHash", "completeThrough", "coverageScopes"):
+            assert recovered["checkpoint"][field] == prefix["checkpoint"][field]
+        assert PRIVATE_RECIPIENT.encode() not in rfc8785.dumps(recovered)

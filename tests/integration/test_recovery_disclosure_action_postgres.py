@@ -55,6 +55,7 @@ def captured_disclosure(
     *,
     hold: str | None = None,
     hold_authority: AuthorityPublicationSlot | None = None,
+    capture_history: bool = False,
 ) -> Iterator[RecoveryJournalFixture]:
     """Enable the action profile on the existing authenticated disclosure service."""
     base = e.case[0]
@@ -68,6 +69,8 @@ def captured_disclosure(
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
             scopes = {*registration["scopes"], "action"}
+            if capture_history:
+                scopes.add("deletion")
             if hold_authority is not None:
                 scopes.add("revocation")
                 if registration["role"] == "producer":
@@ -84,6 +87,7 @@ def captured_disclosure(
             e.settings,
             journal.image,
             action_journal=journal,
+            recovery_journal=journal if capture_history else None,
             action_publication_fault=hold,
             authority_journal=journal if hold_authority is not None else None,
             authority_publication_fault=hold_authority,
@@ -274,10 +278,28 @@ def test_unpublished_policy_revocation_closes_disclosure_during_custody_outage(
     base = e.case[0]
     active = activate_sharing(e)
     request = disclosure_request(e, registered(e))
-    with captured_disclosure(e, hold_authority="policy") as journal:
-        approved = e.sender.request(request)
-        assert approved["state"] == "approved" and approved["claimState"] == "unclaimed"
-        identifier = UUID(approved["disclosureId"])
+    with captured_disclosure(
+        e, hold="disclosure_decision", hold_authority="policy", capture_history=True
+    ) as journal:
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as history:
+            e.sender.request(request)
+        assert history.value.status == 503
+        with base.operator.begin() as connection:
+            pending = connection.execute(
+                text(
+                    "SELECT d.disclosure_id,d.state,d.revision,d.claim_id,r.terminal_receipt "
+                    "FROM control.disclosure_decisions d "
+                    "JOIN payload.disclosure_decisions p USING (disclosure_id) "
+                    "JOIN control.recovery_retention_records r "
+                    "ON r.bound_plan->'recordRef'->>'recordId'=d.disclosure_id::text "
+                    "WHERE action_id=:action AND r.record_kind='disclosure_decision' "
+                    "AND r.completion IS NOT NULL"
+                ),
+                {"action": UUID(request["actionId"])},
+            ).one()
+        assert pending.state == "approved" and pending.claim_id is None
+        assert pending.terminal_receipt is None
+        identifier = pending.disclosure_id
         with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as revoke:
             e.policies.change(
                 "policy",
@@ -312,5 +334,5 @@ def test_unpublished_policy_revocation_closes_disclosure_during_custody_outage(
                 ),
                 {"id": identifier},
             ).one()
-        assert state.state == "revoked" and state.revision == approved["revision"] + 1
+        assert state.state == "revoked" and state.revision == pending.revision + 1
         assert state.claim_id is None and state.change_id is not None

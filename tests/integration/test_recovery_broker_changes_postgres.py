@@ -300,6 +300,35 @@ def test_approval_resume_records_definite_refusal_while_custody_is_unavailable(
     proposal = case.invoke({"omitProfile": False})
     assert proposal["receipt"] is None
     action = UUID(proposal["actionId"])
+    owner = uuid4()
+    with case.env.authority.operator.begin() as connection:
+        approval = connection.execute(
+            text("SELECT approval_id,record FROM control.approvals WHERE action_id=:id"),
+            {"id": action},
+        ).one()
+        connection.execute(
+            text(
+                "INSERT INTO control.principals "
+                "(principal_id,issuer,subject,client_id,kind,scopes,enabled,owner_id,agent_id,"
+                "network_id) SELECT :owner,issuer,:subject,client_id,kind,"
+                "ARRAY['owner:approval:manage'],true,owner_id,agent_id,network_id "
+                "FROM control.principals WHERE principal_id=:fixture_owner"
+            ),
+            {"owner": owner, "subject": f"test-approval-{owner}", "fixture_owner": UUID(int=301)},
+        )
+    interrupted = case.invoke(
+        {
+            "operation": "grantApproval",
+            "ownerPrincipalId": str(owner),
+            "approvalId": str(approval.approval_id),
+            "expectedRevision": approval.record["revision"],
+            "interruptActionChange": "approval_granted",
+            "omitProfile": False,
+        }
+    )
+    assert interrupted["interruptedActionChange"] == "approval_granted"
+    assert interrupted["actionId"] == str(approval.approval_id)
+    assert not case.terminals("approval_granted")
     case.configure_policy("deny")
     command = {"operation": "resume", "actionId": str(action), "omitProfile": False}
     case.journal.stop_custodian()

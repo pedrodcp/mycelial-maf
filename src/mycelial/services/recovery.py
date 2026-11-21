@@ -112,13 +112,19 @@ class ExecutionRecovery:
 
     def ledger(self, connection: Connection, task: UUID) -> tuple[str, list[dict[str, str]]]:
         """Require integrity and known effects for every action, including prior jobs."""
-        rows = connection.execute(
-            text(
-                "SELECT action_id FROM control.broker_actions "
-                "WHERE task_id=:task ORDER BY action_id"
-            ),
-            {"task": task},
-        ).scalars()
+        # The checkpoint capsule permits 64 receipt references. Refuse an
+        # oversized action set before verifying receipts under the owner lock.
+        rows = list(
+            connection.execute(
+                text(
+                    "SELECT action_id FROM control.broker_actions "
+                    "WHERE task_id=:task ORDER BY action_id LIMIT 65"
+                ),
+                {"task": task},
+            ).scalars()
+        )
+        if len(rows) > 64:
+            raise ServiceFault("external_effect_unresolved", 409)
         fingerprints, refs = [], []
         for identifier in rows:
             record, _, row = self.workers.broker._read(connection, identifier)

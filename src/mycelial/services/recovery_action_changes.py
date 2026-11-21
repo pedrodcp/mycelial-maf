@@ -487,3 +487,17 @@ class ActionChanges:
             stored = self._exact(connection, change_id)
             if stored is None or stored[0] != profile or stored[1].terminal != receipt:
                 raise ServiceFault("journal_capture_pending")
+
+    def require_result(
+        self, connection: Connection, change_id: UUID, after_sha256: str, *, expected: bool
+    ) -> None:
+        """Verify a historical command result without renewing current authority."""
+        captured = self._exact(connection, change_id)
+        if captured is None:
+            if expected:
+                raise ServiceFault("journal_capture_pending")
+            return
+        _, relay = captured
+        if relay.terminal is None or relay.capsule.afterSha256 != after_sha256:
+            raise ServiceFault("journal_capture_pending")
+        self._require_quota(connection, relay)
