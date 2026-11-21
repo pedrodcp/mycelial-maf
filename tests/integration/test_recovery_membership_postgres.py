@@ -39,7 +39,8 @@ def test_membership_suspension_has_independent_evidence_before_acknowledgement()
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["fencing", "revocation"]
+            # Ticket 41 also captures the retained reason, event, and command result.
+            producer["scopes"] = ["deletion", "fencing", "revocation"]
         journal.replace_registry(registry)
         journal.start_custodian()
         source = RecoveryNetworkDatabase.start()

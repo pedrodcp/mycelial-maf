@@ -74,6 +74,21 @@ Keep operator and migrator credentials outside service mounts. Startup checks
 the TLS pair, schema revision, database durability/privileges, exact instance
 binding, stored authority and trusted issuer keys before opening listeners.
 
+### Revocation capture
+
+Set `recovery_authority_journal_profile` to an absolute protected profile path
+to capture agent membership observations and policy or limits revisions.
+In the custodian registry, give the runtime producer the `revocation` scope and
+the `membership_observations` and `policy_activations` revocation families.
+Use the existing operator producer for identity revocation.
+Keep the runtime profile and its registered producer binding after enrollment.
+
+The agent requires signed publication before it returns a covered receipt or
+uses newly observed authority. During a custody failure, a mandatory denial
+can commit locally and return `journal_capture_pending`. The affected authority
+stays blocked when the source cannot prove prior intent.
+Capture does not enable work in a restored database.
+
 ## Provision, migrate and bootstrap
 
 Use a dedicated, separately controlled PostgreSQL cluster per owner, with a

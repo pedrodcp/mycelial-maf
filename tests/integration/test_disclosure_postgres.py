@@ -21,7 +21,7 @@ from mycelial.services.approval_client import ApprovalClient
 from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.policy_client import PolicyClient
-from mycelial.services.settings import ServiceFault
+from mycelial.services.settings import ServiceFault, ServiceSettings
 from tests.integration.test_goals_postgres import AllocationCase
 from tests.integration.test_goals_postgres import allocation_case as _allocation_case
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
@@ -108,6 +108,7 @@ class DisclosureEnvironment:
     policies: PolicyClient
     origins: OriginStore
     sessions: list[ServiceTokenClient]
+    settings: ServiceSettings
 
 
 def scope_id(e: AuthorityEnvironment, name: str) -> str:
@@ -129,7 +130,9 @@ def scope_id(e: AuthorityEnvironment, name: str) -> str:
     return identifier
 
 
-def peer_runtime(e: AuthorityEnvironment, case: AllocationCase) -> list[ServiceTokenClient]:
+def peer_runtime(
+    e: AuthorityEnvironment, case: AllocationCase
+) -> tuple[list[ServiceTokenClient], ServiceSettings]:
     import json
 
     _, _, _, peer, provider, _ = case
@@ -229,7 +232,7 @@ def peer_runtime(e: AuthorityEnvironment, case: AllocationCase) -> list[ServiceT
     )
     e.fixture.docker("stop", "--time", "1", e.service_container)
     e.service_container = start_service(e.fixture, configured, os.environ["MYCELIAL_SERVICE_IMAGE"])
-    return sessions
+    return sessions, configured
 
 
 @pytest.fixture
@@ -257,7 +260,7 @@ def disclosure_environment(allocation_case: AllocationCase) -> Iterator[Disclosu
         e.fixture.operator_request(
             "PUT", f"/clients/{owner_client['id']}/optional-client-scopes/{identifier}"
         )
-    sessions = peer_runtime(e, allocation_case)
+    sessions, settings = peer_runtime(e, allocation_case)
     owner_session = ServiceTokenClient(
         "owner-automation",
         f"{e.fixture.issuer}/protocol/openid-connect/token",
@@ -296,6 +299,7 @@ def disclosure_environment(allocation_case: AllocationCase) -> Iterator[Disclosu
             policies,
             OriginStore(e.authority.store),
             sessions,
+            settings,
         )
     finally:
         for client in clients:

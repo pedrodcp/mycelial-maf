@@ -29,6 +29,9 @@ value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':
     None if value.get('omitProfile') else '/producer/profile.json'})
+if value.get('capturePolicyAuthority') and not value.get('omitProfile'):
+    settings=settings.model_copy(update={'recovery_authority_journal_profile':
+        '/producer/profile.json'})
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),'harness','fresh')
@@ -170,6 +173,25 @@ try:
         result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
     elif value['operation']=='activate_definition':
         result=PolicyStore(store).change(identity,rfc8785.dumps(value['command']))
+    elif value['operation'] in {'grant_approval','approval_ready'}:
+        from mycelial.services.approvals import ApprovalStore
+        approval=ApprovalStore(store)
+        identifier=UUID(value['approvalId'])
+        binding=value['binding']
+        if value['operation']=='grant_approval':
+            policy=PolicyStore(store)
+            with pools.control.begin() as connection:
+                current,_=policy.current(connection,'policy')
+                binding['policyRef']=current['definitionRef']
+                snapshot=policy.decide(connection,'share.input',
+                    {'/data/classification':'internal'})
+                approval.propose(connection,identifier,binding,snapshot)
+            result=approval.change(identity,identifier,rfc8785.dumps({
+                'commandId':str(uuid4()),'approvalId':str(identifier),
+                'expectedRevision':1,'command':'grant'}))
+        else:
+            with pools.control.begin() as connection:
+                result={'ready':approval.ready(connection,identifier,binding)}
     elif value['operation']=='goal_submit':
         from mycelial.services.goals import GoalStore
         result=GoalStore(store).submit(identity,rfc8785.dumps(value['body']))

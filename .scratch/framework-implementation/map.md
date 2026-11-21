@@ -622,4 +622,18 @@ Native quality passes 524 tests with 787 explicit opt-in skips.
 Linux quality passes its full default suite. Exact counts remain in the evidence.
 Both independent reviews report zero remaining findings.
 [Final evidence](evidence/41/record-removal.md), [execution record](41-execution.md), and [review](reviews/41-code-review.md) retain exact commands and limitations.
-Integration remains pending. Other recovery producers, qualified reconciliation, and restored work retain their own tickets.
+PR #43 integrates ticket 41 at `6e67946`. Other recovery producers, qualified
+reconciliation, and restored work retain their own tickets.
+
+## Ticket 42 revocation capture
+
+[Ticket 42](issues/42-recovery-revocation-capture.md) captures agent-side
+membership observations, conflict floors, local outages, and exact policy and
+limits revisions. Signed publication gates fresh authority. Required denials
+stay effective when custody is unavailable. The operator path keeps its
+existing prior-intent requirement.
+
+[Transition matrix](42-revocation-matrix.md) and [validation](42-validation.md)
+record the checked component boundaries. Five Linux cases and 524 native
+tests pass. Ticket 49 owns epoch and live
+reconciliation. Ticket 50 owns fresh work after restore.

@@ -147,16 +147,18 @@ def test_owner_submission_is_durable_deduplicated_and_budget_controls_preserve_u
 # membership still comes from the real authority service. No caller can install it.
 
 
-@pytest.fixture
-def allocation_case(authority_environment: AuthorityEnvironment) -> Iterator[AllocationCase]:
+def prepare_allocation_case(
+    e: AuthorityEnvironment, *, acceptance_seconds: int | None = None
+) -> AllocationCase:
+    """Set up a finite root and its original authenticated claimant."""
     import rfc8785
 
     from mycelial.identity.models import AuthenticatedIdentity
+    from mycelial.limits import reference_limits
     from mycelial.services.goals import GoalStore
     from mycelial.services.policy import PolicyStore
 
     units = 5
-    e = authority_environment
     store = e.authority.store
     goals = GoalStore(store)
     owner_principal = UUID(str(getattr(e.fixture, "goal_owner_principal_id", UUID(int=301))))
@@ -200,6 +202,26 @@ def allocation_case(authority_environment: AuthorityEnvironment) -> Iterator[All
             },
         )
     policies = PolicyStore(store)
+    if acceptance_seconds is not None:
+        limits = reference_limits()
+        limits.update(
+            name="claim-capture-window", version="1", acceptanceSeconds=acceptance_seconds
+        )
+        policies.register(
+            owner, rfc8785.dumps({"commandId": str(uuid4()), "kind": "limits", "body": limits})
+        )
+        policies.change(
+            owner,
+            rfc8785.dumps(
+                {
+                    "commandId": str(uuid4()),
+                    "kind": "limits",
+                    "definitionRef": definition_reference(limits),
+                    "expectedRevision": 0,
+                    "command": "activate",
+                }
+            ),
+        )
     check = {"name": "check", "version": "1", "sha256": "a" * 64}
     definition: dict[str, Any] = {
         "definitionRef": {"name": "root-" + uuid4().hex, "version": "1", "sha256": "0" * 64},
@@ -253,6 +275,14 @@ def allocation_case(authority_environment: AuthorityEnvironment) -> Iterator[All
                 "network": UUID(e.agent_settings.network_id),
             },
         )
+    return e, goals, owner, peer, provider, goal
+
+
+@pytest.fixture
+def allocation_case(authority_environment: AuthorityEnvironment) -> Iterator[AllocationCase]:
+    import rfc8785
+
+    e, goals, owner, peer, provider, goal = prepare_allocation_case(authority_environment)
     yield e, goals, owner, peer, provider, goal
     if getattr(e.fixture, "_database_volume_destroyed", False):
         return  # The owning drill verifies actual container and anonymous-volume destruction.

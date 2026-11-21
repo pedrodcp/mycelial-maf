@@ -10,11 +10,11 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import rfc8785
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
@@ -37,6 +37,13 @@ from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy_client import definition_path
+from mycelial.services.recovery_authority import PreparedAuthorityChange
+from mycelial.services.recovery_journal import PolicySlot
+from mycelial.services.recovery_policy import (
+    PolicyActivationCapture,
+    activation_slot,
+    require_policy_publication,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
@@ -285,6 +292,33 @@ class PolicyStore:
     def _slot(kind: str, name: str) -> str:
         return kind if kind in {"policy", "limits"} else f"{kind}:{name}"
 
+    def _validate_change(
+        self, connection: Connection, command: dict[str, Any], previous: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """Check exact authority change before reservation and again before source SQL."""
+        kind, reference = command["kind"], command["definitionRef"]
+        if command["command"] == "revoke":
+            if kind in {"policy", "limits"} and (
+                previous is None or previous["definitionRef"] != reference
+            ):
+                raise ServiceFault("conflict", 409)
+            latest = self._latest(connection, kind, reference)
+            if latest is None or latest["state"] == "revoked":
+                raise ServiceFault("conflict", 409)
+            return None
+        registered = self._body(connection, reference)
+        if registered["kind"] != kind:
+            raise ServiceFault("conflict", 409)
+        self._validate(registered)
+        if kind == "limits":
+            defaults = reference_limits()
+            if any(
+                registered["body"][name] != defaults[name]
+                for name in LOCAL_FIELDS | {"replayRetentionSeconds"}
+            ):
+                raise ServiceFault("local_limit_reconfiguration_unavailable", 400)
+        return registered
+
     def change(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """CAS exact activations; revocation retains safe lifecycle under storage pressure."""
         command = decode_body(content)
@@ -293,55 +327,36 @@ class PolicyStore:
             raise ServiceFault("invalid_request", 400)
         kind, reference = command["kind"], command["definitionRef"]
         slot = self._slot(kind, reference["name"])
-        previous: dict[str, Any] | None = None
+        target = self._target("activations")
+        revoke = command["command"] == "revoke"
+        capture = (
+            PolicyActivationCapture(self.store, identity, target, kind, command)
+            if kind in {"policy", "limits"}
+            else None
+        )
+        previous_slot: RowMapping | None = None
+        prepared: PreparedAuthorityChange | None = None
 
         def lock_revision(connection: Connection) -> int:
-            nonlocal previous
-            row = (
-                connection.execute(
-                    text(
-                        "SELECT s.revision,a.record FROM control.activation_slots s JOIN "
-                        "control.definition_activations a USING(activation_id) WHERE s.slot=:slot "
-                        "FOR UPDATE OF s"
-                    ),
-                    {"slot": slot},
-                )
-                .mappings()
-                .one_or_none()
-            )
-            if row is not None:
-                previous = dict(row["record"])
-                return int(row["revision"])
-            return 0
+            nonlocal previous_slot
+            previous_slot = activation_slot(connection, slot)
+            return int(previous_slot["revision"]) if previous_slot is not None else 0
 
         def mutate(connection: Connection) -> dict[str, Any]:
+            previous = dict(previous_slot["record"]) if previous_slot is not None else None
+            recovery_sequence = (
+                capture.sequence(connection, previous_slot, prepared) if capture is not None else 0
+            )
             revoke_current = previous is not None and previous["definitionRef"] == reference
-            if command["command"] == "revoke":
-                if kind in {"policy", "limits"} and not revoke_current:
-                    raise ServiceFault("conflict", 409)
-                latest = self._latest(connection, kind, reference)
-                if latest is None or latest["state"] == "revoked":
-                    raise ServiceFault("conflict", 409)
-            else:
-                registered = self._body(connection, reference)
-                if registered["kind"] != kind:
-                    raise ServiceFault("conflict", 409)
-                self._validate(registered)
-                if kind == "limits":
-                    defaults = reference_limits()
-                    if any(
-                        registered["body"][name] != defaults[name]
-                        for name in LOCAL_FIELDS | {"replayRetentionSeconds"}
-                    ):
-                        raise ServiceFault("local_limit_reconfiguration_unavailable", 400)
+            registered = self._validate_change(connection, command, previous)
+            if registered is not None and kind == "renewal_policy":
                 # Bind renewal to the original root under this same authority transaction.
-                if kind == "renewal_policy":
-                    from mycelial.services.goals import GoalStore
-                    from mycelial.services.renewal import RenewalStore
+                from mycelial.services.goals import GoalStore
+                from mycelial.services.renewal import RenewalStore
 
-                    RenewalStore(GoalStore(self.store)).activate(
-                        connection, registered["body"], reference
-                    )
+                RenewalStore(GoalStore(self.store)).activate(
+                    connection, registered["body"], reference
+                )
             now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             if (
                 previous is not None
@@ -363,7 +378,11 @@ class PolicyStore:
                     },
                 )
             record = {
-                "activationId": str(uuid4()),
+                "activationId": str(
+                    capture.activation_id
+                    if capture is not None and prepared is not None
+                    else uuid4()
+                ),
                 "agentId": str(self.agent),
                 "ownerId": self.store.settings.owner_id,
                 "kind": kind,
@@ -374,22 +393,27 @@ class PolicyStore:
                 "activatedAt": now,
                 "changedAt": now,
             }
-            charge(connection, 2048, 0, safety=command["command"] == "revoke")
+            charge(connection, 2048, 0, safety=revoke)
             connection.execute(
                 text(
                     "INSERT INTO control.definition_activations VALUES (:id,CAST(:record AS jsonb))"
                 ),
                 {"id": UUID(record["activationId"]), "record": rfc8785.dumps(record).decode()},
             )
+            if capture is not None and prepared is not None:
+                capture.save(connection, prepared, record)
             connection.execute(
                 text(
-                    "INSERT INTO control.activation_slots VALUES (:slot,:revision,:id) ON "
-                    "CONFLICT(slot) DO UPDATE SET "
-                    "revision=EXCLUDED.revision,activation_id=EXCLUDED.activation_id"
+                    "INSERT INTO control.activation_slots"
+                    "(slot,revision,activation_id,recovery_sequence) "
+                    "VALUES (:slot,:revision,:id,:sequence) ON CONFLICT(slot) DO UPDATE SET "
+                    "revision=EXCLUDED.revision,activation_id=EXCLUDED.activation_id,"
+                    "recovery_sequence=EXCLUDED.recovery_sequence"
                 ),
                 {
                     "slot": slot,
                     "revision": record["revision"],
+                    "sequence": recovery_sequence,
                     "id": (
                         UUID(previous["activationId"])
                         if command["command"] == "revoke"
@@ -401,13 +425,33 @@ class PolicyStore:
             )
             return record
 
-        return CommandLedger(self.store, safety=command["command"] == "revoke").execute(
-            identity,
-            self._target("activations"),
-            content,
-            lock_revision=lock_revision,
-            mutate=mutate,
-        )
+        try:
+            needs_publication = False
+            if capture is not None:
+                prepared, needs_publication = capture.prepare(
+                    lambda connection, previous: self._validate_change(
+                        connection, command, previous
+                    )
+                )
+            return CommandLedger(self.store, safety=revoke).execute(
+                identity,
+                target,
+                content,
+                lock_revision=lock_revision,
+                mutate=mutate,
+                after_commit=capture.publish if capture is not None and needs_publication else None,
+            )
+        except ServiceFault as error:
+            from mycelial.services.recovery_records import capture_unavailable
+
+            if (
+                capture is None
+                or not revoke
+                or not capture_unavailable(error)
+                or error.code == "content_expired"
+            ):
+                raise
+            capture.revoke_without_proof(error)
 
     def activations(self, identity: AuthenticatedIdentity, query: PageQuery) -> dict[str, Any]:
         """List bounded owner-private lifecycle records with query-bound continuations."""
@@ -502,20 +546,23 @@ class PolicyStore:
         self._validate(registration, check_schemas=False)
         return dict(registration["body"])
 
+    def require_publication(self, connection: Connection, topic: PolicySlot) -> None:
+        """Recheck a current authority slot before an exact dependent grant can be used."""
+        slot = activation_slot(connection, topic)
+        require_policy_publication(self.store, connection, topic, slot)
+        if slot is not None and slot["record"]["state"] != "active":
+            raise ServiceFault("policy_unavailable", 403)
+
     def current(self, connection: Connection, kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
         """Read singleton authority under the shared mutation lock; never cache grants."""
         if kind not in {"policy", "limits"}:
             raise ServiceFault("invalid_request", 400)
         self._lock_authority(connection)
-        record = connection.execute(
-            text(
-                "SELECT a.record FROM control.activation_slots s JOIN "
-                "control.definition_activations a USING(activation_id) WHERE s.slot=:slot"
-            ),
-            {"slot": kind},
-        ).scalar_one_or_none()
-        if record is None or record["state"] != "active":
+        row = activation_slot(connection, kind)
+        require_policy_publication(self.store, connection, cast(PolicySlot, kind), row)
+        if row is None or row["record"]["state"] != "active":
             raise ServiceFault("policy_unavailable", 403)
+        record = row["record"]
         registration = self._body(connection, record["definitionRef"])
         self._validate(registration)
         return dict(record), dict(registration["body"])

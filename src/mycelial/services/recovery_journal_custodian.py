@@ -152,6 +152,7 @@ from mycelial.services.recovery_journal import (
     allocation_observation_transaction_id,
     allocation_task_transaction_id,
     allocation_transaction_id,
+    authority_completion_hash,
     canonical,
     collection_capsule,
     collection_transaction_id,
@@ -647,6 +648,7 @@ class JournalCustodian:
             or receipt.sequence != record.sequence
             or receipt.recordHash != signed.recordHash
             or receipt.bindingSha256 != record.bindingSha256
+            or receipt.completionSha256 != authority_completion_hash(record.data)
             or receipt.keyId != record.keyId
             or receipt.transactionId != record.transactionId
         ):
@@ -1327,6 +1329,7 @@ class JournalCustodian:
                 sequence=record.sequence,
                 recordHash=signed.recordHash,
                 bindingSha256=record.bindingSha256,
+                completionSha256=authority_completion_hash(record.data),
                 keyId=record.keyId,
                 signature="",
             )
@@ -1648,6 +1651,12 @@ class JournalCustodian:
             record.producerServiceId != source.serviceId or record.producerKeyId != source.keyId
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
+        if (
+            source.role == "producer"
+            and "revocation" in record.scopes
+            and not source.allows_revocation(record.entities)
+        ):
+            raise ServiceFault("journal_forbidden", 403)
 
     def _execute(
         self,
@@ -1898,6 +1907,12 @@ class JournalCustodian:
                 if entity.family == "memberships":
                     if request.authorityRef.kind != "network":
                         raise ServiceFault("journal_identity_mismatch", 403)
+                elif entity.family == "membership_observations":
+                    if request.authorityRef.kind != "agent":
+                        raise ServiceFault("journal_identity_mismatch", 403)
+                elif entity.family == "policy_activations":
+                    if request.authorityRef.kind != "agent" or entity.id != request.authorityRef.id:
+                        raise ServiceFault("journal_identity_mismatch", 403)
                 elif entity.family == "worker_checkpoints":
                     if not isinstance(intent, IntentRequest):
                         raise ServiceFault("journal_invalid_request", 400)
@@ -1910,6 +1925,8 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_invalid_request", 400)
             if any(scope not in source.scopes for scope in intent.scopes):
+                raise ServiceFault("journal_forbidden", 403)
+            if "revocation" in intent.scopes and not source.allows_revocation(intent.entities):
                 raise ServiceFault("journal_forbidden", 403)
             existing = ledger.transactions.get(intent.transactionId)
             if existing is not None:

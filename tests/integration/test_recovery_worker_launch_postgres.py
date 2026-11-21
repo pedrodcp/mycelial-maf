@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
+from mycelial.policy import definition_reference
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
 from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
@@ -27,10 +28,13 @@ from tests.integration.test_work_postgres import authority_environment as _autho
 from tests.integration.test_work_postgres import disclosure_environment as _disclosure_environment
 from tests.integration.test_work_postgres import work_environment as _work_environment
 from tests.integration.test_workers_postgres import install_worker
+from tools.recovery_authority_fixture import release_authority_publication
+from tools.recovery_journal_fixture import PRODUCER_UID
 from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
 from tools.recovery_worker_launch_fixture import (
     WorkerLaunchFault,
     release_launch_boundary,
+    wait_launch_authority,
     wait_launch_boundary,
 )
 from tools.service_fixture import start_service
@@ -120,6 +124,165 @@ def test_first_worker_launch_retains_job_session_and_capacity_before_execution(
     replay = read_restore_prefix(journal)
     assert replay["records"] == records
     assert replay["checkpoint"]["coverageScopes"] == []
+
+
+@pytest.mark.parametrize(
+    "work_environment",
+    [
+        {
+            "acceptance": 60,
+            "candidates": 3,
+            "capture_provider": True,
+            "capture_provider_worker": True,
+            "custody_bytes": 67108864,
+        }
+    ],
+    indirect=True,
+)
+def test_pending_limits_publication_blocks_eligible_worker_launch(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    registry = journal.read_registry()
+    registry["registryRevision"] += 1
+    for source in registry["authorities"][0]["sources"]:
+        source["scopes"] = sorted(set(source["scopes"]) | {"revocation"})
+        if source["role"] == "producer":
+            source["revocationFamilies"] = ["membership_observations", "policy_activations"]
+    journal.replace_registry(registry)
+
+    settings, registration = install_worker(
+        e,
+        "echo",
+        source=(
+            "from pathlib import Path\n"
+            "with Path('/tmp/worker-launch-observed').open('a') as output:\n"
+            "    output.write('started\\n')\n"
+            "from mycelial.worker_channel import JobChannel\n"
+            "channel = JobChannel.connect()\nchannel.result(channel.input)\n"
+        ),
+    )
+    current_limits = [
+        item
+        for item in e.policies.activations()["items"]
+        if item["kind"] == "limits" and item["state"] == "active"
+    ]
+    assert len(current_limits) == 1
+    previous = current_limits[0]
+    limits = e.policies.read(previous["definitionRef"])["body"]
+    limits["name"] = "worker-limits-" + uuid4().hex
+    e.policies.register("limits", limits, command_id=uuid4())
+    reference = definition_reference(limits)
+    command = uuid4()
+
+    # Accept the work and retain its input before enabling the authority fault.
+    # The inactive handler keeps this task from launching during setup.
+    message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=150)
+    e.client.deliver(message, disclosure_receipt=permission)
+    decision = published_decision(e, UUID(message["payload"]["requestId"]))
+    assert decision["decision"] == "accepted"
+    task_id = UUID(decision["taskRef"]["taskId"])
+    input_message, input_permission = input_with_disclosure(e, e.client.task(task_id))
+    e.client.deliver(input_message, disclosure_receipt=input_permission)
+    fixture.docker("stop", "--time", "1", e.container)
+    e.container = start_service(
+        fixture,
+        settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=journal,
+        authority_journal=journal,
+        authority_publication_fault="limits",
+        worker_launch_fault="pause_before_authority_check",
+    )
+
+    e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
+    boundary = wait_launch_boundary(fixture, e.container)
+    assert boundary == {"point": "pause_before_authority_check", "taskId": str(task_id)}
+
+    try:
+        with pytest.raises(ServiceFault) as pending_ack:
+            e.policies.change("limits", reference, previous["revision"], command_id=command)
+        assert (pending_ack.value.code, pending_ack.value.status) == (
+            "temporarily_unavailable",
+            503,
+        )
+        with e.operator.begin() as connection:
+            pending = connection.execute(
+                text(
+                    "SELECT intent_receipt->>'transactionId' AS transaction_id,terminal_receipt "
+                    "FROM control.recovery_authority_outbox WHERE topic='limits'"
+                )
+            ).one()
+        assert pending.terminal_receipt is None
+        transaction_id = pending.transaction_id
+        assert (
+            journal.sdk("transaction", role="reader", transactionId=transaction_id)["state"]
+            == "pending"
+        )
+    finally:
+        release_launch_boundary(fixture, e.container)
+    assert wait_launch_authority(fixture, e.container) == {
+        "taskId": str(task_id),
+        "error": "journal_capture_pending",
+        "status": 503,
+    }
+    with e.operator.begin() as connection:
+        counts = connection.execute(
+            text(
+                "SELECT (SELECT count(*) FROM control.worker_jobs WHERE task_id=:task),"
+                "(SELECT count(*) FROM control.recovery_worker_launches WHERE task_id=:task)"
+            ),
+            {"task": task_id},
+        ).one()
+        assert tuple(counts) == (0, 0)
+    execution_marker = (
+        "exec",
+        "--user",
+        f"{PRODUCER_UID}:{PRODUCER_UID}",
+        e.container,
+        "python",
+        "-I",
+        "-c",
+        "from pathlib import Path\n"
+        "marker = Path('/tmp/worker-launch-observed')\n"
+        "print(marker.read_text().splitlines() if marker.exists() else [])",
+    )
+    assert fixture.docker(*execution_marker) == "[]"
+    records = read_restore_prefix(journal)["records"]
+    assert all(
+        entry["record"]["data"].get("kind")
+        not in {"worker_launch_planned", "worker_launch_claimed"}
+        for entry in records
+    )
+
+    release_authority_publication(fixture, e.container)
+    published = e.policies.change("limits", reference, previous["revision"], command_id=command)
+    assert published["revision"] == previous["revision"] + 1
+    assert journal.sdk("transaction", role="reader", transactionId=transaction_id)["state"] == (
+        "committed"
+    )
+    deadline = time.monotonic() + 20
+    while True:
+        try:
+            task = e.client.task(task_id)
+        except ServiceFault as error:
+            assert (error.code, error.status) == ("temporarily_unavailable", 503)
+        else:
+            if task["lifecycle"] == "completed":
+                break
+        assert time.monotonic() < deadline, "published_limits_worker_did_not_complete"
+        time.sleep(0.1)
+    assert task["executionObservation"]["state"] == "completed"
+    assert fixture.docker(*execution_marker) == "['started']"
+    launches = [
+        entry["record"]["data"]
+        for entry in read_restore_prefix(journal)["records"]
+        if entry["record"]["data"].get("kind") == "worker_launch_claimed"
+    ]
+    assert len(launches) == 1
+    assert launches[0]["taskRef"] == decision["taskRef"]
 
 
 @pytest.mark.parametrize(

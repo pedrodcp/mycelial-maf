@@ -531,3 +531,16 @@ Captured task-input parts and broker results retain exact first proofs inside th
 [Final evidence](evidence/41/record-removal.md) maps every primary kind and preserves all failed diagnostics.
 The frozen ticket31 inventory remains historical.
 This component grants no complete deletion scope, qualified epoch, latest-state replay, restored work, workload, or release gate.
+
+## Ticket 42 producer inventory, 2026-11-21
+
+[Ticket 42](issues/42-recovery-revocation-capture.md) supplements the frozen
+revocation row. Agent membership events, conflict floors, live observations
+and outage holds now use the agent runtime revocation producer. Singleton
+policy and limits changes retain exact activation revisions and digests.
+The operator producer keeps its existing intent-before-denial rule.
+
+[Transition matrix](42-revocation-matrix.md) records the owning paths and use
+guards. [Validation](42-validation.md) records the executed checks and limits.
+Ticket 49 still owns baseline linkage and live reconciliation.
+Ticket 50 still owns fresh work after restore.
