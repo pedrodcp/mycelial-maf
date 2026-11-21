@@ -567,7 +567,8 @@ accounting row. Its [matrix](44-accounting-matrix.md) links inherited allocation
 goal, plan, capacity and quota owners to installed checks.
 The [validation record](44-validation.md) identifies the exact tested sources.
 
-The new source captures several transitions beyond ticket 31. Direct SQL quota
-adjustments, exact quota retry after rollback and aggregate slot proof remain
-open. The [independent reviews](reviews/44-code-review.md) record those gaps.
-The `accounting` scope stays uncovered for restore enablement.
+The new source captures additional transitions and verifies signed slot releases
+before reuse. It holds confirmed cleanup refunds until publication. Positive
+cleanup metadata charges and quota retries without stable owners remain open.
+See the [independent reviews](reviews/44-code-review.md). The `accounting` scope
+stays uncovered for restore enablement.

@@ -659,5 +659,6 @@ after ticket 43 merges in PR #45. Ticket 31 supplies the merged prerequisite.
 
 The [accounting matrix](44-accounting-matrix.md) maps the owning transitions.
 The [validation record](44-validation.md) records the runs and exact sources.
-[Independent reviews](reviews/44-code-review.md) keep the quota, receipt and
-compatibility blockers open. Restored authority stays quarantined.
+[Independent reviews](reviews/44-code-review.md) keep remaining quota owners
+and positive cleanup accounting open. Bound TLS enrollment retries reuse the
+original intents with fresh DPoP. Restored authority stays quarantined.

@@ -35,7 +35,7 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 - [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
 - [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
 - [ ] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
-- [ ] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
+- [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
 
 ## Verification scope
 
@@ -66,7 +66,9 @@ The [validation record](../44-validation.md) records exact settings and case
 results. [Independent reviews](../reviews/44-code-review.md) record corrections
 and open findings.
 
-Direct quota updates and SQL rollback retry still need accounting evidence.
-Cross-goal slot reuse still needs signed proof for each contributing release.
-The new subgoal reference limit also needs resolution. Keep the PR in draft.
-Epoch and restore enablement stay with tickets 49 and 50.
+The owner selects a separate replay-byte measurement within the existing live
+storage cap. Authenticated rollback coverage verifies exact command quota retry
+with a fresh proof. Other quota owners still need stable operation identities.
+Confirmed cleanup refunds keep their charges until signed release. Positive
+metadata charges during mandatory cleanup still need a capture path. Keep the
+PR in draft. Tickets 49 and 50 own epoch linkage and restore enablement.

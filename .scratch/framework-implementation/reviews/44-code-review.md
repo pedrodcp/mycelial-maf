@@ -3,6 +3,14 @@
 Standards and Spec use independent reviewers. Both review the change from
 `9cc7867738512cf432450bcc23cfdf04e0627974` to `eb30207` in parallel.
 Both recheck `e910338` after the first corrections.
+Both recheck `8f4f761`. Standards rechecks the expiry retry guard at `2af4899`.
+Both recheck the signed release and subgoal changes at `7ff5eeb` in parallel.
+Both recheck the step acknowledgement and fixture corrections at `79e689d`.
+Both review replay, cleanup and aggregate verification at `db4428d` in parallel.
+Both recheck the quota owner changes at `ab26509` and the activation fixes at
+`01ed85d` and `f41d3a5`.
+Both review the stopped-task trigger correction at `e05eb36`. Their follow-up
+adds null-safe state and Boolean reservation validation at `959a2f2`.
 The [validation record](../44-validation.md) records the installed checks.
 
 ## Standards
@@ -12,7 +20,11 @@ The [validation record](../44-validation.md) records the installed checks.
 | Local relay capacity could roll back mandatory expiry. | The relay charge and insertion now use a savepoint. Failure records a gap and commits the restriction. |
 | A later gap on the same goal could return a successful acknowledgement. | The runtime returns pending after a gap commits. Goal evaluation and plan abandonment retries also check the goal proof before acknowledgement. |
 | Multiple custody calls could monopolize the control transaction. | Reservations share a 1.5-second budget. Goal-page publication retries share a three-second budget outside the acquisition transaction. |
-| Capture adds a maximum of 128 subgoal check references. | Open. The existing goal definition contract has no such maximum. The enabled profile can reject a previously valid subgoal. |
+| Capture adds a maximum of 128 subgoal check references. | Resolved at `7ff5eeb`. The signed facts contain a count and ordered reference digest. Exact retry derives the same wire IDs from the first invocation. The native test covers 129 references. |
+| Unrelated pending goal changes can block step reuse. | Resolved at `79e689d`. Reuse verifies the exact release and matches gaps on that change. |
+| Aggregate proof checks can hold the shared storage lock past the safety lock timeout. | The original signature scan under lock is corrected. The earlier verifier alone takes 2.242 seconds with 4,096 synthetic rows. `6514268` verifies signatures off-lock. The locked SQL recheck hashes the selected rows. Its worst-case duration remains unmeasured against the one-second safety lock wait. |
+| Plan activation, withdrawal and worker launch start charges before binding a stable owner. | Resolved at `ab26509`. The owning SQL transactions bind the original attempt, inbox receipt and signed job plan before their first charge. |
+| Abandon can acknowledge a released captured step if both release relays are missing. | `c4df155` checks captured preparation for the first attempt. `730918a` follows the same operation across revised attempts. Legacy steps without a captured preparation keep the idempotent retry. |
 | Repeated intent type lists in the custodian can drift. | Heuristic. The change extends the existing dispatch lists and verifies the added types in the installed cases. |
 
 ## Spec
@@ -22,7 +34,33 @@ The [validation record](../44-validation.md) records the installed checks.
 | Pre-SQL retries could replace plan, step, renewal, capacity and goal facts. | The signed first proposal now retains the selected IDs, clocks and accounting bounds for these paths. Retry compares the source and proposed state before mutation. |
 | Goal exhaustion and subgoal checks lacked an owning relay. | Both now have typed capture. The subgoal check publishes the spent invocation before starting its worker and publishes the outcome before dependency reuse. |
 | Source-loss evidence only stopped the runtime. | The capacity and publisher cases now remove their test-owned database and verify the independent journal. |
-| Quota changes can bypass capture in retention SQL and proof replay. | Open. The runtime collector covers the ordinary charge helpers. Direct SQL in cleanup still changes instance and publisher quota. Authentication replay changes the same instance counter outside custody. |
-| A quota retry can reserve a distinct intent after SQL rollback. | Open. The quota key still contains the PostgreSQL transaction ID. A rollback leaves the original intent unresolved and a retry can reserve another. |
-| Cross-goal reuse checks only whether the SQL receipt exists. | Open. These aggregate paths still need exact signature verification for each released goal or step whose slot contributes to admission. |
+| Quota changes can bypass capture in retention SQL and proof replay. | The owner approves separate transient replay measurement within the live cap. `730918a` captures business totals. `8e5dc5d` holds confirmed refunds until their signed release. Mandatory cleanup still charges for tombstones, reports and quarantine rows outside capture. |
+| A quota retry can reserve a distinct intent after SQL rollback. | `730918a` binds command, network configuration, inbox, first-bound and typed owners to stable operation identities. A competing owner cannot add a charge while a bound intent stays pending. Runtime transactions without a stable owner still use the PostgreSQL transaction ID. |
+| Cross-goal reuse checks only whether the SQL receipt exists. | Resolved at `7ff5eeb`. Fresh admission checks signed receipts and the relevant goal or step state before reuse. The lock-duration finding remains open. |
+| Abandon can acknowledge during an observed release's pending terminal. | Resolved at `79e689d` for a retained relay. The exact retry publishes the same observed release before acknowledgement. The later missing-relay guard follows the original operation across plan revisions. |
+| Activation retry could acknowledge a plan whose quota proof stays pending. | `01ed85d` publishes the exact storage relay before the plan receipts. `f41d3a5` also requires the returned active attempt to match the verified attempt if a concurrent revision changes the selection. Both reviewers close those source findings. |
+| The source trigger rejects a signed observation for an already stopped task. | The new migration allows an accepted observation to retain its hold with continuation closed. It still rejects continuation for other states. State and Boolean shape checks preserve the trigger's validation. |
 | Installed fault coverage remains incomplete across the full matrix. | Open. The validation record lists the case and review boundaries. Restore stays in quarantine. |
+
+## Quota review follow-up
+
+An exact business retry needs a fresh DPoP proof under I7 and A59. The owner
+chooses to measure replay bytes separately within the existing live cap.
+The durable business total in a quota intent excludes those replay bytes.
+Replay protection and the safety reserve still use the live total.
+
+The command ledger already has the authenticated principal, command ID,
+target-bound request digest and result ID. A stable quota identity uses the owning
+transaction and those inputs. Its installed check must interrupt SQL after intent,
+restart the source, retry with a fresh proof and compare both signed quota pairs.
+
+Cleanup can retain its safety behavior. The removal functions know the original
+publisher and actual retained bytes under the storage lock. A complete producer
+needs exact removal evidence and an accounting relay in the owning transaction.
+This covers the four SQL batch cleaners and artifact finalization after unlink.
+The separate quota publisher uses exact removal holds and stable owner IDs.
+Mandatory local cleanup keeps the original charges until refund publication.
+An unresolved positive control charge can change the starting balance of a
+pending refund. Exact retry cannot rebase that balance. A prepared accounting
+path for those mandatory control charges and uncertain gap reconciliation stay
+open.
