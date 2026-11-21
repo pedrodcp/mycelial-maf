@@ -813,6 +813,7 @@ class ProtectedBroker:
         if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:
             raise ServiceFault("execution_boundary_unavailable", 403)
         try:
+            self._refuse_closed_approval(session, identifier)
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
@@ -834,11 +835,56 @@ class ProtectedBroker:
                         raise ServiceFault("approval_unavailable", 403)
                     manifest = self.registry.resolve(record.intent["adapterRef"])
             except ServiceFault as error:
+                self._refuse_closed_approval(session, identifier)
                 self._retain_claim_refusal(identifier, original_body, error, resume_session=session)
                 raise
             return self._dispatch(session, identifier, body, manifest)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    def _refuse_closed_approval(self, session: object, identifier: UUID) -> None:
+        """Keep a local refusal available before proposal and private-history proof."""
+        with self.store.pools.ordinary.begin() as connection:
+            if not self.store.actions.active(connection):
+                return
+            self._lock(connection)
+            context = self._context(connection, session)
+            job = context.job
+            binding = job["context"]
+            action = connection.execute(
+                text(
+                    "SELECT 1 FROM control.broker_actions WHERE action_id=:id AND job_id=:job "
+                    "AND task_id=:task AND operation_id=:operation AND generation=:generation "
+                    "AND state='recorded' AND claim_id IS NULL AND claimed_at IS NULL "
+                    "AND receipt IS NULL AND result_sha256 IS NULL FOR UPDATE"
+                ),
+                {
+                    "id": identifier,
+                    "job": UUID(job["jobId"]),
+                    "task": UUID(binding["taskRef"]["taskId"]),
+                    "operation": UUID(binding["operationId"]),
+                    "generation": job["generation"],
+                },
+            ).scalar_one_or_none()
+            if action is None:
+                return
+            approval_id = record_id(
+                "broker_action", self.store.settings.instance_id, f"{identifier}/approval"
+            )
+            row = self._local_approval(connection, approval_id, identifier)
+            if row is None:
+                return
+            retained = row["record"]["binding"]
+            if (
+                retained["operationKind"] != "action.execute"
+                or retained["context"] != binding
+                or not self._approval_closed(connection, row)
+            ):
+                return
+        # The original grant cannot regain a revoked epoch or an elapsed clock.
+        # The receipt transaction also rechecks that no claim has been spent.
+        self._finish(identifier, None, "failed", "confirmed_not_applied", None)
+        raise ServiceFault("approval_unavailable", 403)
 
     def _publish_retained(self, record: BrokerRecord) -> None:
         from mycelial.services.recovery_action import ActionClaimCapture, ActionObservationCapture
@@ -983,19 +1029,34 @@ class ProtectedBroker:
         approval = body["intent"].get("approvalRef")
         if approval is None:
             return False
+        row = self._local_approval(connection, UUID(approval), UUID(body["intent"]["actionId"]))
+        return row is not None and self._approval_closed(connection, row)
+
+    def _local_approval(
+        self, connection: Connection, approval: UUID, action: UUID
+    ) -> dict[str, Any] | None:
+        """Read only the immutable control binding for an exact unspent approval."""
         try:
-            row = self.approvals._load(connection, UUID(approval))
+            row = self.approvals._load(connection, approval)
         except ServiceFault as error:
             if error.code in {"not_found", "approval_unavailable"}:
-                return False
+                return None
             raise
         record = row["record"]
         if (
-            record["binding"]["actionId"] != body["intent"]["actionId"]
+            row["action_id"] != action
+            or record["approvalId"] != str(approval)
+            or record["binding"]["actionId"] != str(action)
             or row["consumed_claim_id"] is not None
             or record["state"] == "consumed"
         ):
-            return False
+            return None
+        return row
+
+    @staticmethod
+    def _approval_closed(connection: Connection, row: dict[str, Any]) -> bool:
+        """Use local policy only to confirm an irreversible restriction."""
+        record = row["record"]
         slot = activation_slot(connection, "policy")
         if slot is not None and slot["record"]["state"] in {"active", "revoked"}:
             current = slot["record"]

@@ -329,25 +329,49 @@ def test_approval_resume_records_definite_refusal_while_custody_is_unavailable(
     assert interrupted["interruptedActionChange"] == "approval_granted"
     assert interrupted["actionId"] == str(approval.approval_id)
     assert not case.terminals("approval_granted")
+    proposal_pending = case.invoke(
+        {
+            "actionKey": uuid4().hex,
+            "interruptActionChange": "broker_proposed",
+            "omitProfile": False,
+        }
+    )
+    assert proposal_pending["interruptedActionChange"] == "broker_proposed"
+    pending_action = UUID(proposal_pending["actionId"])
+    with case.env.authority.operator.begin() as connection:
+        assert not connection.execute(
+            text(
+                "SELECT r.terminal_receipt IS NOT NULL FROM control.broker_actions a JOIN "
+                "control.recovery_action_changes r ON r.change_id=a.recovery_proposal_id "
+                "WHERE a.action_id=:id"
+            ),
+            {"id": pending_action},
+        ).scalar_one()
     case.configure_policy("deny")
-    command = {"operation": "resume", "actionId": str(action), "omitProfile": False}
+    commands = [
+        {"operation": "resume", "actionId": str(identifier), "omitProfile": False}
+        for identifier in (action, pending_action)
+    ]
     case.journal.stop_custodian()
     try:
-        assert case.invoke(command)["error"] == "journal_capture_pending"
-        with case.env.authority.operator.begin() as connection:
-            row = connection.execute(
-                text(
-                    "SELECT a.claim_id,a.receipt,a.recovery_receipt_id,g.subject FROM "
-                    "control.broker_actions a LEFT JOIN control.recovery_action_change_gaps g "
-                    "ON g.change_id=a.recovery_receipt_id WHERE a.action_id=:id"
-                ),
-                {"id": action},
-            ).one()
-        assert row.claim_id is None and row.receipt["effectState"] == "confirmed_not_applied"
-        assert row.recovery_receipt_id is not None and row.subject == action
+        for command in commands:
+            assert case.invoke(command)["error"] == "journal_capture_pending"
+            identifier = UUID(str(command["actionId"]))
+            with case.env.authority.operator.begin() as connection:
+                row = connection.execute(
+                    text(
+                        "SELECT a.claim_id,a.receipt,a.recovery_receipt_id,g.subject FROM "
+                        "control.broker_actions a LEFT JOIN control.recovery_action_change_gaps g "
+                        "ON g.change_id=a.recovery_receipt_id WHERE a.action_id=:id"
+                    ),
+                    {"id": identifier},
+                ).one()
+            assert row.claim_id is None and row.receipt["effectState"] == "confirmed_not_applied"
+            assert row.recovery_receipt_id is not None and row.subject == identifier
         assert case.env.destination.effects == before
     finally:
         case.journal.start_custodian()
-    assert case.invoke(command)["error"] == "journal_capture_pending"
+    for command in commands:
+        assert case.invoke(command)["error"] == "journal_capture_pending"
     assert not case.terminals("outcome_unclaimed")
     assert case.env.destination.effects == before

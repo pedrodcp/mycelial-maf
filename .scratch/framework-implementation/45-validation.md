@@ -73,6 +73,37 @@ assertion incorrectly compares two challenges and signed checkpoint headers.
 Retry with identical records and stable checkpoint head, completion and scope.
 The group takes 137.39 seconds.
 
+Before interrupting that run, the broker reconciliation, proposal and legacy
+receipt cases pass. The next source includes the remaining review corrections.
+
+## Candidate `1e59b94`
+
+VM disk use reaches 80 percent after the new image build. Both approval tests
+fail at `fixture_postgres_disk_pressure_80` in 65.39 seconds. Interrupt the
+remaining cases. Keep the guard and fixture settings.
+
+Verify each red or diagnostic image has no containers before removing its tag.
+The six first tags and two eligible cache records reduce disk use to 78 percent.
+The four additional tags reduce it to 75 percent.
+
+```sh
+docker ps -aq --filter "ancestor=$image"
+docker image rm "$image"
+docker buildx du --filter "id=$id" --format=json
+docker buildx prune --force --filter "id=$id"
+df -P /var/lib/docker
+```
+
+The first tags are `mycelial-ticket42-red:local`,
+`mycelial-ticket41-available-red:local`, `mycelial-ticket41-received-red:local`,
+`mycelial-ticket41-parent:local`, `mycelial-ticket43-b9ac054-writer:local`
+and `mycelial-ticket43-b9ac054-writer-8e93f9c:local`.
+The eligible cache IDs are `v64qc29xgniwvf6wf4atnmk2b` and
+`tqba1bac9uctemshehh2gelgj`. The additional tags are
+`mycelial-ticket43-d00086e:local`, `mycelial-ticket43-bd358fa:local`,
+`mycelial-ticket41-received-fixed:local` and `mycelial-receipt-baseline-b9ac054:local`.
+Keep containers, volumes, logs and source archives.
+
 ## Pinned native commands
 
 Use the source commit in the results below. Install the wheel from a full
