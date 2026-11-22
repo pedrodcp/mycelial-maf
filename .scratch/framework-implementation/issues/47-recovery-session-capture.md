@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: In progress on branch `claude/47-session-capture` from `develop` `5e591d8`; matrix frozen in [47-session-matrix.md](../47-session-matrix.md).
+Updated: 2026-11-22
 
 **What to build:** Complete the finite missing `session` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -29,7 +29,7 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 ## Finite exit criteria
 
-- [ ] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
+- [x] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
 - [ ] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
 - [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
 - [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
@@ -56,3 +56,4 @@ passed. Existing source specification requirements remain authoritative.
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
 - 2026-11-19: Ported from the superseded desktop continuation branch (closed PR #39) onto `codex/checkpoint-removal-and-restore-expiry` from develop `4655765`. Item 3 now has its first retained-state cleanup observation: after mandatory expiry, a commit-only `worker_checkpoint_state_removed` record (schema 58) is published under the generic deletion intent, bound to the exact committed creation, and joined by the custodian, restore reader and checkpoint projection, which shortens `delete_by` while keeping holds. It attests only logical SQL removal. Checkpoint continuation, other roles/generations and scope coverage remain open; `session` stays uncovered.
+- 2026-11-22: Phase A froze the remaining matrix in [47-session-matrix.md](../47-session-matrix.md): W1–W6 and D1–D5 (continued-job generations and decision-job roles), I1–I6 (mandatory interruption/revocation and remaining stop guards), K1–K5 (continuation and retained-checkpoint lifecycle), with decisions 1–13 recorded per the user's direction. No product code changed.
