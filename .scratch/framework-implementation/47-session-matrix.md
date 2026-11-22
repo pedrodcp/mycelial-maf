@@ -254,18 +254,14 @@ Recorded under the user's direction to proceed with the recommended option.
     while the job row can still hold an active channel. Interruption keeps the
     lifecycle and sets `recovering` only for an open task. WP2's W3 states for
     a closed task rely on the same field.
-19. Decision 19 (WP4, fail-closed, open for the coordinator): a removal of a
-    checkpoint created by W2 (`checkpoint_saved`) is not published yet. Its SQL
-    removal proof keeps `checkpoint_removals_pending` true and
-    `publish_checkpoint_removals` failing with `journal_capture_pending`, so the
-    retention health stays owner-visible as pending. Cleanup never waits for it.
-    Reason: publishing it needs a schema change, which WP1–WP4 may not make:
-    `recovery_worker_checkpoint_removals.checkpoint_id` references only ticket
-    31's `recovery_worker_checkpoints`. The custodian and restore removal joins
-    accept only a ticket 31 creation, and `CheckpointState` has no state byte
-    count or provider agent to match `payloadBytesReclaimed` and
-    `providerAgentId` (its `chargedBytes` meaning is WP2's choice). The
-    custodian refuses such a removal today.
+19. Decision 19 (WP4, resolved by decision 40): a removal of a checkpoint
+    created by W2 (`checkpoint_saved`) could not be published at first. Its SQL
+    removal proof kept `checkpoint_removals_pending` true and
+    `publish_checkpoint_removals` failing with `journal_capture_pending`. The
+    removal marker's foreign key named only ticket 31's creations, the custodian
+    and restore joins accepted only a ticket 31 creation, and `CheckpointState`
+    had no state byte count or provider agent. Decision 40 closes all three, and
+    the "unpublishable" fallback is gone. Cleanup never waited for it.
 20. Decision 20 (WP4): a removal of a checkpoint that K1 consumed names the K1
     terminal in an optional `consumptionRecordHash`. The field is omitted when
     unset, so ticket 31 removal records keep their canonical bytes and binding.
@@ -355,6 +351,41 @@ WP3 (D1–D5) implementation decisions 30–36, each the fail-closed option:
   example a new holder after restart) is `journal_conflict` and launches nothing.
 - Decision 36: change keys are `uuid5(jobId, operation)`: a decision job has one
   generation, so each operation happens at most once per job.
+
+WP5 (K4 for W2 checkpoints) implementation decision 40, by coordinator direction:
+
+- Decision 40: a W2 checkpoint's state removal is published and joined like a
+  ticket 31 one.
+  - Schema: migration `v0080_session_changes` is amended (it is unreleased and
+    in this PR), with no new migration. The foreign key
+    `recovery_worker_checkpoint_removals_checkpoint_id_fkey` becomes the insert
+    trigger `worker_checkpoint_creation`. The marker must name exactly one
+    creation: a ticket 31 `recovery_worker_checkpoints` row, or one published
+    `checkpoint_saved` session change. It may not name both
+    (`worker_checkpoint_creation_conflict`), and a pending W2 creation is
+    refused (`worker_checkpoint_creation_required`). The marker stays immutable.
+    Statement triggers refuse `TRUNCATE` of the marker table and of both
+    creation tables (`captured_worker_checkpoint_retained`), which the foreign
+    key used to block. No exported columns change. The backup v80
+    classification and the restore table-set map stay as they are, and the
+    marker stays local relay state.
+  - Types: `CheckpointState` gains optional `providerAgentId` and `stateBytes`,
+    omitted when unset. They are set together, and
+    `chargedBytes == 8192 + stateBytes` (decision 29). The W2 producer
+    (`ExecutionRecovery._continued_checkpoint`) binds both. A W2 state without
+    them never joins, so its removal stays pending (fail closed).
+  - Joins: `WorkerCheckpointStateRemovedCapsule.matches_saved` has the same
+    exactness as `matches_creation`: agent, checkpoint, job, state digest,
+    original `deleteBy` and `payloadBytesReclaimed == stateBytes`. The
+    custodian (`_checkpoint_removal_parent`) and the restore reader count both
+    creation kinds through `checkpoint_creation_id` and require exactly one.
+    Both also require the same producer and a W2 creation signed by the
+    removal's agent. Decision 20's `consumptionRecordHash` rule is unchanged.
+  - Source: `publish_checkpoint` publishes a W2 creation through its session
+    change (key `uuid5(checkpointId, "checkpoint_saved")`), from the retained
+    relay only. The removal publisher selects ticket 31 and W2 candidates
+    together. A W2 removal is built only from the signed `CheckpointState` and
+    the SQL removal proof, and it must be signed by the profile's agent.
 
 Installed-run decisions (coordinator run of the Docker cases), from 50:
 

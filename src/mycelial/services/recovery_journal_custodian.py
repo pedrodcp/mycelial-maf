@@ -174,6 +174,7 @@ from mycelial.services.recovery_journal import (
     allocation_transaction_id,
     authority_completion_hash,
     canonical,
+    checkpoint_creation_id,
     collection_capsule,
     collection_transaction_id,
     derived_collection_capsule,
@@ -2758,26 +2759,37 @@ class JournalCustodian:
         checkpoint, the removal must name that exact terminal; when none did,
         it must name none. A removal can therefore never hide a consumption,
         and ``_checkpoint_not_removed`` refuses a continuation after removal.
-        A creation recorded as a session change (W2 ``checkpoint_saved``) is
-        not joined here yet, so its removal stays refused (fail-closed).
+
+        Decision 40: the creation is either ticket 31's
+        ``worker_checkpoint_created`` or a continued job's W2
+        ``checkpoint_saved`` session change, never both, and exactly one of
+        them. A W2 creation joins with the same exactness through
+        ``matches_saved`` and must also be signed for the removal's agent.
         """
         creations = [
             t.terminal.signed
             for t in ledger.transactions.values()
             if t.terminal is not None
-            and isinstance(t.terminal.signed.record.data, WorkerCheckpointCreatedCapsule)
-            and t.terminal.signed.record.data.checkpointId == removal.checkpointId
+            and checkpoint_creation_id(t.terminal.signed.record.data) == removal.checkpointId
         ]
         if len(creations) != 1:
             raise ServiceFault("journal_conflict", 409)
         creation = creations[0]
         data = creation.record.data
+        if isinstance(data, WorkerCheckpointCreatedCapsule):
+            joined = removal.matches_creation(data)
+        else:
+            joined = (
+                isinstance(data, SessionChangeCapsule)
+                and creation.record.authorityRef.kind == "agent"
+                and creation.record.authorityRef.id == removal.providerAgentId
+                and removal.matches_saved(data)
+            )
         if (
-            not isinstance(data, WorkerCheckpointCreatedCapsule)
+            not joined
             or creation.recordHash != removal.creationRecordHash
             or (creation.record.producerServiceId, creation.record.producerKeyId)
             != (service_id, key_id)
-            or not removal.matches_creation(data)
         ):
             raise ServiceFault("journal_conflict", 409)
         consumptions = [

@@ -1,10 +1,12 @@
-"""Schema 80 keeps captured stable jobs retained across continuation (ticket 47 decision 4).
+"""Schema 80 keeps captured jobs and checkpoint creations retained (ticket 47 decisions 4, 40).
 
 Before schema 80, ticket 31's launch, session and stop relays referenced
 ``worker_jobs(job_id)``. A checkpoint continuation replaces the task's current
 job in place, which those foreign keys refused once a captured first job
 existed. These tests exercise the real forward migration from schema 79 and a
 control backup round trip at schema 80, with the exact continuation upsert SQL.
+The checkpoint-removal marker's creation reference became a trigger too: it
+names exactly one ticket 31 or published W2 creation (decision 40).
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import pytest
 from alembic import command
@@ -214,6 +216,17 @@ def test_upgrade_replaces_worker_job_foreign_keys_with_the_archive_guard(
                 ).scalar_one()
                 == 0
             )
+            # Decision 40: the checkpoint-removal creation reference is a trigger too.
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM pg_constraint WHERE "
+                        "conrelid='control.recovery_worker_checkpoint_removals'::regclass "
+                        "AND contype='f'"
+                    )
+                ).scalar_one()
+                == 0
+            )
             # Without the identical stopped/revoked archive, replacement is refused.
             _refused(
                 connection,
@@ -307,6 +320,160 @@ def test_upgrade_replaces_worker_job_foreign_keys_with_the_archive_guard(
         operator.dispose()
 
 
+def _removal_marker(connection: Connection, checkpoint: UUID) -> None:
+    connection.execute(
+        text(
+            "INSERT INTO control.recovery_worker_checkpoint_removals(checkpoint_id,"
+            "terminal_receipt) VALUES(:id,CAST(:receipt AS jsonb))"
+        ),
+        {"id": checkpoint, "receipt": json.dumps({"phase": "commit", "recordHash": "e" * 64})},
+    )
+
+
+def _saved_relay(connection: Connection, checkpoint: UUID, *, published: bool) -> None:
+    """Seed one W2 ``checkpoint_saved`` relay row; the caller disabled its pin trigger."""
+    change = uuid5(checkpoint, "checkpoint_saved")
+    intent = {"phase": "intent", "transactionId": str(uuid4()), "recordHash": "a" * 64}
+    terminal = intent | {"phase": "commit", "recordHash": "b" * 64}
+    connection.execute(
+        text(
+            "INSERT INTO control.recovery_session_changes(change_id,family,subject,"
+            "profile_sha256,mutation_xid,capsule,intent_receipt,terminal_receipt) VALUES("
+            ":change,'worker_checkpoints',:subject,:profile,pg_current_xact_id()::text,"
+            "CAST(:capsule AS jsonb),CAST(:intent AS jsonb),CAST(:terminal AS jsonb))"
+        ),
+        {
+            "change": change,
+            "subject": checkpoint,
+            "profile": "c" * 64,
+            "capsule": json.dumps(
+                {
+                    "kind": "session_changed",
+                    "intentHash": "a" * 64,
+                    "plan": {
+                        "operation": "checkpoint_saved",
+                        "changeId": str(change),
+                        "subjectId": str(checkpoint),
+                    },
+                }
+            ),
+            "intent": json.dumps(intent),
+            "terminal": json.dumps(terminal) if published else None,
+        },
+    )
+
+
+def test_checkpoint_removal_marker_names_exactly_one_published_creation(
+    retained_owner: Environment,
+) -> None:
+    """Decision 40: the marker accepts a ticket 31 or a published W2 creation, never both."""
+    with retained_owner.operator.connect() as connection:
+        transaction = connection.begin()
+        try:
+            # No creation at all is refused, as the dropped foreign key did.
+            _refused(
+                connection,
+                "worker_checkpoint_creation_required",
+                lambda: _removal_marker(connection, uuid4()),
+            )
+            connection.execute(
+                text(
+                    "ALTER TABLE control.recovery_session_changes "
+                    "DISABLE TRIGGER immutable_session_relay"
+                )
+            )
+            pending, published = uuid4(), uuid4()
+            _saved_relay(connection, pending, published=False)
+            _saved_relay(connection, published, published=True)
+            connection.execute(
+                text(
+                    "ALTER TABLE control.recovery_session_changes "
+                    "ENABLE TRIGGER immutable_session_relay"
+                )
+            )
+            # A W2 creation must be published before its removal is retained.
+            _refused(
+                connection,
+                "worker_checkpoint_creation_required",
+                lambda: _removal_marker(connection, pending),
+            )
+            _removal_marker(connection, published)
+            # The marker stays immutable and unique per checkpoint.
+            _refused(
+                connection,
+                "immutable_worker_checkpoint_removal",
+                lambda: connection.execute(
+                    text("DELETE FROM control.recovery_worker_checkpoint_removals")
+                ),
+            )
+            _refused(connection, "duplicate key", lambda: _removal_marker(connection, published))
+            # The referenced creations and the markers can't be truncated away.
+            for table in (
+                "recovery_worker_checkpoints",
+                "recovery_session_changes",
+                "recovery_worker_checkpoint_removals",
+            ):
+                _refused(
+                    connection,
+                    "captured_worker_checkpoint_retained",
+                    lambda table=table: connection.execute(
+                        text(f"TRUNCATE control.{table} CASCADE")
+                    ),
+                )
+            # A ticket 31 creation plus a W2 creation of one checkpoint is ambiguous.
+            task = uuid4()
+            connection.execute(
+                text(
+                    "INSERT INTO control.work_tasks(task_id,requester_id,request_id,"
+                    "input_received,record) VALUES(:task,:requester,:request,false,"
+                    "CAST(:record AS jsonb))"
+                ),
+                {"task": task, "requester": uuid4(), "request": uuid4(), "record": "{}"},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO control.worker_checkpoints(checkpoint_id,task_id,job_id,record,"
+                    "input_sha256,ledger_sha256,profile_sha256,delete_by) VALUES(:id,:task,:job,"
+                    "CAST(:record AS jsonb),:digest,:digest,:digest,:delete_by)"
+                ),
+                {
+                    "id": pending,
+                    "task": task,
+                    "job": uuid4(),
+                    "record": json.dumps({"createdAt": datetime.now(UTC).isoformat()}),
+                    "digest": "a" * 64,
+                    "delete_by": datetime.now(UTC) + timedelta(hours=1),
+                },
+            )
+            connection.execute(
+                text(
+                    "ALTER TABLE control.recovery_worker_checkpoints "
+                    "DISABLE TRIGGER immutable_worker_checkpoint"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO control.recovery_worker_checkpoints VALUES(:id,:job,:task,"
+                    ":transaction,CAST(:capsule AS jsonb),CAST(:intent AS jsonb),NULL)"
+                ),
+                {
+                    "id": pending,
+                    "job": uuid4(),
+                    "task": task,
+                    "transaction": uuid4(),
+                    "capsule": json.dumps({"kind": "worker_checkpoint_created"}),
+                    "intent": json.dumps({"phase": "intent"}),
+                },
+            )
+            _refused(
+                connection,
+                "worker_checkpoint_creation_conflict",
+                lambda: _removal_marker(connection, pending),
+            )
+        finally:
+            transaction.rollback()
+
+
 def test_backup_round_trip_keeps_the_archived_captured_job_and_its_continuation(
     retained_owner: Environment,
     tmp_path: Path,
@@ -346,6 +513,8 @@ def test_backup_round_trip_keeps_the_archived_captured_job_and_its_continuation(
     stream = b"".join(chunks)
     # Local relay state, including session relays and gaps, is never exported.
     assert b"recovery_session_changes" not in stream and b"session_changed" not in stream
+    # The checkpoint-removal markers (decision 40) stay local relay state too.
+    assert b"recovery_worker_checkpoint_removals" not in stream
     metadata = QuarantineArchiveMetadata(
         backup_id=uuid4(),
         authority_kind="agent",

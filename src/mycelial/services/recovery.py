@@ -58,6 +58,7 @@ from mycelial.services.recovery_quota_accounting import (
     publish_storage_quota_after_commit,
 )
 from mycelial.services.recovery_session_change_types import (
+    CHECKPOINT_CONTROL_BYTES,
     CheckpointState,
     ContinuationFacts,
     JobChannelState,
@@ -454,7 +455,7 @@ class ExecutionRecovery:
             raise ServiceFault("journal_profile_required")
         check_disk(connection, dispatch=True)
         bind_change_quota(connection, prepared)
-        charge(connection, 8192, len(content))
+        charge(connection, CHECKPOINT_CONTROL_BYTES, len(content))
         _insert_checkpoint(connection, task, UUID(str(row["job_id"])), snapshot, reference, content)
         saved = (
             connection.execute(
@@ -467,7 +468,14 @@ class ExecutionRecovery:
         self.store.session.save(
             connection,
             prepared,
-            checkpoint_state(saved, row["job"]["generation"], 8192 + len(content)),
+            checkpoint_state(
+                saved,
+                row["job"]["generation"],
+                CHECKPOINT_CONTROL_BYTES + len(content),
+                # Decision 40: bind the facts the K4 removal joins exactly.
+                state_bytes=len(content),
+                provider_agent_id=self.store.settings.instance_id,
+            ),
         )
         return SavedCheckpoint(record, key)
 

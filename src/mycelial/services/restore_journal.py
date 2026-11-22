@@ -94,6 +94,7 @@ from mycelial.services.recovery_journal import (
     allocation_observation_transaction_id,
     allocation_transaction_id,
     canonical,
+    checkpoint_creation_id,
     collection_capsule,
     collection_transaction_id,
     derived_collection_capsule,
@@ -352,6 +353,9 @@ def _checkpoint_removal_parent(
     deletion evidence only; it never recreates or reauthorizes the checkpoint.
     Ticket 47 K4: it names the earlier committed K1 continuation that consumed
     the checkpoint exactly when one exists, and no continuation otherwise.
+    Decision 40: the one creation is ticket 31's ``worker_checkpoint_created``
+    or a continued job's W2 ``checkpoint_saved`` session change, joined with
+    the same exactness (``matches_saved``) and signed for the removal's agent.
     """
     removal = record.data
     if (
@@ -365,12 +369,21 @@ def _checkpoint_removal_parent(
     if len(matching) != 1:
         raise ServiceFault("restore_journal_unavailable")
     creation = matching[0]
+    data = creation.record.data
+    if isinstance(data, WorkerCheckpointCreatedCapsule):
+        joined = removal.matches_creation(data)
+    else:
+        joined = (
+            isinstance(data, SessionChangeCapsule)
+            and creation.record.authorityRef == authority
+            and authority.id == removal.providerAgentId
+            and removal.matches_saved(data)
+        )
     if (
-        not isinstance(creation.record.data, WorkerCheckpointCreatedCapsule)
+        not joined
         or creation.recordHash != removal.creationRecordHash
         or (creation.record.producerServiceId, creation.record.producerKeyId)
         != (record.producerServiceId, record.producerKeyId)
-        or not removal.matches_creation(creation.record.data)
     ):
         raise ServiceFault("restore_journal_unavailable")
     consumed = consumptions.get(removal.checkpointId, [])
@@ -994,8 +1007,9 @@ def _read(
                     if isinstance(record.data, AllocationTaskReconciledCapsule):
                         _task_parent(record, record.data, terminals)
                     terminals[record.transactionId] = signed
-                    if isinstance(record.data, WorkerCheckpointCreatedCapsule):
-                        creations.setdefault(record.data.checkpointId, []).append(signed)
+                    created = checkpoint_creation_id(record.data)
+                    if created is not None:
+                        creations.setdefault(created, []).append(signed)
                 previous = signed.recordHash
                 records.append(signed)
         if previous != checkpoint.headHash:

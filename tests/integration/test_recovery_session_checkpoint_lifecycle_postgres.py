@@ -17,10 +17,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from mycelial.services.recovery_worker_checkpoint import (
-    _removal_candidates,
-    _session_removals_unpublishable,
-)
+from mycelial.services.recovery_worker_checkpoint import _removal_candidates
 from tests.integration.test_policy_postgres import Environment, environment
 from tests.integration.test_retention_postgres import retained_owner
 
@@ -106,7 +103,6 @@ def test_retention_policy_shortening_never_consumes_or_deletes_a_checkpoint(
 def test_removal_publication_queries_run_under_runtime_grants(
     retained_owner: Environment,
 ) -> None:
-    """K4: the publisher's ticket 31 and W2 pending scans use only granted reads."""
+    """K4: the publisher's joined ticket 31 and W2 candidate scan uses only granted reads."""
     with retained_owner.pools.ordinary.begin() as connection:
         assert isinstance(_removal_candidates(connection), list)
-        assert _session_removals_unpublishable(connection) is False

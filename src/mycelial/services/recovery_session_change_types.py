@@ -249,10 +249,28 @@ class JobChannelState(_SessionFacts):
         return self
 
 
+CHECKPOINT_CONTROL_BYTES = 8192
+
+
 class CheckpointState(_SessionFacts):
-    """Checkpoint metadata on a continued job; custody holds no state bytes."""
+    """Checkpoint metadata on a continued job; custody holds no state bytes.
+
+    ``chargedBytes`` is the checkpoint's own storage charge (decision 29):
+    ``CHECKPOINT_CONTROL_BYTES`` plus the state bytes. ``providerAgentId`` and
+    ``stateBytes`` (decision 40) are the facts a later state-removal record
+    joins exactly: the signing agent and the byte count the payload removal
+    reclaims. They are optional and omitted when unset, so a state without
+    them keeps its canonical bytes; such a checkpoint's removal can never be
+    joined and stays pending (fail closed). They are set together, and the
+    byte count must agree with the charge. ``stateBytes`` is a count only,
+    never the state itself.
+    """
 
     kind: Literal["checkpoint"] = "checkpoint"
+    providerAgentId: SessionId | None = Field(default=None, exclude_if=lambda value: value is None)
+    stateBytes: Annotated[int, Field(ge=1, le=2**53 - 1)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     checkpointId: SessionId
     jobId: SessionId
     taskId: SessionId
@@ -269,9 +287,16 @@ class CheckpointState(_SessionFacts):
 
     @model_validator(mode="after")
     def bounded(self) -> Self:
-        """Keep the retained bound after creation."""
+        """Keep the retained bound after creation and the removal facts consistent."""
         if _instant(self.deleteBy) <= _instant(self.createdAt):
             raise ValueError("session_checkpoint_bound")
+        if (self.providerAgentId is None) != (self.stateBytes is None):
+            raise ValueError("session_checkpoint_removal_facts")
+        if (
+            self.stateBytes is not None
+            and self.chargedBytes != CHECKPOINT_CONTROL_BYTES + self.stateBytes
+        ):
+            raise ValueError("session_checkpoint_charge")
         return self
 
 

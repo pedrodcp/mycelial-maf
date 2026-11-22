@@ -4,7 +4,7 @@ K3: lazy checkpoint expiry is a denial only. It never consumes, deletes or
 releases anything, needs no custody, and restore keeps the captured bound.
 K4: a removal observation binds the committed creation and, when a K1
 continuation consumed the checkpoint, that exact K1 terminal. W2 creations
-cannot be published yet and stay owner-visible as pending.
+are joined too (decision 40): see ``test_session_capture_w2_removal.py``.
 K5: no source path deletes retained checkpoint, history, decision or evidence
 metadata (decision 11).
 
@@ -36,7 +36,6 @@ from mycelial.services.recovery_journal import (
 )
 from mycelial.services.recovery_journal_custodian import JournalCustodian
 from mycelial.services.recovery_session_change_types import (
-    CheckpointState,
     SessionChangePlan,
     continuation_change_key,
 )
@@ -242,32 +241,6 @@ def test_custodian_refuses_a_continuation_after_the_state_removal() -> None:
     removed = _ledger(removal)
     # Other checkpoints are unaffected.
     JournalCustodian._checkpoint_not_removed(removed, _continuation_plan(_Facts()))
-
-
-def test_custodian_refuses_a_removal_of_a_session_created_checkpoint() -> None:
-    # K4 gap (decision 19): a W2 ``checkpoint_saved`` creation has no removal
-    # join yet, so its removal can never commit (fail-closed).
-    facts = _Facts()
-    saved = SessionChangeCapsule.model_construct(
-        after=CheckpointState(
-            checkpointId=facts.checkpoint,
-            jobId=facts.job,
-            taskId=_id(),
-            generation=2,
-            stateSha256=STATE,
-            inputSha256="4" * 64,
-            ledgerSha256="5" * 64,
-            profileSha256="6" * 64,
-            actionReceiptRefsSha256="8" * 64,
-            createdAt=NOW,
-            deleteBy=END,
-            chargedBytes=10,
-        )
-    )
-    with pytest.raises(ServiceFault, match="^journal_conflict$"):
-        JournalCustodian._checkpoint_removal_parent(
-            _ledger(_signed(saved, CREATION)), _removal(facts), SERVICE, PRODUCER_KEY
-        )
 
 
 def _restore_join(
@@ -566,24 +539,6 @@ def test_removal_publication_outage_and_exact_retry_change_nothing(
         value.model_dump() for _, value in first
     ]
     assert not any("INSERT" in sql for sql in connection.statements)
-
-
-def test_session_created_checkpoint_removals_stay_pending_and_visible(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = recovery_worker_checkpoint
-    connection = _Connection({"recovery_session_changes s": True})
-    store = _store(connection, _Session([]))
-    monkeypatch.setattr(module, "require_work_profile", lambda store, connection: True)
-    monkeypatch.setattr(module, "work_capture_profile", lambda store, connection: None)
-    # No ticket 31 candidates, but a W2 checkpoint's state was removed: never healthy.
-    assert module.checkpoint_removals_pending(store) is True
-    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
-        module.publish_checkpoint_removals(store)
-    assert not any(sql.startswith(("INSERT", "UPDATE", "DELETE")) for sql in connection.statements)
-    quiet = _Connection({"recovery_session_changes s": False})
-    assert module.checkpoint_removals_pending(_store(quiet, _Session([]))) is False
-    module.publish_checkpoint_removals(_store(quiet, _Session([])))
 
 
 # -- K3: lazy checkpoint expiry is a denial only -----------------------------------
