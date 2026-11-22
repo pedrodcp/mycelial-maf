@@ -201,7 +201,8 @@ class JobChannelState(_SessionFacts):
     taskRevision: _Counter
     taskSha256: SessionDigest
     taskLifecycle: Literal["open", "completed", "failed", "cancelled", "expired"]
-    taskProgress: Literal["waiting", "ready", "running", "recovering"]
+    # The task view carries ``progress`` only while its lifecycle is open.
+    taskProgress: Literal["waiting", "ready", "running", "recovering"] | None = None
     executionObservation: Literal[
         "not_started", "running", "completed", "failed", "stopped", "unknown"
     ]
@@ -220,6 +221,8 @@ class JobChannelState(_SessionFacts):
             _instant(self.jobCreatedAt) <= _instant(self.sessionIssuedAt) < _instant(self.expiresAt)
         ):
             raise ValueError("session_channel_clock_order")
+        if (self.taskLifecycle == "open") != (self.taskProgress is not None):
+            raise ValueError("session_channel_task_progress")
         if (self.sessionState == "revoked") != (self.revokedAt is not None):
             raise ValueError("session_channel_revocation")
         if self.revokedAt is not None and _instant(self.revokedAt) < _instant(self.sessionIssuedAt):

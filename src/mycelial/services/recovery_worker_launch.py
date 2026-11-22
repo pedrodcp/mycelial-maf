@@ -409,8 +409,51 @@ def _source(
         raise ServiceFault("worker_launch_evidence_conflict", 409)
 
 
+def _continued_source(
+    store: ControlStore, connection: Connection, relay: _Relay, task: UUID
+) -> bool:
+    """Authenticate a task whose current job is a K1 continuation of its first launch.
+
+    Returns ``False`` when the task's current job is still the first launch's
+    job (ticket 31 capture applies unchanged). Otherwise the current job must
+    be rooted by a published ``job_continued`` record of the same attempt,
+    every later link must be published, the current row must be the chain's
+    latest after-state, and the first job must be archived stopped.
+    """
+    row = (
+        connection.execute(
+            text(
+                "SELECT j.*,t.record AS task_record FROM control.worker_jobs j "
+                "JOIN control.work_tasks t USING(task_id) WHERE j.task_id=:task"
+            ),
+            {"task": task},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None or str(row["job_id"]) == relay.capsule.jobId:
+        return False
+    from mycelial.services.recovery_continued_jobs import require_continued_job
+
+    latest = require_continued_job(store, connection, row, row["task_record"])
+    if latest.attemptId != relay.capsule.attemptId:
+        raise ServiceFault("worker_launch_evidence_conflict", 409)
+    archived = connection.execute(
+        text("SELECT job FROM control.worker_history WHERE job_id=:job AND task_id=:task"),
+        {"job": UUID(relay.capsule.jobId), "task": task},
+    ).scalar_one_or_none()
+    if not isinstance(archived, dict) or archived.get("state") != "stopped":
+        raise ServiceFault("worker_launch_evidence_conflict", 409)
+    return True
+
+
 def require_launch_publication(store: ControlStore, connection: Connection, task: UUID) -> None:
-    """Deny dependent session/task use until the exact first launch has signed custody."""
+    """Deny dependent session/task use until the exact job root has signed custody.
+
+    A first job needs its exact first launch (ticket 31). A continued job
+    (ticket 47 K1) needs the first launch of its attempt plus its own published
+    K1 root and every later link (decision 3).
+    """
     if not require_work_profile(store, connection):
         return
     if (
@@ -425,6 +468,8 @@ def require_launch_publication(store: ControlStore, connection: Connection, task
         raise ServiceFault("worker_launch_capture_required", 409)
     profile = work_capture_profile(store, connection)
     _verify(profile, relay)
+    if _continued_source(store, connection, relay, task):
+        return
     _source(store, connection, relay, profile)
 
 
@@ -515,6 +560,9 @@ def publish_launch(store: ControlStore, task: UUID) -> None:
             return
         profile = work_capture_profile(store, connection)
         _verify(profile, relay, pending=True)
+        if relay.terminal is not None and _continued_source(store, connection, relay, task):
+            # The first launch is historical; its continued job publishes K1.
+            return
         _source(store, connection, relay, profile)
     if relay.terminal is not None:
         return

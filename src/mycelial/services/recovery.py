@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4, uuid5
 
 import rfc8785
+from pydantic import ValidationError
 from sqlalchemy import Connection, text
 
 from mycelial.identity.models import AuthenticatedIdentity
@@ -31,16 +32,43 @@ from mycelial.services.recovery_broker_changes import (
     publish_broker_history,
     require_effect_reconciliation,
 )
+from mycelial.services.recovery_continued_jobs import (
+    ContinuedChange,
+    begin_job_change,
+    bind_change_quota,
+    capacity_facts,
+    change_key,
+    checkpoint_change_key,
+    checkpoint_state,
+    committed_change,
+    complete_job_change,
+    continued_chain,
+    continued_head,
+    continued_stop,
+    read_capacity,
+    require_continued_stop,
+    saved_checkpoint_id,
+    stop_evidence_id,
+    verify_continued_row,
+    verify_saved_checkpoint,
+)
 from mycelial.services.recovery_journal import WorkerCapacity, WorkerReconcileStopPlan
 from mycelial.services.recovery_quota_accounting import (
     bind_quota_owner,
     publish_storage_quota_after_commit,
+)
+from mycelial.services.recovery_session_change_types import (
+    CheckpointState,
+    ContinuationFacts,
+    JobChannelState,
+    derived_identity,
 )
 from mycelial.services.recovery_work import require_work_profile
 from mycelial.services.recovery_worker_checkpoint import (
     CheckpointProposal,
     CheckpointSnapshot,
     PreparedCheckpoint,
+    checkpoint_creation,
     existing_checkpoint,
     propose_checkpoint,
     publish_checkpoint,
@@ -49,6 +77,7 @@ from mycelial.services.recovery_worker_checkpoint import (
     retain_checkpoint,
     storage_snapshot,
 )
+from mycelial.services.recovery_worker_launch import job_root
 from mycelial.services.recovery_worker_stop import (
     PreparedStop,
     StopProposal,
@@ -57,6 +86,7 @@ from mycelial.services.recovery_worker_stop import (
     publish_stop,
     reserve_stop,
     retain_stop,
+    stop_record_hash,
 )
 from mycelial.services.retention_ledger import require_not_quarantined
 from mycelial.services.settings import ServiceFault
@@ -73,6 +103,51 @@ if TYPE_CHECKING:
 def digest(value: Any) -> str:
     """Fingerprint canonical data, never interpreter representations."""
     return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+@dataclass(frozen=True)
+class SavedCheckpoint:
+    """A continued job's saved checkpoint record and the W2 change to publish."""
+
+    record: dict[str, Any]
+    key: UUID
+
+
+def _insert_checkpoint(
+    connection: Connection,
+    task: dict[str, Any],
+    job: UUID,
+    snapshot: CheckpointSnapshot,
+    reference: dict[str, str],
+    content: bytes,
+) -> None:
+    """Insert checkpoint metadata and its separately stored state bytes."""
+    record = snapshot.record
+    identifier = UUID(record["checkpointId"])
+    connection.execute(
+        text(
+            "INSERT INTO control.worker_checkpoints "
+            "(checkpoint_id,task_id,job_id,record,input_sha256,"
+            "ledger_sha256,profile_sha256,delete_by,source_ids) "
+            "VALUES (:id,:task,:job,CAST(:record AS jsonb),"
+            ":input,:ledger,:profile,:delete,:sources)"
+        ),
+        {
+            "id": identifier,
+            "task": task["task_id"],
+            "job": job,
+            "record": rfc8785.dumps(record).decode(),
+            "input": snapshot.input_sha256,
+            "ledger": snapshot.ledger_sha256,
+            "profile": reference["sha256"],
+            "delete": snapshot.delete_by,
+            "sources": list(snapshot.source_ids),
+        },
+    )
+    connection.execute(
+        text("INSERT INTO payload.worker_checkpoints VALUES (:id,:content)"),
+        {"id": identifier, "content": content},
+    )
 
 
 @dataclass(frozen=True)
@@ -175,10 +250,15 @@ class ExecutionRecovery:
         validate_instance(profile.state_schema, state)
         content = rfc8785.dumps(state)
         result = self._checkpoint(session, content, profile, None)
+        if isinstance(result, SavedCheckpoint):
+            # W2: a continued job's checkpoint is acknowledged only after its
+            # session change is published (ticket 47).
+            self.store.session.publish(result.key)
+            return result.record
         if isinstance(result, CheckpointProposal):
             prepared = reserve_checkpoint(result)
             result = self._checkpoint(session, content, profile, prepared)
-        if isinstance(result, CheckpointProposal):
+        if not isinstance(result, dict):
             raise ServiceFault("checkpoint_plan_stale", 409)
         publish_checkpoint(self.store, UUID(result["checkpointId"]))
         return result
@@ -189,7 +269,7 @@ class ExecutionRecovery:
         content: bytes,
         profile: CheckpointProfile,
         prepared: PreparedCheckpoint | None,
-    ) -> dict[str, Any] | CheckpointProposal:
+    ) -> dict[str, Any] | CheckpointProposal | SavedCheckpoint:
         """Repeat current channel/content/action checks around independent custody."""
         reference = profile.reference()
         with self.store.pools.ordinary.begin() as connection:
@@ -203,7 +283,23 @@ class ExecutionRecovery:
                 connection, UUID(context.job["context"]["taskRef"]["taskId"])
             )
             ledger, refs = self.ledger(connection, task["task_id"])
-            identifier = UUID(prepared.proposal.plan.checkpointId) if prepared else uuid4()
+            continued = (
+                continued_chain(self.store, connection, session.job_id)
+                if require_work_profile(self.store, connection)
+                else None
+            )
+            if continued is not None:
+                if prepared is not None:
+                    raise ServiceFault("checkpoint_plan_stale", 409)
+                # W2: identical state, profile and ledger on one generation
+                # name one checkpoint, so exact and concurrent retries share it.
+                identifier = saved_checkpoint_id(
+                    session.job_id,
+                    session.generation,
+                    digest([hashlib.sha256(content).hexdigest(), reference, ledger]),
+                )
+            else:
+                identifier = UUID(prepared.proposal.plan.checkpointId) if prepared else uuid4()
             sources = self.workers.output_sources(connection, context.job)
             if sources is None:
                 raise ServiceFault("checkpoint_source_unavailable", 409)
@@ -260,6 +356,10 @@ class ExecutionRecovery:
                 source_ids,
                 len(content),
             )
+            if continued is not None:
+                return self._continued_checkpoint(
+                    connection, continued, row, task, snapshot, content, reference
+                )
             proposal = propose_checkpoint(self.store, connection, row, task, snapshot, prepared)
             if proposal is not None:
                 # Another caller may have saved the independently selected
@@ -289,33 +389,86 @@ class ExecutionRecovery:
                     digest([record["stateSha256"], reference, ledger]),
                 )
             charge(connection, 8192, len(content))
-            connection.execute(
-                text(
-                    "INSERT INTO control.worker_checkpoints "
-                    "(checkpoint_id,task_id,job_id,record,input_sha256,"
-                    "ledger_sha256,profile_sha256,delete_by,source_ids) "
-                    "VALUES (:id,:task,:job,CAST(:record AS jsonb),"
-                    ":input,:ledger,:profile,:delete,:sources)"
-                ),
-                {
-                    "id": identifier,
-                    "task": task["task_id"],
-                    "job": session.job_id,
-                    "record": rfc8785.dumps(record).decode(),
-                    "input": digest(task["input"]),
-                    "ledger": ledger,
-                    "profile": reference["sha256"],
-                    "delete": until,
-                    "sources": list(source_ids),
-                },
-            )
-            connection.execute(
-                text("INSERT INTO payload.worker_checkpoints VALUES (:id,:content)"),
-                {"id": identifier, "content": content},
-            )
+            _insert_checkpoint(connection, task, session.job_id, snapshot, reference, content)
             if prepared is not None:
                 retain_checkpoint(self.store, connection, prepared, snapshot, before_storage)
             return record
+
+    def _continued_checkpoint(
+        self,
+        connection: Connection,
+        chain: Any,
+        row: Any,
+        task: dict[str, Any],
+        snapshot: CheckpointSnapshot,
+        content: bytes,
+        reference: dict[str, str],
+    ) -> SavedCheckpoint:
+        """Save a continued job's checkpoint as one W2 ``checkpoint_saved`` change.
+
+        Runs under the storage lock of ``_checkpoint``. A checkpoint already saved
+        by an exact retry or a concurrent caller is returned without a second
+        charge or a renewed clock; its own relay is published before the
+        acknowledgement. Custody holds metadata only, never the state bytes.
+        """
+        record = snapshot.record
+        identifier = UUID(record["checkpointId"])
+        key = checkpoint_change_key(identifier)
+        existing = (
+            connection.execute(
+                text(
+                    "SELECT c.*,p.content FROM control.worker_checkpoints c "
+                    "LEFT JOIN payload.worker_checkpoints p USING(checkpoint_id) "
+                    "WHERE c.checkpoint_id=:id"
+                ),
+                {"id": identifier},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if existing is not None:
+            relays = self.store.session.relays(connection, "worker_checkpoints", identifier)
+            if (
+                len(relays) != 1
+                or relays[0].capsule.plan.changeId != str(key)
+                or not isinstance(relays[0].capsule.after, CheckpointState)
+            ):
+                raise ServiceFault("checkpoint_evidence_conflict", 409)
+            verify_saved_checkpoint(relays[0].capsule.after, existing)
+            if existing["content"] is None or datetime.now(UTC) >= min(
+                existing["delete_by"], snapshot.delete_by
+            ):
+                raise ServiceFault("checkpoint_unavailable", 409)
+            return SavedCheckpoint(dict(existing["record"]), key)
+        head = continued_head(self.store, connection, chain, UUID(str(row["job_id"])))
+        latest = head.capsule.after
+        if not isinstance(latest, JobChannelState):
+            raise ServiceFault("worker_session_evidence_conflict", 409)
+        verify_continued_row(latest, row, task["record"])
+        root, parent = chain.link()
+        prepared = self.store.session.prepare(
+            connection, "checkpoint_saved", identifier, key, None, root=root, parent_hash=parent
+        )
+        if prepared is None:
+            raise ServiceFault("journal_profile_required")
+        check_disk(connection, dispatch=True)
+        bind_change_quota(connection, prepared)
+        charge(connection, 8192, len(content))
+        _insert_checkpoint(connection, task, UUID(str(row["job_id"])), snapshot, reference, content)
+        saved = (
+            connection.execute(
+                text("SELECT * FROM control.worker_checkpoints WHERE checkpoint_id=:id"),
+                {"id": identifier},
+            )
+            .mappings()
+            .one()
+        )
+        self.store.session.save(
+            connection,
+            prepared,
+            checkpoint_state(saved, row["job"]["generation"], 8192 + len(content)),
+        )
+        return SavedCheckpoint(record, key)
 
     def reconcile_stopped(self, job_id: UUID, outcome: ProcessOutcome) -> None:
         """Publish trusted original-job stopping before acknowledgement or capacity reuse.
@@ -327,7 +480,11 @@ class ExecutionRecovery:
         if outcome.execution not in {"stopped", "not_started"} or not outcome.worker_instance:
             raise ServiceFault("supervisor_stop_unknown", 409)
         proposal = self._reconcile_stopped(job_id, outcome, None)
-        if isinstance(proposal, StopProposal):
+        if isinstance(proposal, ContinuedChange):
+            # W5 on a continued job, or an exact retry of it: publish the one
+            # committed change before acknowledgement or capacity reuse.
+            self.store.session.publish(proposal.key)
+        elif isinstance(proposal, StopProposal):
             prepared = reserve_stop(proposal)
             self._reconcile_stopped(job_id, outcome, prepared)
             publish_stop(self.store, job_id)
@@ -338,7 +495,7 @@ class ExecutionRecovery:
 
     def _reconcile_stopped(
         self, job_id: UUID, outcome: ProcessOutcome, prepared: PreparedStop | None
-    ) -> StopProposal | bool | None:
+    ) -> StopProposal | ContinuedChange | bool | None:
         """Repeat the lost-job/request/coordinator CAS around independent custody."""
         with self.store.pools.ordinary.begin() as connection:
             generation = self.work.fence(connection, None)
@@ -354,14 +511,22 @@ class ExecutionRecovery:
             )
             if row is None:
                 raise ServiceFault("not_found", 404)
+            captured = require_work_profile(self.store, connection)
+            continued = continued_chain(self.store, connection, job_id) if captured else None
             if row["job"]["state"] == "stopped":
-                if require_work_profile(self.store, connection):
+                if continued is not None:
+                    return self._reconciled_retry(connection, row, outcome)
+                if captured:
                     authenticate_reconciled_stop(self.store, connection, job_id, outcome)
                     return True
                 return None
             if row["job"]["state"] != "lost" or row["session_active"]:
                 raise ServiceFault("job_not_interrupted", 409)
             task, request = self.workers._task(connection, row["task_id"])
+            if continued is not None:
+                if prepared is not None:
+                    raise ServiceFault("worker_stop_plan_stale", 409)
+                return self._reconcile_continued(connection, continued, row, task, request, outcome)
             proposal = propose_reconciled_stop(
                 self.store,
                 connection,
@@ -387,40 +552,14 @@ class ExecutionRecovery:
                 .mappings()
                 .one()
             )
-            self.work._advance_task(connection, task)
-            now = timestamp(datetime.now(UTC))
-            self.workers._revoke(
-                connection,
-                dict(row),
-                "stopped",
-                now,
-                outcome.worker_instance,
-                never_started=outcome.execution == "not_started",
-                observation_id=UUID(prepared.proposal.plan.stopEvidenceId) if prepared else None,
-            )
-            pending = (
-                task["record"]["lifecycle"] == "open"
-                and task["record"]["cancellation"]["state"] == "none"
-            )
-            connection.execute(
-                text(
-                    "UPDATE control.work_capacity SET running=running-1,"
-                    "return_reserved=return_reserved-1,pending=pending+:pending WHERE singleton"
-                ),
-                {"pending": int(pending)},
-            )
-            request["reserved"] = pending
-            self.work._save(connection, request)
-            task["record"]["executionObservation"].update(state="stopped", observedAt=now)
-            task["record"].update(revision=task["record"]["revision"] + 1, updatedAt=now)
-            self.work._save_task(connection, task)
-            self.work.cancellation.confirm(connection, task)
             plan = prepared.proposal.plan if prepared else None
-            decision = self.decision(
+            pending, decision = self._apply_reconciled_stop(
                 connection,
+                row,
                 task,
-                "wait_for_evidence",
-                "checkpoint_required",
+                request,
+                outcome,
+                observation_id=UUID(prepared.proposal.plan.stopEvidenceId) if prepared else None,
                 decision_id=UUID(plan.recoveryDecisionId)
                 if isinstance(plan, WorkerReconcileStopPlan)
                 else None,
@@ -440,6 +579,138 @@ class ExecutionRecovery:
                     recovery_decision=decision,
                 )
             return None
+
+    def _apply_reconciled_stop(
+        self,
+        connection: Connection,
+        row: Any,
+        task: dict[str, Any],
+        request: dict[str, Any],
+        outcome: ProcessOutcome,
+        *,
+        observation_id: UUID | None,
+        decision_id: UUID | None,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Record trusted stopping of a lost job, move capacity and decide conservatively.
+
+        Shared by ticket 31's first-job reconciliation and ticket 47 W5. It never
+        relaunches: the retained decision waits for a validated checkpoint.
+        """
+        self.work._advance_task(connection, task)
+        now = timestamp(datetime.now(UTC))
+        self.workers._revoke(
+            connection,
+            dict(row),
+            "stopped",
+            now,
+            outcome.worker_instance,
+            never_started=outcome.execution == "not_started",
+            observation_id=observation_id,
+        )
+        pending = (
+            task["record"]["lifecycle"] == "open"
+            and task["record"]["cancellation"]["state"] == "none"
+        )
+        connection.execute(
+            text(
+                "UPDATE control.work_capacity SET running=running-1,"
+                "return_reserved=return_reserved-1,pending=pending+:pending WHERE singleton"
+            ),
+            {"pending": int(pending)},
+        )
+        request["reserved"] = pending
+        self.work._save(connection, request)
+        task["record"]["executionObservation"].update(state="stopped", observedAt=now)
+        task["record"].update(revision=task["record"]["revision"] + 1, updatedAt=now)
+        self.work._save_task(connection, task)
+        self.work.cancellation.confirm(connection, task)
+        decision = self.decision(
+            connection,
+            task,
+            "wait_for_evidence",
+            "checkpoint_required",
+            decision_id=decision_id,
+        )
+        return pending, decision
+
+    def _reconcile_continued(
+        self,
+        connection: Connection,
+        chain: Any,
+        row: Any,
+        task: dict[str, Any],
+        request: dict[str, Any],
+        outcome: ProcessOutcome,
+    ) -> ContinuedChange:
+        """W5: reconcile an interrupted continued job as one ``job_stop_reconciled`` change.
+
+        I4: the chain head must be the job's published ``job_interrupted``
+        record and the lost row must be exactly its after-state (same
+        generation, session and original ``revokedAt``). A pending or gapped
+        interruption denies with ``journal_capture_pending`` and keeps holds.
+        """
+        if (
+            outcome.execution not in {"stopped", "not_started"}
+            or not outcome.worker_instance
+            or row["session"]["state"] != "revoked"
+            or request["reserved"]
+            or request["decision"].get("decision") != "accepted"
+            or request["decision"].get("taskRef") != task["record"]["taskRef"]
+            or str(request["request_id"]) != row["job"]["context"]["requestId"]
+            or request["requester_id"] != task["requester_id"]
+        ):
+            raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+        job_id = UUID(str(row["job_id"]))
+        prepared = begin_job_change(
+            self.store,
+            connection,
+            chain,
+            "job_stop_reconciled",
+            row,
+            task["record"],
+            read_capacity(connection, lock=True),
+            head_operations=("job_interrupted",),
+        )
+        bind_change_quota(connection, prepared)
+        self._apply_reconciled_stop(
+            connection,
+            row,
+            task,
+            request,
+            outcome,
+            observation_id=stop_evidence_id(job_id, row["job"]["generation"]),
+            decision_id=derived_identity(prepared.key, "reconciled-decision"),
+        )
+        complete_job_change(self.store, connection, prepared)
+        return ContinuedChange(prepared.key, "job_stop_reconciled", row["task_id"])
+
+    def _reconciled_retry(
+        self, connection: Connection, row: Any, outcome: ProcessOutcome
+    ) -> ContinuedChange:
+        """Authenticate an exact retry of a committed W5 without repeating its SQL."""
+        job_id = UUID(str(row["job_id"]))
+        key = change_key(
+            job_id, "job_stop_reconciled", row["job"]["generation"], row["session"]["sessionId"]
+        )
+        relay = committed_change(self.store, connection, job_id, key)
+        after = relay.capsule.after
+        instance = (
+            None
+            if outcome.execution == "not_started" or outcome.worker_instance is None
+            else hashlib.sha256(outcome.worker_instance.encode()).hexdigest()
+        )
+        if (
+            relay.capsule.plan.operation != "job_stop_reconciled"
+            or not isinstance(after, JobChannelState)
+            or after.stopEvidence is None
+            or after.stopEvidence.state
+            != ("never_started" if outcome.execution == "not_started" else "stopped")
+            or after.stopEvidence.workerInstanceSha256 != instance
+        ):
+            raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+        if relay.terminal is not None:
+            require_continued_stop(self.store, connection, job_id)
+        return ContinuedChange(key, "job_stop_reconciled", row["task_id"])
 
     def _bound_reconciliation_source(
         self,
@@ -731,11 +1002,15 @@ class CheckpointLaunch:
                 {"id": UUID(evidence_ref["artifactId"])},
             ).scalar_one_or_none()
         )
+        captured = require_work_profile(self.recovery.store, connection)
         if (
             evidence is None
             or any(evidence[key] != old["job"][key] for key in ("jobId", "agentId", "generation"))
             or evidence["supervisorId"] != str(old["holder"])
             or evidence["state"] not in {"stopped", "yielded", "never_started"}
+            # K2: a captured continuation needs a real stop observation; no
+            # installed producer records ``yielded``.
+            or (captured and evidence["state"] not in {"stopped", "never_started"})
         ):
             raise ServiceFault("supervisor_stop_unknown", 409)
         require_not_quarantined(connection, "worker_checkpoints", str(self.checkpoint))
@@ -810,13 +1085,92 @@ class CheckpointLaunch:
         value = {"input": task["input"], "checkpoint": state}
         return old, value
 
+    def continuation(
+        self,
+        connection: Connection,
+        task: dict[str, Any],
+        old: dict[str, Any],
+        handler: WorkerHandler,
+        capacity: Any,
+        complete_by: str,
+    ) -> ContinuationFacts:
+        """Bind K1 to the published previous stop, checkpoint creation and bounds (K2).
+
+        Call after ``validate`` in the same transaction, under the storage and
+        capacity locks. The previous job's stop must be published (ticket 31's
+        stop/return/reconcile for a first job, or W3/W4/W5 for a continued job)
+        and no session change of it may be pending or gapped. The checkpoint's
+        published creation (ticket 31 or W2) must bind the current input,
+        ledger, profile, handler and action receipt references (decision 10).
+        """
+        store = self.recovery.store
+        old_job = UUID(str(old["job_id"]))
+        chain = continued_chain(store, connection, old_job)
+        if chain is None:
+            stop_hash = stop_record_hash(store, connection, old_job)
+            # An interruption of the first job must itself be published.
+            job_root(store, connection, old_job).require_published()
+        else:
+            stop_hash = continued_stop(store, connection, chain, old).record_hash
+        creation = checkpoint_creation(store, connection, self.checkpoint)
+        record = connection.execute(
+            text("SELECT record FROM control.worker_checkpoints WHERE checkpoint_id=:id"),
+            {"id": self.checkpoint},
+        ).scalar_one()
+        ledger, refs = self.recovery.ledger(connection, task["task_id"])
+        reference = self.profile.reference()
+        handler_sha256 = digest(handler.registration)
+        if (
+            creation.job_id != str(old_job)
+            or creation.state_sha256 != record["stateSha256"]
+            or creation.input_sha256 != digest(task["input"])
+            or creation.ledger_sha256 != ledger
+            or creation.profile_sha256 != reference["sha256"]
+            or creation.action_receipt_refs_sha256 != digest(refs)
+            or (creation.handler_sha256 is not None and creation.handler_sha256 != handler_sha256)
+        ):
+            raise ServiceFault("checkpoint_incompatible", 409)
+        try:
+            return ContinuationFacts(
+                previousJobId=str(old_job),
+                previousGeneration=old["job"]["generation"],
+                previousStopRecordHash=stop_hash,
+                checkpointId=str(self.checkpoint),
+                checkpointCreationRecordHash=creation.record_hash,
+                stateSha256=record["stateSha256"],
+                inputSha256=creation.input_sha256,
+                ledgerSha256=ledger,
+                profileSha256=reference["sha256"],
+                handlerSha256=handler_sha256,
+                actionReceiptRefsSha256=digest(refs),
+                attemptId=old["job"]["attemptId"],
+                previousCompleteBy=old["job"]["completeBy"],
+                completeBy=complete_by,
+                beforeCapacity=capacity_facts(capacity),
+            )
+        except ValidationError:
+            # A later bound than the previous job's is refused, never extended.
+            raise ServiceFault("checkpoint_incompatible", 409) from None
+
     def validate_state(self, value: Any) -> None:
         """Run bounded schema workers without holding the coordinator/storage locks."""
         validate_schemas([self.profile.state_schema])
         validate_instance(self.profile.state_schema, value["checkpoint"])
 
-    def commit(self, connection: Connection, task: dict[str, Any], old: dict[str, Any]) -> None:
-        """Archive the old closed job and consume state in the new launch transaction."""
+    def commit(
+        self,
+        connection: Connection,
+        task: dict[str, Any],
+        old: dict[str, Any],
+        *,
+        decision_id: UUID | None = None,
+    ) -> None:
+        """Archive the old closed job and consume state in the new launch transaction.
+
+        Schema 80 replaces the task's job identity only after this identical
+        ``stopped``/``revoked`` archive. ``decision_id`` keeps a captured
+        continuation's decision identity stable across exact retries.
+        """
         connection.execute(
             text(
                 "INSERT INTO control.worker_history "
@@ -844,4 +1198,5 @@ class CheckpointLaunch:
             },
             supervisorEvidenceRef=old["job"]["supervisorEvidenceRef"],
             checkRef=self.profile.reference(),
+            decision_id=decision_id,
         )

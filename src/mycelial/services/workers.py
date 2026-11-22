@@ -7,6 +7,7 @@ keeps its reservations; restart never repeats an uncertain launch.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import os
 import secrets
@@ -17,7 +18,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4, uuid5
 
 import rfc8785
@@ -35,6 +36,18 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
 from mycelial.services.received_artifacts import ReceivedArtifacts, ReceivedInput
+from mycelial.services.recovery_continued_jobs import (
+    ContinuedChange,
+    ContinuedJob,
+    begin_job_change,
+    bind_change_quota,
+    complete_job_change,
+    continuation_identities,
+    continued_chain,
+    read_capacity,
+    replacement_session_id,
+    stop_evidence_id,
+)
 from mycelial.services.recovery_journal import WorkerCapacity
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
@@ -419,6 +432,10 @@ class WorkerStore:
             result = self._prepare(task_id, recovery=recovery, prepared=prepared)
         if isinstance(result, LaunchProposal):
             raise ServiceFault("worker_launch_plan_stale", 409)
+        if recovery is not None:
+            # K1: publish the continuation before the new channel is returned.
+            # Without session capture there is no relay and this only reads.
+            self.store.session.publish(continuation_identities(recovery.checkpoint).key)
         publish_launch(self.store, task_id)
         return result
 
@@ -437,10 +454,6 @@ class WorkerStore:
             if not captured and self.work.accounting.active(connection):
                 # Running/return capacity belongs to the signed worker launch family.
                 raise ServiceFault("journal_profile_required")
-            if captured and recovery is not None:
-                # Checkpoint continuation needs its own captured generation/CAS.
-                # An initial launch record can never authorize a second attempt.
-                raise ServiceFault("worker_continuation_capture_required", 409)
             task, request = self._task(connection, task_id)
             handler, _ = self._requirements(connection, task, request, pinned=False)
             value = task["input"]
@@ -505,20 +518,31 @@ class WorkerStore:
             if previous is not None:
                 deadline = min(deadline, datetime.fromisoformat(previous["job"]["completeBy"]))
             terms = task["record"]["acceptedTerms"]
-            proposal = propose_launch(
-                self.store,
-                connection,
-                task,
-                request,
-                handler.registration,
-                input_refs,
-                limits,
-                deadline,
-                prepared,
+            # A first launch record can never authorize a second job of the
+            # attempt: a captured continuation is its own K1 session change.
+            proposal = (
+                None
+                if recovery is not None
+                else propose_launch(
+                    self.store,
+                    connection,
+                    task,
+                    request,
+                    handler.registration,
+                    input_refs,
+                    limits,
+                    deadline,
+                    prepared,
+                )
             )
             if proposal is not None and prepared is None:
                 return proposal
             plan = prepared.proposal.plan if prepared is not None else None
+            continued = (
+                continuation_identities(recovery.checkpoint)
+                if captured and recovery is not None
+                else None
+            )
             context = {
                 "kind": "task",
                 "taskRef": task["record"]["taskRef"],
@@ -528,7 +552,11 @@ class WorkerStore:
                 },
             }
             job = dict(
-                jobId=plan.jobId if plan is not None else str(uuid4()),
+                jobId=str(continued.job)
+                if continued is not None
+                else plan.jobId
+                if plan is not None
+                else str(uuid4()),
                 agentId=self.store.settings.instance_id,
                 attemptId=(plan.attemptId if plan is not None else str(uuid4()))
                 if previous is None
@@ -551,7 +579,11 @@ class WorkerStore:
                     "artifactId": str(recovery.checkpoint),
                 }
             session = dict(
-                sessionId=plan.sessionId if plan is not None else str(uuid4()),
+                sessionId=str(continued.session)
+                if continued is not None
+                else plan.sessionId
+                if plan is not None
+                else str(uuid4()),
                 agentId=job["agentId"],
                 jobId=job["jobId"],
                 generation=job["generation"],
@@ -585,9 +617,31 @@ class WorkerStore:
                     rfc8785.dumps(plan.model_dump(mode="json"))
                 ).hexdigest()
                 bind_quota_owner(connection, uuid5(UUID(plan.jobId), "worker-launch"), plan_digest)
+            continuation = None
+            if continued is not None and recovery is not None and previous is not None:
+                # K1: reserve the continuation under the storage and capacity
+                # locks before archiving, consuming or charging anything.
+                continuation = self.store.session.prepare(
+                    connection,
+                    "job_continued",
+                    continued.job,
+                    continued.key,
+                    None,
+                    continuation=recovery.continuation(
+                        connection, task, previous, handler, capacity, job["completeBy"]
+                    ),
+                )
+                if continuation is None:
+                    raise ServiceFault("journal_profile_required")
+                bind_change_quota(connection, continuation)
             charge(connection, 32768, OUTPUT_BYTES)
             if recovery is not None and previous is not None:
-                recovery.commit(connection, task, previous)
+                recovery.commit(
+                    connection,
+                    task,
+                    previous,
+                    decision_id=continued.decision if continued is not None else None,
+                )
             connection.execute(
                 text(
                     "INSERT INTO control.worker_jobs VALUES "
@@ -607,7 +661,11 @@ class WorkerStore:
                     "sha": hashlib.sha256(token.encode()).hexdigest(),
                     "record": rfc8785.dumps(job).decode(),
                     "session": rfc8785.dumps(session).decode(),
-                    "result": UUID(plan.resultId) if plan is not None else uuid4(),
+                    "result": continued.result
+                    if continued is not None
+                    else UUID(plan.resultId)
+                    if plan is not None
+                    else uuid4(),
                     "delete_by": task["input_delete_by"],
                 },
             )
@@ -642,6 +700,8 @@ class WorkerStore:
                     capacity,
                     before_storage,
                 )
+            if continuation is not None:
+                complete_job_change(self.store, connection, continuation)
             return (
                 WorkerSession(UUID(job["jobId"]), token, job["generation"], generation),
                 handler,
@@ -729,10 +789,15 @@ class WorkerStore:
         if captured:
             publish_replacements(self.store, previous.job_id)
         result = self._replace_session(previous)
+        if isinstance(result, tuple):
+            # W1 on a continued job: publish before returning the new channel.
+            replaced, change = result
+            self.store.session.publish(change.key)
+            return replaced
         if isinstance(result, ReplacementProposal):
             prepared = reserve_replacement(result)
             result = self._replace_session(previous, prepared)
-        if isinstance(result, ReplacementProposal):
+        if not isinstance(result, WorkerSession):
             raise ServiceFault("worker_session_plan_stale", 409)
         if captured:
             publish_replacements(self.store, previous.job_id)
@@ -742,8 +807,13 @@ class WorkerStore:
         self,
         previous: WorkerSession,
         prepared: PreparedReplacement | None = None,
-    ) -> WorkerSession | ReplacementProposal:
-        """Recheck current channel and live authority around the external custody call."""
+    ) -> WorkerSession | ReplacementProposal | tuple[WorkerSession, ContinuedChange]:
+        """Recheck current channel and live authority around the external custody call.
+
+        A continued job (ticket 47 W1) reserves its ``session_replaced`` change
+        in this transaction, under the storage and capacity locks, and binds
+        the K1 root and the latest published generation.
+        """
         self.guard(previous)
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
@@ -758,7 +828,26 @@ class WorkerStore:
                 .mappings()
                 .one()
             )
-            if captured:
+            chain = continued_chain(self.store, connection, previous.job_id) if captured else None
+            change = None
+            if chain is not None:
+                if prepared is not None:
+                    raise ServiceFault("worker_session_plan_stale", 409)
+                task_record = connection.execute(
+                    text("SELECT record FROM control.work_tasks WHERE task_id=:id"),
+                    {"id": row["task_id"]},
+                ).scalar_one()
+                change = begin_job_change(
+                    self.store,
+                    connection,
+                    chain,
+                    "session_replaced",
+                    row,
+                    task_record,
+                    read_capacity(connection, lock=True),
+                )
+                bind_change_quota(connection, change)
+            elif captured:
                 proposal = propose_replacement(
                     self.store,
                     connection,
@@ -771,9 +860,16 @@ class WorkerStore:
             plan = prepared.proposal.plan if prepared is not None else None
             job, session = row["job"], row["session"]
             now = timestamp(datetime.now(UTC))
+            next_session = (
+                str(replacement_session_id(previous.job_id, job["generation"]))
+                if change is not None
+                else plan.nextSessionId
+                if plan is not None
+                else str(uuid4())
+            )
             job.update(generation=job["generation"] + 1, updatedAt=now)
             session.update(
-                sessionId=plan.nextSessionId if plan is not None else str(uuid4()),
+                sessionId=next_session,
                 generation=job["generation"],
                 issuedAt=now,
             )
@@ -792,9 +888,13 @@ class WorkerStore:
             )
             if prepared is not None:
                 retain_replacement(self.store, connection, prepared, row, job, session)
-            return WorkerSession(
+            replaced = WorkerSession(
                 previous.job_id, token, job["generation"], previous.coordinator_generation
             )
+            if change is not None:
+                complete_job_change(self.store, connection, change)
+                return replaced, ContinuedChange(change.key, "session_replaced", row["task_id"])
+            return replaced
 
     def _job_current(self, session: WorkerSession) -> None:
         """Per-chunk copy guard: the job's session and context are still current."""
@@ -1005,8 +1105,10 @@ class WorkerStore:
     def finish(self, session: WorkerSession, outcome: ProcessOutcome, schema: str) -> None:
         """Retain genuine stopping before acknowledging outcome or permitting capacity reuse."""
         proposal = self._finish(session, outcome, schema, None)
-        if proposal is not None:
-            prepared = reserve_stop(proposal)
+        if proposal is not None and not isinstance(proposal, ContinuedChange):
+            # A continued job (ticket 47 W3) reserves its session change in the
+            # mutation pass itself; a first job reserves ticket 31's stop here.
+            prepared = proposal if isinstance(proposal, ContinuedJob) else reserve_stop(proposal)
             retain_result = True
             try:
                 self._prepare_result(session, outcome)
@@ -1014,16 +1116,16 @@ class WorkerStore:
                 if not capture_unavailable(error):
                     raise
                 retain_result = False
-            self._finish(session, outcome, schema, prepared, retain_result=retain_result)
-            publish_stop(self.store, session.job_id)
-            publish_records(
-                self.store,
-                (
-                    RecordAdmission(
-                        "worker_result", prepared.proposal.plan.taskRef.taskId, "0" * 64
-                    ),
-                ),
-            )
+            done = self._finish(session, outcome, schema, prepared, retain_result=retain_result)
+            if isinstance(done, ContinuedChange):
+                self.store.session.publish(done.key)
+                task_id = str(done.task_id)
+            elif isinstance(prepared, PreparedStop):
+                publish_stop(self.store, session.job_id)
+                task_id = prepared.proposal.plan.taskRef.taskId
+            else:
+                raise ServiceFault("worker_stop_plan_stale", 409)
+            publish_records(self.store, (RecordAdmission("worker_result", task_id, "0" * 64),))
 
     def _prepare_result(self, session: WorkerSession, outcome: ProcessOutcome) -> None:
         """Plan optional result retention after actual stop intent."""
@@ -1100,11 +1202,16 @@ class WorkerStore:
         session: WorkerSession,
         outcome: ProcessOutcome,
         schema: str,
-        prepared: PreparedStop | None,
+        prepared: PreparedStop | ContinuedJob | None,
         *,
         retain_result: bool = True,
-    ) -> StopProposal | None:
-        """Persist content and provider/schema outcomes atomically, only after observed exit."""
+    ) -> StopProposal | ContinuedJob | ContinuedChange | None:
+        """Persist content and provider/schema outcomes atomically, only after observed exit.
+
+        A continued job (ticket 47 W3) returns ``ContinuedJob`` from the first
+        pass; the mutation pass reserves one ``job_finished`` change bound to
+        the K1 root and the published head, then records it with the stop.
+        """
         encoded = rfc8785.dumps(outcome.output) if outcome.execution == "completed" else None
         if encoded is not None and len(encoded) > OUTPUT_BYTES:
             raise ServiceFault("payload_too_large", 413)
@@ -1129,14 +1236,40 @@ class WorkerStore:
             ):
                 raise ServiceFault("job_authority_unavailable", 403)
             task, _ = self._task(connection, row["task_id"])
-            proposal = propose_stop(
-                self.store, connection, row, task, outcome, schema, encoded, prepared
+            chain = (
+                continued_chain(self.store, connection, session.job_id)
+                if require_work_profile(self.store, connection)
+                else None
             )
-            if proposal is None and self.work.accounting.active(connection):
-                # Keep the running reservation if the original capture is unavailable.
-                raise ServiceFault("journal_profile_required")
-            if proposal is not None and prepared is None:
-                return proposal
+            change = None
+            if chain is not None:
+                if not isinstance(prepared, ContinuedJob):
+                    if prepared is not None:
+                        raise ServiceFault("worker_stop_plan_stale", 409)
+                    return ContinuedJob(session.job_id)
+                if outcome.worker_instance is None:
+                    raise ServiceFault("supervisor_stop_unknown")
+                change = begin_job_change(
+                    self.store,
+                    connection,
+                    chain,
+                    "job_finished",
+                    row,
+                    task["record"],
+                    read_capacity(connection, lock=True),
+                )
+                bind_change_quota(connection, change)
+            else:
+                if isinstance(prepared, ContinuedJob):
+                    raise ServiceFault("worker_stop_plan_stale", 409)
+                proposal = propose_stop(
+                    self.store, connection, row, task, outcome, schema, encoded, prepared
+                )
+                if proposal is None and self.work.accounting.active(connection):
+                    # Keep the running reservation if the original capture is unavailable.
+                    raise ServiceFault("journal_profile_required")
+                if proposal is not None and prepared is None:
+                    return proposal
             before_capacity = (
                 connection.execute(text("SELECT * FROM control.work_capacity WHERE singleton"))
                 .mappings()
@@ -1253,7 +1386,11 @@ class WorkerStore:
                 now,
                 outcome.worker_instance,
                 never_started=outcome.execution == "not_started",
-                observation_id=UUID(prepared.proposal.plan.stopEvidenceId) if prepared else None,
+                observation_id=stop_evidence_id(session.job_id, session.generation)
+                if change is not None
+                else UUID(prepared.proposal.plan.stopEvidenceId)
+                if isinstance(prepared, PreparedStop)
+                else None,
             )
             connection.execute(
                 text(
@@ -1262,7 +1399,10 @@ class WorkerStore:
                 )
             )
 
-            if prepared is not None:
+            if change is not None:
+                complete_job_change(self.store, connection, change)
+                return ContinuedChange(change.key, "job_finished", row["task_id"])
+            if isinstance(prepared, PreparedStop):
                 retain_stop(
                     self.store,
                     connection,
@@ -1389,9 +1529,17 @@ class WorkerStore:
         proposal = self._return_pending(session, outcome, None)
         if proposal is not None:
             try:
-                prepared = reserve_stop(proposal)
-                self._return_pending(session, outcome, prepared)
-                publish_stop(self.store, session.job_id)
+                if isinstance(proposal, ContinuedJob):
+                    # Ticket 47 W4: the continued job's change is reserved and
+                    # committed in the mutation pass, then published here.
+                    returned = self._return_pending(session, outcome, proposal)
+                    if not isinstance(returned, ContinuedChange):
+                        raise ServiceFault("worker_stop_plan_stale", 409)
+                    self.store.session.publish(returned.key)
+                elif isinstance(proposal, StopProposal):
+                    prepared = reserve_stop(proposal)
+                    self._return_pending(session, outcome, prepared)
+                    publish_stop(self.store, session.job_id)
             except ServiceFault, SQLAlchemyError, OSError:
                 # The genuine observer already proved its active original channel.
                 # Custody/CAS failure cannot keep that stopped job's channel alive.
@@ -1402,8 +1550,8 @@ class WorkerStore:
         self,
         session: WorkerSession,
         outcome: ProcessOutcome,
-        prepared: PreparedStop | None,
-    ) -> StopProposal | None:
+        prepared: PreparedStop | ContinuedJob | None,
+    ) -> StopProposal | ContinuedJob | ContinuedChange | None:
         """Return a stopped task to its reserved place without authorizing code replay.
 
         Installed supervisor compatibility seam only; never accepts worker/peer
@@ -1433,6 +1581,19 @@ class WorkerStore:
             ):
                 raise ServiceFault("job_authority_unavailable", 403)
             task, request = self._task(connection, row["task_id"])
+            chain = (
+                continued_chain(self.store, connection, session.job_id)
+                if require_work_profile(self.store, connection)
+                else None
+            )
+            if chain is not None:
+                if not isinstance(prepared, ContinuedJob):
+                    if prepared is not None:
+                        raise ServiceFault("worker_stop_plan_stale", 409)
+                    return ContinuedJob(session.job_id)
+                return self._return_continued(connection, chain, row, task, request, outcome)
+            if isinstance(prepared, ContinuedJob):
+                raise ServiceFault("worker_stop_plan_stale", 409)
             proposal = propose_return(self.store, connection, row, task, request, outcome, prepared)
             if proposal is None and self.work.accounting.active(connection):
                 raise ServiceFault("journal_profile_required")
@@ -1484,6 +1645,68 @@ class WorkerStore:
                     returned_pending=pending,
                 )
         return None
+
+    def _return_continued(
+        self,
+        connection: Connection,
+        chain: Any,
+        row: Any,
+        task: dict[str, Any],
+        request: dict[str, Any],
+        outcome: ProcessOutcome,
+    ) -> ContinuedChange:
+        """W4: return a continued job's task to its reserved place as one session change.
+
+        It binds the same accepted request as ticket 31's return. When the
+        original bound has elapsed the task is no longer open, so no pending
+        place comes back and the change is recorded as ``job_finished`` (one
+        running and one return hold released, nothing returned).
+        """
+        if (
+            request["reserved"]
+            or request["decision"].get("decision") != "accepted"
+            or request["decision"].get("taskRef") != task["record"]["taskRef"]
+            or str(request["request_id"]) != row["job"]["context"]["requestId"]
+            or request["requester_id"] != task["requester_id"]
+        ):
+            raise ServiceFault("worker_return_evidence_conflict", 409)
+        capacity = read_capacity(connection, lock=True)
+        # The before-state is the task view as loaded, before lazy expiry.
+        loaded = copy.deepcopy(task["record"])
+        self.work._advance_task(connection, task)
+        pending = task["record"]["lifecycle"] == "open"
+        operation: Literal["job_returned", "job_finished"] = (
+            "job_returned" if pending else "job_finished"
+        )
+        change = begin_job_change(self.store, connection, chain, operation, row, loaded, capacity)
+        bind_change_quota(connection, change)
+        now = timestamp(datetime.now(UTC))
+        self._revoke(
+            connection,
+            dict(row),
+            "stopped",
+            now,
+            outcome.worker_instance,
+            observation_id=stop_evidence_id(UUID(str(row["job_id"])), row["job"]["generation"]),
+        )
+        connection.execute(
+            text(
+                "UPDATE control.work_capacity SET pending=pending+:pending,"
+                "running=running-1,return_reserved=return_reserved-1 WHERE singleton"
+            ),
+            {"pending": int(pending)},
+        )
+        request["reserved"] = pending
+        self.work._save(connection, request)
+        view = task["record"]
+        if pending:
+            view.update(progress="recovering", waitReasons=[])
+            view.pop("readyAt", None)
+        view["executionObservation"].update(state="stopped", observedAt=now)
+        view.update(updatedAt=now, revision=view["revision"] + 1)
+        self.work._save_task(connection, task)
+        complete_job_change(self.store, connection, change)
+        return ContinuedChange(change.key, operation, row["task_id"])
 
     def owner_read(
         self, identity: AuthenticatedIdentity, task_id: UUID, *, result: bool = False

@@ -3704,6 +3704,11 @@ class WorkerReconcileStopPlan(WorkerStopPlan):
     executionState: Literal["stopped", "not_started"]
     schemaState: Literal["absent"]
     outputSha256: None
+    # Ticket 47 I4: the signed terminal hash of the published ``job_interrupted``
+    # session change that revoked this channel, when one exists. Omitted (and
+    # so absent from the canonical binding) for a ticket 31 interruption that
+    # predates session capture, which keeps every earlier binding unchanged.
+    interruptRecordHash: Digest | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid_reconcile_plan(self) -> Self:

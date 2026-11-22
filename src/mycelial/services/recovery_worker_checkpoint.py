@@ -296,7 +296,7 @@ def _source(
         .mappings()
         .one_or_none()
     )
-    row = (
+    row: Any = (
         connection.execute(
             text(
                 "SELECT j.*,t.record AS task_record FROM control.worker_jobs j "
@@ -307,6 +307,13 @@ def _source(
         .mappings()
         .one_or_none()
     )
+    if row is None:
+        # A checkpoint continuation (ticket 47 K1) archived the creating job.
+        from mycelial.services.recovery_worker_stop import archived_job
+
+        archived = archived_job(connection, UUID(cap.jobId))
+        if archived is not None:
+            row = archived | {"task_record": archived["record"]}
     if checkpoint is None or row is None:
         raise ServiceFault("checkpoint_evidence_conflict", 409)
     initial, initial_hash = launch_evidence(store, connection, UUID(cap.taskRef.taskId))
@@ -435,18 +442,86 @@ def retain_checkpoint(
     )
 
 
+@dataclass(frozen=True)
+class CheckpointCreation:
+    """The published creation a continuation consumes (ticket 31 or ticket 47 W2)."""
+
+    record_hash: str
+    job_id: str
+    input_sha256: str
+    ledger_sha256: str
+    profile_sha256: str
+    state_sha256: str
+    action_receipt_refs_sha256: str
+    # Only ticket 31's creation binds the handler registration digest.
+    handler_sha256: str | None
+
+
+def checkpoint_creation(
+    store: ControlStore, connection: Connection, checkpoint: UUID
+) -> CheckpointCreation:
+    """Authenticate and describe the published creation of one checkpoint.
+
+    A first job's checkpoint has ticket 31's ``worker_checkpoint_created``
+    relay. A continued job's checkpoint has one ticket 47 ``checkpoint_saved``
+    session change instead. A missing, pending or inconsistent creation denies.
+    """
+    relay = _relay(connection, checkpoint=checkpoint)
+    if relay is not None:
+        profile = work_capture_profile(store, connection)
+        _verify(profile, relay)
+        _source(store, profile, connection, relay.cap)
+        if relay.terminal is None:
+            raise ServiceFault("journal_capture_pending")
+        cap = relay.cap
+        return CheckpointCreation(
+            record_hash=relay.terminal.recordHash,
+            job_id=cap.jobId,
+            input_sha256=cap.inputSha256,
+            ledger_sha256=cap.ledgerSha256,
+            profile_sha256=cap.validatorRef.sha256,
+            state_sha256=cap.stateSha256,
+            action_receipt_refs_sha256=_hash(
+                [value.model_dump() for value in cap.actionReceiptRefs]
+            ),
+            handler_sha256=cap.handlerSha256,
+        )
+    row = (
+        connection.execute(
+            text(
+                "SELECT c.*,p.content FROM control.worker_checkpoints c "
+                "LEFT JOIN payload.worker_checkpoints p USING(checkpoint_id) "
+                "WHERE c.checkpoint_id=:id"
+            ),
+            {"id": checkpoint},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise ServiceFault("checkpoint_capture_required", 409)
+    from mycelial.services.recovery_continued_jobs import saved_checkpoint
+
+    record_hash, state = saved_checkpoint(store, connection, row)
+    return CheckpointCreation(
+        record_hash=record_hash,
+        job_id=state.jobId,
+        input_sha256=state.inputSha256,
+        ledger_sha256=state.ledgerSha256,
+        profile_sha256=state.profileSha256,
+        state_sha256=state.stateSha256,
+        action_receipt_refs_sha256=state.actionReceiptRefsSha256,
+        handler_sha256=None,
+    )
+
+
 def require_checkpoint_publication(
     store: ControlStore, connection: Connection, checkpoint: UUID
 ) -> None:
     """Deny use of unsigned, pending, missing or inconsistent checkpoint creation history."""
     if not require_work_profile(store, connection):
         return
-    relay = _relay(connection, checkpoint=checkpoint)
-    if relay is None:
-        raise ServiceFault("checkpoint_capture_required", 409)
-    profile = work_capture_profile(store, connection)
-    _verify(profile, relay)
-    _source(store, profile, connection, relay.cap)
+    checkpoint_creation(store, connection, checkpoint)
 
 
 def publish_checkpoint(store: ControlStore, checkpoint: UUID) -> None:

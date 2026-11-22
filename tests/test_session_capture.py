@@ -389,6 +389,7 @@ def test_only_stop_evidence_releases_exactly_one_hold() -> None:
             "revokedAt": LATER,
             "executionObservation": "completed",
             "taskLifecycle": "completed",
+            "taskProgress": None,
             "capacity": _capacity(1, 1, 1),
             "stopEvidence": _evidence(),
         }
@@ -398,7 +399,13 @@ def test_only_stop_evidence_releases_exactly_one_hold() -> None:
         _plan("job_finished", running).validate_completion(
             stopped.model_copy(update={"capacity": _capacity(1, 0, 0)})
         )
-    returned = stopped.model_copy(update={"taskLifecycle": "open", "capacity": _capacity(2, 1, 1)})
+    returned = stopped.model_copy(
+        update={
+            "taskLifecycle": "open",
+            "taskProgress": "recovering",
+            "capacity": _capacity(2, 1, 1),
+        }
+    )
     _plan("job_returned", running).validate_completion(returned)
     with pytest.raises(ValueError, match="session_stop"):
         _plan("job_returned", running).validate_completion(stopped)
