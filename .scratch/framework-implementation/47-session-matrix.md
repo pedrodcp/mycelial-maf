@@ -356,6 +356,19 @@ WP3 (D1–D5) implementation decisions 30–36, each the fail-closed option:
 - Decision 36: change keys are `uuid5(jobId, operation)`: a decision job has one
   generation, so each operation happens at most once per job.
 
+Installed-run decisions (coordinator run of the Docker cases), from 50:
+
+- Decision 50: with capture enrolled, the I2 restart sweep runs only under a live
+  captured coordinator lease. `WorkerStore._interrupt_batch` fences first, and a
+  fresh runtime gets its lease only by publishing `coordinator_fenced` through
+  custody. A runtime started while custody is down stays ready but sweeps
+  nothing, and the stale channel stays active and held until custody returns.
+  "Mandatory during custody outage" applies to a runtime that already holds the
+  lease. Reason: the fence prevents two writers, and a sweep without it could
+  revoke a live holder's channel. This answers WP1's open question. The
+  installed custody-loss case loses custody at the sweep's own reservation (the
+  fixture fault `session_reserve_exit`).
+
 ## Work packages
 
 WP0 must land first. WP1–WP4 can then run in parallel.

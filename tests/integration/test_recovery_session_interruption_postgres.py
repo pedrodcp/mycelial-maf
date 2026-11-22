@@ -25,6 +25,7 @@ from uuid import UUID, uuid5
 import pytest
 from sqlalchemy import text
 
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_worker_session_postgres import (
     allocation_case as allocation_case,
 )
@@ -39,7 +40,7 @@ from tests.integration.test_recovery_worker_session_postgres import (
     work_environment as work_environment,
 )
 from tests.integration.test_work_postgres import WorkEnvironment
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_worker_session_fixture import release_session_boundary, wait_session_driver
 from tools.service_fixture import start_service
 
@@ -125,7 +126,7 @@ def test_restart_sweep_publishes_one_mandatory_interruption_of_the_exact_channel
     assert row["job"]["jobId"] == job["jobId"] and row["job"]["createdAt"] == job["createdAt"]
     deadline = time.monotonic() + 20
     while True:
-        records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        records = all_records(journal)
         commits = _interruptions(records, "commit")
         if commits:
             break
@@ -192,7 +193,7 @@ def test_restart_sweep_publishes_one_mandatory_interruption_of_the_exact_channel
     assert "session_sha256" not in encoded and "inputRefs" not in encoded
     journal.restart_custodian()
     replay = read_restore_prefix(journal)
-    assert replay["records"] == read_record_page(journal, after_sequence=0, limit=64)["records"]
+    assert replay["records"] == all_records(journal)
     assert replay["checkpoint"]["coverageScopes"] == []
 
 
@@ -204,11 +205,17 @@ def test_restart_sweep_during_custody_loss_commits_a_sticky_gap_and_keeps_holds(
     fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
     assert journal is not None
     settings, task, job = _abandon_launch(e)
+    # With capture enrolled a runtime may sweep only under a live captured
+    # coordinator lease, which needs custody (decision 50). Custody is lost
+    # after the new runtime acquired it: the daemon exits on the sweep's own
+    # session-change reservation, before anything is durable.
     journal.stop_custodian()
+    journal.start_custodian(registry_fault="session_reserve_exit")
     e.container = start_service(
         fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
     )
     row = _wait_lost(e, task)
+    assert journal.custodian_has_exited()
     assert row["job"]["state"] == "lost" and row["job"]["jobId"] == job["jobId"]
     with e.operator.begin() as connection:
         gap = connection.execute(
@@ -234,7 +241,7 @@ def test_restart_sweep_during_custody_loss_commits_a_sticky_gap_and_keeps_holds(
         ) == (0, 1, 1)
     journal.start_custodian()
     time.sleep(3)  # Several poll rounds with custody back.
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     # The gap is sticky until ticket 49: nothing is published after the fact.
     assert _interruptions(records, "commit") == [] and _interruptions(records, "intent") == []
     with e.operator.begin() as connection:
