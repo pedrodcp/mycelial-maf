@@ -769,7 +769,7 @@ def test_session_relay_lookup_is_inactive_legacy_safe_and_denies_a_gap() -> None
     key = uuid4()
     assert _capture(None).relay(cast(Any, _Recorder()), key) is None
     capture = _capture("/nonexistent/session-profile.json")
-    relay = SimpleNamespace(terminal=None)
+    relay: Any = SimpleNamespace(terminal=None)
     vars(capture).update(_load_exact=lambda connection, wanted: (None, relay))
     assert capture.relay(cast(Any, _Recorder()), key) is relay
     vars(capture).update(_load_exact=lambda connection, wanted: None)

@@ -229,6 +229,34 @@ Recorded under the user's direction to proceed with the recommended option.
     (signature, closed typing, parent link to the job root) and count them as
     deferred. They never project them positively. Reason: latest-state joins are
     ticket 49's.
+14. Decision 14 (WP4, fail-closed, open for the coordinator): a removal of a
+    checkpoint created by W2 (`checkpoint_saved`) is not published yet. Its SQL
+    removal proof keeps `checkpoint_removals_pending` true and
+    `publish_checkpoint_removals` failing with `journal_capture_pending`, so the
+    retention health stays owner-visible as pending. Cleanup never waits for it.
+    Reason: publishing it needs a schema change, which WP1–WP4 may not make:
+    `recovery_worker_checkpoint_removals.checkpoint_id` references only ticket
+    31's `recovery_worker_checkpoints`. The custodian and restore removal joins
+    accept only a ticket 31 creation, and `CheckpointState` has no state byte
+    count or provider agent to match `payloadBytesReclaimed` and
+    `providerAgentId` (its `chargedBytes` meaning is WP2's choice). The
+    custodian refuses such a removal today.
+15. Decision 15 (WP4): a removal of a checkpoint that K1 consumed names the K1
+    terminal in an optional `consumptionRecordHash`. The field is omitted when
+    unset, so ticket 31 removal records keep their canonical bytes and binding.
+    The custodian and the restore reader require it exactly when a committed K1
+    of that checkpoint precedes the removal, and refuse a K1 committed after
+    the removal. The source finds K1 by the frozen key
+    `uuid5(checkpointId, "continuation")` (`continuation_change_key`), and
+    publishes a pending K1 first. A consumed flag without that K1, or a K1
+    without the flag, is `checkpoint_evidence_conflict`. Reason: the source
+    serializes K1 and payload cleanup under the storage lock, so a removal can
+    never be followed by a real continuation of the same state.
+16. Decision 16 (WP4, K5): decision 11 is enforced by tests, not by a new
+    trigger. No source module or migration deletes or truncates
+    `control.worker_checkpoints`, `worker_history`, `recovery_decisions` or
+    `worker_evidence`, and the runtime role has no `DELETE`, `TRUNCATE` or
+    `ALL` on them. Payload cleanup deletes only `payload.worker_checkpoints`.
 
 ## Work packages
 
