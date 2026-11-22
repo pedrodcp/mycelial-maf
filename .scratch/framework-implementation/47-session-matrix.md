@@ -230,6 +230,35 @@ Recorded under the user's direction to proceed with the recommended option.
     deferred. They never project them positively. Reason: latest-state joins are
     ticket 49's.
 
+WP3 (D1–D5) implementation decisions, each the fail-closed option:
+
+- WP3-1: with capture active, a close whose relay is pending or gapped still
+  counts against the decision slot limit in `prepare`, even after its SQL set
+  `occupied=false`. Reason: the slot is reused only after the terminal (D2/D4).
+- WP3-2: with capture active, the consumer receives `failed_decision` for any
+  close that is not a published D2: a D3 lost close, a degraded D2 and a D2
+  whose terminal publication failed after commit. Nothing is cached for reuse.
+- WP3-3: decision 8 degrades a D2 on any capture failure (custody loss, an
+  unpublished or uncaptured D1 chain, a refused relay or an SQL error inside
+  the D2 savepoint). The degraded close discards the stop observation: no
+  `worker_evidence` row, `worker_instance=NULL`, `outcome` = the role's
+  `failed_decision` state. Only D4 can later free the slot.
+- WP3-4: D4 is refused, keeping the slot occupied, for an uncaptured decision
+  job (`worker_launch_capture_required`) and while any change of the row is
+  pending or gapped (`journal_capture_pending`). A repeated `reconcile` of a
+  closed captured job returns only once its close is published.
+- WP3-5: when D3 cannot authenticate the D1 chain, it commits with a gap: it
+  prepares with an elapsed custody deadline and an `uncaptured` root, so no
+  intent with an unverified root is reserved. A row or retry that cannot be
+  described, or a retry whose reserved proposal differs, also commits with a gap.
+- WP3-6: a captured D1 derives its session ID
+  (`derived_identity(invocation, "decision-session")`), and D2/D4 derive the
+  evidence ID (`derived_identity(job, "decision-evidence:<operation>")`). An
+  exact retry reuses the reserved clocks. A retry whose launch facts differ (for
+  example a new holder after restart) is `journal_conflict` and launches nothing.
+- WP3-7: change keys are `uuid5(jobId, operation)`: a decision job has one
+  generation, so each operation happens at most once per job.
+
 ## Work packages
 
 WP0 must land first. WP1–WP4 can then run in parallel.
