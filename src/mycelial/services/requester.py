@@ -162,6 +162,10 @@ class RetrySelection:
             raise ServiceFault("retry_contract_changed", 409)
 
 
+# Bounded resumes of concurrently committed relays before a claimed send (N1).
+DISPATCH_RESUMES = 2
+
+
 class WorkRequester:
     """Keep a receipt, independent acceptance and possible execution distinct across restart."""
 
@@ -1810,4 +1814,29 @@ class WorkRequester:
         # The HTTPS send runs only after N1's signed terminal exists.
         if claimed is not None:
             self.store.child.publish(claimed.key)
-        broker.dispatch(session, action)
+        self._dispatch_claimed(session, broker, action)
+
+    def _dispatch_claimed(self, session: object, broker: DisclosureBroker, action: UUID) -> None:
+        """Send an already claimed attempt, completing custody of relays committed meanwhile.
+
+        The root goal-work tracker commits ``goal_work`` relays for this attempt
+        on its own schedule, so one can commit between N1's publication and the
+        dispatch scope check. ``_guard`` then denies with
+        ``journal_capture_pending``. The claim is already spent, and a later
+        advance never sends a claimed attempt again (ticket 48 owns that), so a
+        transient denial here would strand the request unsent.
+
+        ``DisclosureBroker.dispatch`` commits nothing before its own claim, and
+        returns the recorded outcome without sending once that claim exists. A
+        bounded resume and retry therefore never sends twice. It only completes
+        publication of changes whose owning SQL already committed: a durable gap
+        or a custody outage still denies after the last retry.
+        """
+        for remaining in range(DISPATCH_RESUMES, -1, -1):
+            try:
+                broker.dispatch(session, action)
+                return
+            except ServiceFault as error:
+                if error.code != "journal_capture_pending" or remaining == 0:
+                    raise
+            self._resume_child(session)

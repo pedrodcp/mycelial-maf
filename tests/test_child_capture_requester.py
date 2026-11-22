@@ -1056,3 +1056,67 @@ def test_requester_guard_uses_the_goal_work_publication_guard() -> None:
 
     imported = vars(requester_module)["require_goal_work_publication"]
     assert imported is goal_work.require_goal_work_publication
+
+
+# -- N1: a claimed send survives a concurrently committed root relay ----------------
+
+
+class _DeniedBroker(FakeBroker):
+    """Deny the dispatch scope check while scripted relays are unpublished."""
+
+    denials: list[ServiceFault] = []
+
+    def dispatch(self, session: object, action: UUID) -> None:
+        if _DeniedBroker.denials:
+            raise _DeniedBroker.denials.pop(0)
+        super().dispatch(session, action)
+
+
+def _denied_send(
+    monkeypatch: pytest.MonkeyPatch, denials: list[ServiceFault]
+) -> tuple[WorkRequester, FakeDatabase, Peer, list[object]]:
+    search, attempt = _rows()
+    child = FakeChild()
+    requester, database, _, peer = _requester(monkeypatch, search, attempt, child=child)
+    _DeniedBroker.denials = denials
+    monkeypatch.setattr(requester_module, "DisclosureBroker", _DeniedBroker)
+    resumed: list[object] = []
+    requester._resume_child = resumed.append  # type: ignore[method-assign, assignment]
+    return requester, database, peer, resumed
+
+
+def test_root_relay_committed_after_n1_is_resumed_and_the_claim_is_still_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Before this fix the claimed attempt stayed uncertain and was never sent."""
+    requester, database, peer, resumed = _denied_send(
+        monkeypatch, [ServiceFault("journal_capture_pending")]
+    )
+    _send(requester, database, peer)
+    assert len(resumed) == 1
+    (broker,) = FakeBroker.instances
+    assert broker.dispatched == [database.rows["attempt"]["action_id"]]
+    assert database.rows["attempt"]["record"]["state"] == "uncertain"
+
+
+def test_a_persistent_gap_still_denies_the_claimed_send_after_bounded_resumes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    denials = [
+        ServiceFault("journal_capture_pending")
+        for _ in range(requester_module.DISPATCH_RESUMES + 1)
+    ]
+    requester, database, peer, resumed = _denied_send(monkeypatch, denials)
+    with pytest.raises(ServiceFault, match="journal_capture_pending"):
+        _send(requester, database, peer)
+    assert len(resumed) == requester_module.DISPATCH_RESUMES
+    assert FakeBroker.instances[-1].dispatched == []
+
+
+def test_other_dispatch_refusals_are_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    requester, database, peer, resumed = _denied_send(
+        monkeypatch, [ServiceFault("journal_unavailable")]
+    )
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        _send(requester, database, peer)
+    assert resumed == [] and FakeBroker.instances[-1].dispatched == []
