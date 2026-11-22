@@ -74,6 +74,16 @@ All files are under `tests/integration/`.
 | `test_delegation_postgres.py -k` the two withdrawal cases | `MYCELIAL_DELEGATION_INTEGRATION` | 2/2 | 169 |
 | `test_work_postgres.py -k "inline or discovered"` | `MYCELIAL_WORK_INTEGRATION` | 3/3 | 229 |
 | `test_restore_disk_loss.py -s` | `MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION`, `MYCELIAL_AGE_BINARY` | 1/1 | 25 |
+| Contention `test_source_exit_after_sql…[attempt_prepared]` alone, traced snapshot, 4 runs | child | 4/4 | 201, 205, 202, 199 |
+| `test_recovery_child_contention_postgres.py`, whole file, traced snapshot, 3 runs | child | 5/5 ×3 | 1149, 1127, 1132 |
+
+The traced snapshot equals `fdbfb96` except the test driver: it prints the
+traceback of every service refusal to a host log and changes no result. Over
+the 7 traced runs every refusal was expected: 10 `journal_unavailable`
+denials while custody was stopped, and 3 `journal_capacity_exceeded` (429)
+from the S5 case. After the merge the `attempt_prepared` source-loss case
+failed once (whole-file run 1) and then passed 10 times in a row: 3 earlier
+reruns (alone, diagnostic, clean run 2) and the 7 traced runs.
 
 Unexplained failures, not reproduced:
 
@@ -95,6 +105,17 @@ Unexplained failures, not reproduced:
   capture inactive matches the pre-merge code. The case passed isolated, in the
   diagnostic whole-file run and in clean run 2. The documented fail-closed
   behaviour applies: the spent, unsent claim stays `uncertain` (ticket 48).
+  A later code reading narrowed it down without a reproduction. After the N1
+  commit and before the send, `journal_capture_pending` can come from only two
+  places: `RuntimePool.begin` returning a committed quota or action gap, or
+  `ChildCapture.publish` finding a different stored receipt. A repeated custody
+  commit returns the stored receipt (`recovery_journal_custodian.py`
+  `commit`), so two publishers cannot cause the second. The N1 relay charge is
+  not mandatory, so a refused storage reservation fails before commit. That
+  leaves a mandatory accounting change in the same transaction. Seven traced
+  reruns did not reproduce it, so the exact source stays unproven. The
+  consequence is fail-closed and bounded: nothing is sent and the attempt
+  stays `uncertain` until ticket 48 resumes it.
 - First ticket 45 requester run. The assertion read `accepted["state"]` from
   an error response, so the log shows only `KeyError: 'state'`. The error code
   was lost. `48f6acf` makes the assertion print the response. The four later
@@ -102,7 +123,8 @@ Unexplained failures, not reproduced:
 
 ### Native checks after the merge
 
-Run on a quiet host in the worktree at `48f6acf` after
+Run on a quiet host in the worktree at `48f6acf`, and again at the head
+`fdbfb96` with the same results (641 passed, 844 skipped, 0 deselected, 166 s), after
 `uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf`.
 
 | Check | Result | Seconds |
