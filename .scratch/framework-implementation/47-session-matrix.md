@@ -229,6 +229,31 @@ Recorded under the user's direction to proceed with the recommended option.
     (signature, closed typing, parent link to the job root) and count them as
     deferred. They never project them positively. Reason: latest-state joins are
     ticket 49's.
+14. Decision 14 (WP1): an interruption whose closed facts can't be represented
+    (for example a legacy row) or whose job root doesn't authenticate still
+    revokes the channel. It records a gap under its stable key instead of a
+    relay. Reason: a mandatory restriction never fails on its proof, which is
+    ticket 46's fallback, and the gap keeps every dependent denied.
+15. Decision 15 (WP1): `interrupted(job_id)` keeps the legacy selection, so an
+    I1 call also sweeps other holders' active sessions. The caller's job sorts
+    first. The decision 7 page bounds apply whether or not capture is active,
+    so a sweep larger than 256 jobs finishes on later polls. Reason: I1 is never
+    deferred behind a long sweep, and the lock hold stays bounded.
+16. Decision 16 (WP1): an interruption has no acknowledgement. Its terminal is
+    published right after the owning commit, and a failure leaves the relay
+    pending. `poll` calls `store.session.publish_due()` after the sweep and
+    ignores `ServiceFault`/`OSError`. Dependents stay denied while it is
+    pending. Reason: the restriction must never be undone or retried as SQL.
+17. Decision 17 (WP1): I5 settles a lost job only when the latest session
+    change of the job is published and its after state matches the stored job:
+    `lost`/`revoked`, the same generation and `sessionId`, and the same job and
+    session JSON digests. A lost job with no record (lost before enrollment)
+    stays unsettled. Reason: fail closed, decision 6.
+18. Decision 18 (WP1, WP0 type addition): `JobChannelState.taskProgress` is
+    optional, because a task view has no `progress` once its lifecycle closes
+    while the job row can still hold an active channel. Interruption keeps the
+    lifecycle and sets `recovering` only for an open task. WP2's W3 states for
+    a closed task rely on the same field.
 
 ## Work packages
 

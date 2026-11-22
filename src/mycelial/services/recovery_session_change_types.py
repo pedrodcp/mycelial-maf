@@ -201,7 +201,9 @@ class JobChannelState(_SessionFacts):
     taskRevision: _Counter
     taskSha256: SessionDigest
     taskLifecycle: Literal["open", "completed", "failed", "cancelled", "expired"]
-    taskProgress: Literal["waiting", "ready", "running", "recovering"]
+    # A task view carries ``progress`` only while its lifecycle is ``open``; a
+    # job may still hold an active channel after its task expired or closed.
+    taskProgress: Literal["waiting", "ready", "running", "recovering"] | None = None
     executionObservation: Literal[
         "not_started", "running", "completed", "failed", "stopped", "unknown"
     ]
@@ -612,13 +614,15 @@ def _validate_channel(
         expected_cancellation = (
             "unconfirmed" if before.cancellationState == "requested" else before.cancellationState
         )
+        expected_progress = "recovering" if after.taskLifecycle == "open" else before.taskProgress
         if (
             before.sessionState != "active"
             or before.jobState not in {"starting", "running"}
             or not same_channel
             or after.jobState != "lost"
             or after.sessionState != "revoked"
-            or after.taskProgress != "recovering"
+            or after.taskLifecycle != before.taskLifecycle
+            or after.taskProgress != expected_progress
             or after.executionObservation != "unknown"
             or after.cancellationState != expected_cancellation
             or after.capacity != before.capacity
