@@ -52,6 +52,7 @@ from mycelial.services.recovery_session_change_types import (
     MAX_CAPSULE_BYTES as SESSION_CAPSULE_BYTES,
 )
 from mycelial.services.recovery_session_change_types import (
+    CheckpointState,
     ContinuationFacts,
     SessionChangePlan,
     SessionScope,
@@ -3461,6 +3462,38 @@ class WorkerCheckpointStateRemovedCapsule(JournalModel):
             creation.stateBytes,
         )
 
+    def matches_saved(self, creation: SessionChangeCapsule) -> bool:
+        """Join to a continued job's W2 ``checkpoint_saved`` creation (decision 40).
+
+        The same exactness as ``matches_creation``: identity, signing agent,
+        state digest, original bound and the reclaimed byte count. A W2 state
+        that lacks the removal facts never joins, so its removal stays refused.
+        """
+        state = creation.after
+        return (
+            creation.plan.operation == "checkpoint_saved"
+            and creation.plan.subjectId == self.checkpointId
+            and isinstance(state, CheckpointState)
+            and state.providerAgentId is not None
+            and state.stateBytes is not None
+            and (
+                self.providerAgentId,
+                self.checkpointId,
+                self.jobId,
+                self.stateSha256,
+                self.originalDeleteBy,
+                self.payloadBytesReclaimed,
+            )
+            == (
+                state.providerAgentId,
+                state.checkpointId,
+                state.jobId,
+                state.stateSha256,
+                state.deleteBy,
+                state.stateBytes,
+            )
+        )
+
     def matches_consumption(self, continuation: ContinuationFacts) -> bool:
         """Join to the K1 continuation that consumed this exact committed creation."""
         return (
@@ -3469,6 +3502,21 @@ class WorkerCheckpointStateRemovedCapsule(JournalModel):
             continuation.checkpointCreationRecordHash,
             continuation.stateSha256,
         ) == (self.checkpointId, self.jobId, self.creationRecordHash, self.stateSha256)
+
+
+def checkpoint_creation_id(data: object) -> str | None:
+    """Name the checkpoint a committed record creates, or ``None`` for any other record.
+
+    Decision 40: a checkpoint is created either by ticket 31's
+    ``worker_checkpoint_created`` (first job) or by a ticket 47 W2
+    ``checkpoint_saved`` session change (continued job). Removal joins count
+    both, so a checkpoint with two creations is always a conflict.
+    """
+    if isinstance(data, WorkerCheckpointCreatedCapsule):
+        return data.checkpointId
+    if isinstance(data, SessionChangeCapsule) and data.plan.operation == "checkpoint_saved":
+        return data.plan.subjectId
+    return None
 
 
 def worker_checkpoint_removal_transaction_id(authority: AuthorityRef, checkpoint_id: str) -> str:

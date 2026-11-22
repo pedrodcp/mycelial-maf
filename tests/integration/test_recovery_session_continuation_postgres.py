@@ -1,6 +1,7 @@
 """Continue a captured checkpoint and capture the continued job's chain (ticket 47 WP2).
 
-Rows K1, K2, W1-W4 of the session matrix through the public installed seams
+Rows K1, K2, W1-W4 and K4 for W2 checkpoints (decision 40) of the session
+matrix through the public installed seams
 (``ExecutionRecovery.checkpoint/continue_checkpoint``, ``WorkerStore.prepare,
 replace_session, return_pending, run_prepared``) against real PostgreSQL at
 schema 80 and the provider's independent custody. The first job keeps ticket
@@ -15,13 +16,19 @@ from __future__ import annotations
 
 import os
 import platform
+import time
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 import pytest
 from sqlalchemy import text
 
+from mycelial.services.operator import configure_retention
 from mycelial.services.recovery import CheckpointProfile, ExecutionRecovery
+from mycelial.services.recovery_worker_checkpoint import (
+    checkpoint_removals_pending,
+    publish_checkpoint_removals,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.trusted_process import InstalledProcess, ProcessOutcome
 from tests.integration.test_recovery_worker_session_postgres import (
@@ -221,3 +228,109 @@ def test_a_continued_job_returns_and_continues_again_from_its_own_checkpoint(
         ]
         workers.run_prepared(*third)
         assert workers.owner_read(owner(e), identifier)["lifecycle"] == "completed"
+
+
+def _session_items(journal: Any, kind: str) -> list[dict[str, Any]]:
+    """Read committed records of one kind with their record hashes (bounded)."""
+    found: list[dict[str, Any]] = []
+    after = 0
+    for _ in range(64):
+        records = read_record_page(journal, after_sequence=after, limit=64)["records"]
+        found += [
+            item
+            for item in records
+            if item["record"]["phase"] == "commit" and item["record"]["data"].get("kind") == kind
+        ]
+        if len(records) < 64:
+            return found
+        after = records[-1]["record"]["sequence"]
+    raise AssertionError("journal_fixture_record_limit")
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_a_continued_jobs_checkpoint_removal_binds_its_w2_creation(
+    work_environment: WorkEnvironment,
+) -> None:
+    """K4 for W2 (decision 40): a consumed and an unconsumed W2 checkpoint's removal."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, registration = install_worker(e, "echo")
+    identifier = task(e)
+    e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
+    fixture.docker("stop", "--time", "1", e.container)
+    with worker_harness(e, settings) as workers:
+        recovery = ExecutionRecovery(workers, compatibility_only=True)
+        profile = CheckpointProfile(registration["handlerRef"], _SCHEMA)
+        session, handler, job, value = workers.prepare(identifier)
+        first = UUID(recovery.checkpoint(session, {"next": 2}, profile)["checkpointId"])
+        assert isinstance(handler.process, InstalledProcess)
+        observed = workers.runner.run(handler.process, job, value)
+        stopped = ProcessOutcome("stopped", worker_instance=observed.worker_instance)
+        workers.return_pending(session, stopped)
+        second_session, _, _, _ = recovery.continue_checkpoint(identifier, first, profile)
+        consumed = UUID(recovery.checkpoint(second_session, {"next": 3}, profile)["checkpointId"])
+        workers.return_pending(second_session, stopped)
+        third = recovery.continue_checkpoint(identifier, consumed, profile)
+        kept = UUID(recovery.checkpoint(third[0], {"next": 4}, profile)["checkpointId"])
+        saved = {
+            item["record"]["data"]["plan"]["subjectId"]: item
+            for item in _session_items(journal, "session_changed")
+            if item["record"]["data"]["plan"]["operation"] == "checkpoint_saved"
+        }
+        assert set(saved) == {str(consumed), str(kept)}
+        k1 = {
+            item["record"]["data"]["plan"]["continuation"]["checkpointId"]: item
+            for item in _session_items(journal, "session_changed")
+            if item["record"]["data"]["plan"]["operation"] == "job_continued"
+        }
+        with e.operator.begin() as connection:
+            stored: dict[str, int] = dict(
+                connection.execute(
+                    text(
+                        "SELECT checkpoint_id::text,octet_length(content) "
+                        "FROM payload.worker_checkpoints"
+                    )
+                ).all()
+            )
+        # A genuine retention restriction shortens every bound; cleanup removes
+        # the state and never waits for custody. The test writes no custody.
+        with e.operator.begin() as connection:
+            configure_retention(
+                connection, settings.model_copy(update={"knowledge_retention_seconds": 1})
+            )
+        time.sleep(2)
+        with workers.store.pools.ordinary.begin() as connection:
+            connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+        assert checkpoint_removals_pending(workers.store) is True
+        publish_checkpoint_removals(workers.store)
+        assert checkpoint_removals_pending(workers.store) is False
+        removals = {
+            item["record"]["data"]["checkpointId"]: item["record"]["data"]
+            for item in _session_items(journal, "worker_checkpoint_state_removed")
+        }
+        # The first job's ticket 31 checkpoint and both W2 checkpoints.
+        assert set(removals) == {str(first), str(consumed), str(kept)}
+        for checkpoint in (consumed, kept):
+            data, creation = removals[str(checkpoint)], saved[str(checkpoint)]
+            state = creation["record"]["data"]["after"]
+            assert data["creationRecordHash"] == creation["recordHash"]
+            assert data["providerAgentId"] == state["providerAgentId"] == settings.instance_id
+            assert data["payloadBytesReclaimed"] == state["stateBytes"] == stored[str(checkpoint)]
+            assert state["chargedBytes"] == 8192 + state["stateBytes"]
+            assert data["originalDeleteBy"] == state["deleteBy"]
+            assert "state" not in data and "content" not in data
+        assert removals[str(consumed)]["consumptionRecordHash"] == k1[str(consumed)]["recordHash"]
+        assert "consumptionRecordHash" not in removals[str(kept)]
+        assert removals[str(first)]["consumptionRecordHash"] == k1[str(first)]["recordHash"]
+        # An exact retry publishes nothing new and recreates no creation.
+        publish_checkpoint_removals(workers.store)
+        assert len(_session_items(journal, "worker_checkpoint_state_removed")) == 3
+        with e.operator.begin() as connection:
+            markers = connection.execute(
+                text("SELECT count(*) FROM control.recovery_worker_checkpoint_removals")
+            ).scalar_one()
+        assert markers == 3
+        # A removed W2 checkpoint can never be continued.
+        with pytest.raises(ServiceFault):
+            recovery.continue_checkpoint(identifier, kept, profile)

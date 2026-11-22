@@ -1,4 +1,4 @@
-"""Protect bounded session relays and keep every captured stable job identity retained."""
+"""Protect bounded session relays and keep every captured job and checkpoint creation retained."""
 
 from alembic import op
 
@@ -27,6 +27,15 @@ def upgrade() -> None:
     replaced after the old row is archived identically in ``worker_history``
     with a ``stopped`` job and a ``revoked`` session. No captured job can
     disappear.
+
+    Decision 40: a checkpoint is created either by ticket 31's relay (first
+    job) or by one W2 ``checkpoint_saved`` session change (continued job). The
+    state-removal marker's foreign key named only the former, so a continued
+    job's removal could never be retained. It becomes a guarded insert trigger
+    in the same style: the marker must name exactly one creation, a ticket 31
+    row or one published ``checkpoint_saved`` relay, never both. The marker
+    stays immutable, and the referenced creations stay undeletable (their own
+    immutability triggers) and can no longer be truncated away.
     """
     op.execute("""
     CREATE TABLE control.recovery_session_changes (
@@ -143,10 +152,57 @@ def upgrade() -> None:
     CREATE TRIGGER retain_worker_jobs BEFORE TRUNCATE ON control.worker_jobs
         FOR EACH STATEMENT EXECUTE FUNCTION control.retain_worker_job();
 
+    ALTER TABLE control.recovery_worker_checkpoint_removals
+        DROP CONSTRAINT recovery_worker_checkpoint_removals_checkpoint_id_fkey;
+
+    -- Replaces that foreign key's insert check (decision 40): one exact creation.
+    CREATE FUNCTION control.require_worker_checkpoint_creation() RETURNS trigger
+    LANGUAGE plpgsql SET search_path=pg_catalog,control AS $$
+    DECLARE
+        first_job boolean;
+        continued bigint;
+    BEGIN
+        first_job := EXISTS(SELECT 1 FROM control.recovery_worker_checkpoints c
+            WHERE c.checkpoint_id=NEW.checkpoint_id);
+        SELECT count(*) INTO continued FROM control.recovery_session_changes s
+            WHERE s.family='worker_checkpoints' AND s.subject=NEW.checkpoint_id;
+        IF first_job AND continued<>0 THEN
+            RAISE EXCEPTION 'worker_checkpoint_creation_conflict';
+        END IF;
+        IF NOT first_job AND (continued<>1 OR NOT EXISTS(
+            SELECT 1 FROM control.recovery_session_changes s
+            WHERE s.family='worker_checkpoints' AND s.subject=NEW.checkpoint_id
+                AND s.capsule->'plan'->>'operation'='checkpoint_saved'
+                AND s.terminal_receipt IS NOT NULL))
+        THEN RAISE EXCEPTION 'worker_checkpoint_creation_required'; END IF;
+        RETURN NEW;
+    END $$;
+    CREATE TRIGGER worker_checkpoint_creation BEFORE INSERT
+        ON control.recovery_worker_checkpoint_removals
+        FOR EACH ROW EXECUTE FUNCTION control.require_worker_checkpoint_creation();
+
+    -- Replaces the foreign key's truncate refusal on the referenced creations.
+    CREATE FUNCTION control.retain_worker_checkpoint_creation() RETURNS trigger
+    LANGUAGE plpgsql SET search_path=pg_catalog,control AS $$
+    BEGIN
+        RAISE EXCEPTION 'captured_worker_checkpoint_retained';
+    END $$;
+    CREATE TRIGGER retain_worker_checkpoint_creations BEFORE TRUNCATE
+        ON control.recovery_worker_checkpoints
+        FOR EACH STATEMENT EXECUTE FUNCTION control.retain_worker_checkpoint_creation();
+    CREATE TRIGGER retain_worker_checkpoint_creations BEFORE TRUNCATE
+        ON control.recovery_session_changes
+        FOR EACH STATEMENT EXECUTE FUNCTION control.retain_worker_checkpoint_creation();
+    CREATE TRIGGER retain_worker_checkpoint_removals BEFORE TRUNCATE
+        ON control.recovery_worker_checkpoint_removals
+        FOR EACH STATEMENT EXECUTE FUNCTION control.retain_worker_checkpoint_creation();
+
     REVOKE ALL ON control.recovery_session_changes,control.recovery_session_gaps FROM PUBLIC;
     REVOKE ALL ON FUNCTION control.pin_session_change() FROM PUBLIC;
     REVOKE ALL ON FUNCTION control.require_current_worker_job() FROM PUBLIC;
     REVOKE ALL ON FUNCTION control.retain_worker_job() FROM PUBLIC;
+    REVOKE ALL ON FUNCTION control.require_worker_checkpoint_creation() FROM PUBLIC;
+    REVOKE ALL ON FUNCTION control.retain_worker_checkpoint_creation() FROM PUBLIC;
     """)
 
 

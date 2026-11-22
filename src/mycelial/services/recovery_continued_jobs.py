@@ -454,8 +454,20 @@ def bind_change_quota(connection: Connection, prepared: PreparedSession) -> None
 # -- Checkpoints and continuation evidence ---------------------------------------------
 
 
-def checkpoint_state(checkpoint: Row, generation: int, charged_bytes: int) -> CheckpointState:
-    """Type a saved checkpoint's metadata row; custody never holds its state bytes."""
+def checkpoint_state(
+    checkpoint: Row,
+    generation: int,
+    charged_bytes: int,
+    *,
+    state_bytes: int | None = None,
+    provider_agent_id: str | None = None,
+) -> CheckpointState:
+    """Type a saved checkpoint's metadata row; custody never holds its state bytes.
+
+    ``state_bytes`` and ``provider_agent_id`` are the removal join facts of
+    decision 40. The W2 producer always binds both; only the byte count of the
+    state, never the state, enters the record.
+    """
     record = checkpoint["record"]
     try:
         return CheckpointState(
@@ -472,6 +484,8 @@ def checkpoint_state(checkpoint: Row, generation: int, charged_bytes: int) -> Ch
             deleteBy=_clock(checkpoint["delete_by"]),
             chargedBytes=charged_bytes,
             consumed=bool(checkpoint["consumed"]),
+            stateBytes=state_bytes,
+            providerAgentId=provider_agent_id,
         )
     except ValidationError, KeyError, TypeError, AttributeError:
         raise ServiceFault("checkpoint_evidence_conflict", 409) from None
