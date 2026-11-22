@@ -649,6 +649,19 @@ class SessionCapture:
             if stored is None or stored[0] != profile or stored[1].terminal != receipt:
                 raise ServiceFault("journal_capture_pending")
 
+    def relay(self, connection: Connection, key: UUID) -> SessionRelay | None:
+        """Return the authenticated relay of one change key, without custody I/O.
+
+        ``None`` means no relay with this key was committed here (or capture is
+        inactive). A gapped key denies with ``journal_capture_pending``, and a
+        relay that does not authenticate denies; a pending relay is returned
+        with ``terminal=None`` so the caller can publish it first.
+        """
+        if not self.active(connection):
+            return None
+        result = self._load_exact(connection, key)
+        return None if result is None else result[1]
+
     def require_change(self, connection: Connection, key: UUID, *, required: bool = False) -> None:
         """Verify a retained change before exposing its result, or permit legacy state."""
         if not required and not self.active(connection):
