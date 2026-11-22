@@ -201,6 +201,81 @@ Each open removal-plan intent reserves about 1.06 MiB (`MAX_FRAME` + 64 KiB).
 Capture is producer evidence only. Restored work stays quarantined, and
 `coverageScopes` stays empty.
 
+### Session capture
+
+Session capture (ticket 47) uses `recovery_journal_profile` and the provider
+work enrollment. There is no separate setting or enrollment table. Capture is
+active when the profile is set, the work enrollment exists or a session gap
+exists. An installed agent with the profile enrolls at startup. In the
+custodian registry, give the producer of that profile the `session` scope, and
+also `accounting`, `child` and `deletion`. Without them, the session changes
+that need those scopes fail closed with `journal_forbidden`.
+
+Each session change has a fixed scope set:
+
+| Change | Scopes |
+| --- | --- |
+| Checkpoint continuation (K1) | `accounting`, `session` |
+| Channel replacement on a continued job (W1) | `session` |
+| Checkpoint creation on a continued job (W2) | `accounting`, `deletion`, `session` |
+| Finish, return or reconciled stop of a continued job (W3–W5) | `accounting`, `child`, `session` |
+| Interruption and session revocation (I1–I3) | `child`, `session` |
+| Decision jobs (D1–D4) | `session` |
+
+Each change reserves a signed intent before the owning SQL runs. The owning
+transaction commits the change and an immutable relay. The service publishes
+the signed terminal before it acknowledges the change, returns a channel or
+starts a process. Records hold only typed IDs, generations, revisions,
+digests, closed states and UTC clocks. Session tokens and their verifiers,
+task input, checkpoint bytes, worker output, worker instance strings (kept
+only as a digest), handler bodies, credentials and free-text reasons stay in
+their owners.
+
+Every change names the root of its stable job: the first launch, the
+checkpoint continuation or the decision-job preparation. It also names its
+parent, the latest published record of that job. The custodian checks that
+both are committed terminals of the same producer and the same job. A
+continuation must also name the previous job's committed stop and the
+checkpoint's committed creation.
+
+Interruption, session revocation and a decision close without stop evidence
+still commit during custody loss. Each one leaves a durable gap, and the job
+stays denied with `journal_capture_pending`. None of them releases running or
+return capacity, frees a decision slot or confirms cancellation. Only an
+installed supervisor stop observation does. Session expiry, a coordinator
+fence or a withdrawal is a denial and never proves that a worker stopped.
+
+Gaps are sticky until ticket 49. The runtime role has no `UPDATE` or `DELETE`
+on the gap table, so do not delete gaps by hand. Every mandatory session
+change applies to an existing job row, so gaps are bounded by those rows.
+`MAX_PENDING_RELAYS` (4,096) bounds unpublished relays for ordinary changes
+only. `MAX_HISTORY_SUBJECTS` (1,024) and `MAX_HISTORY_RELAYS` (4,096) bound a
+dependent history scan. A larger scan is denied, never truncated. Background
+publication handles 16 relays per batch.
+
+Migration `0080_session_changes` (after `0079_child_changes`) adds
+`control.recovery_session_changes` and `control.recovery_session_gaps`. A
+trigger pins each relay to the inserting transaction and to the work
+enrollment's profile. It allows one terminal update and forbids deletion. The
+runtime role gets `SELECT` and `INSERT` on both tables and
+`UPDATE(terminal_receipt)` on the relay table. Startup checks these grants.
+
+The migration also drops the three `worker_jobs(job_id)` foreign keys of the
+ticket 31 launch, session and stop relays. A checkpoint continuation replaces
+the task's job in place, and those keys refused that once a captured first job
+existed. Triggers keep the same guarantees:
+
+- A relay can name only the current job of its task.
+- A job row named by a relay or session change can't be deleted, and
+  `worker_jobs` can't be truncated.
+- A job ID changes only after the old row is archived, identical, in
+  `worker_history` with a `stopped` job and a `revoked` session.
+
+Control archives use table set `control-v80`.
+
+Session capture is producer evidence only. The `session` scope stays
+uncovered, restored work stays quarantined and `coverageScopes` stays empty.
+
 ## Provision, migrate and bootstrap
 
 Use a dedicated, separately controlled PostgreSQL cluster per owner, with a

@@ -242,6 +242,115 @@ WP0 must land first. WP1–WP4 can then run in parallel.
 | WP3 decision jobs | D1, D2, D3, D4, D5 | `decisions.py`, new tests (`tests/test_session_capture_decisions.py`, Postgres integration gated by an environment flag) | None beyond WP0. |
 | WP4 checkpoint lifecycle | K3, K4, K5 | `recovery_worker_checkpoint.py` (removal functions only), `retention.py` only if a guard is needed, new tests | It conflicts with WP2 in `recovery_worker_checkpoint.py`. K4 tests for continued-job checkpoints need W2 and K1. |
 
+## WP0 API
+
+WP0 landed the foundation on `claude/47-wp0`. WP1–WP4 use only the names
+below. They don't add migrations, record kinds or custodian rules.
+
+### Types (`recovery_session_change_types.py`)
+
+- `SessionOperation` and `SESSION_OPERATIONS[op] = (family, kind, rule,
+  requires_before, scopes, root_rule)`:
+
+  | Operation | Rows | Family | Rule | Before | Root |
+  | --- | --- | --- | --- | --- | --- |
+  | `job_continued` | K1 | `worker_jobs` | ordinary | none | is the root |
+  | `session_replaced` | W1 | `worker_jobs` | ordinary | job | `job_continued` |
+  | `checkpoint_saved` | W2 | `worker_checkpoints` | ordinary | none | `job_continued` |
+  | `job_finished` | W3 | `worker_jobs` | ordinary | job | `job_continued` |
+  | `job_returned` | W4 | `worker_jobs` | ordinary | job | `job_continued` |
+  | `job_stop_reconciled` | W5 | `worker_jobs` | ordinary | job | `job_continued` |
+  | `job_interrupted` | I1–I3 | `worker_jobs` | mandatory | job | launch or `job_continued` |
+  | `decision_prepared` | D1 | `decision_jobs` | ordinary | none | is the root |
+  | `decision_closed` | D2 | `decision_jobs` | ordinary | decision job | `decision_prepared` |
+  | `decision_lost` | D3 | `decision_jobs` | mandatory | decision job | `decision_prepared` |
+  | `decision_reconciled` | D4 | `decision_jobs` | ordinary | decision job | `decision_prepared` |
+
+- State kinds, all closed (`extra="forbid"`, strict, frozen):
+  `JobChannelState` (subject `jobId`), `CheckpointState` (subject
+  `checkpointId`) and `DecisionJobState` (subject `jobId`). Helper facts:
+  `CapacityFacts`, `StopEvidenceFacts`, `JobRootLink(origin, state,
+  recordHash)` and `ContinuationFacts` (decision 10).
+- `SessionChangePlan(operation, changeId, subjectId, mandatory, root,
+  parentHash, continuation, before, proposal)`. Owners don't build plans
+  directly; `SessionCapture.prepare` builds them.
+- `derived_identity(owner: str | UUID, label: str) -> UUID` returns a stable
+  UUIDv5 relabelled as version 4. Use it for every new deterministic job,
+  session, result or checkpoint ID, because entity IDs must be UUIDv4. Change
+  keys (`key`) may be plain `uuid5(...)`.
+
+### Capture (`store.session: SessionCapture`)
+
+- `active(connection) -> bool`
+- `prepare(connection, operation, subject: UUID, key: UUID, before, *, root=None,
+  parent_hash=None, continuation=None, proposal=None, deadline=None) ->
+  PreparedSession | None`. `None` means capture is inactive, so keep the legacy
+  behaviour. The mandatory flag comes from the operation. An ordinary change
+  raises during custody loss, while its row is pending or gapped, at
+  `MAX_PENDING_RELAYS`, or without the work enrollment. A mandatory change
+  returns an unresolved preparation instead.
+- `save(connection, prepared, after) -> None`, in the same owning
+  transaction. It validates `after` even for a gap.
+- `publish(key: UUID, *, deadline=None) -> None`, after commit and before
+  acknowledgement, returning a channel, or dispatching.
+- `publish_scope(family, subject)`, `publish_due()` (the server loop calls it),
+  `require(connection, family, subject)`, `require_change(connection, key, *,
+  required=False)`, `require_history(connection, [(family, subject), ...])`,
+  `latest_state(connection, family, subject)`, `pending(connection, family,
+  subject)` and `relays(connection, family, subject) -> list[SessionRelay]`.
+- `chain(connection, "worker_jobs" | "decision_jobs", job) -> JobChain | None`
+  resolves a chain rooted by K1 or D1. WP3 uses it for D2–D4.
+- `JobChain(root, head_hash, head_generation)` has `.published`, `.link() ->
+  (root, parentHash)` for `prepare(root=..., parent_hash=...)`, and
+  `.require_published()`. That raises `worker_launch_capture_required` for an
+  uncaptured job and `journal_capture_pending` otherwise.
+
+### Job root (`recovery_worker_launch.py`)
+
+- `job_root(store, connection, job_id: UUID) -> JobChain` (decision 3). A
+  first job is rooted by ticket 31's launch. Its head is the latest of the
+  launch, the ticket 31 replacements and later session changes. A continued
+  job is rooted by K1. A job with neither is `uncaptured`. Both roots is
+  `worker_launch_evidence_conflict`.
+
+### Rules the types enforce on owners
+
+- A `stopped` job or decision job needs `stopEvidence` for the same
+  generation. A decision job's evidence also needs `workerInstanceSha256`.
+  Interruption, expiry and revocation never produce `stopped`.
+- `job_interrupted` keeps capacity, `sessionId`, generation and issue clock.
+  It sets `lost`/`revoked`, `recovering`, `unknown` and moves cancellation
+  `requested` to `unconfirmed`. With a published root it needs `parentHash`.
+  With a `pending` or `uncaptured` root it must have none (I3).
+- `job_finished` and `job_returned` release exactly one running and one return
+  hold. `job_returned` also returns one pending place. `job_stop_reconciled`
+  starts from `lost`/`revoked` and returns zero or one pending places.
+- Once set, `revokedAt` and `stopEvidence` never change. **WP3:**
+  `DecisionStore._close` currently rewrites `revokedAt` when D4 reconciles a
+  lost job. D4 must keep the original clock or `save` refuses it.
+- K1: `after.attemptId == continuation.attemptId`, generation is the previous
+  one plus 1, `expiresAt == continuation.completeBy <= previousCompleteBy`,
+  capacity moves pending to running and return, and the job ID is new.
+- D2 during custody loss: prepare `decision_lost` instead (decision 8).
+
+### W6 answer (open risk)
+
+The custodian doesn't authenticate a capsule's before-job or before-task
+digest against the previous after-state. `validate_worker_session_parent`
+(`recovery_journal.py:2379-2407`) and `validate_worker_stop_parent`
+(`recovery_journal.py:3802-3849`) compare the parent record hashes, the
+generation, the session ID, its issue clock and the session digest
+(`beforeSessionSha256`/`activeSessionSha256` against the previous
+`afterSessionSha256` or `initialSessionSha256`). They never compare
+`beforeJobSha256` or `beforeTaskSha256`. The custodian calls them from
+`_stop_parent` (`recovery_journal_custodian.py:3007`) and `_session_parent`
+(`recovery_journal_custodian.py:3054`). W6 changes only the job JSON (`state`,
+`updatedAt`) and the task, not the session (`workers.py:921-929`). The session
+chain therefore stays continuous across W6, and the job and task before
+digests are bound only by the producer's signature. Decision 9's "the next
+capsule's before digest matches the running row" is a source-side check that
+WP1/WP2 tests must assert. The custodian doesn't enforce it.
+
 ## Exit
 
 Every scope stays uncovered. `coverageScopes` stays empty and restored work stays
