@@ -41,6 +41,8 @@ from mycelial.services.recovery_journal import (
     ApprovedTaskAcceptancePlan,
     AuthorityRef,
     CapturedTaskInputParent,
+    ChildChangeCapsule,
+    ChildChangeIntent,
     ClientProfile,
     CollectionPlanIntent,
     DeletionRemovalCapsule,
@@ -179,6 +181,8 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
         if not isinstance(capsule, ActionChangeCapsule) or capsule.plan != planned.plan:
             raise ServiceFault("restore_journal_unavailable")
     elif isinstance(capsule, ActionChangeCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, ChildChangeIntent) != isinstance(capsule, ChildChangeCapsule):
         raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, FileStagingIntent):
         if not isinstance(capsule, FileStagingCompletionCapsule) or (
@@ -639,6 +643,7 @@ def _read(
                         (
                             IntentRequest,
                             AccountingChangeIntent,
+                            ChildChangeIntent,
                             ActionChangeIntent,
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,

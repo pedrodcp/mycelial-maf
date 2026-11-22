@@ -305,7 +305,12 @@ class NetworkClient:
             raise ServiceFault("invalid_service_response")
         try:
             return CapabilityDefinition.from_publication(rfc8785.dumps(result))
-        except ServiceFault:
+        except ServiceFault as error:
+            # The schema check runs in one local helper per process. Its capacity
+            # or helper refusal says nothing about the remote publication, so it
+            # stays a retryable local refusal instead of an invalid response.
+            if error.code in {"rate_limited", "temporarily_unavailable"}:
+                raise
             raise ServiceFault("invalid_service_response") from None
 
     def publish_endpoint(

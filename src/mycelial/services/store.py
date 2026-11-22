@@ -153,6 +153,10 @@ class ControlStore:
         pools.control.accounting = pools.ordinary.accounting = self.accounting
         self.actions = ActionChanges(self)
         pools.control.actions = pools.ordinary.actions = self.actions
+        from mycelial.services.recovery_child_changes import ChildCapture
+
+        # Child-task capture (ticket 46) is wired here; owners call it explicitly.
+        self.child = ChildCapture(self)
 
     def require_quota_publication(
         self, connection: Connection, publisher: UUID | None = None
@@ -261,6 +265,9 @@ class ControlStore:
                         ('control.recovery_accounting_changes_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_accounting_changes',ARRAY['SELECT','INSERT']),
                         ('control.recovery_accounting_gaps',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_child_changes_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_child_changes',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_child_gaps',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_closures',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_claims',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_observations',ARRAY['SELECT','INSERT']),
@@ -468,6 +475,12 @@ class ControlStore:
                                 'control.recovery_accounting_changes','capsule','UPDATE')
                             AND NOT has_table_privilege(current_user,
                                 'control.recovery_accounting_changes','DELETE')
+                            AND has_column_privilege(current_user,
+                                'control.recovery_child_changes','terminal_receipt','UPDATE')
+                            AND NOT has_column_privilege(current_user,
+                                'control.recovery_child_changes','capsule','UPDATE')
+                            AND NOT has_table_privilege(current_user,
+                                'control.recovery_child_changes','DELETE')
                         """)
                     ).scalar_one()
                     or grants is not True

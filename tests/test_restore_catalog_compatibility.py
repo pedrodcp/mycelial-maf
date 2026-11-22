@@ -205,6 +205,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0076_retention_quota_refunds", "agent-control-v76"),
         ("0077_retention_metadata", "agent-control-v77"),
         ("0078_action_lifecycle", "agent-control-v78"),
+        ("0079_child_changes", "agent-control-v79"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)
@@ -218,6 +219,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0076_retention_quota_refunds", "agent-control-v75"),
         ("0077_retention_metadata", "agent-control-v76"),
         ("0078_action_lifecycle", "agent-control-v77"),
+        ("0079_child_changes", "agent-control-v78"),
         ("9999_unknown_archive", "agent-control-v9999"),
     ):
         metadata, stream, _ = archive(schema, table_set)

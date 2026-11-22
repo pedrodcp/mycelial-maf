@@ -5,16 +5,30 @@ Installed reconciliation sends durable messages afterward; receipts never prove
 withdrawal or cessation. No caller-selected address or peer-provided goal outcome
 is accepted here. Remote results remain references subject to their own access
 and retention boundaries, never an implicit artifact transfer.
+
+Ticket 46 (N4, S4) captures every change of a ``control.goal_work`` row as one
+closed ``GoalWorkState`` change in journal family ``goal_work`` with the root
+attempt's ``action_id`` as subject. Each owning transaction stages its edits in
+memory (:class:`_GoalWorkRow`) and writes them once through
+:meth:`GoalWorkStore._commit`: custody intent first, then the owning SQL and its
+immutable relay in the same transaction. A change whose result closes or stops
+the request (goal close, withdrawal, cancellation, a negative decision) is a
+mandatory restriction and still commits with a durable gap while custody is
+down. Provider observations use operation ``root_child_observed``; ticket 31's
+``allocation_task_reconciled`` capsule remains authoritative for capacity.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import hashlib
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
-from uuid import UUID, uuid4
+from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
+from pydantic import ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -26,11 +40,140 @@ from mycelial.services.delegation import task_stopped
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.history_retention import history_available
 from mycelial.services.pagination import PageQuery
+from mycelial.services.recovery_child_change_types import (
+    ChildFamily,
+    ChildOperation,
+    GoalWorkState,
+)
 from mycelial.services.recovery_records import record_available
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_body
 from mycelial.services.work import digest
 from mycelial.services.work_client import WorkClient
+
+if TYPE_CHECKING:
+    from mycelial.services.store import ControlStore
+
+# Journal family and subject of every captured root goal_work change.
+GOAL_WORK_FAMILY: ChildFamily = "goal_work"
+
+
+def require_goal_work_publication(
+    store: ControlStore, connection: Connection, action: UUID
+) -> None:
+    """Deny fresh use of a root attempt while its goal_work change lacks terminal proof.
+
+    Dependents (the requester ``_guard`` closed check, ``GoalWorkStore.page`` and
+    the command response) call this before trusting ``control.goal_work``. It is a
+    no-op while child capture is inactive, and it denies with
+    ``journal_capture_pending`` while any change of the row is unpublished or
+    left a mandatory gap.
+    """
+    store.child.require(connection, GOAL_WORK_FAMILY, action)
+
+
+def _publish_child(store: ControlStore, key: UUID) -> None:
+    """Publish one committed relay and report custody I/O failure as a service fault."""
+    try:
+        store.child.publish(key)
+    except OSError:
+        raise ServiceFault("journal_unavailable") from None
+
+
+class _PublicationPending(Exception):
+    """Carry a publication denial past handlers that interpret provider failures."""
+
+    def __init__(self, fault: ServiceFault) -> None:
+        super().__init__(fault.code)
+        self.fault = fault
+
+
+@dataclass
+class _GoalWorkRow:
+    """Stage one root attempt's goal_work edits inside a single owning transaction.
+
+    ``stored_*`` hold the row as read under the owner lock (the baseline insert of
+    a missing row is a derived projection of the already captured attempt, not a
+    separate change). ``saved`` is the record as the legacy per-call ``_save``
+    would have persisted it; :meth:`GoalWorkStore._commit` writes it once.
+    """
+
+    action: UUID
+    stored_record: dict[str, Any]
+    stored_withdraw: dict[str, Any] | None
+    stored_cancel: dict[str, Any] | None
+    stored_revision: int | None
+    stored_sha256: str | None
+    record: dict[str, Any] = field(default_factory=dict)
+    saved: dict[str, Any] = field(default_factory=dict)
+    withdraw: dict[str, Any] | None = None
+    cancel: dict[str, Any] | None = None
+    provider_revision: int | None = None
+    provider_sha256: str | None = None
+
+    def changed(self) -> bool:
+        """Report whether any staged column differs from the stored row."""
+        return (
+            self.saved != self.stored_record
+            or self.withdraw != self.stored_withdraw
+            or self.cancel != self.stored_cancel
+            or self.provider_revision != self.stored_revision
+            or self.provider_sha256 != self.stored_sha256
+        )
+
+    def observed(self) -> bool:
+        """Report whether this change records a new provider observation (S4)."""
+        return (self.provider_revision, self.provider_sha256) != (
+            self.stored_revision,
+            self.stored_sha256,
+        )
+
+
+def goal_work_state(
+    action: UUID,
+    record: Mapping[str, Any],
+    *,
+    withdraw: Mapping[str, Any] | None,
+    cancel: Mapping[str, Any] | None,
+    provider_revision: int | None,
+    provider_sha256: str | None,
+) -> GoalWorkState:
+    """Project a goal_work row onto closed IDs, states and revisions only.
+
+    Message bodies, result references, progress and clocks stay in the protected
+    row. Only the persisted withdraw/cancel message IDs are retained.
+    """
+    task = record.get("taskRef")
+    try:
+        return GoalWorkState(
+            actionId=str(action),
+            goalId=record["goalRef"]["goalId"],
+            requestId=record["requestId"],
+            providerId=record["providerAgentId"],
+            revision=record["revision"],
+            requestState=record["requestState"],
+            withdrawalState=record["withdrawalState"],
+            cancellationState=record["cancellationState"],
+            availability=record["availability"],
+            withdrawMessageId=None if withdraw is None else withdraw["messageId"],
+            cancelMessageId=None if cancel is None else cancel["messageId"],
+            taskId=None if task is None else task["taskId"],
+            taskLifecycle=record.get("taskLifecycle"),
+            childrenStopState=record.get("childrenStopState"),
+            externalEffectState=record.get("externalEffectState"),
+            providerRevision=provider_revision,
+            providerSha256=provider_sha256,
+        )
+    except KeyError, TypeError, ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+
+
+def _change_key(action: UUID, operation: ChildOperation, before: GoalWorkState) -> UUID:
+    """Derive one stable change identity so an exact retry reuses the same intent."""
+    before_sha = hashlib.sha256(
+        rfc8785.dumps(before.model_dump(mode="json", exclude_none=True))
+    ).hexdigest()
+    return uuid5(action, f"mycelial:goal_work:v1:{operation}:{before_sha}")
 
 
 class GoalWorkStore:
@@ -101,12 +244,24 @@ class GoalWorkStore:
         validate_record("GoalWorkRecord", record)
         return record
 
-    def _ensure(self, connection: Connection, row: dict[str, Any]) -> dict[str, Any]:
-        record = connection.execute(
-            text("SELECT record FROM control.goal_work WHERE action_id=:id"),
-            {"id": row["action_id"]},
-        ).scalar_one_or_none()
-        if record is None:
+    def _ensure(self, connection: Connection, row: dict[str, Any]) -> _GoalWorkRow:
+        """Load (or create the baseline of) one row and stage its sync with the attempt.
+
+        Nothing but the baseline insert is written here. The caller stages its
+        own edits and calls :meth:`_commit` once before its transaction ends.
+        """
+        stored: Any = (
+            connection.execute(
+                text(
+                    "SELECT record,withdraw_message,cancel_message,provider_revision,"
+                    "provider_sha256 FROM control.goal_work WHERE action_id=:id"
+                ),
+                {"id": row["action_id"]},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if stored is None:
             record = self._default(row)
             # WorkRequester reserves 32 KiB per attempt: two 12 KiB records
             # plus 8 KiB for retained control growth. This record (4 KiB) and
@@ -119,7 +274,26 @@ class GoalWorkStore:
                 ),
                 {"id": row["action_id"], "record": rfc8785.dumps(record).decode()},
             )
-        record = dict(record)
+            stored = {
+                "record": record,
+                "withdraw_message": None,
+                "cancel_message": None,
+                "provider_revision": None,
+                "provider_sha256": None,
+            }
+        staged = _GoalWorkRow(
+            action=row["action_id"],
+            stored_record=dict(stored["record"]),
+            stored_withdraw=stored["withdraw_message"],
+            stored_cancel=stored["cancel_message"],
+            stored_revision=stored["provider_revision"],
+            stored_sha256=stored["provider_sha256"],
+        )
+        staged.saved = dict(staged.stored_record)
+        staged.withdraw, staged.cancel = staged.stored_withdraw, staged.stored_cancel
+        staged.provider_revision = staged.stored_revision
+        staged.provider_sha256 = staged.stored_sha256
+        record = dict(staged.stored_record)
         current = self._default(row)
         if record["requestState"] == "not_sent" and current["requestState"] != "not_sent":
             # A background read can create this row before dispatch claims it.
@@ -129,28 +303,141 @@ class GoalWorkStore:
             record["requestState"] = "accepted"
         if "taskRef" in current and "taskRef" not in record:
             record["taskRef"] = current["taskRef"]
-        self._save(connection, row["action_id"], record)
-        return record
+        staged.record = record
+        self._save(staged, record)
+        return staged
 
     @staticmethod
-    def _save(connection: Connection, action: UUID, record: dict[str, Any]) -> None:
-        previous = connection.execute(
-            text("SELECT record FROM control.goal_work WHERE action_id=:id"),
-            {"id": action},
-        ).scalar_one()
-        if previous == record:
+    def _save(staged: _GoalWorkRow, record: dict[str, Any]) -> None:
+        """Stage one record version exactly as the per-call legacy write would have."""
+        if staged.saved == record:
             return
         record.update(revision=record["revision"] + 1, updatedAt=timestamp(datetime.now(UTC)))
         validate_record("GoalWorkRecord", record)
         if len(rfc8785.dumps(record)) > 4096:
             raise ServiceFault("payload_too_large", 413)
-        connection.execute(
-            text("UPDATE control.goal_work SET record=CAST(:record AS jsonb) WHERE action_id=:id"),
-            {"id": action, "record": rfc8785.dumps(record).decode()},
-        )
+        staged.record = record
+        staged.saved = dict(record)
+
+    def _commit(self, connection: Connection, staged: _GoalWorkRow) -> UUID | None:
+        """Write the staged row once, bound to custody intent and an immutable relay.
+
+        Returns the change key to publish after the owning transaction commits,
+        or ``None`` when nothing changed or capture is inactive (legacy writes).
+        """
+        if not staged.changed():
+            return None
+        capture = self.store.child
+        prepared = None
+        after: GoalWorkState | None = None
+        if capture.active(connection):
+            before = goal_work_state(
+                staged.action,
+                staged.stored_record,
+                withdraw=staged.stored_withdraw,
+                cancel=staged.stored_cancel,
+                provider_revision=staged.stored_revision,
+                provider_sha256=staged.stored_sha256,
+            )
+            after = goal_work_state(
+                staged.action,
+                staged.saved,
+                withdraw=staged.withdraw,
+                cancel=staged.cancel,
+                provider_revision=staged.provider_revision,
+                provider_sha256=staged.provider_sha256,
+            )
+            operation: ChildOperation = (
+                "root_child_observed" if staged.observed() else "goal_work_changed"
+            )
+            # Closing, withdrawing, cancelling or a negative decision is a
+            # mandatory restriction: it commits with a durable gap during outage.
+            mandatory = operation == "goal_work_changed" and after.restricts()
+            prepared = capture.prepare(
+                connection,
+                operation,
+                staged.action,
+                _change_key(staged.action, operation, before),
+                before,
+                mandatory=mandatory,
+            )
+        self._write(connection, staged)
+        if prepared is None or after is None:
+            return None
+        capture.save(connection, prepared, after)
+        return prepared.key
+
+    @staticmethod
+    def _write(connection: Connection, staged: _GoalWorkRow) -> None:
+        """Update only the columns this transaction changed, as the legacy writes did."""
+        if staged.saved != staged.stored_record:
+            connection.execute(
+                text(
+                    "UPDATE control.goal_work SET record=CAST(:record AS jsonb) WHERE action_id=:id"
+                ),
+                {"id": staged.action, "record": rfc8785.dumps(staged.saved).decode()},
+            )
+        for column, value, stored in (
+            ("withdraw_message", staged.withdraw, staged.stored_withdraw),
+            ("cancel_message", staged.cancel, staged.stored_cancel),
+        ):
+            if value != stored and value is not None:
+                connection.execute(
+                    text(
+                        f"UPDATE control.goal_work SET {column}=CAST(:message AS jsonb) "  # noqa: S608 -- fixed column names only.
+                        "WHERE action_id=:id"
+                    ),
+                    {"id": staged.action, "message": rfc8785.dumps(value).decode()},
+                )
+        if staged.observed():
+            connection.execute(
+                text(
+                    "UPDATE control.goal_work SET provider_revision=:revision,"
+                    "provider_sha256=:sha WHERE action_id=:id"
+                ),
+                {
+                    "id": staged.action,
+                    "revision": staged.provider_revision,
+                    "sha": staged.provider_sha256,
+                },
+            )
+
+    def require_published(self, actions: Iterable[UUID], keys: Iterable[UUID] = ()) -> None:
+        """Publish committed changes, then deny unless every named row has proof.
+
+        Runs after the owning commit and before acknowledgement or dependent use.
+        Committed but unacknowledged changes of the same rows are resumed first.
+        """
+        capture = self.store.child
+        for key in keys:
+            _publish_child(self.store, key)
+        subjects = list(dict.fromkeys(actions))
+        with self.store.pools.control.begin() as connection:
+            if not capture.active(connection):
+                return
+            pending = [
+                action
+                for action in subjects
+                if capture.pending(connection, GOAL_WORK_FAMILY, action)
+            ]
+        for action in pending:
+            try:
+                capture.publish_scope(GOAL_WORK_FAMILY, action)
+            except OSError:
+                raise ServiceFault("journal_unavailable") from None
+        with self.store.pools.control.begin() as connection:
+            for action in subjects:
+                require_goal_work_publication(self.store, connection, action)
 
     def close(self, connection: Connection, goal: UUID, *, cancel: bool) -> None:
-        """Fence every prepared root attempt, even if no request unit has yet been allocated."""
+        """Fence every prepared root attempt, even if no request unit has yet been allocated.
+
+        Goal close is a mandatory restriction: each row's change commits with the
+        goal transition even while custody is unavailable, leaving a durable gap
+        that keeps ``require_goal_work_publication`` denying. The caller owns the
+        transaction, so publication resumes through ``publish_due`` or the next
+        dependent read (``require_published``).
+        """
         requests = list(
             connection.execute(
                 text(
@@ -163,8 +450,8 @@ class GoalWorkStore:
         )
         for request in requests:
             row = self._attempt(connection, goal, request)
-            record = self._ensure(connection, row)
-            before = rfc8785.dumps(record)
+            staged = self._ensure(connection, row)
+            record = staged.record
             if record["requestState"] == "accepted":
                 record["withdrawalState"] = "accepted"
             elif record["requestState"] in {"declined", "withdrawn", "expired"}:
@@ -199,19 +486,24 @@ class GoalWorkStore:
                 record["cancelRequested"] = True
                 if record["cancellationState"] != "confirmed":
                     record["cancellationState"] = "requested"
-            if rfc8785.dumps(record) != before:
-                self._save(connection, row["action_id"], record)
+            self._save(staged, record)
+            self._commit(connection, staged)
 
     def page(self, identity: AuthenticatedIdentity, goal: UUID, query: PageQuery) -> dict[str, Any]:
         """Read retained observations without turning availability into authority."""
         try:
-            return self._page(identity, goal, query)
+            result, actions, keys = self._page(identity, goal, query)
+            # The page is a dependent use: return it only with terminal proof.
+            self.require_published(actions, keys)
+            return result
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
     def _page(
         self, identity: AuthenticatedIdentity, goal: UUID, query: PageQuery
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], list[UUID], list[UUID]]:
+        actions: list[UUID] = []
+        keys: list[UUID] = []
         with self.store.pools.control.begin() as connection:
             self.goals._owner(connection, identity)
             root = self.goals.load(connection, goal)
@@ -232,10 +524,14 @@ class GoalWorkStore:
             )
             records = []
             for row in rows[: query.page.limit]:
-                record = self._ensure(
+                staged = self._ensure(
                     connection, self._attempt(connection, goal, row["request_id"])
                 )
-                records.append(record)
+                key = self._commit(connection, staged)
+                if key is not None:
+                    keys.append(key)
+                actions.append(staged.action)
+                records.append(staged.record)
             result = {"goalRef": root["record"]["goalRef"], "items": records}
             if len(rows) > query.page.limit:
                 result["nextCursor"] = query.cursor(
@@ -245,34 +541,46 @@ class GoalWorkStore:
                     kind,
                 )
             validate_record("GoalWorkPage", result)
-            return result
+            return result, actions, keys
 
     def command(
         self, identity: AuthenticatedIdentity, goal: UUID, request: UUID, content: bytes
     ) -> dict[str, Any]:
-        """Request cancellation of one known remote task without altering its goal lifecycle."""
+        """Request cancellation of one known remote task without altering its goal lifecycle.
+
+        Cancellation intent is a mandatory restriction. The response is returned
+        only after the change's terminal proof is published (or denied pending).
+        """
         body = decode_body(content)
         validate_record("GoalWorkCommand", body)
-        retained: dict[str, Any] = {}
+        retained: dict[str, Any] = {"keys": []}
 
         def revision(connection: Connection) -> int:
             self.goals.load(connection, goal)
             row = self._attempt(connection, goal, request)
             retained["row"] = row
-            retained["record"] = self._ensure(connection, row)
-            return int(retained["record"]["revision"])
+            retained["staged"] = self._ensure(connection, row)
+            return int(retained["staged"].record["revision"])
 
         def mutate(connection: Connection) -> dict[str, Any]:
-            record: dict[str, Any] = retained["record"]
+            staged: _GoalWorkRow = retained["staged"]
+            record = staged.record
             if "taskRef" not in record:
                 raise ServiceFault("task_acceptance_unknown", 409)
             record["cancelRequested"] = True
             if record["cancellationState"] != "confirmed":
                 record["cancellationState"] = "requested"
-            self._save(connection, retained["row"]["action_id"], record)
+            self._save(staged, record)
+            key = self._commit(connection, staged)
+            if key is not None:
+                retained["keys"].append(key)
             return record
 
-        return CommandLedger(self.store, safety=True).execute(
+        def publish() -> None:
+            for key in retained["keys"]:
+                _publish_child(self.store, key)
+
+        result = CommandLedger(self.store, safety=True).execute(
             identity,
             CommandTarget(
                 "POST",
@@ -284,7 +592,15 @@ class GoalWorkStore:
             content,
             lock_revision=revision,
             mutate=mutate,
+            after_commit=publish,
         )
+        with self.store.pools.control.begin() as connection:
+            if not self.store.child.active(connection):
+                return result
+            action = self._attempt(connection, goal, request)["action_id"]
+        # An exact retry returns the stored result; it still needs current proof.
+        self.require_published([action])
+        return result
 
 
 class GoalWorkTracker:
@@ -341,15 +657,10 @@ class GoalWorkTracker:
                 continue
 
     def _message(
-        self, connection: Connection, row: dict[str, Any], *, cancel: bool, record: dict[str, Any]
+        self, row: dict[str, Any], staged: _GoalWorkRow, *, cancel: bool
     ) -> dict[str, Any]:
-        prior = connection.execute(
-            text(
-                "SELECT CASE WHEN :cancel THEN cancel_message ELSE withdraw_message END "
-                "FROM control.goal_work WHERE action_id=:id"
-            ),
-            {"id": row["action_id"], "cancel": cancel},
-        ).scalar_one_or_none()
+        """Stage one fixed stop envelope; an existing persisted message is reused."""
+        prior = staged.cancel if cancel else staged.withdraw
         if prior:
             return dict(prior)
         message = dict(
@@ -360,26 +671,36 @@ class GoalWorkTracker:
             networkId=self.store.settings.network_id,
             senderAgentId=self.store.settings.instance_id,
             recipientAgentId=str(row["provider_id"]),
-            payload={"taskRef": record["taskRef"]}
+            payload={"taskRef": staged.record["taskRef"]}
             if cancel
             else {"requestId": str(row["request_id"])},
         )
         validate_record("ProtocolMessage", message)
         if len(rfc8785.dumps(message)) > 1024:
             raise ServiceFault("payload_too_large", 413)
-        connection.execute(
-            text(
-                "UPDATE control.goal_work SET cancel_message=CASE WHEN :cancel THEN "
-                "CAST(:message AS jsonb) ELSE cancel_message END, "
-                "withdraw_message=CASE WHEN :cancel THEN withdraw_message ELSE "
-                "CAST(:message AS jsonb) END WHERE action_id=:id"
-            ),
-            {"id": row["action_id"], "message": rfc8785.dumps(message).decode(), "cancel": cancel},
-        )
+        if cancel:
+            staged.cancel = message
+        else:
+            staged.withdraw = message
         return message
+
+    def _deliver(self, client: WorkClient, action: UUID, keys: list[UUID], message: Any) -> None:
+        """Send a stop message only after its persisted intent has terminal proof."""
+        try:
+            self.work.require_published([action], keys)
+        except ServiceFault as error:
+            raise _PublicationPending(error) from None
+        client.deliver(message)
 
     def reconcile(self, goal: UUID, request: UUID) -> None:
         """Keep intent durable before I/O; only exact provider decisions settle uncertainty."""
+        try:
+            self._reconcile(goal, request)
+        except _PublicationPending as pending:
+            raise pending.fault from None
+
+    def _reconcile(self, goal: UUID, request: UUID) -> None:
+        keys: list[UUID] = []
         with self.store.pools.ordinary.begin() as connection:
             self._lock(connection)
             root = self.goals.load(connection, goal)
@@ -391,24 +712,40 @@ class GoalWorkTracker:
                 or message["payload"]["rootGoalRef"] != root["record"]["goalRef"]
             ):
                 raise ServiceFault("forbidden", 403)
-            record = self.work._ensure(connection, row)
-            if "claimId" not in row["record"]:
-                # A prepared request has no remote decision to query. Its absence
-                # of a durable dispatch claim is authoritative local evidence;
-                # it says nothing about earlier metadata disclosures or charges.
-                return
-            client = self.clients.get(row["provider_id"])
-            if (
-                client is None
-                or client.requester != self.goals.agent
-                or client.provider != row["provider_id"]
-            ):
-                raise ServiceFault("peer_authority_unavailable")
-            withdrawal = (
-                self._message(connection, row, cancel=False, record=record)
-                if record["withdrawalState"] == "requested"
-                else None
-            )
+            staged = self.work._ensure(connection, row)
+            claimed = "claimId" in row["record"]
+            withdrawal = None
+            client: WorkClient | None = None
+            if claimed:
+                client = self.clients.get(row["provider_id"])
+                if (
+                    client is None
+                    or client.requester != self.goals.agent
+                    or client.provider != row["provider_id"]
+                ):
+                    raise ServiceFault("peer_authority_unavailable")
+                withdrawal = (
+                    self._message(row, staged, cancel=False)
+                    if staged.record["withdrawalState"] == "requested"
+                    else None
+                )
+            self._remember(keys, self.work._commit(connection, staged))
+        if not claimed or client is None:
+            # A prepared request has no remote decision to query. Its absence
+            # of a durable dispatch claim is authoritative local evidence;
+            # it says nothing about earlier metadata disclosures or charges.
+            self._publish_best_effort(keys)
+            return
+        if withdrawal:
+            # The persisted withdraw message ID is the stop intent (N4); it must
+            # be published before the message leaves this agent.
+            self.work.require_published([row["action_id"]], keys)
+        else:
+            # Publish this commit before any remote I/O. Held across a provider
+            # or allocation call, an unpublished relay would deny the requester's
+            # own guard (``require_goal_work_publication``) for the whole call.
+            self._publish_best_effort(keys)
+        keys = []
         try:
             if withdrawal:
                 client.deliver(withdrawal)
@@ -422,30 +759,36 @@ class GoalWorkTracker:
                 with self.store.pools.control.begin() as connection:
                     self._lock(connection)
                     current = self.work._attempt(connection, goal, request)
-                    record = self.work._ensure(connection, current)
+                    staged = self.work._ensure(connection, current)
+                    record = staged.record
                     if "taskRef" in record and record["taskRef"] != decision["taskRef"]:
                         raise ServiceFault("invalid_service_response")
                     record.update(taskRef=decision["taskRef"], requestState="accepted")
                     if record["withdrawalState"] != "none":
                         record["withdrawalState"] = "accepted"
                     cancellation = (
-                        self._message(connection, current, cancel=True, record=record)
+                        self._message(current, staged, cancel=True)
                         if record["cancelRequested"]
                         else None
                     )
-                    self.work._save(connection, current["action_id"], record)
+                    self.work._save(staged, record)
+                    self._remember(keys, self._commit_observed(connection, staged))
                 if cancellation:
-                    client.deliver(cancellation)
+                    self._deliver(client, row["action_id"], keys, cancellation)
+                else:
+                    self._publish_best_effort(keys)
+                keys = []
                 view = client.task(UUID(decision["taskRef"]["taskId"]))
                 if view["acceptedTerms"] != row["record"]["terms"]:
                     raise ServiceFault("invalid_service_response")
             with self.store.pools.control.begin() as connection:
                 self._lock(connection)
                 current = self.work._attempt(connection, goal, request)
-                record = self.work._ensure(connection, current)
+                staged = self.work._ensure(connection, current)
+                record = staged.record
                 record["availability"] = "available"
                 if view is not None:
-                    self._observe(connection, current, record, view)
+                    self._observe(staged, view)
                 elif decision["decision"] in {"declined", "withdrawn", "expired"}:
                     record["requestState"] = decision["decision"]
                     if record["withdrawalState"] != "none":
@@ -454,7 +797,11 @@ class GoalWorkTracker:
                         record["cancellationState"] = "confirmed"
                 else:
                     record["requestState"] = "uncertain"
-                self.work._save(connection, current["action_id"], record)
+                self.work._save(staged, record)
+                self._remember(keys, self._commit_observed(connection, staged))
+            # Publish the observation before the remote allocation reconcile.
+            self._publish_best_effort(keys)
+            keys = []
             unit = row["record"].get("terms", {}).get("requestUnitRef")
             if unit is None and message is not None:
                 unit = message["payload"].get("requestUnitRef")
@@ -463,49 +810,76 @@ class GoalWorkTracker:
         except ServiceFault:
             with self.store.pools.control.begin() as connection:
                 self._lock(connection)
-                record = self.work._ensure(connection, row)
+                staged = self.work._ensure(connection, row)
+                record = staged.record
                 if (
                     record["requestState"] == "not_sent"
                     and record["withdrawalState"] == "confirmed"
                 ):
+                    self._remember(keys, self.work._commit(connection, staged))
                     return
                 record["availability"] = "unavailable"
                 if record["cancelRequested"] and record["cancellationState"] != "confirmed":
                     record["cancellationState"] = "unconfirmed"
-                self.work._save(connection, row["action_id"], record)
+                self.work._save(staged, record)
+                self._remember(keys, self.work._commit(connection, staged))
+            self._publish_best_effort(keys)
             raise
+        # Resume publication of this pass's observation so page reads need no retry.
+        self._publish_best_effort(keys)
 
-    def _observe(
-        self,
-        connection: Connection,
-        row: dict[str, Any],
-        record: dict[str, Any],
-        view: dict[str, Any],
-    ) -> None:
+    @staticmethod
+    def _remember(keys: list[UUID], key: UUID | None) -> None:
+        if key is not None:
+            keys.append(key)
+
+    def _commit_observed(self, connection: Connection, staged: _GoalWorkRow) -> UUID | None:
+        """Commit a provider answer; a journal fault is not provider unavailability.
+
+        The provider did answer. A custody outage, a pending earlier change or
+        a full journal therefore leaves the pass uncommitted and is routed past
+        the availability handler, exactly as ``_deliver`` does, instead of
+        fabricating ``availability="unavailable"`` (and a sticky mandatory gap).
+        """
+        try:
+            return self.work._commit(connection, staged)
+        except ServiceFault as error:
+            if error.code.startswith("journal_"):
+                raise _PublicationPending(error) from None
+            raise
+        except OSError:
+            raise _PublicationPending(ServiceFault("journal_unavailable")) from None
+
+    def _publish_best_effort(self, keys: list[UUID]) -> None:
+        """Publish after commit; failures stay pending for ``publish_due`` and dependents."""
+        for key in keys:
+            try:
+                _publish_child(self.store, key)
+            except ServiceFault:
+                return
+
+    def _observe(self, staged: _GoalWorkRow, view: dict[str, Any]) -> None:
+        """Stage the root's observed child task (S4) without regressing newer proof.
+
+        Mirrors ``AllocationTaskState.require_successor``: an older provider
+        revision is ignored (out-of-order reads keep the newer proof), and an
+        equal revision with a different core digest is a conflict. The dynamic
+        child-stop and external-effect observations may change at one revision.
+        """
         validate_record("TaskView", view)
-        prior = (
-            connection.execute(
-                text(
-                    "SELECT provider_revision,provider_sha256 FROM control.goal_work "
-                    "WHERE action_id=:id"
-                ),
-                {"id": row["action_id"]},
-            )
-            .mappings()
-            .one()
-        )
+        record = staged.record
         core = dict(view)
         core.pop("externalEffectState", None)
         core["cancellation"] = dict(view["cancellation"])
         core["cancellation"].pop("childrenStopState", None)
         fingerprint = digest(core)
-        if prior["provider_revision"] is not None:
-            if view["revision"] < prior["provider_revision"]:
+        if staged.provider_revision is not None:
+            if view["revision"] < staged.provider_revision:
                 # Concurrent HTTP reads can finish out of order. Preserve the newer proof.
                 return
             if (
-                view["revision"] == prior["provider_revision"]
-                and fingerprint != prior["provider_sha256"]
+                view["revision"] == staged.provider_revision
+                and fingerprint != staged.provider_sha256
             ):
                 raise ServiceFault("task_revision_conflict", 409)
         record.update(
@@ -531,10 +905,5 @@ class GoalWorkTracker:
             record["resultRef"] = view["resultRef"]
         if record["cancelRequested"]:
             record["cancellationState"] = "confirmed" if task_stopped(view) else "unconfirmed"
-        connection.execute(
-            text(
-                "UPDATE control.goal_work SET provider_revision=:revision,provider_sha256=:sha "
-                "WHERE action_id=:id"
-            ),
-            {"id": row["action_id"], "revision": view["revision"], "sha": fingerprint},
-        )
+        staged.provider_revision = view["revision"]
+        staged.provider_sha256 = fingerprint

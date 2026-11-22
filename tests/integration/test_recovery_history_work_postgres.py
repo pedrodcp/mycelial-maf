@@ -227,7 +227,7 @@ def test_requester_republishes_exact_approval_and_spends_it_with_claim(
         e.client.request(attempt.request_id)
 
     accepted = source_call(advance=True)
-    assert accepted["state"] == "accepted", accepted
+    assert accepted.get("state") == "accepted", accepted
     peer = e.client.request(attempt.request_id)
     assert peer["taskRef"] == accepted["taskRef"]
     consumed = e.disclosure.approvals.read(approval_id)

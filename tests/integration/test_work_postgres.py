@@ -396,10 +396,16 @@ def capture_work_service(
 ) -> RecoveryJournalFixture:
     """Register one actual service UID and release only its mounted custody after teardown."""
     configuration = getattr(request, "param", None)
+    # Every retained record holds an open ``record_removal_planned`` intent until
+    # its removal, and each open intent reserves one terminal frame
+    # (TERMINAL_RESERVE, about 1.06 MiB). With the ``deletion`` scope registered
+    # below, 16 MiB admits only about 14 retained records, which an ordinary
+    # approval/acceptance flow exceeds. 64 MiB matches the other multi-scope
+    # custody fixtures; it changes no product limit or assertion.
     custody_bytes = (
-        configuration.get("custody_bytes", 16777216)
+        configuration.get("custody_bytes", 67108864)
         if isinstance(configuration, dict)
-        else 16777216
+        else 67108864
     )
     journal = RecoveryJournalFixture.start(
         authority_id=settings.instance_id, total_bytes=custody_bytes
@@ -686,7 +692,13 @@ def work_environment(
         "capture_root_action"
     )
     if isinstance(configuration, dict) and configuration.get("capture_root"):
-        root_scopes = ["accounting", "fencing"]
+        # Ticket 46: an agent with a recovery journal profile captures its
+        # requester/goal-work child changes (``child``); a root registry without
+        # it refuses those appends as ``journal_forbidden``, so
+        # ``capture_root_child`` is implied by ``capture_root``. Ticket 45's
+        # action capsule alone records an approval consumption, so ``action`` is
+        # registered only for an action journal (``capture_root_action``).
+        root_scopes = ["accounting", "child", "fencing"]
         if capture_root_action:
             root_scopes.append("action")
         journal = capture_work_service(request, fixture, root_settings, root_scopes)
@@ -931,7 +943,23 @@ def work_environment(
                             "goalId": cleanup_goal["goalRef"]["goalId"],
                         },
                     )
-                    if "error" in cancelled:
+                    if cancelled.get("error") == "journal_capture_pending":
+                        # A case that deliberately left a durable capture gap
+                        # (custody outage during a mandatory restriction) keeps
+                        # the agent fail-closed, so the safety-lane cancel commits
+                        # but cannot acknowledge. Cleanup still requires the
+                        # committed terminal lifecycle before it continues.
+                        with base.operator.begin() as connection:
+                            lifecycle = connection.execute(
+                                text(
+                                    "SELECT record->>'lifecycle' FROM control.goals "
+                                    "WHERE goal_id=:goal"
+                                ),
+                                {"goal": UUID(cleanup_goal["goalRef"]["goalId"])},
+                            ).scalar_one()
+                        if lifecycle != "cancelled":
+                            raise AssertionError(cancelled)
+                    elif "error" in cancelled:
                         raise AssertionError(cancelled)
         elif long_goal is not None and not source_lost:
             _, goals, original_owner, _, _, _ = original_case
@@ -1100,6 +1128,15 @@ def decided(e: WorkEnvironment, request: UUID) -> dict[str, Any]:
         time.sleep(0.1)
 
 
+# The installed path between choosing ``acceptBy`` and delivery (root allocation,
+# source disclosure decision, recipient preflight, delivery) spends about 11-12 s
+# of fresh authority round trips on the compatibility host, and asynchronous
+# acceptance needs about 3.5 s more. A 15 s window therefore left a margin of
+# about 0.2 s, and the provider correctly expired or declined the late request
+# (``deadline_elapsed``/``invalid_request``/``policy_denied``). These cases test
+# discovery and the inline exception, not the window, so they use the composite
+# 60 s profile like the other multi-step cases.
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
 def test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input(
     work_environment: WorkEnvironment,
 ) -> None:
@@ -1107,7 +1144,9 @@ def test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input
     reference = e.contract.publication()["contractRef"]
     discovered = e.disclosure.case[0].agent.capability(reference)
     assert discovered.publication()["contractRef"] == reference
-    message, permission = request_with_disclosure(e)
+    message, permission = request_with_disclosure(
+        e, accept_seconds=60, input_seconds=90, complete_seconds=180
+    )
     receipt = e.client.deliver(message, disclosure_receipt=permission)
     assert receipt["state"] == "recorded" and "taskRef" not in receipt
     deadline = time.monotonic() + 10
@@ -1239,6 +1278,7 @@ def test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_w
         assert e.client.deliver(input_message, disclosure_receipt=input_permission) == receipt
 
 
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
 def test_initial_inline_input_requires_explicit_original_owner_exception(
     work_environment: WorkEnvironment,
 ) -> None:
@@ -1246,7 +1286,7 @@ def test_initial_inline_input_requires_explicit_original_owner_exception(
 
     e = work_environment
     with pytest.raises(ServiceFault, match="forbidden"):
-        request_with_disclosure(e, inline=True)
+        request_with_disclosure(e, inline=True, accept_seconds=60, complete_seconds=180)
     current = e.source_policy
     registration = e.disclosure.policies.read(current["definitionRef"])
     policy = registration["body"]
@@ -1255,7 +1295,9 @@ def test_initial_inline_input_requires_explicit_original_owner_exception(
     e.disclosure.policies.change(
         "policy", definition_reference(policy), current["revision"], command_id=uuid4()
     )
-    message, permission = request_with_disclosure(e, inline=True)
+    message, permission = request_with_disclosure(
+        e, inline=True, accept_seconds=60, complete_seconds=180
+    )
     e.client.deliver(message, disclosure_receipt=permission)
     decision = decided(e, UUID(message["payload"]["requestId"]))
     assert decision["decision"] == "accepted"

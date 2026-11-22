@@ -43,6 +43,10 @@ from mycelial.services.recovery_approval_consumption_types import (
     ApprovalConsumptionPlan as ApprovalConsumptionPlan,
 )
 from mycelial.services.recovery_broker_change_types import BrokerActionChangePlan
+from mycelial.services.recovery_child_change_types import (
+    MAX_CAPSULE_BYTES as CHILD_CAPSULE_BYTES,
+)
+from mycelial.services.recovery_child_change_types import ChildChangePlan, ChildState
 from mycelial.services.recovery_disclosure_change_types import DisclosureActionChangePlan
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.wire import decode_body
@@ -447,6 +451,8 @@ class EntityRef(JournalModel):
         "storage_usage",
         "publication_usage",
         "retention_records",
+        "work_attempts",
+        "goal_work",
     ]
     id: Uuid
 
@@ -869,7 +875,10 @@ AuthorityChangeCapsule = MembershipObservedCapsule | PolicyActivationChangedCaps
 
 def authority_completion_hash(data: JournalModel) -> str | None:
     """Bind actual completion metadata for signed typed receipts."""
-    if isinstance(data, (AuthorityChangeCapsule, AccountingChangeCapsule, ActionChangeCapsule)):
+    if isinstance(
+        data,
+        (AuthorityChangeCapsule, AccountingChangeCapsule, ActionChangeCapsule, ChildChangeCapsule),
+    ):
         return hashlib.sha256(canonical(data)).hexdigest()
     return None
 
@@ -3891,6 +3900,83 @@ class AccountingChangeCapsule(JournalModel):
         return accounting_change_binding(self.plan)
 
 
+def child_change_entities(plan: ChildChangePlan) -> list[EntityRef]:
+    """Name the owning child row and, for an approved claim only, its approval."""
+    entities = [EntityRef(family=plan.family, id=plan.subjectId)]
+    if plan.approvalId is not None:
+        entities.append(EntityRef(family="approvals", id=plan.approvalId))
+    return entities
+
+
+def child_change_binding(plan: ChildChangePlan) -> str:
+    """Bind the full closed child plan before any owning mutation."""
+    return hashlib.sha256(canonical(plan)).hexdigest()
+
+
+def child_change_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, change: str
+) -> str:
+    """Keep exact child retries within the registered authority and producer epoch."""
+    value = canonical(
+        {
+            "authority": authority.model_dump(),
+            "stream": stream,
+            "epoch": epoch,
+            "service": service,
+            "key": key,
+            "change": change,
+        }
+    ).decode("utf-8")
+    return str(uuid5(NAMESPACE_URL, "mycelial:child-change:v1:" + value))
+
+
+class ChildChangeIntent(JournalModel):
+    """Retain independently authenticated child-task intent before owning SQL.
+
+    Child records are producer evidence only. They never grant coverage of the
+    ``child`` scope and restored work remains quarantined (tickets 49 and 50).
+    """
+
+    kind: Literal["child_change_planned"] = "child_change_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["action", "child"]] = Field(min_length=1, max_length=2)
+    entities: list[EntityRef] = Field(min_length=1, max_length=2)
+    plan: ChildChangePlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Enforce exact binding and restrict scopes and entities to the named owner."""
+        if (
+            self.bindingSha256 != child_change_binding(self.plan)
+            or self.entities != child_change_entities(self.plan)
+            or self.scopes != self.plan.scopes
+        ):
+            raise ValueError("journal_invalid_child_intent")
+        return self
+
+
+class ChildChangeCapsule(JournalModel):
+    """Retain the exact typed before and after child states committed by the owner."""
+
+    kind: Literal["child_changed"] = "child_changed"
+    intentHash: Digest
+    plan: ChildChangePlan
+    after: ChildState
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the result in the closed state family reserved by the intent."""
+        self.plan.validate_completion(self.after)
+        if len(canonical(self)) > CHILD_CAPSULE_BYTES:
+            raise ValueError("journal_child_capsule_too_large")
+        return self
+
+    def transition_binding(self) -> str:
+        """Return the binding shared with the retained intent."""
+        return child_change_binding(self.plan)
+
+
 ActionChangePlan = Annotated[
     ApprovalChangePlan
     | BrokerActionChangePlan
@@ -4010,10 +4096,13 @@ TransitionCapsule = (
     | ApprovedTaskAcceptedCapsule
     | OriginalRetentionFloorCapsule
     | AccountingChangeCapsule
+    | ChildChangeCapsule
     | ActionChangeCapsule
 )
 CAPSULE_SCOPES = {
     "accounting_changed": ("accounting", "storage_usage"),
+    # The family is the plan's own; ticket 45's action capsule owns approval use.
+    "child_changed": ("child", "work_attempts"),
     "first_retention_bound": ("deletion", "retention_records"),
     "record_local_removed": ("deletion", "retention_records"),
     "worker_checkpoint_created": ("session", "worker_checkpoints"),
@@ -4838,6 +4927,7 @@ class AllocationClaimIntent(JournalModel):
 
 CAPSULE_TYPES = (
     AccountingChangeCapsule,
+    ChildChangeCapsule,
     ActionChangeCapsule,
     FenceCapsule,
     IdentityRevokedCapsule,
@@ -5114,6 +5204,7 @@ class JournalRecord(JournalModel):
         EpochOpenData
         | IntentRequest
         | AccountingChangeIntent
+        | ChildChangeIntent
         | ActionChangeIntent
         | TransitionCapsule
         | CollectionPlanIntent
@@ -5167,6 +5258,7 @@ class JournalRecord(JournalModel):
                 (
                     IntentRequest,
                     AccountingChangeIntent,
+                    ChildChangeIntent,
                     ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
@@ -5199,6 +5291,8 @@ class JournalRecord(JournalModel):
             raise ValueError("journal_invalid_intent")
         elif self.phase == "intent" and isinstance(self.data, AccountingChangeIntent):
             self._require_accounting_owner(self.data.plan)
+        elif self.phase == "intent" and isinstance(self.data, ChildChangeIntent):
+            self._require_child_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, ActionChangeIntent):
             self._require_action_change_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, CollectionPlanIntent):
@@ -5331,6 +5425,9 @@ class JournalRecord(JournalModel):
             scope, family = CAPSULE_SCOPES[self.data.kind]
             if isinstance(self.data, AccountingChangeCapsule):
                 self._require_accounting_owner(self.data.plan)
+                family = self.data.plan.family
+            if isinstance(self.data, ChildChangeCapsule):
+                self._require_child_owner(self.data.plan)
                 family = self.data.plan.family
             if isinstance(self.data, ActionChangeCapsule):
                 self._require_action_change_owner(self.data.plan)
@@ -5510,6 +5607,8 @@ class JournalRecord(JournalModel):
                     if isinstance(self.data, WorkerCheckpointCreatedCapsule)
                     else ["accounting", "child", "session"]
                     if isinstance(self.data, WorkerStoppedCapsules)
+                    else self.data.plan.scopes
+                    if isinstance(self.data, ChildChangeCapsule)
                     else [scope]
                 )
                 or not self.entities
@@ -5528,6 +5627,7 @@ class JournalRecord(JournalModel):
                             WorkerStoppedCapsule,
                             WorkerReturnedCapsule,
                             WorkerStopReconciledCapsule,
+                            ChildChangeCapsule,
                         ),
                     )
                     and any(entity.family != family for entity in self.entities)
@@ -5566,6 +5666,26 @@ class JournalRecord(JournalModel):
         if len(canonical(self)) > MAX_CAPSULE:
             raise ValueError("journal_record_too_large")
         return self
+
+    def _require_child_owner(self, plan: ChildChangePlan) -> None:
+        """Pin child records to the agent producer, exact entities and stable transaction."""
+        if (
+            self.authorityRef.kind != "agent"
+            or self.entities != child_change_entities(plan)
+            or self.scopes != plan.scopes
+            or self.producerServiceId is None
+            or self.producerKeyId is None
+            or self.transactionId
+            != child_change_transaction_id(
+                self.authorityRef,
+                self.streamId,
+                self.epoch,
+                self.producerServiceId,
+                self.producerKeyId,
+                plan.changeId,
+            )
+        ):
+            raise ValueError("journal_invalid_child_transaction")
 
     def _require_action_change_owner(self, plan: ActionChangePlan) -> None:
         if (
@@ -5894,6 +6014,7 @@ class TransactionState(JournalModel):
     accountingPlan: AccountingChangePlan | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    childPlan: ChildChangePlan | None = Field(default=None, exclude_if=lambda value: value is None)
     actionPlan: ActionChangePlan | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -5909,6 +6030,12 @@ class TransactionState(JournalModel):
             accounting_change_binding(self.accountingPlan) != self.intentReceipt.bindingSha256
         ):
             raise ValueError("journal_invalid_accounting_intent")
+        if self.childPlan is not None and (
+            self.accountingPlan is not None
+            or self.actionPlan is not None
+            or child_change_binding(self.childPlan) != self.intentReceipt.bindingSha256
+        ):
+            raise ValueError("journal_invalid_child_intent")
         if self.actionPlan is not None and (
             self.accountingPlan is not None
             or action_change_binding(self.actionPlan) != self.intentReceipt.bindingSha256
@@ -6607,6 +6734,7 @@ class RpcRequest(JournalModel):
     intent: (
         IntentRequest
         | AccountingChangeIntent
+        | ChildChangeIntent
         | ActionChangeIntent
         | FileStagingIntent
         | TaskDerivationPlanIntent
@@ -7132,7 +7260,9 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                 if entity.family == "memberships":
                     if profile.authorityRef.kind != "network":
                         raise ServiceFault("journal_identity_mismatch", 403)
-                elif entity.family == "membership_observations":
+                elif entity.family in {"membership_observations", "work_attempts", "goal_work"}:
+                    # Agent-owned rows named by their own IDs: membership
+                    # observations and the ticket 46 child families.
                     if profile.authorityRef.kind != "agent":
                         raise ServiceFault("journal_identity_mismatch", 403)
                 elif (
@@ -7489,6 +7619,19 @@ class JournalClient:
     def reserve_accounting_change(self, request: AccountingChangeIntent) -> AppendReceipt:
         """Reserve an independently durable, typed source accounting mutation."""
         request = AccountingChangeIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_child_change(self, request: ChildChangeIntent) -> AppendReceipt:
+        """Reserve an independently durable, typed child-task source mutation."""
+        request = ChildChangeIntent.model_validate(request.model_dump())
         result = self._rpc("reserve", intent=request.model_dump())
         if (
             not isinstance(result, AppendReceipt)

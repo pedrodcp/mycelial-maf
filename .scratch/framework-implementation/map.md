@@ -117,6 +117,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [57: Keep schema-check subprocesses within their limit on slower hosts](issues/57-schema-check-startup-cost.md) | M6 | None | ready-for-agent |
 | [58: Transfer disclosed artifacts between agent services](issues/58-peer-artifact-transfer.md) | M5 | [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | ready-for-agent |
 | [59: Return bounded task results with original-authority provenance](issues/59-peer-result-return.md) | M6 | [55](issues/55-worker-artifact-input.md), [58](issues/58-peer-artifact-transfer.md) | ready-for-agent |
+| [60: Bound children_state lock work during child confirmation](issues/60-bound-child-confirmation-lock-work.md) | M5 | None | ready-for-agent |
 
 The recovery split adds no dependency edges to original32–40; the explicitly
 approved artifact/application blockers 54, 55, 58 and 59 are listed above.
@@ -681,3 +682,25 @@ Native quality passes with 525 tests and 832 opt-in skips at `87266fd`.
 The [validation record](45-validation.md) records exact settings and retries.
 [Standards and Spec](reviews/45-code-review.md) both pass `87266fd`.
 Restore enforces quarantine.
+
+## Ticket 46 child capture
+
+[Ticket 46](issues/46-recovery-child-capture.md) starts from `5b6e2b7` after
+ticket 44 merges in PR #46. Ticket 31 supplies the merged prerequisite.
+The work is on branch `claude/zealous-sagan-n725e8` in
+[PR #48](https://github.com/pedrodcp/mycelial-maf/pull/48).
+
+The [child matrix](46-child-matrix.md) maps the owning transitions R1–R4,
+N1–N5 and S1–S5. The [validation record](46-validation.md) records the runs and
+exact sources. The [independent review](reviews/46-code-review.md) records
+findings F1–F10. Fixes for F1–F9 are in `ce8419c` and `dfe0dc3`. F10 moves to
+[ticket 60](issues/60-bound-child-confirmation-lock-work.md). The
+[Standards/Spec review](reviews/46-standards-spec-review.md) records S-1–S-7.
+Mandatory restrictions commit with a gap during custody outage and stay denied.
+Provider-decision subjects bind the (requester, request) pair.
+Restored work stays quarantined.
+S-1–S-7 are resolved. Every matrix row passes through the installed service and
+SDK on `6aed599`, and the native checks pass with no deselect.
+`733bfd5` merges ticket 45. The child schema becomes `0079_child_changes`
+(`control-v79`). N1 is `child`-only, and ticket 45's action capsule alone records
+the approval consumption. The post-merge results are in the validation record.

@@ -1,0 +1,694 @@
+"""Bind typed child-task changes to independent intent and terminal custody (ticket 46).
+
+This is the shared foundation used by the requester, provider, delegation,
+goal-work and cancellation owners. It mirrors ``AccountingCapture``:
+
+1. ``prepare`` reserves an independently durable, signed intent under the
+   caller's owner lock before the owning SQL mutation runs.
+2. ``save`` commits an immutable relay row in the same owning transaction, or,
+   for a mandatory restriction whose custody is unavailable, a sticky gap row.
+3. ``publish`` (after commit) obtains the signed terminal and records it.
+4. ``require``/``require_change``/``require_child_history`` deny dependent
+   fresh use until the terminal proof exists and authenticates.
+
+Child records are signed by the existing ``recovery_journal_profile``. They are
+producer evidence only: they never grant ``child`` scope coverage, and restored
+work stays quarantined. Capture stays active once enrollment or a gap exists so
+removing the profile setting cannot silently re-open fresh authority.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import time
+from collections.abc import Sequence
+from contextlib import nullcontext
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from pydantic import ValidationError
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.services.recovery_child_change_types import (
+    ChildChangePlan,
+    ChildFamily,
+    ChildOperation,
+    ChildState,
+    mandatory_rule,
+)
+from mycelial.services.recovery_journal import (
+    AppendReceipt,
+    ChildChangeCapsule,
+    ChildChangeIntent,
+    ClientProfile,
+    JournalClient,
+    TransactionState,
+    authority_completion_hash,
+    canonical,
+    child_change_binding,
+    child_change_entities,
+    child_change_transaction_id,
+    protected_json,
+    verify_append_receipt,
+)
+from mycelial.services.settings import ServiceFault
+
+if TYPE_CHECKING:
+    from mycelial.services.store import ControlStore
+
+RELAY_BYTES = 32_768
+# Relays are immutable and retained, so a cap on every row would become a
+# lifetime cap on the agent's work. Only unpublished relays are bounded globally
+# for ordinary work: the publication poll drains them once custody returns.
+# Published relays are bounded by storage charging, and dependent history scans
+# are bounded per requested subject set. Gaps never count here (review S-1):
+# they are sticky until ticket 49 reconciliation, so counting them would turn
+# one custody outage into permanent agent-wide denial of ordinary work.
+MAX_PENDING_RELAYS = 4096
+# Gaps have their own global bound. It only refuses peer-originated gaps on
+# subjects without an existing owning row (the N3 withdrawal-before-request
+# tombstone). A mandatory restriction of an existing request or task always
+# commits and records its gap even past this bound, because failing safe on a
+# real row matters more than the bound; such gaps are limited by the owning rows.
+MAX_GAPS = 4096
+# Per-requester budget for unknown-subject gaps. A requester only needs a
+# tombstone gap when it withdraws a request this agent has never seen while
+# custody is unavailable, so an honest peer rarely holds more than a handful.
+# 64 keeps one peer from consuming more than 1/64 of MAX_GAPS while leaving
+# room for a burst of withdrawals during one outage; the refusal is retryable.
+MAX_REQUESTER_GAPS = 64
+MAX_HISTORY_RELAYS = 4096
+MAX_HISTORY_SUBJECTS = 1024
+MAX_PUBLICATION_BATCH = 16
+CUSTODY_SECONDS = 0.75
+PUBLICATION_SECONDS = 5.0
+
+
+@dataclass(frozen=True)
+class _Profile:
+    path: Path
+    value: ClientProfile
+    digest: str
+
+    def transaction(self, plan: ChildChangePlan) -> str:
+        value = self.value
+        return child_change_transaction_id(
+            value.authorityRef,
+            value.streamId,
+            value.epoch,
+            value.serviceId,
+            value.keyId,
+            plan.changeId,
+        )
+
+
+@dataclass(frozen=True)
+class PreparedChild:
+    """Keep the authenticated intent or the explicitly unresolved mandatory change."""
+
+    plan: ChildChangePlan
+    profile: _Profile | None
+    receipt: AppendReceipt | None
+    mandatory: bool
+
+    @property
+    def key(self) -> UUID:
+        """Return the stable change identity to publish after the owning commit."""
+        return UUID(self.plan.changeId)
+
+
+@dataclass(frozen=True)
+class _Relay:
+    capsule: ChildChangeCapsule
+    intent: AppendReceipt
+    terminal: AppendReceipt | None
+
+
+_RELAY_COLUMNS = "change_id,family,subject,profile_sha256,capsule,intent_receipt,terminal_receipt"
+
+
+class ChildCapture:
+    """Capture owning child-task SQL without conferring live or restored authority."""
+
+    def __init__(self, store: ControlStore) -> None:
+        """Use the source role and recovery journal profile of the installed service."""
+        self.store = store
+
+    def active(self, connection: Connection) -> bool:
+        """Keep a previously enrolled or degraded agent fail-closed after restart."""
+        settings = self.store.settings
+        if settings.kind != "agent":
+            return False
+        if settings.recovery_journal_profile is not None:
+            return True
+        return bool(
+            connection.execute(
+                text("""
+            SELECT EXISTS(SELECT FROM control.recovery_child_changes_enrollment)
+                OR EXISTS(SELECT FROM control.recovery_child_gaps)
+        """)
+            ).scalar_one()
+        )
+
+    def enroll(self) -> None:
+        """Pin the configured producer before an installed agent accepts work."""
+        with self.store.pools.control.begin() as connection:
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            self._profile(connection, enroll=True)
+
+    def _profile(self, connection: Connection, *, enroll: bool = False) -> _Profile:
+        settings = self.store.settings
+        configured = settings.recovery_journal_profile
+        if configured is None:
+            raise ServiceFault("journal_profile_required")
+        path = Path(configured)
+        try:
+            profile = ClientProfile.model_validate(protected_json(path, 65_536))
+        except OSError, TypeError, ValueError, ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        actual = connection.execute(
+            text("""
+            SELECT kind,instance_id::text,owner_id::text,network_id::text,current_user
+            FROM control.instance WHERE singleton
+        """)
+        ).one()
+        # The custodian must run under a different UID than this source so a
+        # compromised source cannot rewrite its own independent evidence.
+        if (
+            tuple(actual[:4])
+            != (settings.kind, settings.instance_id, settings.owner_id, settings.network_id)
+            or (profile.authorityRef.kind, profile.authorityRef.id) != tuple(actual[:2])
+            or profile.authorityRef.kind != "agent"
+            or profile.custodianUid == os.getuid()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        digest = hashlib.sha256(canonical(profile)).hexdigest()
+        pin = (digest, actual[4], os.getuid())
+        if enroll:
+            connection.execute(
+                text("""
+                    INSERT INTO control.recovery_child_changes_enrollment
+                        (profile_sha256,database_role,source_uid)
+                    VALUES (:digest,:role,:uid) ON CONFLICT DO NOTHING
+                """),
+                {"digest": digest, "role": actual[4], "uid": os.getuid()},
+            )
+        recorded = connection.execute(
+            text("""
+            SELECT profile_sha256,database_role,source_uid
+            FROM control.recovery_child_changes_enrollment WHERE singleton
+        """)
+        ).one_or_none()
+        if recorded is not None and tuple(recorded) != pin:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return _Profile(path, profile, digest)
+
+    @staticmethod
+    def _scope(family: ChildFamily, subject: UUID) -> dict[str, Any]:
+        return {"family": family, "subject": subject}
+
+    def pending(self, connection: Connection, family: ChildFamily, subject: UUID) -> bool:
+        """Check whether an owning child change still needs proof or reconciliation."""
+        return bool(
+            connection.execute(
+                text("""
+                SELECT EXISTS(SELECT FROM control.recovery_child_gaps
+                    WHERE family=:family AND subject=:subject)
+                OR EXISTS(SELECT FROM control.recovery_child_changes
+                    WHERE family=:family AND subject=:subject AND terminal_receipt IS NULL)
+            """),
+                self._scope(family, subject),
+            ).scalar_one()
+        )
+
+    def require(self, connection: Connection, family: ChildFamily, subject: UUID) -> None:
+        """Require authenticated terminal proof of the latest change before fresh use."""
+        if not self.active(connection):
+            return
+        if self.pending(connection, family, subject):
+            raise ServiceFault("journal_capture_pending")
+        profile = self._profile(connection)
+        latest = (
+            connection.execute(
+                text(f"""
+                SELECT {_RELAY_COLUMNS}
+                FROM control.recovery_child_changes WHERE family=:family AND subject=:subject
+                ORDER BY ordinal DESC LIMIT 1
+            """),  # noqa: S608 -- fixed module column list only.
+                self._scope(family, subject),
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if latest is not None:
+            self._validate_relay(latest, profile)
+
+    def latest_state(
+        self, connection: Connection, family: ChildFamily, subject: UUID
+    ) -> ChildState | None:
+        """Return the latest published child state after requiring its proof."""
+        self.require(connection, family, subject)
+        if not self.active(connection):
+            return None
+        row = (
+            connection.execute(
+                text(f"""
+                SELECT {_RELAY_COLUMNS}
+                FROM control.recovery_child_changes WHERE family=:family AND subject=:subject
+                ORDER BY ordinal DESC LIMIT 1
+            """),  # noqa: S608 -- fixed module column list only.
+                self._scope(family, subject),
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        relay = self._validate_relay(row, self._profile(connection))
+        if relay.terminal is None:
+            raise ServiceFault("journal_capture_pending")
+        return relay.capsule.after
+
+    def require_child_history(
+        self, connection: Connection, subjects: list[tuple[ChildFamily, UUID]]
+    ) -> None:
+        """Deny while any retained change of the named rows is pending or unauthenticated.
+
+        The scan is bounded: at most ``MAX_HISTORY_SUBJECTS`` subjects and
+        ``MAX_HISTORY_RELAYS`` relay rows of those subjects only (relays of other
+        rows never count). Exceeding either bound denies rather than silently
+        checking a prefix.
+        """
+        if not self.active(connection) or not subjects:
+            return
+        if len(subjects) > MAX_HISTORY_SUBJECTS:
+            raise ServiceFault("journal_capacity_exceeded", 429)
+        families = [family for family, _ in subjects]
+        identities = [str(subject) for _, subject in subjects]
+        selected = {"families": families, "subjects": identities}
+        gap = connection.execute(
+            text("""
+                SELECT EXISTS(SELECT FROM control.recovery_child_gaps g
+                    JOIN unnest(CAST(:families AS text[]),CAST(:subjects AS uuid[]))
+                        AS wanted(family,subject)
+                    ON g.family=wanted.family AND g.subject=wanted.subject)
+            """),
+            selected,
+        ).scalar_one()
+        if gap:
+            raise ServiceFault("journal_capture_pending")
+        profile = self._profile(connection)
+        rows = (
+            connection.execute(
+                text(f"""
+                SELECT {", ".join("c." + name for name in _RELAY_COLUMNS.split(","))}
+                FROM control.recovery_child_changes c
+                JOIN unnest(CAST(:families AS text[]),CAST(:subjects AS uuid[]))
+                    AS wanted(family,subject)
+                ON c.family=wanted.family AND c.subject=wanted.subject
+                ORDER BY c.ordinal LIMIT :limit
+            """),  # noqa: S608 -- fixed module column list only.
+                selected | {"limit": MAX_HISTORY_RELAYS + 1},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) > MAX_HISTORY_RELAYS:
+            raise ServiceFault("journal_capacity_exceeded", 429)
+        for row in rows:
+            if self._validate_relay(row, profile).terminal is None:
+                raise ServiceFault("journal_capture_pending")
+
+    def prepare(
+        self,
+        connection: Connection,
+        operation: ChildOperation,
+        subject: UUID,
+        key: UUID,
+        before: ChildState | None,
+        *,
+        mandatory: bool = False,
+        proposal: ChildState | None = None,
+        deadline: float | None = None,
+    ) -> PreparedChild | None:
+        """Reserve under the caller's owner lock with a short custody deadline.
+
+        Operations that are always mandatory (withdrawal, provider negative
+        decisions, cancellation intent, stop intent) are prepared as mandatory
+        regardless of ``mandatory``. A conditional operation is mandatory only
+        when the caller says so, and ``save`` then checks that the result is the
+        restriction (``never_accepted`` or goal close). For a mandatory change a
+        custody failure returns an unresolved preparation so the restriction
+        still commits with a durable gap.
+        """
+        if not self.active(connection):
+            return None
+        rule = mandatory_rule(operation)
+        if rule == "never" and mandatory:
+            raise ServiceFault("journal_invalid_request", 400)
+        mandatory = rule == "always" or mandatory
+        custody_deadline = time.monotonic() + CUSTODY_SECONDS
+        if deadline is not None:
+            custody_deadline = min(custody_deadline, deadline)
+        try:
+            plan = ChildChangePlan(
+                operation=operation,
+                changeId=str(key),
+                subjectId=str(subject),
+                mandatory=mandatory,
+                before=before,
+                proposal=proposal,
+            )
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        try:
+            if time.monotonic() >= custody_deadline:
+                raise ServiceFault("journal_unavailable")
+            if not mandatory:
+                self.require(connection, plan.family, subject)
+                # Only ordinary work is refused at capacity. A mandatory change
+                # skips this check so a capacity refusal can never mint a gap.
+                if self._pending_count(connection) >= MAX_PENDING_RELAYS:
+                    raise ServiceFault("journal_capacity_exceeded", 429)
+            profile = self._profile(connection, enroll=True)
+            intent = ChildChangeIntent(
+                transactionId=profile.transaction(plan),
+                bindingSha256=child_change_binding(plan),
+                scopes=plan.scopes,
+                entities=child_change_entities(plan),
+                plan=plan,
+            )
+            with JournalClient(profile.path, deadline=custody_deadline) as client:
+                if proposal is not None:
+                    original = self._original_proposal(client, intent)
+                    if original is not None:
+                        return PreparedChild(original[0], profile, original[1], mandatory)
+                receipt = client.reserve_child_change(intent)
+            return PreparedChild(plan, profile, receipt, mandatory)
+        except ServiceFault, OSError:
+            if not mandatory:
+                raise
+            return PreparedChild(plan, None, None, True)
+
+    @staticmethod
+    def _pending_count(connection: Connection) -> int:
+        """Count unpublished relays only; published relays and gaps never count."""
+        return int(
+            connection.execute(
+                text("""
+                SELECT count(*) FROM control.recovery_child_changes
+                WHERE terminal_receipt IS NULL
+            """)
+            ).scalar_one()
+        )
+
+    @staticmethod
+    def admit_requester_gap(connection: Connection, requester: UUID) -> None:
+        """Refuse a peer-originated gap on an unknown subject over its bounds.
+
+        Call this only for a mandatory change whose subject has no owning row
+        yet (the N3 tombstone), before the owning mutation, and inside the
+        owning transaction so the refusal rolls back everything it did. The
+        refusal is the retryable ``journal_capacity_exceeded`` (429): the
+        requester retries once custody returns, when no gap is needed. It never
+        records a gap itself. Callers hold the requester's publisher row lock,
+        so concurrent withdrawals from one requester serialize before the count.
+        """
+        counts = connection.execute(
+            text("""
+                SELECT count(*) FILTER (WHERE requester_id=:requester), count(*)
+                FROM control.recovery_child_gaps
+            """),
+            {"requester": requester},
+        ).one()
+        if int(counts[0]) >= MAX_REQUESTER_GAPS or int(counts[1]) >= MAX_GAPS:
+            raise ServiceFault("journal_capacity_exceeded", 429)
+
+    @staticmethod
+    def _original_proposal(
+        client: JournalClient, intent: ChildChangeIntent
+    ) -> tuple[ChildChangePlan, AppendReceipt] | None:
+        """Recover the first clocks and IDs after an interrupted pre-SQL transition."""
+        try:
+            retained = client.read_transaction(intent.transactionId)
+        except ServiceFault as error:
+            if error.code == "journal_not_found":
+                return None
+            raise
+        if (
+            not isinstance(retained, TransactionState)
+            or retained.childPlan is None
+            or retained.childPlan.proposal is None
+            or retained.childPlan.model_dump(exclude={"proposal"})
+            != intent.plan.model_dump(exclude={"proposal"})
+            or retained.terminalReceipt is not None
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        return retained.childPlan, retained.intentReceipt
+
+    def retain_gap(
+        self,
+        connection: Connection,
+        family: ChildFamily,
+        subject: UUID,
+        key: UUID,
+        *,
+        requester: UUID | None = None,
+    ) -> None:
+        """Keep an unresolved mandatory change visible after the source commits.
+
+        ``requester`` names the peer that caused a gap on a subject without an
+        owning row. Such a gap is admitted only within ``MAX_REQUESTER_GAPS``
+        and ``MAX_GAPS``; over either bound this raises before inserting, so the
+        owning transaction rolls back. Gaps on existing rows pass ``None`` and
+        always commit.
+        """
+        if requester is None:
+            connection.execute(
+                text("""
+                    INSERT INTO control.recovery_child_gaps(family,subject,first_change_id)
+                    VALUES(:family,:subject,:change) ON CONFLICT DO NOTHING
+                """),
+                self._scope(family, subject) | {"change": key},
+            )
+            return
+        self.admit_requester_gap(connection, requester)
+        connection.execute(
+            text("""
+                INSERT INTO control.recovery_child_gaps
+                    (family,subject,first_change_id,requester_id)
+                VALUES(:family,:subject,:change,:requester) ON CONFLICT DO NOTHING
+            """),
+            self._scope(family, subject) | {"change": key, "requester": requester},
+        )
+
+    def save(
+        self,
+        connection: Connection,
+        prepared: PreparedChild | None,
+        after: ChildState,
+        *,
+        gap_requester: UUID | None = None,
+    ) -> None:
+        """Commit an immutable relay or durable gap within the owning transaction.
+
+        ``gap_requester`` is passed only for a peer-originated change on a
+        subject without an owning row; see ``retain_gap``.
+        """
+        if prepared is None:
+            return
+        plan, profile, receipt = prepared.plan, prepared.profile, prepared.receipt
+        subject, key = UUID(plan.subjectId), UUID(plan.changeId)
+        try:
+            # Validate even an unresolved mandatory result so a gap cannot hide
+            # a non-restricting or regressing change behind "mandatory".
+            plan.validate_completion(after)
+        except ValueError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        if profile is None or receipt is None:
+            self.retain_gap(connection, plan.family, subject, key, requester=gap_requester)
+            return
+        try:
+            capsule = ChildChangeCapsule(intentHash=receipt.recordHash, plan=plan, after=after)
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        try:
+            with connection.begin_nested() if prepared.mandatory else nullcontext():
+                from mycelial.services.store import charge
+
+                charge(connection, RELAY_BYTES, 0, safety=prepared.mandatory, admission=False)
+                connection.execute(
+                    text("""
+                        INSERT INTO control.recovery_child_changes
+                            (change_id,family,subject,profile_sha256,mutation_xid,capsule,
+                             intent_receipt)
+                        VALUES(:change,:family,:subject,:digest,pg_current_xact_id()::text,
+                            CAST(:capsule AS jsonb),CAST(:intent AS jsonb))
+                    """),
+                    self._scope(plan.family, subject)
+                    | {
+                        "change": key,
+                        "digest": profile.digest,
+                        "capsule": capsule.model_dump_json(),
+                        "intent": receipt.model_dump_json(),
+                    },
+                )
+        except ServiceFault, SQLAlchemyError:
+            if not prepared.mandatory:
+                raise
+            self.retain_gap(connection, plan.family, subject, key, requester=gap_requester)
+
+    @staticmethod
+    def _validate_relay(row: Any, profile: _Profile) -> _Relay:
+        try:
+            capsule = ChildChangeCapsule.model_validate(row["capsule"])
+            intent = AppendReceipt.model_validate(row["intent_receipt"])
+            terminal = (
+                None
+                if row["terminal_receipt"] is None
+                else AppendReceipt.model_validate(row["terminal_receipt"])
+            )
+        except ValidationError:
+            raise ServiceFault("journal_capture_pending") from None
+        verify_append_receipt(profile.value, intent)
+        if (
+            row["profile_sha256"] != profile.digest
+            or str(row["change_id"]) != capsule.plan.changeId
+            or row["family"] != capsule.plan.family
+            or str(row["subject"]) != capsule.plan.subjectId
+            or intent.phase != "intent"
+            or intent.transactionId != profile.transaction(capsule.plan)
+            or intent.recordHash != capsule.intentHash
+            or intent.bindingSha256 != capsule.transition_binding()
+        ):
+            raise ServiceFault("journal_capture_pending")
+        if terminal is not None:
+            verify_append_receipt(profile.value, terminal)
+            if (
+                terminal.phase != "commit"
+                or terminal.transactionId != intent.transactionId
+                or terminal.bindingSha256 != intent.bindingSha256
+                or terminal.completionSha256 != authority_completion_hash(capsule)
+                or terminal.sequence <= intent.sequence
+            ):
+                raise ServiceFault("journal_capture_pending")
+        return _Relay(capsule, intent, terminal)
+
+    def _load(self, connection: Connection, key: UUID) -> tuple[_Profile, _Relay] | None:
+        row = (
+            connection.execute(
+                text(f"""
+                SELECT {_RELAY_COLUMNS}
+                FROM control.recovery_child_changes WHERE change_id=:change
+            """),  # noqa: S608 -- fixed module column list only.
+                {"change": key},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        profile = self._profile(connection)
+        return profile, self._validate_relay(row, profile)
+
+    def _load_exact(self, connection: Connection, key: UUID) -> tuple[_Profile, _Relay] | None:
+        result = self._load(connection, key)
+        if (
+            result is None
+            and connection.execute(
+                text("SELECT 1 FROM control.recovery_child_gaps WHERE first_change_id=:key"),
+                {"key": key},
+            ).scalar_one_or_none()
+            is not None
+        ):
+            raise ServiceFault("journal_capture_pending")
+        return result
+
+    def publish(self, key: UUID, *, deadline: float | None = None) -> None:
+        """Publish a committed relay and never repeat the underlying mutation."""
+        with self.store.pools.control.begin() as connection:
+            result = self._load_exact(connection, key)
+        if result is None or result[1].terminal is not None:
+            return
+        profile, relay = result
+        with JournalClient(profile.path, deadline=deadline) as client:
+            receipt = client.commit_intent(relay.intent, relay.capsule)
+        with self.store.pools.control.begin() as connection:
+            connection.execute(
+                text("""
+                    UPDATE control.recovery_child_changes
+                    SET terminal_receipt=CAST(:receipt AS jsonb)
+                    WHERE change_id=:change AND terminal_receipt IS NULL
+                """),
+                {"change": key, "receipt": receipt.model_dump_json()},
+            )
+            stored = self._load(connection, key)
+            if stored is None or stored[0] != profile or stored[1].terminal != receipt:
+                raise ServiceFault("journal_capture_pending")
+
+    def require_change(self, connection: Connection, key: UUID, *, required: bool = False) -> None:
+        """Verify a retained change before exposing its result, or permit legacy state."""
+        if not required and not self.active(connection):
+            return
+        result = self._load_exact(connection, key)
+        if (result is None and required) or (result is not None and result[1].terminal is None):
+            raise ServiceFault("journal_capture_pending")
+
+    def publish_scope(self, family: ChildFamily, subject: UUID) -> None:
+        """Resume a bounded set of committed but unacknowledged changes of one row."""
+        with self.store.pools.control.begin() as connection:
+            keys = (
+                connection.execute(
+                    text("""
+                    SELECT change_id FROM control.recovery_child_changes
+                    WHERE family=:family AND subject=:subject AND terminal_receipt IS NULL
+                    ORDER BY ordinal LIMIT :limit
+                """),
+                    self._scope(family, subject) | {"limit": MAX_PUBLICATION_BATCH},
+                )
+                .scalars()
+                .all()
+            )
+        self._publish_each(keys)
+
+    def _publish_each(self, keys: Sequence[UUID]) -> None:
+        """Attempt every key, then surface the first failure.
+
+        One permanently failing relay (for example a custody conflict or an
+        invalid stored relay) must not block publication of the others. A
+        failed key stays pending, so its dependents remain denied, and the
+        first failure is re-raised after the rest were attempted so callers
+        still observe the fault.
+        """
+        deadline = time.monotonic() + PUBLICATION_SECONDS
+        failure: ServiceFault | OSError | None = None
+        for key in keys:
+            try:
+                self.publish(key, deadline=deadline)
+            except (ServiceFault, OSError) as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+
+    def publish_due(self) -> None:
+        """Resume source relays after interruption without retrying the source mutation."""
+        with self.store.pools.control.begin() as connection:
+            if not self.active(connection):
+                return
+            keys = (
+                connection.execute(
+                    text("""
+                SELECT change_id FROM control.recovery_child_changes
+                WHERE terminal_receipt IS NULL ORDER BY ordinal LIMIT :limit
+            """),
+                    {"limit": MAX_PUBLICATION_BATCH},
+                )
+                .scalars()
+                .all()
+            )
+        self._publish_each(keys)
