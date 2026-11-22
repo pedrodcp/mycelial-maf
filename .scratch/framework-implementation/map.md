@@ -684,3 +684,5 @@ findings F1–F10. Fixes for F1–F9 are in `ce8419c` and `dfe0dc3`. F10 moves t
 Mandatory restrictions commit with a gap during custody outage and stay denied.
 Provider-decision subjects bind the (requester, request) pair.
 Restored work stays quarantined.
+S-1–S-7 are resolved. Every matrix row passes through the installed service and
+SDK on `6aed599`, and the native checks pass with no deselect.
