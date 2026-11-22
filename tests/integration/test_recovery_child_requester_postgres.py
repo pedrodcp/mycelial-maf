@@ -14,6 +14,8 @@ import platform
 import pytest
 from sqlalchemy import text
 
+from tests.integration.test_recovery_child_contention_postgres import CAPTURED as CAPTURED_LONG
+from tests.integration.test_recovery_child_contention_postgres import _setup as _setup_long
 from tests.integration.test_recovery_history_work_postgres import CAPTURED, _setup
 from tests.integration.test_work_postgres import WorkEnvironment
 from tests.integration.test_work_postgres import allocation_case as allocation_case
@@ -67,15 +69,19 @@ def test_requester_publishes_each_attempt_change_before_acknowledgement(
 
 
 @pytest.mark.parametrize("authority_environment", ["child_requester_outage"], indirect=True)
-@pytest.mark.parametrize("work_environment", [CAPTURED], indirect=True)
+@pytest.mark.parametrize("work_environment", [CAPTURED_LONG], indirect=True)
 def test_custody_outage_denies_the_first_attempt_and_retry_reuses_its_identity(
     work_environment: WorkEnvironment,
 ) -> None:
+    # The denied driver run, the custody resume and the retry share one
+    # operation's clocks. A 60 s acceptance window can elapse before the provider
+    # decides, which yields ``unfulfilled``. The 120 s profile removes that
+    # fixture timing artefact; no product limit changes.
     e = work_environment
     journal = e.recovery_journal
     assert journal is not None
     base = e.disclosure.case[0]
-    request = _setup(e)
+    request = _setup_long(e)
     journal.pause_custodian()
     try:
         assert requester_call(base.fixture, base.service_container, request).get("status") == 503
