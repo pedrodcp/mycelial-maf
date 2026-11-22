@@ -2752,7 +2752,15 @@ class JournalCustodian:
         service_id: str | None,
         key_id: str | None,
     ) -> None:
-        """Require the exact committed creation from the same producer before its removal."""
+        """Require the exact committed creation from the same producer before its removal.
+
+        Ticket 47 K4: when a committed K1 continuation already consumed the
+        checkpoint, the removal must name that exact terminal; when none did,
+        it must name none. A removal can therefore never hide a consumption,
+        and ``_checkpoint_not_removed`` refuses a continuation after removal.
+        A creation recorded as a session change (W2 ``checkpoint_saved``) is
+        not joined here yet, so its removal stays refused (fail-closed).
+        """
         creations = [
             t.terminal.signed
             for t in ledger.transactions.values()
@@ -2770,6 +2778,49 @@ class JournalCustodian:
             or (creation.record.producerServiceId, creation.record.producerKeyId)
             != (service_id, key_id)
             or not removal.matches_creation(data)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        consumptions = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, SessionChangeCapsule)
+            and t.terminal.signed.record.data.plan.continuation is not None
+            and t.terminal.signed.record.data.plan.continuation.checkpointId == removal.checkpointId
+        ]
+        if len(consumptions) > 1:
+            raise ServiceFault("journal_conflict", 409)
+        if not consumptions:
+            if removal.consumptionRecordHash is not None:
+                raise ServiceFault("journal_conflict", 409)
+            return
+        consumption = consumptions[0]
+        plan = cast(SessionChangeCapsule, consumption.record.data).plan
+        if (
+            plan.continuation is None
+            or consumption.recordHash != removal.consumptionRecordHash
+            or (consumption.record.producerServiceId, consumption.record.producerKeyId)
+            != (service_id, key_id)
+            or not removal.matches_consumption(plan.continuation)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _checkpoint_not_removed(ledger: _Ledger, plan: SessionChangePlan) -> None:
+        """Refuse a K1 continuation of a checkpoint whose state removal is committed.
+
+        The source orders K1 before payload removal under the storage lock and
+        publishes K1 before the removal, so a removal committed first proves the
+        state was gone when the continuation would have read it (ticket 47 K4).
+        """
+        if plan.continuation is None:
+            return
+        checkpoint = plan.continuation.checkpointId
+        if any(
+            t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerCheckpointStateRemovedCapsule)
+            and t.terminal.signed.record.data.checkpointId == checkpoint
+            for t in ledger.transactions.values()
         ):
             raise ServiceFault("journal_conflict", 409)
 
@@ -2910,6 +2961,7 @@ class JournalCustodian:
         chain belong to ticket 49's joins; they are not decided here.
         """
         producer = (service_id, key_id)
+        cls._checkpoint_not_removed(ledger, plan)
 
         def committed(record_hash: str) -> SignedRecord:
             signed = cls._terminal_by_hash(ledger, record_hash)

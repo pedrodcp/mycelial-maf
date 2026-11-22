@@ -99,6 +99,17 @@ def derived_identity(owner: str | UUID, label: str) -> UUID:
     return UUID(bytes=derived.bytes, version=4)
 
 
+def continuation_change_key(checkpoint_id: str | UUID) -> UUID:
+    """Return the frozen K1 change key of the one continuation of a checkpoint.
+
+    The matrix fixes K1's key as ``uuid5(checkpointId, "continuation")``: one
+    checkpoint can be consumed by at most one continuation, and an exact retry
+    or restart reuses the same key. Change keys may be plain UUIDv5. Readers of
+    a consumed checkpoint (the K4 removal publisher) find the K1 relay by it.
+    """
+    return uuid5(UUID(str(checkpoint_id)), "continuation")
+
+
 class _SessionFacts(BaseModel):
     """Reject unknown fields, coercion and mutation after validation."""
 
@@ -201,7 +212,9 @@ class JobChannelState(_SessionFacts):
     taskRevision: _Counter
     taskSha256: SessionDigest
     taskLifecycle: Literal["open", "completed", "failed", "cancelled", "expired"]
-    taskProgress: Literal["waiting", "ready", "running", "recovering"]
+    # A task view carries ``progress`` only while its lifecycle is ``open``; a
+    # job may still hold an active channel after its task expired or closed.
+    taskProgress: Literal["waiting", "ready", "running", "recovering"] | None = None
     executionObservation: Literal[
         "not_started", "running", "completed", "failed", "stopped", "unknown"
     ]
@@ -612,13 +625,15 @@ def _validate_channel(
         expected_cancellation = (
             "unconfirmed" if before.cancellationState == "requested" else before.cancellationState
         )
+        expected_progress = "recovering" if after.taskLifecycle == "open" else before.taskProgress
         if (
             before.sessionState != "active"
             or before.jobState not in {"starting", "running"}
             or not same_channel
             or after.jobState != "lost"
             or after.sessionState != "revoked"
-            or after.taskProgress != "recovering"
+            or after.taskLifecycle != before.taskLifecycle
+            or after.taskProgress != expected_progress
             or after.executionObservation != "unknown"
             or after.cancellationState != expected_cancellation
             or after.capacity != before.capacity

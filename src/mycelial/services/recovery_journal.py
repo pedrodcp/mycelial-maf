@@ -52,6 +52,7 @@ from mycelial.services.recovery_session_change_types import (
     MAX_CAPSULE_BYTES as SESSION_CAPSULE_BYTES,
 )
 from mycelial.services.recovery_session_change_types import (
+    ContinuationFacts,
     SessionChangePlan,
     SessionScope,
     SessionState,
@@ -3404,6 +3405,13 @@ class WorkerCheckpointStateRemovedCapsule(JournalModel):
     Binds the exact independently committed creation record. It attests only the
     source's logical SQL removal proof, never remote/physical erasure, stopping
     or permission to continue, and it never recreates the creation observation.
+
+    ``consumptionRecordHash`` (ticket 47 K4) names the committed K1
+    ``job_continued`` terminal when a continuation consumed the checkpoint
+    before its state was removed. It is omitted, and so absent from the
+    canonical record and binding, for an unconsumed checkpoint, which keeps
+    every ticket 31 removal record unchanged. Readers require it exactly when
+    a committed continuation of the checkpoint precedes the removal.
     """
 
     kind: Literal["worker_checkpoint_state_removed"]
@@ -3417,6 +3425,9 @@ class WorkerCheckpointStateRemovedCapsule(JournalModel):
     deleteBy: str = Field(min_length=20, max_length=40)
     removedAt: str = Field(min_length=20, max_length=40)
     payloadBytesReclaimed: PositiveInt
+    consumptionRecordHash: Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -3449,6 +3460,15 @@ class WorkerCheckpointStateRemovedCapsule(JournalModel):
             creation.deleteBy,
             creation.stateBytes,
         )
+
+    def matches_consumption(self, continuation: ContinuationFacts) -> bool:
+        """Join to the K1 continuation that consumed this exact committed creation."""
+        return (
+            continuation.checkpointId,
+            continuation.previousJobId,
+            continuation.checkpointCreationRecordHash,
+            continuation.stateSha256,
+        ) == (self.checkpointId, self.jobId, self.creationRecordHash, self.stateSha256)
 
 
 def worker_checkpoint_removal_transaction_id(authority: AuthorityRef, checkpoint_id: str) -> str:
