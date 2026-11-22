@@ -23,6 +23,61 @@ GitHub Actions is not used. Every commit carries `[skip ci]`.
 - Common pytest arguments: `-vv --tb=short --no-showlocals -p no:cacheprovider`.
 - Run on a quiet host. Do not run native checks in parallel with installed cases.
 
+## Final validation on `9a956fe`
+
+`9a956fe` merges develop `3140d98` (PRs #49 and #50) on top of `1fa3adc`. The
+merge changes no file under `src`.
+
+| Item | Value |
+| --- | --- |
+| Source commit | `9a956fe` |
+| Service image | `mycelial-m3:local`, `sha256:aee1a1dc159c59d10d6a2029a72bc5165df260307caca619e3fafcd4afeb468b`, built from `src` at `1fa3adc`, identical to `src` at `9a956fe` |
+| Test source | A snapshot equal to the worktree (`diff -rq -x __pycache__` over `src`, `tests`, `tools`, `integrations`) |
+| Identity image | Derived locally by `optimized_issuer_image` (PR #50) from the pinned Keycloak 26.8.1 digest |
+
+### Defect fixed in `1fa3adc`
+
+The one post-merge failure of `test_source_exit_after_sql…[attempt_prepared]`
+had this cause. After the N1 claim committed and published,
+`DisclosureBroker.dispatch` ran the requester's scope check again, and `_guard`
+denied with `journal_capture_pending` while a root `goal_work` relay for the
+attempt was still unpublished. The root goal-work tracker commits those relays
+on its own schedule, so the denial depended on timing. A claimed attempt is
+never sent again, so the request stayed unsent and `uncertain`. This matches
+the failure: the claim was committed, `claimId` was set and the provider had no
+request.
+
+`WorkRequester._dispatch_claimed` now resumes this operation's committed relays
+and retries the dispatch at most `DISPATCH_RESUMES` (2) times, only after
+`journal_capture_pending`. `DisclosureBroker.dispatch` commits nothing before
+its own claim and returns the recorded outcome without sending once that claim
+exists, so a retry never sends twice. A durable gap or a custody outage still
+denies. Tests in `tests/test_child_capture_requester.py`: the resumed send and
+the bounded denial fail before the fix; a different refusal is not retried.
+
+### Installed results on `9a956fe`
+
+Commands as in the environment recipe, with `MYCELIAL_SERVICE_IMAGE=mycelial-m3:local`.
+
+| Case | Result | Seconds |
+| --- | --- | --- |
+| `test_recovery_child_contention_postgres.py`, whole file, 2 runs | 5/5, 5/5 | 977, 971 |
+| `test_recovery_child_requester_postgres.py` | 2/2 | 274 |
+| `test_recovery_child_work_postgres.py` | 2/2 | 184 |
+| `test_recovery_child_goal_work_postgres.py` | 2/2 | 239 |
+| `test_recovery_child_delegation_postgres.py` | 1/1 | 220 |
+| `test_recovery_history_work_postgres.py::test_requester_republishes_exact_approval_and_spends_it_with_claim` (ticket 45) | 1/1 | 151 |
+| `test_delegation_postgres.py` two withdrawal cases | 2/2 | 130 |
+| `test_work_postgres.py -k "inline or discovered"` | 3/3 | 190 |
+| `test_restore_disk_loss.py -s` | 1/1 | 25 |
+
+### Native checks on `9a956fe`
+
+After `uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf`:
+ruff format and lint clean (631 files); strict mypy no issues in 631 files;
+`tools/check_imports.py` and `docs/contracts/v1/verify_spec.py` exit 0; pytest
+649 passed, 844 skipped, 0 deselected, 152 s.
+
 ## Final validation on `48f6acf` (after merging ticket 45)
 
 `733bfd5` merges `develop` at `df05bf4` (ticket 45, PR #47) into ticket 46.
