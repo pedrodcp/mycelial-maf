@@ -49,8 +49,15 @@ Individual offline checks:
 .venv/bin/mypy
 .venv/bin/python tools/check_imports.py
 .venv/bin/python docs/contracts/v1/verify_spec.py
-.venv/bin/pytest
+.venv/bin/pytest -n auto
 ```
+
+Unit tests run in parallel with pytest-xdist (`-n auto`); most of their time
+is fresh-interpreter startup. `compile-bytecode` in `[tool.uv]` makes sync
+precompile installed modules, which roughly halves that startup; it applies
+on the next `uv sync`. Run opt-in integration modules without `-n`: each
+module starts its own container stack (Keycloak alone is limited to 1 GiB), and
+every stack rewrites the shared `build/identity-provider-manifest.json`.
 
 Ruff and strict mypy cover `src/`, `tests/` and `tools/`. Existing contract
 verifiers retain their original dynamic reference implementation and are executed

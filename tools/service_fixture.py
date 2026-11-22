@@ -22,7 +22,7 @@ from mycelial.services.operator import bootstrap, provision_database
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
 from tools.human_fixture import HUMAN_AUDIENCE, HUMAN_CLIENT, HUMAN_SUBJECT, HumanIdentityFixture
-from tools.identity_fixture import available_port, pinned_image, write_private
+from tools.identity_fixture import available_port, write_private
 
 if TYPE_CHECKING:
     from tools.recovery_authority_fixture import AuthorityPublicationSlot
@@ -86,12 +86,6 @@ class ServiceFixture(HumanIdentityFixture):
         """Run operator schema/import bootstrap, then replace it with a DML-only issuer."""
         super().start_issuer()
         initial = self.containers[-1]
-        mounts = json.loads(self.docker("inspect", "--format", "{{json .Mounts}}", initial))
-        provider = next(
-            Path(mount["Source"])
-            for mount in mounts
-            if mount["Destination"].endswith("mycelial-strict-private-key-jwt.jar")
-        )
         self.docker("stop", "--time", "10", initial)
         self.docker("rm", "--volumes", initial)
         self.containers.remove(initial)
@@ -128,9 +122,9 @@ class ServiceFixture(HumanIdentityFixture):
             "db-pool-initial-size=1\ndb-pool-min-size=1\ndb-pool-max-size=10\n"
         )
         write_private(self.directory / "keycloak-runtime.conf", configuration, group_read=True)
+        # Same optimized image (and so the same provider) as the bootstrap phase.
         self.launch_issuer(
-            pinned_image("quay.io/keycloak/keycloak:26.8.1"),
-            provider,
+            self.issuer_image,
             environment=self.directory / "keycloak-runtime.env",
             configuration="/fixtures/keycloak-runtime.conf",
         )

@@ -34,7 +34,7 @@ from psycopg import sql
 from sqlalchemy import URL, Engine, create_engine
 
 from mycelial.identity import create_client_assertion
-from tools.keycloak_provider import build_provider
+from tools.keycloak_provider import optimized_issuer_image
 
 ROOT = Path(__file__).resolve().parents[1]
 REALM = "mycelial-identity-compat"
@@ -205,6 +205,8 @@ class IdentityFixture:
     issuer_database_password: str = field(repr=False)
     replay_password: str = field(repr=False)
     containers: list[str] = field(default_factory=list, repr=False)
+    # Optimized issuer image booted by this fixture; set by start_issuer.
+    issuer_image: str = field(default="", repr=False)
 
     @property
     def issuer(self) -> str:
@@ -452,19 +454,24 @@ class IdentityFixture:
             f"KC_DB_PASSWORD={self.issuer_database_password}\n"
             f"KC_DB_URL=jdbc:postgresql://127.0.0.1:{self.database_port}/keycloak_fixture\n",
         )
-        image = pinned_image("quay.io/keycloak/keycloak:26.8.1")
-        provider = build_provider(self.directory, image, self.docker, self.containers)
-        self.launch_issuer(image, provider)
+        self.issuer_image = optimized_issuer_image(
+            pinned_image("quay.io/keycloak/keycloak:26.8.1"), self.docker, self.containers
+        )
+        self.launch_issuer(self.issuer_image)
 
     def launch_issuer(
         self,
         image: str,
-        provider: Path,
         *,
         environment: Path | None = None,
         configuration: str | None = None,
     ) -> None:
-        """Run the pinned issuer after an explicit bootstrap or runtime configuration phase."""
+        """Run the pinned issuer after an explicit bootstrap or runtime configuration phase.
+
+        ``image`` is the optimized image from ``optimized_issuer_image``: the strict
+        provider is installed and Keycloak's build step has already run, so the
+        container starts with ``--optimized`` instead of rebuilding on every boot.
+        """
         name = f"mycelial-identity-idp-{uuid4().hex}"
         self.containers.append(name)
         self.docker(
@@ -486,13 +493,12 @@ class IdentityFixture:
             f"{self.directory}:/fixtures:ro",
             "--volume",
             f"{self.directory / 'realm.json'}:/opt/keycloak/data/import/realm.json:ro",
-            "--volume",
-            f"{provider}:/opt/keycloak/providers/mycelial-strict-private-key-jwt.jar:ro",
             "--env-file",
             str(environment or self.directory / "keycloak.env"),
             image,
             *([f"--config-file={configuration}"] if configuration else []),
             "start",
+            "--optimized",
             "--import-realm",
             "--http-enabled=false",
             "--http-host=127.0.0.1",

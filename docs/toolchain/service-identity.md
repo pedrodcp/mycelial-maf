@@ -91,6 +91,21 @@ archive timestamps; `build/identity-provider-manifest.json` records compiler,
 configured distribution, image reference, provider digest and every classpath-jar
 digest. The Python dependencies remain governed by the unchanged `uv.lock`.
 
+Fixtures boot the issuer from a derived local image, not the pinned image
+directly. `optimized_issuer_image` builds it once, with the network disabled. It
+starts `FROM` the pinned digest, adds the compiled provider, and runs
+`kc.sh build --db=postgres`, so containers start with `start --optimized`.
+Without this, every plain `start` repeated Keycloak's build step: on the live
+authority module, the two issuer boots dropped from 146 s to 68 s. The tag
+`mycelial-keycloak-optimized:<digest>` hashes the pinned base reference, the
+compiler version, the build options and every file under
+`integrations/keycloak/`. A changed input produces a new tag, and reuse also
+requires the image's input label to match. The provider manifest is stored as a
+label and rewritten to `build/identity-provider-manifest.json` whenever the
+image is reused. Each tag adds about 6 MB beyond the shared base layers. Remove
+stale tags with `docker image rm`. Runtime options (hostname, TLS, database and
+SPI settings) stay on each container's command line or configuration file.
+
 Keycloak includes `cnf.kc-jkt-type=DPoP` alongside `cnf.jkt`. The verifier accepts
 that exact tag or its absence, checks `jkt` against the proof key, and rejects
 other methods/additional confirmation fields. Metadata cannot widen authority.
