@@ -18,7 +18,9 @@ def main() -> int:
         ("-m", "mypy"),
         ("tools/check_imports.py",),
         ("docs/contracts/v1/verify_spec.py",),
-        ("-m", "pytest"),
+        # Unit tests are dominated by fresh-interpreter startup, so spread them
+        # across cores. Integration modules stay opt-in and run without -n.
+        ("-m", "pytest", "-n", "auto"),
     )
     for command in commands:
         print(f"Checking: python {' '.join(command)}", flush=True)

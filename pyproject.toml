@@ -36,6 +36,7 @@ dev = [
   "hatchling==1.33.0",
   "uv==0.13.7",
   "pytest>=9.2,<9.3",
+  "pytest-xdist>=3.8,<4",
   "ruff>=0.17.3,<0.18",
   "mypy>=2.4.1,<2.5",
   "types-jsonschema>=4.26,<5",
@@ -55,6 +56,9 @@ packages = ["src/mycelial"]
 required-version = "==0.13.7"
 package = true
 require-build-hashes = true
+# Tests start many fresh interpreters; without bytecode each one recompiles
+# every imported module (about 2x slower startup).
+compile-bytecode = true
 
 [[tool.uv.index]]
 name = "pypi"
