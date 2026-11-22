@@ -25,6 +25,7 @@ from mycelial.services.cancellation import (
     begin_child_change,
     child_attempts,
     complete_child_change,
+    step_needs_gap,
 )
 from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import require_delegation_depth
@@ -958,6 +959,13 @@ class WorkStore:
                     if existing is None
                     else None
                 )
+                if step_needs_gap(step):
+                    # S-1: this subject has no request row, so its gap would be
+                    # peer-originated. Refuse over the requester or global gap
+                    # bound before the tombstone write; raising rolls back the
+                    # admission and charges above, so nothing commits and no gap
+                    # is recorded. The requester retries once custody returns.
+                    self.store.child.admit_requester_gap(connection, sender)
                 # A peer cannot create unbounded delayed-message tombstones.
                 # The shared publisher cap and global control cap remain independent.
                 charge(connection, 1024, 0, safety=True)
@@ -981,6 +989,7 @@ class WorkStore:
                         },
                         withdrawal_recorded=True,
                     ),
+                    gap_requester=sender,
                 )
             if existing is not None:
                 row = self._load(connection, sender, request)
@@ -2167,11 +2176,21 @@ class WorkStore:
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
+    @staticmethod
+    def _require_root(row: dict[str, Any], sender: object) -> None:
+        """Hide a task from every peer except its recorded root goal agent."""
+        if row["record"]["acceptedTerms"]["rootGoalRef"]["agentId"] != str(sender):
+            raise ServiceFault("not_found", 404)
+
     def delegation_authority(self, identity: AuthenticatedIdentity, task: UUID) -> dict[str, Any]:
         """Return parent authority only to its recorded root; no application content."""
         with self.store.pools.ordinary.begin() as connection:
             sender = require_peer(self.store, connection, identity, "peer:task:read")
             row = self.cancellation.load(connection, task)
+            # S-2: authorize at the boundary first. Only the task's recorded
+            # root may trigger custody publication or membership lookups, so a
+            # non-root peer sees the same not_found and causes no side effects.
+            self._require_root(row, sender)
             requester = row["requester_id"]
         membership = self._membership(requester)
         # Resume committed S2/S3 relays outside the SQL lock; continuation then
@@ -2181,8 +2200,7 @@ class WorkStore:
             require_peer(self.store, connection, identity, "peer:task:read", agent=str(sender))
             self._current(connection, membership)
             row = self.cancellation.load(connection, task)
-            if row["record"]["acceptedTerms"]["rootGoalRef"]["agentId"] != str(sender):
-                raise ServiceFault("not_found", 404)
+            self._require_root(row, sender)
             self._advance_task(connection, row)
             if (
                 connection.execute(

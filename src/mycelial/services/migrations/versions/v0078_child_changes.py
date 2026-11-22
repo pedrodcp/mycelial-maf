@@ -44,9 +44,14 @@ def upgrade() -> None:
         family text NOT NULL CHECK(family IN ('work_attempts','work_tasks','goal_work')),
         subject uuid NOT NULL,
         first_change_id uuid NOT NULL,
+        -- Set only for a peer-originated gap on a subject without an owning row,
+        -- so that requester's gap budget can be counted (review S-1).
+        requester_id uuid,
         PRIMARY KEY(family,subject)
     );
     CREATE UNIQUE INDEX child_gap_change ON control.recovery_child_gaps(first_change_id);
+    CREATE INDEX child_gap_requester ON control.recovery_child_gaps(requester_id)
+        WHERE requester_id IS NOT NULL;
 
     CREATE FUNCTION control.pin_child_change() RETURNS trigger
     LANGUAGE plpgsql SET search_path=pg_catalog,control AS $$

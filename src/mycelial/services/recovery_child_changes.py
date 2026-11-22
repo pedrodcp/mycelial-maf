@@ -62,10 +62,25 @@ if TYPE_CHECKING:
 
 RELAY_BYTES = 32_768
 # Relays are immutable and retained, so a cap on every row would become a
-# lifetime cap on the agent's work. Only pending changes (unpublished relays and
-# durable gaps) are bounded globally; published relays are bounded by storage
-# charging, and dependent history scans are bounded per requested subject set.
+# lifetime cap on the agent's work. Only unpublished relays are bounded globally
+# for ordinary work: the publication poll drains them once custody returns.
+# Published relays are bounded by storage charging, and dependent history scans
+# are bounded per requested subject set. Gaps never count here (review S-1):
+# they are sticky until ticket 49 reconciliation, so counting them would turn
+# one custody outage into permanent agent-wide denial of ordinary work.
 MAX_PENDING_RELAYS = 4096
+# Gaps have their own global bound. It only refuses peer-originated gaps on
+# subjects without an existing owning row (the N3 withdrawal-before-request
+# tombstone). A mandatory restriction of an existing request or task always
+# commits and records its gap even past this bound, because failing safe on a
+# real row matters more than the bound; such gaps are limited by the owning rows.
+MAX_GAPS = 4096
+# Per-requester budget for unknown-subject gaps. A requester only needs a
+# tombstone gap when it withdraws a request this agent has never seen while
+# custody is unavailable, so an honest peer rarely holds more than a handful.
+# 64 keeps one peer from consuming more than 1/64 of MAX_GAPS while leaving
+# room for a burst of withdrawals during one outage; the refusal is retryable.
+MAX_REQUESTER_GAPS = 64
 MAX_HISTORY_RELAYS = 4096
 MAX_HISTORY_SUBJECTS = 1024
 MAX_PUBLICATION_BATCH = 16
@@ -357,8 +372,10 @@ class ChildCapture:
                 raise ServiceFault("journal_unavailable")
             if not mandatory:
                 self.require(connection, plan.family, subject)
-            if self._pending_count(connection) >= MAX_PENDING_RELAYS:
-                raise ServiceFault("journal_capacity_exceeded", 429)
+                # Only ordinary work is refused at capacity. A mandatory change
+                # skips this check so a capacity refusal can never mint a gap.
+                if self._pending_count(connection) >= MAX_PENDING_RELAYS:
+                    raise ServiceFault("journal_capacity_exceeded", 429)
             profile = self._profile(connection, enroll=True)
             intent = ChildChangeIntent(
                 transactionId=profile.transaction(plan),
@@ -381,16 +398,37 @@ class ChildCapture:
 
     @staticmethod
     def _pending_count(connection: Connection) -> int:
-        """Count unpublished relays and durable gaps; published relays never count."""
+        """Count unpublished relays only; published relays and gaps never count."""
         return int(
             connection.execute(
                 text("""
-                SELECT (SELECT count(*) FROM control.recovery_child_changes
-                        WHERE terminal_receipt IS NULL)
-                     + (SELECT count(*) FROM control.recovery_child_gaps)
+                SELECT count(*) FROM control.recovery_child_changes
+                WHERE terminal_receipt IS NULL
             """)
             ).scalar_one()
         )
+
+    @staticmethod
+    def admit_requester_gap(connection: Connection, requester: UUID) -> None:
+        """Refuse a peer-originated gap on an unknown subject over its bounds.
+
+        Call this only for a mandatory change whose subject has no owning row
+        yet (the N3 tombstone), before the owning mutation, and inside the
+        owning transaction so the refusal rolls back everything it did. The
+        refusal is the retryable ``journal_capacity_exceeded`` (429): the
+        requester retries once custody returns, when no gap is needed. It never
+        records a gap itself. Callers hold the requester's publisher row lock,
+        so concurrent withdrawals from one requester serialize before the count.
+        """
+        counts = connection.execute(
+            text("""
+                SELECT count(*) FILTER (WHERE requester_id=:requester), count(*)
+                FROM control.recovery_child_gaps
+            """),
+            {"requester": requester},
+        ).one()
+        if int(counts[0]) >= MAX_REQUESTER_GAPS or int(counts[1]) >= MAX_GAPS:
+            raise ServiceFault("journal_capacity_exceeded", 429)
 
     @staticmethod
     def _original_proposal(
@@ -415,15 +453,39 @@ class ChildCapture:
         return retained.childPlan, retained.intentReceipt
 
     def retain_gap(
-        self, connection: Connection, family: ChildFamily, subject: UUID, key: UUID
+        self,
+        connection: Connection,
+        family: ChildFamily,
+        subject: UUID,
+        key: UUID,
+        *,
+        requester: UUID | None = None,
     ) -> None:
-        """Keep an unresolved mandatory change visible after the source commits."""
+        """Keep an unresolved mandatory change visible after the source commits.
+
+        ``requester`` names the peer that caused a gap on a subject without an
+        owning row. Such a gap is admitted only within ``MAX_REQUESTER_GAPS``
+        and ``MAX_GAPS``; over either bound this raises before inserting, so the
+        owning transaction rolls back. Gaps on existing rows pass ``None`` and
+        always commit.
+        """
+        if requester is None:
+            connection.execute(
+                text("""
+                    INSERT INTO control.recovery_child_gaps(family,subject,first_change_id)
+                    VALUES(:family,:subject,:change) ON CONFLICT DO NOTHING
+                """),
+                self._scope(family, subject) | {"change": key},
+            )
+            return
+        self.admit_requester_gap(connection, requester)
         connection.execute(
             text("""
-                INSERT INTO control.recovery_child_gaps(family,subject,first_change_id)
-                VALUES(:family,:subject,:change) ON CONFLICT DO NOTHING
+                INSERT INTO control.recovery_child_gaps
+                    (family,subject,first_change_id,requester_id)
+                VALUES(:family,:subject,:change,:requester) ON CONFLICT DO NOTHING
             """),
-            self._scope(family, subject) | {"change": key},
+            self._scope(family, subject) | {"change": key, "requester": requester},
         )
 
     def save(
@@ -431,8 +493,14 @@ class ChildCapture:
         connection: Connection,
         prepared: PreparedChild | None,
         after: ChildState,
+        *,
+        gap_requester: UUID | None = None,
     ) -> None:
-        """Commit an immutable relay or durable gap within the owning transaction."""
+        """Commit an immutable relay or durable gap within the owning transaction.
+
+        ``gap_requester`` is passed only for a peer-originated change on a
+        subject without an owning row; see ``retain_gap``.
+        """
         if prepared is None:
             return
         plan, profile, receipt = prepared.plan, prepared.profile, prepared.receipt
@@ -444,7 +512,7 @@ class ChildCapture:
         except ValueError:
             raise ServiceFault("journal_invalid_request", 400) from None
         if profile is None or receipt is None:
-            self.retain_gap(connection, plan.family, subject, key)
+            self.retain_gap(connection, plan.family, subject, key, requester=gap_requester)
             return
         try:
             capsule = ChildChangeCapsule(intentHash=receipt.recordHash, plan=plan, after=after)
@@ -474,7 +542,7 @@ class ChildCapture:
         except ServiceFault, SQLAlchemyError:
             if not prepared.mandatory:
                 raise
-            self.retain_gap(connection, plan.family, subject, key)
+            self.retain_gap(connection, plan.family, subject, key, requester=gap_requester)
 
     @staticmethod
     def _validate_relay(row: Any, profile: _Profile) -> _Relay:
