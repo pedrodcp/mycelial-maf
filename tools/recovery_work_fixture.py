@@ -24,6 +24,7 @@ WorkAcceptanceFault = Literal[
     "block_inherited_allocation_terminal",
     "observe_allocation_reconciliation",
     "without_worker_poll",
+    "block_child_terminals",
 ]
 
 _SERVICE = """
@@ -81,6 +82,10 @@ def observed_allocation_reserve(client,request):
         raise ServiceFault('journal_unavailable')
     return result
 def observed_commit(client,receipt,capsule):
+    # Hold one selected child operation's terminal while its gate file exists.
+    if (mode=='block_child_terminals' and capsule.kind=='child_changed'
+            and Path('/tmp/child-block-'+capsule.plan.operation).exists()):
+        raise ServiceFault('journal_unavailable')
     if (mode=='block_inherited_allocation_terminal'
             and isinstance(capsule,RecoverableAllocationIssuedCapsule)
             and capsule.replayFacts.parent is not None):
@@ -195,6 +200,7 @@ def acceptance_fault_command(point: WorkAcceptanceFault) -> tuple[list[str], lis
         "block_inherited_allocation_terminal",
         "observe_allocation_reconciliation",
         "without_worker_poll",
+        "block_child_terminals",
     }:
         raise ValueError("invalid_work_acceptance_fixture_point")
     return ["--entrypoint", "python"], [
@@ -316,3 +322,28 @@ def wait_capacity_boundary(
             return value
         time.sleep(0.05)
     raise RuntimeError("work_capacity_fixture_boundary_not_observed")
+
+
+BLOCKABLE_CHILD_OPERATIONS = frozenset({"child_stop_intent", "child_observed"})
+
+
+def set_child_block(fixture: ServiceFixture, container: str, operation: str, blocked: bool) -> None:
+    """Hold or release one child operation's terminal in the ``block_child_terminals`` service.
+
+    The gate is a fixed file in the controlled service's own tmpfs. Holding a
+    terminal only keeps the change pending; the owning SQL and every guard run
+    unchanged.
+    """
+    if operation not in BLOCKABLE_CHILD_OPERATIONS:
+        raise ValueError("invalid_child_block_operation")
+    action = "touch(mode=0o600,exist_ok=True)" if blocked else "unlink(missing_ok=True)"
+    fixture.docker(
+        "exec",
+        "--user",
+        "10001:10001",
+        container,
+        "python",
+        "-I",
+        "-c",
+        f"from pathlib import Path; Path('/tmp/child-block-{operation}').{action}",
+    )
