@@ -1119,6 +1119,15 @@ def decided(e: WorkEnvironment, request: UUID) -> dict[str, Any]:
         time.sleep(0.1)
 
 
+# The installed path between choosing ``acceptBy`` and delivery (root allocation,
+# source disclosure decision, recipient preflight, delivery) spends about 11-12 s
+# of fresh authority round trips on the compatibility host, and asynchronous
+# acceptance needs about 3.5 s more. A 15 s window therefore left a margin of
+# about 0.2 s, and the provider correctly expired or declined the late request
+# (``deadline_elapsed``/``invalid_request``/``policy_denied``). These cases test
+# discovery and the inline exception, not the window, so they use the composite
+# 60 s profile like the other multi-step cases.
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
 def test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input(
     work_environment: WorkEnvironment,
 ) -> None:
@@ -1126,7 +1135,9 @@ def test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input
     reference = e.contract.publication()["contractRef"]
     discovered = e.disclosure.case[0].agent.capability(reference)
     assert discovered.publication()["contractRef"] == reference
-    message, permission = request_with_disclosure(e)
+    message, permission = request_with_disclosure(
+        e, accept_seconds=60, input_seconds=90, complete_seconds=180
+    )
     receipt = e.client.deliver(message, disclosure_receipt=permission)
     assert receipt["state"] == "recorded" and "taskRef" not in receipt
     deadline = time.monotonic() + 10
@@ -1258,6 +1269,7 @@ def test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_w
         assert e.client.deliver(input_message, disclosure_receipt=input_permission) == receipt
 
 
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
 def test_initial_inline_input_requires_explicit_original_owner_exception(
     work_environment: WorkEnvironment,
 ) -> None:
@@ -1265,7 +1277,7 @@ def test_initial_inline_input_requires_explicit_original_owner_exception(
 
     e = work_environment
     with pytest.raises(ServiceFault, match="forbidden"):
-        request_with_disclosure(e, inline=True)
+        request_with_disclosure(e, inline=True, accept_seconds=60, complete_seconds=180)
     current = e.source_policy
     registration = e.disclosure.policies.read(current["definitionRef"])
     policy = registration["body"]
@@ -1274,7 +1286,9 @@ def test_initial_inline_input_requires_explicit_original_owner_exception(
     e.disclosure.policies.change(
         "policy", definition_reference(policy), current["revision"], command_id=uuid4()
     )
-    message, permission = request_with_disclosure(e, inline=True)
+    message, permission = request_with_disclosure(
+        e, inline=True, accept_seconds=60, complete_seconds=180
+    )
     e.client.deliver(message, disclosure_receipt=permission)
     decision = decided(e, UUID(message["payload"]["requestId"]))
     assert decision["decision"] == "accepted"
