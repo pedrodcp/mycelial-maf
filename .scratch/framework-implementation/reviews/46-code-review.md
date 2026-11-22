@@ -61,7 +61,7 @@ Commits `ce8419c` and `dfe0dc3` fix F1–F9. The unit tests use the real
 | F7 | Fixed in `ce8419c`. `publish_due` and `publish_scope` try every key, then raise the first fault. |
 | F8 | Fixed in `ce8419c`. Each due task runs in a savepoint. One 409 conflict does not roll back the batch. |
 | F9 | Fixed in `ce8419c`. The R2 retry change key excludes the re-issuable check expiry. |
-| F10 | Deferred as a follow-up. This is the same open lock-budget finding as ticket 44. |
+| F10 | Deferred to follow-up [issue 60](../issues/60-bound-child-confirmation-lock-work.md). This is the same open lock-budget finding as ticket 44. |
 
 ### Defects found later by installed runs
 

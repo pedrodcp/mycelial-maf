@@ -23,5 +23,5 @@ SOURCE_COLUMNS = PREVIOUS_SOURCE_COLUMNS | {
         "singleton",
         "source_uid",
     ),
-    "recovery_child_gaps": ("family", "first_change_id", "subject"),
+    "recovery_child_gaps": ("family", "first_change_id", "requester_id", "subject"),
 }

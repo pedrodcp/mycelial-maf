@@ -146,17 +146,46 @@ and goal close. Each one leaves a durable gap. The affected row stays denied
 with `journal_capture_pending`. A parent stays `childrenStopState=unconfirmed`
 until the child observation is published.
 
+Gaps are sticky in this release. Nothing clears a gap until ticket 49 builds
+reconciliation, and the runtime role has no `DELETE` on the gap table, so do not
+delete gaps by hand. A gap keeps only its own row denied. Gaps count against
+`MAX_GAPS`, not against `MAX_PENDING_RELAYS`, so they never block ordinary work
+on other rows. After a custody outage:
+
+1. Keep the custodian available, or restore it.
+2. The background poll then publishes the pending relays, and ordinary work
+   resumes.
+3. Rows with a gap stay denied until reconciliation (ticket 49).
+
+A peer can create a gap on a row this agent has never seen: it withdraws an
+unknown request while custody is down. Each requester may hold at most
+`MAX_REQUESTER_GAPS` such gaps, and all gaps together are bounded by `MAX_GAPS`.
+Over either bound the withdrawal is refused with the retryable
+`journal_capacity_exceeded` (429) before anything is written. The requester
+retries once custody is back, when no gap is needed. Mandatory changes of an
+existing request or task are never refused. They commit and record their gap
+even past `MAX_GAPS`, so that bound only stops gaps on unknown rows.
+
+If the requester cannot publish the N1 dispatch claim after the claim commits,
+it never sends the request, and later retries do not send it either. The
+attempt is spent and stays `uncertain`, although nothing was sent. This fails
+closed. Ticket 48 owns resuming a claimed but unsent request.
+
 Migration `0078_child_changes` adds `control.recovery_child_changes`,
 `control.recovery_child_changes_enrollment` and `control.recovery_child_gaps`.
 A trigger pins each relay to the enrolled role and transaction. It allows one
 terminal update and forbids deletion. The runtime role gets `SELECT` and
 `INSERT` on the three tables and `UPDATE(terminal_receipt)` on the relay table.
+A gap row records `requester_id` only for a gap on an unknown row.
 Startup checks these grants. Control archives use table set `control-v78`.
 
 Limits:
 
-- `MAX_PENDING_RELAYS` (4,096) bounds unpublished relays plus gaps together.
-  Published relays do not count. Storage charging bounds them.
+- `MAX_PENDING_RELAYS` (4,096) bounds unpublished relays for ordinary changes.
+  Published relays and gaps do not count. Storage charging bounds published
+  relays. A mandatory change is never refused at this bound.
+- `MAX_GAPS` (4,096) bounds all gaps for gaps on unknown rows.
+  `MAX_REQUESTER_GAPS` (64) bounds one requester's gaps on unknown rows.
 - `MAX_HISTORY_SUBJECTS` (1,024) and `MAX_HISTORY_RELAYS` (4,096) bound a
   dependent history scan. A larger scan is denied. It is never truncated.
 - Background publication handles 16 relays per batch.

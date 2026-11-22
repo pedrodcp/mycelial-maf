@@ -87,6 +87,8 @@ class _Database:
 
     relays: list[dict[str, Any]] = field(default_factory=list)
     gaps: dict[tuple[str, str], str] = field(default_factory=dict)
+    # Requester of a peer-originated unknown-subject gap, keyed like ``gaps``.
+    gap_requesters: dict[tuple[str, str], str] = field(default_factory=dict)
     tasks: dict[str, dict[str, Any]] = field(default_factory=dict)
     attempts: dict[str, dict[str, Any]] = field(default_factory=dict)
     goal_work_updates: list[dict[str, Any]] = field(default_factory=list)
@@ -144,7 +146,11 @@ class _Database:
             )
             return _Result()
         if sql.startswith("INSERT INTO control.recovery_child_gaps"):
-            self.gaps.setdefault((values["family"], str(values["subject"])), str(values["change"]))
+            scope = (values["family"], str(values["subject"]))
+            if scope not in self.gaps:
+                self.gaps[scope] = str(values["change"])
+                if values.get("requester") is not None:
+                    self.gap_requesters[scope] = str(values["requester"])
             return _Result()
         if sql.startswith("UPDATE control.recovery_child_changes SET terminal_receipt"):
             for row in self.relays:
@@ -156,9 +162,13 @@ class _Database:
             return _Result(1 if found else None)
         if "recovery_child_changes" not in sql and "recovery_child_gaps" not in sql:
             return None
-        if sql.startswith("SELECT (SELECT count(*)"):
+        if sql.startswith("SELECT count(*) FROM control.recovery_child_changes"):
             unpublished = sum(1 for row in self.relays if row["terminal_receipt"] is None)
-            return _Result(unpublished + len(self.gaps))
+            return _Result(unpublished)
+        if "FILTER (WHERE requester_id=:requester)" in sql:
+            requester = str(values["requester"])
+            owned = sum(1 for owner in self.gap_requesters.values() if owner == requester)
+            return _Result((owned, len(self.gaps)))
         if "unnest" in sql:
             wanted = set(zip(values["families"], values["subjects"], strict=True))
             if "recovery_child_gaps g" in sql:
@@ -349,11 +359,10 @@ def test_many_published_relays_do_not_block_a_new_prepare(harness: _Harness) -> 
     harness.capture.require_child_history(connection, [("work_tasks", task)])
 
 
-def test_pending_relays_and_gaps_are_capped_globally(harness: _Harness) -> None:
+def test_pending_relays_are_capped_globally(harness: _Harness) -> None:
     connection = cast(Any, harness.database)
-    for _ in range(MAX_PENDING_RELAYS - 1):
+    for _ in range(MAX_PENDING_RELAYS):
         harness.database.raw_relay("work_tasks", uuid4(), published=False)
-    harness.database.gaps[("goal_work", str(uuid4()))] = str(uuid4())
     task = uuid4()
     with pytest.raises(ServiceFault, match="^journal_capacity_exceeded$"):
         harness.capture.prepare(

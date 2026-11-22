@@ -31,7 +31,7 @@ their protected owners.
 
 | ID | Owning transition | Dependent use and installed check |
 | --- | --- | --- |
-| N1 | `WorkRequester._send` records the dispatch claim (`claimId`, `state="uncertain"`, `dispatchedAt`, `attemptCharged`, `attemptsUsed+1`). This is the spent, possibly ambiguous send. Ticket 45 owns the approval consumption inside it, and that consumption shares one capsule with the claim. Ticket 48 owns the delivery receipt. | `broker.dispatch` (the HTTPS send) runs only after N1's terminal. Retry and attempt-limit checks count the spent claim. An exact retry never re-claims, and a lost reply stays `uncertain`. |
+| N1 | `WorkRequester._send` records the dispatch claim (`claimId`, `state="uncertain"`, `dispatchedAt`, `attemptCharged`, `attemptsUsed+1`). This is the spent, possibly ambiguous send. Ticket 45 owns the approval consumption inside it, and that consumption shares one capsule with the claim. Ticket 48 owns the delivery receipt. | `broker.dispatch` (the HTTPS send) runs only after N1's terminal. Retry and attempt-limit checks count the spent claim. An exact retry never re-claims, and a lost reply stays `uncertain`. If N1 publication fails after the claim commits, later retries never dispatch the request: the attempt is spent and stays `uncertain` although nothing was sent (fail closed). Ticket 48 owns resuming a claimed but unsent request. |
 | N2 | `WorkRequester.advance` records the provider's decision. Declined/expired/withdrawn sets `state="declined"` and may move the search back to `seeking`. Accepted records `taskRef`. Anything else, including a timeout, is `uncertain`. | `start` (next candidate or slot reuse), `retry` and the returned `_view` need N2's terminal. A timeout or missing decision never moves to declined or refunds an attempt. |
 | N3 | Provider-side negative decisions in `work.py`: `WorkStore._close` called from `_process_acceptance`, `_admission_contract` and `_advance` (declined policy/contract/invalid/busy, expired), the initial decisions in `_receive`, and `_receive_withdrawal` (withdrawn plus the `work_withdrawals` tombstone). | `WorkStore.request` returns a non-pending decision only after N3's terminal. Withdrawal and expiry commit during custody outage with a gap. Ticket 44 C2's capacity release is retained. A delayed original request stays fenced. |
 | N4 | Root-side controls in `goal_work.py`. `GoalWorkStore.close/_ensure/command` and `GoalWorkTracker.reconcile/_message` cover requestState, withdrawalState, cancellationState, availability and the persisted withdraw/cancel message IDs. | Requester `_guard` (the `goal_work` closed check), `GoalWorkStore.page` and the command response need publication. Goal close is a mandatory restriction. |
@@ -84,3 +84,17 @@ option for each open question.
    `allocation_task_reconciled` capsule remains authoritative for capacity.
 5. `childrenStopState` becomes `confirmed` only from published S1 rows. This
    deliberately keeps a parent `unconfirmed` while custody is pending.
+6. Gaps are bounded separately from pending relays (review S-1). Gaps stay
+   sticky until ticket 49 reconciliation. `MAX_PENDING_RELAYS` (4,096) counts
+   only unpublished relays and only refuses ordinary changes. A mandatory
+   change skips that check, so a capacity refusal never creates a gap. Gaps
+   count against `MAX_GAPS` (4,096). A peer-originated gap on a subject without
+   a request row is the N3 withdrawal-before-request tombstone. It also counts
+   against `MAX_REQUESTER_GAPS` (64) for that requester, recorded in the new
+   nullable `recovery_child_gaps.requester_id`. Over either bound, the
+   withdrawal is refused with the retryable `journal_capacity_exceeded` (429)
+   and the owning transaction rolls back. No tombstone, relay or gap is
+   written. Mandatory changes on existing requests or tasks always commit and
+   record their gap, even past `MAX_GAPS`. Operators keep custody available or
+   restore it, and the poll then publishes the pending relays. Gapped rows stay
+   denied, and they are never deleted by hand.

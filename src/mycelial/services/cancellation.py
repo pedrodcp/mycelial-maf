@@ -112,23 +112,54 @@ def complete_child_change(
     connection: Connection,
     step: ChildStep | None,
     after: Callable[[], ChildState],
+    *,
+    gap_requester: UUID | None = None,
 ) -> None:
-    """Commit the relay, or a durable gap for a mandatory restriction, in the owning SQL."""
+    """Commit the relay, or a durable gap for a mandatory restriction, in the owning SQL.
+
+    ``gap_requester`` is set only for a peer-originated change on a subject
+    without an owning row (the N3 tombstone). Its gap is then admitted within
+    the requester and global gap bounds, or refused with a retryable fault that
+    rolls the owning transaction back; see ``ChildCapture.retain_gap``.
+    """
     if step is None:
         return
     capture = store.child
+    gap_owner: dict[str, UUID] = {} if gap_requester is None else {"requester": gap_requester}
     if step.prepared is None:
-        capture.retain_gap(connection, step.family, step.subject, step.key)
+        capture.retain_gap(connection, step.family, step.subject, step.key, **gap_owner)
         return
     try:
-        capture.save(connection, step.prepared, after())
+        if gap_requester is None:
+            capture.save(connection, step.prepared, after())
+        else:
+            capture.save(connection, step.prepared, after(), gap_requester=gap_requester)
     except (ValidationError, ServiceFault) as error:
-        if not step.mandatory:
+        if not step.mandatory or error_is_gap_refusal(error, gap_requester):
             if isinstance(error, ValidationError):
                 raise ServiceFault("journal_invalid_request", 400) from None
             raise
         # A mandatory restriction never rolls back because its proof failed.
-        capture.retain_gap(connection, step.family, step.subject, step.key)
+        capture.retain_gap(connection, step.family, step.subject, step.key, **gap_owner)
+
+
+def error_is_gap_refusal(error: Exception, gap_requester: UUID | None) -> bool:
+    """Tell a refused peer gap apart from a proof failure that must still gap.
+
+    A capacity refusal of a peer-originated unknown-subject gap must propagate
+    so the owning transaction rolls back; retrying it as another gap would let
+    the refusal itself mint one.
+    """
+    return (
+        gap_requester is not None
+        and isinstance(error, ServiceFault)
+        and error.code == "journal_capacity_exceeded"
+    )
+
+
+def step_needs_gap(step: ChildStep | None) -> bool:
+    """Say whether a reserved step already knows it can only commit with a gap."""
+    return step is not None and (step.prepared is None or step.prepared.receipt is None)
 
 
 def task_cancellation_state(task: dict[str, Any]) -> TaskCancellationState:
