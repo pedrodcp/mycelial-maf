@@ -99,6 +99,17 @@ def derived_identity(owner: str | UUID, label: str) -> UUID:
     return UUID(bytes=derived.bytes, version=4)
 
 
+def continuation_change_key(checkpoint_id: str | UUID) -> UUID:
+    """Return the frozen K1 change key of the one continuation of a checkpoint.
+
+    The matrix fixes K1's key as ``uuid5(checkpointId, "continuation")``: one
+    checkpoint can be consumed by at most one continuation, and an exact retry
+    or restart reuses the same key. Change keys may be plain UUIDv5. Readers of
+    a consumed checkpoint (the K4 removal publisher) find the K1 relay by it.
+    """
+    return uuid5(UUID(str(checkpoint_id)), "continuation")
+
+
 class _SessionFacts(BaseModel):
     """Reject unknown fields, coercion and mutation after validation."""
 
