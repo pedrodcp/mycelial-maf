@@ -701,3 +701,6 @@ Provider-decision subjects bind the (requester, request) pair.
 Restored work stays quarantined.
 S-1–S-7 are resolved. Every matrix row passes through the installed service and
 SDK on `6aed599`, and the native checks pass with no deselect.
+`733bfd5` merges ticket 45. The child schema becomes `0079_child_changes`
+(`control-v79`). N1 is `child`-only, and ticket 45's action capsule alone records
+the approval consumption. The post-merge results are in the validation record.

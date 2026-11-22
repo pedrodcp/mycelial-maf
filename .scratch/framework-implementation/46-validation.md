@@ -23,7 +23,96 @@ GitHub Actions is not used. Every commit carries `[skip ci]`.
 - Common pytest arguments: `-vv --tb=short --no-showlocals -p no:cacheprovider`.
 - Run on a quiet host. Do not run native checks in parallel with installed cases.
 
-## Final validation on `6aed599`
+## Final validation on `48f6acf` (after merging ticket 45)
+
+`733bfd5` merges `develop` at `df05bf4` (ticket 45, PR #47) into ticket 46.
+`48f6acf` only makes one ticket 45 test assertion print the whole response.
+The merge renumbers the child schema on top of ticket 45. Migration
+`v0079_child_changes` (revision `0079_child_changes`, down revision
+`0078_action_lifecycle`), `SCHEMA_REVISION = "0079_child_changes"`, and backup
+`control_backup_v79.py` / table set `control-v79`. Ticket 45's
+`control_backup_v78.py` / `control-v78` stays unchanged. N1 is now a
+`child`-only capsule. Ticket 45's action capsule alone records the approval
+consumption ([matrix decision 7](46-child-matrix.md)).
+
+| Item | Value |
+| --- | --- |
+| Source commit | `48f6acf` (`src` equal to `733bfd5`) |
+| Service image | `mycelial-m1:local`, `sha256:4be3ee6fbfecda1db9123ac0c092cc72767d70a3663f8888ae4c04834a86c979` |
+| Image source | Snapshot of the worktree at `733bfd5`, built with `tools.service_image.prepare_image(image="mycelial-m1:local")` |
+| Test source | Snapshot equal to the worktree (`diff -rq -x __pycache__` over `src`, `tests`, `tools`). The first `t45-requester` and `childcontend` runs used `733bfd5` tests |
+| Host | Linux x86_64 container, 4 vCPU, cgroup v1, runs as root |
+
+Environment: `MYCELIAL_SERVICE_IMAGE=mycelial-m1:local MYCELIAL_FIXTURE_DATABASE_MIB=512
+MYCELIAL_FIXTURE_AGENT_CPUS=2`, Temurin `21.0.13+9` on `PATH`, pytest
+`-vv --tb=short --no-showlocals -p no:cacheprovider`. Cases ran one at a time.
+The ticket 45 groups set `MYCELIAL_RECOVERY_ACTION_LIFECYCLE_INTEGRATION`,
+`_BROKER_CHANGES_`, `_ACTION_`, `MYCELIAL_CONFIGURATION_CLAIMS_INTEGRATION`,
+`MYCELIAL_RECOVERY_APPROVED_ACTION_INTEGRATION`, `_ACTION_OUTCOME_`,
+`MYCELIAL_AUTHORITY_INTEGRATION`, `MYCELIAL_RECOVERY_HISTORY_WORK_INTEGRATION`,
+`MYCELIAL_RECOVERY_APPROVED_ACCEPTANCE_INTEGRATION`,
+`MYCELIAL_BACKUP_EXPORT_INTEGRATION` and `MYCELIAL_DISCLOSURE_INTEGRATION` to `1`.
+
+### Installed results after the merge
+
+All files are under `tests/integration/`.
+
+| Case | Gate | Result | Seconds |
+| --- | --- | --- | --- |
+| `test_recovery_child_requester_postgres.py` (2 runs) | child | 2/2, 2/2 | 377, 345 |
+| `test_recovery_child_work_postgres.py` | child | 2/2 | 252 |
+| `test_recovery_child_goal_work_postgres.py` | child | 2/2 | 314 |
+| `test_recovery_child_delegation_postgres.py` | child | 1/1 | 278 |
+| `test_recovery_child_contention_postgres.py`, whole file, run 1 | child | 3 pass, 1 fail, 1 setup error | 988 |
+| Same file, diagnostic snapshot (adds a trace field to errors) | child | 4 pass; the S5 case returned the expected 429 but failed only because of the added field | 1155 |
+| Same file, clean snapshot, run 2 | child | 5/5 | 1181 |
+| `test_recovery_history_work_postgres.py::test_requester_republishes_exact_approval_and_spends_it_with_claim` | ticket 45 | fail, then pass ×4 | 193; 190, 185, 191, 201 |
+| `test_recovery_action_approval_postgres.py` + `test_configuration_claims_postgres.py::test_copy_claim_waits_for_atomic_approval_terminal` | ticket 45 | 3/3 | 196 |
+| `test_recovery_broker_changes_postgres.py` | ticket 45 | 5/5 | 537 |
+| `test_recovery_disclosure_action_postgres.py` | ticket 45 | 4/4 | 448 |
+| Ticket 45 compatibility group (action claim, approved action, action outcome, approved acceptance, two backup export cases) | ticket 45 | 6/6 | 554 |
+| `test_delegation_postgres.py -k` the two withdrawal cases | `MYCELIAL_DELEGATION_INTEGRATION` | 2/2 | 169 |
+| `test_work_postgres.py -k "inline or discovered"` | `MYCELIAL_WORK_INTEGRATION` | 3/3 | 229 |
+| `test_restore_disk_loss.py -s` | `MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION`, `MYCELIAL_AGE_BINARY` | 1/1 | 25 |
+
+Unexplained failures, not reproduced:
+
+- Contention run 1. The concurrent-starts case failed in fixture setup with
+  `unauthenticated` from the policy client (`policies.change`). This was before
+  any child code ran. Its teardown then reported `journal_capture_pending` from
+  `goals.change`. The case passed in both later whole-file runs.
+- Contention run 1, `test_source_exit_after_sql…[attempt_prepared]`. After
+  custody resumed, the fresh source returned `journal_capture_pending` (503).
+  The attempt had committed the N1 claim (`state="uncertain"`, `claimId` set),
+  and the provider had no request. The response came back after the claim
+  committed and before N1 published. The likely source is the owning
+  transaction's storage quota record, which committed with a gap
+  (`RuntimePool.begin`). This is unproven, because the run kept no service
+  logs. The custodian refuses a new storage reservation while another owner's
+  quota intent is still pending. Here that intent was the exited source's own,
+  until the installed service's poll published it. Ticket 45 action capture is
+  inactive in this fixture (no action journal). The N1 path with action
+  capture inactive matches the pre-merge code. The case passed isolated, in the
+  diagnostic whole-file run and in clean run 2. The documented fail-closed
+  behaviour applies: the spent, unsent claim stays `uncertain` (ticket 48).
+- First ticket 45 requester run. The assertion read `accepted["state"]` from
+  an error response, so the log shows only `KeyError: 'state'`. The error code
+  was lost. `48f6acf` makes the assertion print the response. The four later
+  runs passed, including one with this change.
+
+### Native checks after the merge
+
+Run on a quiet host in the worktree at `48f6acf` after
+`uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf`.
+
+| Check | Result | Seconds |
+| --- | --- | --- |
+| `ruff format --check .`, `ruff check .` | Clean, 630 files | <1 |
+| `mypy` (strict) | No issues in 630 files | 1 |
+| `tools/check_imports.py`, `docs/contracts/v1/verify_spec.py` | Exit 0 | 2, 4 |
+| `pytest -q -p no:cacheprovider` | 641 passed, 844 skipped, 0 deselected | 167 |
+
+## Pre-merge final validation on `6aed599`
 
 | Item | Value |
 | --- | --- |
