@@ -19,22 +19,25 @@ import os
 import platform
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
 
 from mycelial.services.recovery_child_changes import MAX_HISTORY_SUBJECTS
 from mycelial.services.settings import ServiceFault
-from tests.integration.test_recovery_history_work_postgres import CAPTURED, _setup
+from tests.integration.test_recovery_history_work_postgres import CAPTURED as _CAPTURED
+from tests.integration.test_recovery_history_work_postgres import _setup as _history_setup
 from tests.integration.test_work_postgres import WorkEnvironment
 from tests.integration.test_work_postgres import allocation_case as allocation_case
 from tests.integration.test_work_postgres import authority_environment as authority_environment
 from tests.integration.test_work_postgres import disclosure_environment as disclosure_environment
 from tests.integration.test_work_postgres import work_environment as work_environment
 from tools.recovery_journal_records_fixture import read_record_page
-from tools.recovery_requester_fixture import requester_call
+from tools.recovery_requester_fixture import release_hold, requester_call, wait_hold
+from tools.service_fixture import start_service
 
 pytestmark = [
     pytest.mark.acceptance("A55", "A77", "A82"),
@@ -46,13 +49,39 @@ pytestmark = [
 ]
 
 # A caller that lost the race for the same deterministic attempt is refused: as
-# a conflict when it observes the winner's committed row, or as the bounded
-# (1 s) lock wait's retryable ``storage_unavailable`` while the winner's owning
-# transaction still holds the row. It never creates a second attempt or intent;
-# the assertions below check that and that its exact repeat sees the winner.
-LOST_RACE = {("conflict", 409), ("journal_conflict", 409), ("storage_unavailable", 503)}
+# a conflict when it observes the winner's committed row, as the bounded (1 s)
+# lock wait's retryable ``storage_unavailable`` while the winner's owning
+# transaction still holds the row, or as ``journal_capture_pending`` when the
+# winner's row is committed but its relay is not yet published (the dependent
+# denial itself). It never creates a second attempt or intent; the assertions
+# below check that and that its exact repeat sees the winner.
+LOST_RACE = {
+    ("conflict", 409),
+    ("journal_conflict", 409),
+    ("storage_unavailable", 503),
+    ("journal_capture_pending", 503),
+}
 # A contending retry may also observe the winner's new attempt already pending.
 LOST_RETRY = LOST_RACE | {("retry_unavailable", 409)}
+
+
+# Each SDK driver run spends 10-20 s on installed authority round trips, and a
+# case makes several runs within one operation's original clocks. The 60 s
+# acceptance window of the history cases expired before the provider decided
+# (``expired``), so these cases use a 120 s window. No product limit changes.
+CAPTURED = dict(_CAPTURED, acceptance=120)
+
+
+def _setup(e: WorkEnvironment) -> dict[str, Any]:
+    """Install the echo policy and content, then bind 120/150/240 s original clocks."""
+    request = _history_setup(e)
+    now = datetime.now(UTC)
+    return request | {
+        "startedAt": now.isoformat(),
+        "acceptBy": (now + timedelta(seconds=120)).isoformat(),
+        "inputDueBy": (now + timedelta(seconds=150)).isoformat(),
+        "completeBy": (now + timedelta(seconds=240)).isoformat(),
+    }
 
 
 def _relays(e: WorkEnvironment, operation: str | None = None) -> list[dict[str, Any]]:
@@ -119,6 +148,27 @@ def _custody(e: WorkEnvironment, change: str) -> tuple[list[Any], list[Any]]:
     return intents, commits
 
 
+def _diagnostic(e: WorkEnvironment, operation: str) -> dict[str, Any]:
+    """Return the closed search and attempt records of one operation for a failure."""
+    with e.disclosure.case[0].operator.begin() as connection:
+        search = connection.execute(
+            text("SELECT record FROM control.work_searches WHERE operation_id=:operation"),
+            {"operation": UUID(operation)},
+        ).scalar_one_or_none()
+    with e.operator.begin() as connection:
+        decisions = [
+            dict(row)
+            for row in connection.execute(
+                text("SELECT request_id::text,decision FROM control.work_requests")
+            ).mappings()
+        ]
+    return {
+        "search": search,
+        "attempts": [row["record"] for row in _attempts(e, operation)],
+        "providerDecisions": decisions,
+    }
+
+
 def _race(e: WorkEnvironment, request: dict[str, Any]) -> list[dict[str, Any]]:
     """Start two separate source processes that release the same call together.
 
@@ -154,7 +204,7 @@ def test_concurrent_starts_and_retries_bind_one_attempt_and_one_authorization(
     request = _setup(e)
     results = raced = _race(e, request)
     accepted = [result for result in results if result.get("state") == "accepted"]
-    assert accepted, raced
+    assert accepted, (raced, _diagnostic(e, request["operationId"]))
     assert all(
         result in accepted or (result.get("error"), result.get("status")) in LOST_RACE
         for result in results
@@ -173,9 +223,13 @@ def test_concurrent_starts_and_retries_bind_one_attempt_and_one_authorization(
     assert first["attemptsUsed"] == 1 and first["requestCount"] == 1
 
     _wait_retry_delay()
-    results = retried = _race(e, request | {"retry": str(attempts[0]["request_id"])})
+    results = retried = _race(
+        e,
+        request
+        | {"retry": str(attempts[0]["request_id"]), "retryProvider": e.settings.instance_id},
+    )
     accepted = [result for result in results if result.get("state") == "accepted"]
-    assert accepted, retried
+    assert accepted, (retried, _diagnostic(e, request["operationId"]))
     assert all(
         result in accepted or (result.get("error"), result.get("status")) in LOST_RETRY
         for result in results
@@ -217,7 +271,7 @@ def test_exact_retry_after_restart_keeps_original_identities_clocks_and_counts(
     proposal = intents[0]["data"]["plan"]["proposal"]
     assert _attempts(e, request["operationId"]) == [] and _relays(e) == []
     accepted = requester_call(base.fixture, base.service_container, request)
-    assert accepted.get("state") == "accepted", accepted
+    assert accepted.get("state") == "accepted", (accepted, _diagnostic(e, request["operationId"]))
     attempts = _attempts(e, request["operationId"])
     assert len(attempts) == 1
     assert str(attempts[0]["action_id"]) == proposal["actionId"]
@@ -232,7 +286,10 @@ def test_exact_retry_after_restart_keeps_original_identities_clocks_and_counts(
     # R2: the source ends after the retry intent and before its SQL.
     _wait_retry_delay()
     before = _search(e, request["operationId"])
-    retry = request | {"retry": str(attempts[0]["request_id"])}
+    retry = request | {
+        "retry": str(attempts[0]["request_id"]),
+        "retryProvider": e.settings.instance_id,
+    }
     exited = requester_call(
         base.fixture,
         base.service_container,
@@ -251,7 +308,7 @@ def test_exact_retry_after_restart_keeps_original_identities_clocks_and_counts(
     # A fresh clock now differs; the exact retry must still reuse the original.
     time.sleep(1.5)
     result = requester_call(base.fixture, base.service_container, retry)
-    assert result.get("state") == "accepted", result
+    assert result.get("state") == "accepted", (result, _diagnostic(e, request["operationId"]))
     search = _search(e, request["operationId"])
     assert search["retryStartedAt"] == proposal["retryStartedAt"]
     assert search["retryOf"] == str(attempts[0]["request_id"])
@@ -276,50 +333,67 @@ def test_source_exit_after_sql_publishes_once_and_denies_dependents_meanwhile(
     work_environment: WorkEnvironment,
     operation: str,
 ) -> None:
+    """Stop the source after the owning SQL and before publication.
+
+    The driver holds inside the owning transaction (relay saved, not yet
+    committed) until custody is stopped, then commits and ends at its first
+    publication. With custody stopped neither the ended source nor the
+    installed service can publish, so the committed change stays pending and
+    its dependents are observed denied. After custody resumes, the installed
+    service or the next source publishes it exactly once.
+    """
     e = work_environment
     journal = e.recovery_journal
     assert journal is not None
     base = e.disclosure.case[0]
     request = _setup(e)
-    exited = requester_call(
-        base.fixture,
-        base.service_container,
-        request | {"fault": {"point": "exit_before_publication", "operation": operation}},
-    )
-    assert exited["exitCode"] == 8, exited
-    change = exited["boundary"]["changeId"]
-    relays = _relays(e)
-    pending = [row for row in relays if str(row["change_id"]) == change]
-    assert len(pending) == 1 and not pending[0]["published"]
-    assert pending[0]["operation"] == operation
-    intents, commits = _custody(e, change)
-    assert len(intents) == 1 and commits == []
-    attempts = _attempts(e, request["operationId"])
-    assert len(attempts) == 1
-    assert attempts[0]["record"]["state"] == (
-        "preparing" if operation == "attempt_started" else "prepared"
-    )
-    # Nothing was sent: the provider has no record of the request.
-    with pytest.raises(ServiceFault) as unsent:
-        e.client.request(attempts[0]["request_id"])
-    assert (unsent.value.code, unsent.value.status) == ("not_found", 404)
-    # Dependents stay denied while the committed change cannot be published.
-    journal.pause_custodian()
-    try:
-        denied = requester_call(
-            base.fixture, base.service_container, request | {"advance": True, "once": True}
+    name = "child-source-" + uuid4().hex[:12]
+    fault = {"point": "exit_before_publication", "operation": operation, "hold": True}
+    with ThreadPoolExecutor(1) as pool:
+        source = pool.submit(
+            requester_call,
+            base.fixture,
+            base.service_container,
+            request | {"fault": fault},
+            name=name,
         )
-    finally:
-        journal.resume_custodian()
-    assert denied.get("status") == 503, denied
-    assert _relays(e) == relays
-    assert _attempts(e, request["operationId"]) == attempts
-    with pytest.raises(ServiceFault) as still_unsent:
-        e.client.request(attempts[0]["request_id"])
-    assert (still_unsent.value.code, still_unsent.value.status) == ("not_found", 404)
+        change = wait_hold(base.fixture, name)
+        journal.pause_custodian()
+        try:
+            release_hold(base.fixture, name)
+            exited = source.result(timeout=120)
+            assert exited == {
+                "exitCode": 8,
+                "boundary": {"point": fault["point"], "operation": operation, "changeId": change},
+            }, exited
+            relays = _relays(e)
+            pending = [row for row in relays if str(row["change_id"]) == change]
+            assert len(pending) == 1 and not pending[0]["published"], relays
+            assert pending[0]["operation"] == operation
+            attempts = _attempts(e, request["operationId"])
+            assert len(attempts) == 1
+            assert attempts[0]["record"]["state"] == (
+                "preparing" if operation == "attempt_started" else "prepared"
+            )
+            # Nothing was sent: the provider has no record of the request.
+            with pytest.raises(ServiceFault) as unsent:
+                e.client.request(attempts[0]["request_id"])
+            assert (unsent.value.code, unsent.value.status) == ("not_found", 404)
+            # Dependents stay denied while the committed change cannot be published.
+            denied = requester_call(
+                base.fixture, base.service_container, request | {"advance": True, "once": True}
+            )
+            assert denied.get("status") == 503, denied
+            assert _relays(e) == relays
+            assert _attempts(e, request["operationId"]) == attempts
+            with pytest.raises(ServiceFault) as still_unsent:
+                e.client.request(attempts[0]["request_id"])
+            assert (still_unsent.value.code, still_unsent.value.status) == ("not_found", 404)
+        finally:
+            journal.resume_custodian()
     # A fresh source resumes publication without repeating the owning mutation.
     accepted = requester_call(base.fixture, base.service_container, request | {"advance": True})
-    assert accepted.get("state") == "accepted", accepted
+    assert accepted.get("state") == "accepted", (accepted, _diagnostic(e, request["operationId"]))
     after = _relays(e)
     assert after[: len(relays)] == [
         row | {"published": True} if str(row["change_id"]) == change else row for row in relays
@@ -349,14 +423,15 @@ def test_history_scan_denies_once_the_subject_bound_is_exceeded(
     that attempt row with fresh IDs: first 1,023 (1,024 subjects, exactly at
     the bound, still allowed), then one more (1,025 subjects, denied). Only the
     requester's dependent read runs through the installed SDK. The seeded rows
-    have no relays or payload; the bound counts subjects only. They are deleted
-    before teardown.
+    have no relays or payload; the bound counts subjects only. The root service
+    is stopped while they exist so nothing else reads them, and they are deleted
+    before it restarts.
     """
     e = work_environment
     base = e.disclosure.case[0]
     request = _setup(e)
     accepted = requester_call(base.fixture, base.service_container, request)
-    assert accepted.get("state") == "accepted", accepted
+    assert accepted.get("state") == "accepted", (accepted, _diagnostic(e, request["operationId"]))
     (attempt,) = _attempts(e, request["operationId"])
     relays = _relays(e)
     seed = text(
@@ -366,6 +441,10 @@ def test_history_scan_denies_once_the_subject_bound_is_exceeded(
         "created_at,history_delete_by FROM control.work_attempts,generate_series(1,:count) "
         "WHERE action_id=:action"
     )
+    # Stop the installed root service first: its goal-work tracker would
+    # otherwise reconcile the seeded rows. Only the SDK driver runs meanwhile.
+    fixture = base.fixture
+    fixture.docker("stop", "--time", "1", base.service_container)
     try:
         with base.operator.begin() as connection:
             # Exactly at the bound: still checked in full and allowed.
@@ -390,6 +469,12 @@ def test_history_scan_denies_once_the_subject_bound_is_exceeded(
                 ),
                 {"operation": UUID(request["operationId"]), "action": attempt["action_id"]},
             )
+        base.service_container = start_service(
+            fixture,
+            e.root_settings,
+            os.environ["MYCELIAL_SERVICE_IMAGE"],
+            recovery_journal=e.recovery_journal,
+        )
     assert requester_call(base.fixture, base.service_container, request | {"advance": True}) == (
         accepted
     )

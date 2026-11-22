@@ -58,6 +58,28 @@ def install_fault(fault):
             save(capture,connection,prepared,after)
             if prepared is not None:
                 saved[prepared.key]=prepared.plan.operation
+                if fault.get('hold') and prepared.plan.operation==operation:
+                    # Hold inside the owning transaction (relay saved, not yet
+                    # committed) until the caller opens this container's gate,
+                    # within the database's idle-in-transaction bound.
+                    print('CHILD_HOLD '+prepared.plan.changeId,file=sys.stderr,flush=True)
+                    deadline=time.monotonic()+4
+                    while not Path('/tmp/child-gate').exists():
+                        if time.monotonic()>=deadline:
+                            os._exit(11)
+                        time.sleep(.02)
+                    held.append(prepared.key)
+        held=[]
+        import mycelial.services.requester as requester_module
+        publish_records=requester_module.publish_records
+        def observed_publish_records(store,records):
+            # The first publication after a held commit ends the source, so no
+            # earlier record publication can fail first and hide the boundary.
+            if held:
+                marker(point,str(held[0]))
+                os._exit(8)
+            return publish_records(store,records)
+        requester_module.publish_records=observed_publish_records
         publish=ChildCapture.publish
         def observed_publish(capture,key,*,deadline=None):
             if saved.get(key)==operation:
@@ -126,7 +148,8 @@ def requester_run(value):
             time.sleep(pause)
             released=round(time.time()-value['releaseAt'],3)
         if value.get('retry'):
-            result=requester.retry(opaque,UUID(value['retry']))
+            result=requester.retry(opaque,UUID(value['retry']),
+                provider=UUID(value['retryProvider']) if 'retryProvider' in value else None)
         elif value.get('advance'):
             result=requester.advance(opaque)
         else:
@@ -199,18 +222,23 @@ def requester_call(
     fixture: ServiceFixture,
     container: str,
     request: dict[str, Any],
+    *,
+    name: str | None = None,
 ) -> dict[str, Any]:
     """Use a separate bounded SDK driver with this source's own read-only service mounts.
 
     ``request`` may add ``releaseAt`` (a wall-clock instant: the fully built SDK
     waits for it, so separately started drivers race the same operation; a
     refused racer returns its fault with ``releasedLate``), ``retry`` (the expected
-    request ID), ``once`` (no advance loop) and ``fault``. A fault selects one
+    request ID, with an optional ``retryProvider``), ``once`` (no advance loop)
+    and ``fault``. A fault selects one
     fixed child custody boundary of one operation: ``exit_after_intent`` ends
     the process after the independent intent, ``exit_before_publication`` ends
     it after the owning SQL committed and before the terminal, and
     ``block_terminal`` refuses that terminal as ``journal_unavailable``. An
-    exited driver returns ``{"exitCode": 8, "boundary": ...}``.
+    exited driver returns ``{"exitCode": 8, "boundary": ...}``. With ``hold``,
+    ``exit_before_publication`` first waits inside the owning transaction for
+    ``release_hold`` (see ``wait_hold``); ``name`` names the driver container.
     """
     import subprocess
 
@@ -220,6 +248,7 @@ def requester_call(
             fixture.engine,
             "run",
             "--rm",
+            *(["--name", name] if name is not None else []),
             "--interactive",
             "--pull",
             "never",
@@ -274,3 +303,37 @@ def requester_call(
     if boundary is not None:
         value["boundary"] = boundary
     return value
+
+
+def wait_hold(fixture: ServiceFixture, name: str) -> str:
+    """Wait for a named driver to hold inside its owning transaction; return the change ID."""
+    import subprocess
+    import time
+
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        # The driver writes its markers to stderr; a missing container yields none.
+        output = subprocess.run(
+            [fixture.engine, "logs", name], capture_output=True, text=True, timeout=10, check=False
+        ).stderr
+        held = [line for line in output.splitlines() if line.startswith("CHILD_HOLD ")]
+        if held:
+            if len(held) != 1 or len(held[0]) > 128:
+                raise AssertionError("requester_fixture_hold_invalid")
+            return held[0].split(" ", 1)[1]
+        time.sleep(0.05)
+    raise AssertionError("requester_fixture_hold_not_observed")
+
+
+def release_hold(fixture: ServiceFixture, name: str) -> None:
+    """Open only the named driver's own fixed tmpfs gate, as its service UID."""
+    fixture.docker(
+        "exec",
+        "--user",
+        "10001:10001",
+        name,
+        "python",
+        "-I",
+        "-c",
+        "from pathlib import Path; Path('/tmp/child-gate').touch(mode=0o600)",
+    )

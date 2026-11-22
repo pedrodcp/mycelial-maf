@@ -42,8 +42,13 @@ from mycelial.capabilities import CapabilityDefinition
 from mycelial.policy import definition_reference
 from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.worker_client import WorkerClient
-from tests.integration.test_scheduling_postgres import owner, task
-from tests.integration.test_work_postgres import WorkEnvironment
+from tests.integration.test_scheduling_postgres import owner
+from tests.integration.test_work_postgres import (
+    WorkEnvironment,
+    decided,
+    input_with_disclosure,
+    request_with_disclosure,
+)
 from tests.integration.test_work_postgres import allocation_case as allocation_case
 from tests.integration.test_work_postgres import authority_environment as _authority_environment
 from tests.integration.test_work_postgres import disclosure_environment as disclosure_environment
@@ -220,7 +225,17 @@ def test_child_binding_stop_intent_and_observation_are_published_before_use(
     assert journal is not None
     base, _goals, _owner, _peer, _provider, goal = e.disclosure.case
     fixture = base.fixture
-    parent_id = task(e)
+    # The parent must stay open through delegation, restart and stopping, so it
+    # uses the composite profile's full 240 s completion bound.
+    message, permission = request_with_disclosure(
+        e, accept_seconds=60, input_seconds=90, complete_seconds=240
+    )
+    e.client.deliver(message, disclosure_receipt=permission)
+    decision = decided(e, UUID(message["payload"]["requestId"]))
+    assert decision["decision"] == "accepted", decision
+    parent_id = UUID(decision["taskRef"]["taskId"])
+    delivery, input_permission = input_with_disclosure(e, e.client.task(parent_id))
+    e.client.deliver(delivery, disclosure_receipt=input_permission)
     parent = e.client.task(parent_id)
     parent_complete_by = datetime.fromisoformat(parent["acceptedTerms"]["completeBy"])
     _root_provides_echo(e)
@@ -250,39 +265,48 @@ def test_child_binding_stop_intent_and_observation_are_published_before_use(
         },
     )
     assert "contentId" in derived, derived
-    now = datetime.now(UTC)
-    child = {
-        "operation": "run",
-        "scopeId": str(uuid4()),
-        "goalId": goal["goalRef"]["goalId"],
-        "operationId": str(uuid4()),
-        "contentId": derived["contentId"],
-        "parentTaskId": str(parent_id),
-        "startedAt": now.isoformat(),
-        "acceptBy": min(now + timedelta(seconds=60), parent_complete_by).isoformat(),
-        "inputDueBy": min(now + timedelta(seconds=90), parent_complete_by).isoformat(),
-        "completeBy": parent_complete_by.isoformat(),
-    }
-    late = child | {
-        "operationId": str(uuid4()),
-        "completeBy": (parent_complete_by + timedelta(seconds=30)).isoformat(),
-    }
+
+    def child_scope(**changes: str) -> dict[str, Any]:
+        # Bind fresh original clocks for each new child operation; a driver run
+        # spends 10-20 s on installed round trips, so clocks are never reused.
+        now = datetime.now(UTC)
+        return {
+            "operation": "run",
+            "scopeId": str(uuid4()),
+            "goalId": goal["goalRef"]["goalId"],
+            "operationId": str(uuid4()),
+            "contentId": derived["contentId"],
+            "parentTaskId": str(parent_id),
+            "startedAt": now.isoformat(),
+            "acceptBy": min(now + timedelta(seconds=60), parent_complete_by).isoformat(),
+            "inputDueBy": min(now + timedelta(seconds=90), parent_complete_by).isoformat(),
+            "completeBy": parent_complete_by.isoformat(),
+        } | changes
+
+    def late() -> dict[str, Any]:
+        return child_scope(completeBy=(parent_complete_by + timedelta(seconds=30)).isoformat())
+
     attempts_query = "SELECT action_id,request_id FROM control.work_attempts"
     denied = {"error": "parent_task_authority_unavailable", "status": 403}
 
     # R4: a child can never extend the parent's deadline, also during custody outage.
-    assert delegation_call(fixture, e.container, late) == denied
+    assert delegation_call(fixture, e.container, late()) == denied
     journal.pause_custodian()
     try:
-        assert delegation_call(fixture, e.container, late) == denied
-        unavailable = delegation_call(fixture, e.container, child)
+        assert delegation_call(fixture, e.container, late()) == denied
+        unavailable = delegation_call(fixture, e.container, child_scope())
     finally:
         journal.resume_custodian()
     assert unavailable.get("status") == 503, unavailable
     assert _rows(e.operator, attempts_query) == []
     assert all(row["operation"] != "child_bound" for row in _relays(e, "work_tasks", parent_id))
+    child = child_scope()
     accepted = delegation_call(fixture, e.container, child)
-    assert accepted.get("state") == "accepted", accepted
+    assert accepted.get("state") == "accepted", (
+        accepted,
+        _rows(e.operator, "SELECT record FROM control.work_attempts"),
+        _rows(base.operator, "SELECT request_id::text,decision FROM control.work_requests"),
+    )
     ((action, request),) = (
         (row["action_id"], row["request_id"]) for row in _rows(e.operator, attempts_query)
     )
@@ -314,7 +338,7 @@ def test_child_binding_stop_intent_and_observation_are_published_before_use(
         recovery_journal=journal,
         work_acceptance_fault="block_child_terminals",
     )
-    assert delegation_call(fixture, e.container, late | {"operationId": str(uuid4())}) == denied
+    assert delegation_call(fixture, e.container, late()) == denied
     assert len(_rows(e.operator, attempts_query)) == 1
     assert [
         row["change_id"]
