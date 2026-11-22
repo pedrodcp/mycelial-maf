@@ -39,6 +39,7 @@ from mycelial.services.recovery_journal import (
     worker_checkpoint_transaction_id,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
+from mycelial.services.recovery_session_change_types import continuation_change_key
 from mycelial.services.recovery_work import (
     WorkCaptureProfile,
     require_work_profile,
@@ -594,12 +595,35 @@ def _removal_candidates(connection: Connection, after: UUID | None = None) -> li
     ]
 
 
+def _session_removals_unpublishable(connection: Connection) -> bool:
+    """Report removal proofs of checkpoints created as session changes (W2).
+
+    Ticket 47 K4 gap, kept explicit rather than silent: a ``checkpoint_saved``
+    creation lives in ``recovery_session_changes``, not in ticket 31's
+    ``recovery_worker_checkpoints``. The removal marker table references only
+    the latter, and the custodian and restore joins accept only a ticket 31
+    creation, so no removal of such a checkpoint can be published or recorded
+    yet. Its SQL removal proof therefore stays owner-visible as pending
+    capture; cleanup itself never waits for it.
+    """
+    return bool(
+        connection.execute(
+            text(
+                "SELECT EXISTS(SELECT FROM control.retention_removals m "
+                "JOIN control.recovery_session_changes s "
+                "ON s.family='worker_checkpoints' AND s.subject::text=m.record_key "
+                "WHERE m.kind='checkpoint')"
+            )
+        ).scalar_one()
+    )
+
+
 def checkpoint_removals_pending(store: ControlStore) -> bool:
     """Report local unpublished removal proofs; never waits on custody transport."""
     with store.pools.ordinary.begin() as connection:
         if not require_work_profile(store, connection):
             return False
-        return bool(_removal_candidates(connection))
+        return bool(_removal_candidates(connection)) or _session_removals_unpublishable(connection)
 
 
 MAX_REMOVAL_PAGES = 16
@@ -613,13 +637,15 @@ def publish_checkpoint_removals(store: ControlStore) -> None:
     cannot be recreated. Each candidate is published independently, so one with
     missing or inconsistent creation evidence stays pending and owner-visible
     without blocking the others. At most 16 pages of 64 run per call. Absence
-    never proves deletion or stopping.
+    never proves deletion or stopping. Removals of checkpoints created as
+    session changes (W2) cannot be published yet and keep this call failing
+    (see ``_session_removals_unpublishable``).
     """
     with store.pools.ordinary.begin() as connection:
         if not require_work_profile(store, connection):
             return
         profile = work_capture_profile(store, connection)
-    failed = False
+        failed = _session_removals_unpublishable(connection)
     after: UUID | None = None
     for _ in range(MAX_REMOVAL_PAGES):
         with store.pools.ordinary.begin() as connection:
@@ -636,8 +662,81 @@ def publish_checkpoint_removals(store: ControlStore) -> None:
         raise ServiceFault("journal_capture_pending")
 
 
+def _consumption_hash(store: ControlStore, checkpoint: UUID) -> str | None:
+    """Return the committed K1 terminal hash when a continuation consumed the checkpoint.
+
+    Ticket 47 K4. K1 sets ``consumed=true`` and commits its relay under the
+    frozen key ``continuation_change_key(checkpointId)`` in one transaction, so
+    the flag and the relay must agree. A consumed checkpoint without a K1 relay,
+    or a K1 relay naming another checkpoint, is conflicting evidence. A pending
+    K1 is published first, from its retained relay only: it never reruns the
+    continuation, re-issues a channel or moves capacity.
+    """
+    key = continuation_change_key(checkpoint)
+    with store.pools.ordinary.begin() as connection:
+        consumed = connection.execute(
+            text("SELECT consumed FROM control.worker_checkpoints WHERE checkpoint_id=:id"),
+            {"id": checkpoint},
+        ).scalar_one_or_none()
+        relay = store.session.relay(connection, key)
+    if consumed is None:
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    if relay is None:
+        if consumed:
+            raise ServiceFault("checkpoint_evidence_conflict", 409)
+        return None
+    continuation = relay.capsule.plan.continuation
+    if (
+        not consumed
+        or relay.capsule.plan.operation != "job_continued"
+        or continuation is None
+        or continuation.checkpointId != str(checkpoint)
+    ):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    if relay.terminal is None:
+        store.session.publish(key)
+        with store.pools.ordinary.begin() as connection:
+            relay = store.session.relay(connection, key)
+        if relay is None or relay.terminal is None:
+            raise ServiceFault("journal_capture_pending")
+    return relay.terminal.recordHash
+
+
+def _removal_capsule(
+    cap: WorkerCheckpointCreatedCapsule,
+    creation_hash: str,
+    consumption_hash: str | None,
+    row: dict[str, Any],
+) -> WorkerCheckpointStateRemovedCapsule:
+    """Build the closed removal observation from retained facts only (no state bytes)."""
+    try:
+        removal = WorkerCheckpointStateRemovedCapsule(
+            kind="worker_checkpoint_state_removed",
+            intentHash="0" * 64,
+            providerAgentId=cap.providerAgentId,
+            checkpointId=cap.checkpointId,
+            jobId=cap.jobId,
+            creationRecordHash=creation_hash,
+            stateSha256=cap.stateSha256,
+            originalDeleteBy=cap.deleteBy,
+            deleteBy=timestamp(row["delete_by"]),
+            removedAt=timestamp(row["removed_at"]),
+            payloadBytesReclaimed=row["payload_bytes_reclaimed"],
+            consumptionRecordHash=consumption_hash,
+        )
+    except ValidationError:
+        raise ServiceFault("checkpoint_evidence_conflict", 409) from None
+    if not removal.matches_creation(cap):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    return removal
+
+
 def _publish_removal(store: ControlStore, profile: WorkCaptureProfile, row: dict[str, Any]) -> None:
-    """Publish one removal bound to its committed creation; never recreate the state."""
+    """Publish one removal bound to its committed creation; never recreate the state.
+
+    A checkpoint consumed by a K1 continuation also binds that committed K1
+    terminal (ticket 47 K4), which is published first if still pending.
+    """
     checkpoint = row["checkpoint_id"]
     publish_checkpoint(store, checkpoint)
     with store.pools.ordinary.begin() as connection:
@@ -646,21 +745,9 @@ def _publish_removal(store: ControlStore, profile: WorkCaptureProfile, row: dict
             raise ServiceFault("journal_capture_pending")
         _verify(profile, relay)
     cap = relay.cap
-    removal = WorkerCheckpointStateRemovedCapsule(
-        kind="worker_checkpoint_state_removed",
-        intentHash="0" * 64,
-        providerAgentId=cap.providerAgentId,
-        checkpointId=cap.checkpointId,
-        jobId=cap.jobId,
-        creationRecordHash=relay.terminal.recordHash,
-        stateSha256=cap.stateSha256,
-        originalDeleteBy=cap.deleteBy,
-        deleteBy=timestamp(row["delete_by"]),
-        removedAt=timestamp(row["removed_at"]),
-        payloadBytesReclaimed=row["payload_bytes_reclaimed"],
+    removal = _removal_capsule(
+        cap, relay.terminal.recordHash, _consumption_hash(store, checkpoint), row
     )
-    if not removal.matches_creation(cap):
-        raise ServiceFault("checkpoint_evidence_conflict", 409)
     binding = removal.transition_binding()
     with JournalClient(profile.path) as client:
         intent = client.reserve_intent(

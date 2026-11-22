@@ -44,6 +44,7 @@ from mycelial.services.recovery_session_change_types import (
     JobChannelState,
     SessionOperation,
     StopEvidenceFacts,
+    continuation_change_key,
     derived_identity,
 )
 from mycelial.services.recovery_session_changes import JobChain, PreparedSession, SessionRelay
@@ -101,7 +102,7 @@ def continuation_identities(checkpoint: UUID) -> ContinuationIdentities:
     session, result and decision identities.
     """
     return ContinuationIdentities(
-        key=uuid5(checkpoint, "continuation"),
+        key=continuation_change_key(checkpoint),
         job=derived_identity(checkpoint, "continuation-job"),
         session=derived_identity(checkpoint, "continuation-session"),
         result=derived_identity(checkpoint, "continuation-result"),
@@ -208,38 +209,17 @@ def channel_state(
 ) -> JobChannelState:
     """Type one worker job row, its task view and capacity as a closed channel state.
 
-    ``task`` is the task view (``work_tasks.record``). The session verifier
-    column is deliberately never read.
+    ``task`` is the task view (``work_tasks.record``). This reuses the
+    interruption projection (``job_channel_state``) so every job-channel
+    change digests the same stored JSON; the session verifier column is never
+    read.
     """
-    job, session = row["job"], row["session"]
+    from mycelial.services.recovery_worker_interruption import job_channel_state
+
+    facts = stop_evidence(evidence) if evidence is not None else None
     try:
-        return JobChannelState(
-            jobId=str(row["job_id"]),
-            taskId=str(row["task_id"]),
-            attemptId=job["attemptId"],
-            resultId=str(row["result_id"]),
-            sessionId=session["sessionId"],
-            generation=job["generation"],
-            holderId=str(row["holder"]),
-            coordinatorGeneration=row["coordinator_generation"],
-            jobState=job["state"],
-            sessionState=session["state"],
-            jobSha256=_hash(job),
-            sessionRecordSha256=_hash(session),
-            taskRevision=task["revision"],
-            taskSha256=_hash(dict(task)),
-            taskLifecycle=task["lifecycle"],
-            taskProgress=task.get("progress"),
-            executionObservation=task["executionObservation"]["state"],
-            cancellationState=task["cancellation"]["state"],
-            jobCreatedAt=job["createdAt"],
-            sessionIssuedAt=session["issuedAt"],
-            expiresAt=session["expiresAt"],
-            revokedAt=session.get("revokedAt"),
-            capacity=capacity,
-            stopEvidence=stop_evidence(evidence) if evidence is not None else None,
-        )
-    except ValidationError, KeyError, TypeError:
+        return job_channel_state(row, {"record": task}, capacity, facts)
+    except ValidationError, ValueError, KeyError, TypeError:
         # A job state or clock outside the closed types (for example the
         # producer-less ``yielded``) is refused rather than recorded.
         raise _conflict() from None
@@ -402,19 +382,24 @@ def begin_job_change(
     capacity: CapacityFacts,
     *,
     head_operations: Sequence[str] | None = None,
+    head_key: UUID | None = None,
 ) -> PreparedSession:
     """Bind a continued-job transition to the exact published head before owning SQL.
 
     The before-state is the current row, which must equal the latest published
     after-state (or its untracked W6 ``running`` projection). The plan names
     the K1 root and the head as its parent (``JobChain.link``). ``head_operations``
-    restricts the head's operation, as W5 requires a published interruption.
+    restricts the head's operation and ``head_key`` names the exact head
+    record, as W5 requires this channel's published interruption (I4).
     Custody failure raises (ordinary rows), so the legacy row stays unchanged.
     """
     job_id = UUID(str(row["job_id"]))
     head = continued_head(store, connection, chain, job_id)
     if head_operations is not None and head.capsule.plan.operation not in head_operations:
         raise ServiceFault("journal_capture_pending")
+    if head_key is not None and head.capsule.plan.changeId != str(head_key):
+        # I4: the head must be the exact record of this channel's interruption.
+        raise _conflict()
     head_root = head.capsule.plan.root
     if head_root is not None and head_root.state != "published":
         # An interruption that committed over an unpublished root (I3) keeps

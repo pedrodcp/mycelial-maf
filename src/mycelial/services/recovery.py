@@ -77,6 +77,7 @@ from mycelial.services.recovery_worker_checkpoint import (
     retain_checkpoint,
     storage_snapshot,
 )
+from mycelial.services.recovery_worker_interruption import interrupt_key
 from mycelial.services.recovery_worker_launch import job_root
 from mycelial.services.recovery_worker_stop import (
     PreparedStop,
@@ -670,6 +671,7 @@ class ExecutionRecovery:
             task["record"],
             read_capacity(connection, lock=True),
             head_operations=("job_interrupted",),
+            head_key=interrupt_key(job_id, row["job"]["generation"], row["session"]["sessionId"]),
         )
         bind_change_quota(connection, prepared)
         self._apply_reconciled_stop(
@@ -1005,7 +1007,6 @@ class CheckpointLaunch:
                 {"id": UUID(evidence_ref["artifactId"])},
             ).scalar_one_or_none()
         )
-        captured = require_work_profile(self.recovery.store, connection)
         if (
             evidence is None
             or any(evidence[key] != old["job"][key] for key in ("jobId", "agentId", "generation"))
@@ -1013,7 +1014,10 @@ class CheckpointLaunch:
             or evidence["state"] not in {"stopped", "yielded", "never_started"}
             # K2: a captured continuation needs a real stop observation; no
             # installed producer records ``yielded``.
-            or (captured and evidence["state"] not in {"stopped", "never_started"})
+            or (
+                evidence["state"] == "yielded"
+                and require_work_profile(self.recovery.store, connection)
+            )
         ):
             raise ServiceFault("supervisor_stop_unknown", 409)
         require_not_quarantined(connection, "worker_checkpoints", str(self.checkpoint))

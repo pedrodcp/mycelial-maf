@@ -34,6 +34,7 @@ from mycelial.services.recovery_child_change_types import (
     mandatory_rule,
 )
 from mycelial.services.recovery_child_changes import MAX_HISTORY_SUBJECTS, PreparedChild
+from mycelial.services.recovery_worker_interruption import interruption_published
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_body
 
@@ -393,12 +394,22 @@ class TaskCancellation:
         """Close never-launched work under the same lock that guards every launch intent."""
         if task["record"]["cancellation"]["state"] not in {"requested", "unconfirmed"}:
             return
-        job = connection.execute(
-            text("SELECT job FROM control.worker_jobs WHERE task_id=:task"),
-            {"task": task["task_id"]},
-        ).scalar_one_or_none()
-        if job is not None:
+        row = (
+            connection.execute(
+                text("SELECT job_id,job,session FROM control.worker_jobs WHERE task_id=:task"),
+                {"task": task["task_id"]},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is not None:
+            job = row["job"]
             if job["state"] == "lost":
+                # I5 (decision 6): a lost job settles only from its published
+                # interruption. A pending or gapped one, or a lost job without
+                # any record, leaves cancellation unsettled and the hold kept.
+                if not interruption_published(self.store, connection, row):
+                    return
                 allowed, step = self._begin_settlement(connection, task)
                 if not allowed:
                     return

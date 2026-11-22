@@ -300,17 +300,27 @@ def published_interrupt(store: ControlStore, connection: Connection, row: Any) -
     committed (I3) never authorizes a reconciled stop. ``None`` means the job
     was interrupted before session capture existed (ticket 31 behaviour).
     """
+    from mycelial.services.recovery_worker_interruption import interrupt_key
+
     job = UUID(str(row["job_id"]))
     if store.session.pending(connection, "worker_jobs", job):
         raise ServiceFault("journal_capture_pending")
+    key = interrupt_key(job, row["job"]["generation"], row["session"]["sessionId"])
+    relay = store.session.relay(connection, key)
     relays = store.session.relays(connection, "worker_jobs", job)
-    interrupts = [item for item in relays if item.capsule.plan.operation == "job_interrupted"]
-    if not interrupts:
+    if relay is None:
+        if any(item.capsule.plan.operation == "job_interrupted" for item in relays):
+            # An interruption of another channel generation never matches.
+            raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
         return None
-    relay = interrupts[-1]
     after = relay.capsule.after
     root = relay.capsule.plan.root
-    if len(interrupts) != 1 or relays[-1] is not relay:
+    if (
+        relay.capsule.plan.operation != "job_interrupted"
+        or relay.capsule.plan.subjectId != str(job)
+        or not relays
+        or relays[-1].capsule.plan.changeId != str(key)
+    ):
         # A lost channel is interrupted once and never changes before its stop.
         raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
     if root is None or root.state != "published" or relay.terminal is None:

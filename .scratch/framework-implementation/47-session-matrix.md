@@ -229,6 +229,59 @@ Recorded under the user's direction to proceed with the recommended option.
     (signature, closed typing, parent link to the job root) and count them as
     deferred. They never project them positively. Reason: latest-state joins are
     ticket 49's.
+14. Decision 14 (WP1): an interruption whose closed facts can't be represented
+    (for example a legacy row) or whose job root doesn't authenticate still
+    revokes the channel. It records a gap under its stable key instead of a
+    relay. Reason: a mandatory restriction never fails on its proof, which is
+    ticket 46's fallback, and the gap keeps every dependent denied.
+15. Decision 15 (WP1): `interrupted(job_id)` keeps the legacy selection, so an
+    I1 call also sweeps other holders' active sessions. The caller's job sorts
+    first. The decision 7 page bounds apply whether or not capture is active,
+    so a sweep larger than 256 jobs finishes on later polls. Reason: I1 is never
+    deferred behind a long sweep, and the lock hold stays bounded.
+16. Decision 16 (WP1): an interruption has no acknowledgement. Its terminal is
+    published right after the owning commit, and a failure leaves the relay
+    pending. `poll` calls `store.session.publish_due()` after the sweep and
+    ignores `ServiceFault`/`OSError`. Dependents stay denied while it is
+    pending. Reason: the restriction must never be undone or retried as SQL.
+17. Decision 17 (WP1): I5 settles a lost job only when the latest session
+    change of the job is published and its after state matches the stored job:
+    `lost`/`revoked`, the same generation and `sessionId`, and the same job and
+    session JSON digests. A lost job with no record (lost before enrollment)
+    stays unsettled. Reason: fail closed, decision 6.
+18. Decision 18 (WP1, WP0 type addition): `JobChannelState.taskProgress` is
+    optional, because a task view has no `progress` once its lifecycle closes
+    while the job row can still hold an active channel. Interruption keeps the
+    lifecycle and sets `recovering` only for an open task. WP2's W3 states for
+    a closed task rely on the same field.
+19. Decision 19 (WP4, fail-closed, open for the coordinator): a removal of a
+    checkpoint created by W2 (`checkpoint_saved`) is not published yet. Its SQL
+    removal proof keeps `checkpoint_removals_pending` true and
+    `publish_checkpoint_removals` failing with `journal_capture_pending`, so the
+    retention health stays owner-visible as pending. Cleanup never waits for it.
+    Reason: publishing it needs a schema change, which WP1–WP4 may not make:
+    `recovery_worker_checkpoint_removals.checkpoint_id` references only ticket
+    31's `recovery_worker_checkpoints`. The custodian and restore removal joins
+    accept only a ticket 31 creation, and `CheckpointState` has no state byte
+    count or provider agent to match `payloadBytesReclaimed` and
+    `providerAgentId` (its `chargedBytes` meaning is WP2's choice). The
+    custodian refuses such a removal today.
+20. Decision 20 (WP4): a removal of a checkpoint that K1 consumed names the K1
+    terminal in an optional `consumptionRecordHash`. The field is omitted when
+    unset, so ticket 31 removal records keep their canonical bytes and binding.
+    The custodian and the restore reader require it exactly when a committed K1
+    of that checkpoint precedes the removal, and refuse a K1 committed after
+    the removal. The source finds K1 by the frozen key
+    `uuid5(checkpointId, "continuation")` (`continuation_change_key`), and
+    publishes a pending K1 first. A consumed flag without that K1, or a K1
+    without the flag, is `checkpoint_evidence_conflict`. Reason: the source
+    serializes K1 and payload cleanup under the storage lock, so a removal can
+    never be followed by a real continuation of the same state.
+21. Decision 21 (WP4, K5): decision 11 is enforced by tests, not by a new
+    trigger. No source module or migration deletes or truncates
+    `control.worker_checkpoints`, `worker_history`, `recovery_decisions` or
+    `worker_evidence`, and the runtime role has no `DELETE`, `TRUNCATE` or
+    `ALL` on them. Payload cleanup deletes only `payload.worker_checkpoints`.
 
 ## Work packages
 
