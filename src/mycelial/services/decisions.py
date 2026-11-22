@@ -8,14 +8,15 @@ its later ticket. This store never resolves secret handles or grants work scope.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import secrets
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Lock
-from typing import Any, Literal, cast
+from typing import Any, Final, Literal, cast
 from uuid import UUID, uuid4, uuid5
 
 import rfc8785
@@ -30,15 +31,26 @@ from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.policy import PolicyStore
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, require_storage_quota
+from mycelial.services.recovery_session_change_types import (
+    DecisionJobState,
+    JobRootLink,
+    SessionOperation,
+    StopEvidenceFacts,
+    derived_identity,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
-from mycelial.services.work import timestamp
+from mycelial.services.work import digest, timestamp
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.worker_limits import decision_seconds
 
 CheckRole = Literal["policy_check", "planning_condition"]
 _CHECK_FIELDS: dict[CheckRole, str] = {"policy_check": "effect", "planning_condition": "outcome"}
 _CHECK_RESULT_LIMIT = 4096
+# Session capture (ticket 47, D1-D5) records decision jobs in this one family.
+_FAMILY: Final = "decision_jobs"
+# Only a published close with installed stop evidence may expose a retained result.
+_RELEASING_CLOSES = frozenset({"decision_closed", "decision_reconciled"})
 
 
 @dataclass(frozen=True, repr=False)
@@ -56,6 +68,163 @@ def decision_invocation_id(role: str, *facts: Any) -> UUID:
 
 def _decision_fingerprint(role: str, *facts: Any) -> bytes:
     return hashlib.sha256(rfc8785.dumps(["mycelial:decision:v1", role, *facts])).digest()
+
+
+def decision_change_key(job_id: UUID, operation: SessionOperation) -> UUID:
+    """Name the one session change of an operation on a stable decision job.
+
+    Each decision job has one generation, so every operation happens at most
+    once per job; exact retries and restarts derive the same key.
+    """
+    return uuid5(job_id, operation)
+
+
+def decision_job_state(
+    row: Mapping[str, Any], evidence: Mapping[str, Any] | None = None
+) -> DecisionJobState:
+    """Describe one ``decision_jobs`` row with closed facts and digests only.
+
+    The token verifier (``session_sha256``), the decision input, its output and
+    the worker instance string never enter the state: the job, session,
+    context, handler reference, evidence and instance are bound by digest.
+    Raises ``ValueError`` (pydantic validation) for a row it cannot describe.
+    """
+    job, session, instance = row["job"], row["session"], row["worker_instance"]
+    stop = None
+    if evidence is not None:
+        if instance is None:
+            raise ValueError("decision_worker_instance_required")
+        stop = StopEvidenceFacts(
+            evidenceId=evidence["observationId"],
+            evidenceSha256=digest(evidence),
+            state=evidence["state"],
+            generation=evidence["generation"],
+            observedAt=evidence["observedAt"],
+            workerInstanceSha256=hashlib.sha256(instance.encode()).hexdigest(),
+        )
+    return DecisionJobState(
+        jobId=str(row["job_id"]),
+        role=job["role"],
+        holderId=str(row["holder"]),
+        sessionId=session["sessionId"],
+        generation=job["generation"],
+        quotaOwnerId=str(uuid5(UUID(str(row["job_id"])), "decision-launch")),
+        handlerSha256=digest(job["handlerRef"]),
+        contextSha256=digest(job["context"]),
+        jobState=job["state"],
+        sessionState=session["state"],
+        occupied=row["occupied"],
+        outcome=row["outcome"],
+        jobSha256=digest(job),
+        sessionRecordSha256=digest(session),
+        createdAt=job["createdAt"],
+        expiresAt=session["expiresAt"],
+        revokedAt=session.get("revokedAt"),
+        stopEvidence=stop,
+    )
+
+
+def _closed_records(
+    row: Mapping[str, Any],
+    *,
+    stopped: bool,
+    instance: str | None,
+    clock: str,
+    observation: UUID | None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
+    """Build the closed job, revoked session and optional stop evidence of one row.
+
+    Only installed stop evidence makes the job ``stopped``; otherwise it is
+    ``lost``. Once set, ``revokedAt`` never changes: a launcher reconciliation
+    (D4) of a job already closed as lost (D3) keeps its original revocation
+    clock. The row itself is not modified.
+    """
+    job, session = copy.deepcopy(dict(row["job"])), copy.deepcopy(dict(row["session"]))
+    job.update(state="stopped" if stopped else "lost", updatedAt=clock)
+    evidence = None
+    if stopped:
+        if observation is None:
+            raise ValueError("decision_observation_required")
+        never_started = instance is not None and instance.startswith(
+            ("runtime-never-started:", "launcher-never-started:")
+        )
+        evidence = dict(
+            observationId=str(observation),
+            agentId=job["agentId"],
+            jobId=job["jobId"],
+            supervisorId=str(row["holder"]),
+            generation=job["generation"],
+            observedAt=clock,
+            state="never_started" if never_started else "stopped",
+            **({"launchClosed": True} if never_started else {"workerInstanceId": instance}),
+        )
+        validate_record("SupervisorStopEvidence", evidence)
+        job["supervisorEvidenceRef"] = {
+            "ownerAgentId": job["agentId"],
+            "artifactId": str(observation),
+        }
+    session.update(state="revoked", revokedAt=session.get("revokedAt") or clock)
+    validate_record("WorkerJob", job)
+    validate_record("JobSessionRecord", session)
+    return job, session, evidence
+
+
+def _launch_records(
+    agent: str,
+    invocation: UUID,
+    session_id: UUID,
+    context: dict[str, Any],
+    registration: dict[str, Any],
+    seconds: int,
+    created: str,
+    complete_by: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build the validated running job and active session of one decision launch."""
+    job = dict(
+        jobId=str(invocation),
+        agentId=agent,
+        attemptId=str(invocation),
+        generation=1,
+        context=context,
+        role=registration["role"],
+        handlerRef=registration["handlerRef"],
+        launchProfileRef=registration["launchProfileRef"],
+        inputRefs=[],
+        state="running",
+        createdAt=created,
+        updatedAt=created,
+        completeBy=complete_by,
+        decisionSeconds=seconds,
+    )
+    session = dict(
+        sessionId=str(session_id),
+        agentId=job["agentId"],
+        jobId=job["jobId"],
+        generation=1,
+        context=context,
+        role=job["role"],
+        scopes=["job:input:read", "job:result:write"],
+        issuedAt=created,
+        expiresAt=complete_by,
+        state="active",
+    )
+    validate_record("WorkerJob", job)
+    validate_record("JobSessionRecord", session)
+    return job, session
+
+
+@dataclass(frozen=True)
+class _Closing:
+    """What a committed close still needs before its result may be used.
+
+    ``key`` names a relay to publish after the owning commit (``None`` for the
+    legacy path or a sticky gap). ``released`` reports that installed stop
+    evidence freed the slot (D2/D4); a lost close (D3) never does.
+    """
+
+    captured: bool
+    released: bool
+    key: UUID | None = None
 
 
 class DecisionStore:
@@ -277,9 +446,12 @@ class DecisionStore:
             self.context_guard(connection, context)
             if datetime.now(UTC) >= complete_by:
                 raise ServiceFault("authority_expired", 403)
-            retained = connection.execute(
-                text("""
-                    SELECT 1 FROM control.decision_jobs d
+            retained = (
+                connection.execute(
+                    text("""
+                    SELECT d.job_id,d.holder,d.job,d.session,d.occupied,d.outcome,
+                        d.worker_instance,e.record AS evidence
+                    FROM control.decision_jobs d
                     JOIN control.worker_evidence e ON e.observation_id=
                         CAST(d.job->'supervisorEvidenceRef'->>'artifactId' AS uuid)
                     WHERE d.job_id=:job AND d.holder=:holder AND NOT d.occupied
@@ -290,10 +462,15 @@ class DecisionStore:
                         AND e.record->>'workerInstanceId'=d.worker_instance
                         AND e.record->>'supervisorId'=d.holder::text
                 """),
-                {"job": invocation, "holder": self.holder},
-            ).scalar_one_or_none()
+                    {"job": invocation, "holder": self.holder},
+                )
+                .mappings()
+                .one_or_none()
+            )
             if retained is None:
                 raise ServiceFault("job_authority_unavailable", 403)
+            if self.store.session.active(connection):
+                self._require_published_close(connection, dict(retained))
             handler = self.catalog.decision(reference)
             if (
                 self.policy.require_definition(connection, "custom_handler", reference)
@@ -305,6 +482,33 @@ class DecisionStore:
             )
         handler.process.content()
         return saved[1]
+
+    def _require_published_close(self, connection: Connection, row: Mapping[str, Any]) -> None:
+        """D5: reuse a retained result only after its exact close was published.
+
+        The latest change of the job must be a published D2/D4 close whose
+        recorded state equals the current row: the same job, generation,
+        holder, worker instance digest and stop evidence. A pending or gapped
+        close, a lost close or an uncaptured job is refused.
+        """
+        chain = self.store.session.chain(connection, _FAMILY, row["job_id"])
+        if chain is None:
+            raise ServiceFault("job_authority_unavailable", 403)
+        chain.require_published()
+        history = self.store.session.relays(connection, _FAMILY, row["job_id"])
+        latest = history[-1] if history else None
+        try:
+            current = decision_job_state(row, row["evidence"])
+        except ValueError:
+            raise ServiceFault("job_authority_unavailable", 403) from None
+        if (
+            latest is None
+            or latest.terminal is None
+            or latest.capsule.plan.operation not in _RELEASING_CLOSES
+            or latest.capsule.after != current
+            or current.holderId != str(self.holder)
+        ):
+            raise ServiceFault("job_authority_unavailable", 403)
 
     def prepare(
         self,
@@ -338,9 +542,24 @@ class DecisionStore:
             if registration != handler.registration:
                 raise ServiceFault("installed_handler_unavailable", 403)
             limits = self.policy.limits(connection)
-            occupied = connection.execute(
-                text("SELECT count(*) FROM control.decision_jobs WHERE occupied")
-            ).scalar_one()
+            captured = self.store.session.active(connection)
+            if captured:
+                # A close whose relay is still pending or gapped keeps its slot
+                # until the terminal exists (D2/D4): count it as occupied.
+                occupied = connection.execute(
+                    text("""
+                        SELECT count(*) FROM control.decision_jobs d WHERE d.occupied
+                            OR EXISTS(SELECT FROM control.recovery_session_changes c
+                                WHERE c.family='decision_jobs' AND c.subject=d.job_id
+                                    AND c.terminal_receipt IS NULL)
+                            OR EXISTS(SELECT FROM control.recovery_session_gaps g
+                                WHERE g.family='decision_jobs' AND g.subject=d.job_id)
+                    """)
+                ).scalar_one()
+            else:
+                occupied = connection.execute(
+                    text("SELECT count(*) FROM control.decision_jobs WHERE occupied")
+                ).scalar_one()
             if occupied >= min(2, limits["decisionWorkerLimit"]):
                 raise ServiceFault("busy", 429)
             if (
@@ -360,36 +579,58 @@ class DecisionStore:
                 deadline = min(deadline, datetime.fromisoformat(context["completeBy"]))
             if deadline <= now:
                 raise ServiceFault("authority_expired", 403)
-            job = dict(
-                jobId=str(invocation),
-                agentId=self.store.settings.instance_id,
-                attemptId=str(invocation),
-                generation=1,
-                context=context,
-                role=role,
-                handlerRef=registration["handlerRef"],
-                launchProfileRef=registration["launchProfileRef"],
-                inputRefs=[],
-                state="running",
-                createdAt=timestamp(now),
-                updatedAt=timestamp(now),
-                completeBy=timestamp(deadline),
-                decisionSeconds=seconds,
+            # A captured job derives its session ID so an exact retry after an
+            # interrupted launch reproduces the reserved intent (D1).
+            session_id = derived_identity(invocation, "decision-session") if captured else uuid4()
+            job, session = _launch_records(
+                self.store.settings.instance_id,
+                invocation,
+                session_id,
+                context,
+                registration,
+                seconds,
+                timestamp(now),
+                timestamp(deadline),
             )
-            session = dict(
-                sessionId=str(uuid4()),
-                agentId=job["agentId"],
-                jobId=job["jobId"],
-                generation=1,
-                context=context,
-                role=role,
-                scopes=["job:input:read", "job:result:write"],
-                issuedAt=timestamp(now),
-                expiresAt=job["completeBy"],
-                state="active",
-            )
-            validate_record("WorkerJob", job)
-            validate_record("JobSessionRecord", session)
+            prepared = None
+            if captured:
+                row = self._launch_row(invocation, job, session)
+                after = decision_job_state(row)
+                # Reserve the D1 intent before any owning mutation (quota owner,
+                # storage charge or the slot itself).
+                prepared = self.store.session.prepare(
+                    connection,
+                    "decision_prepared",
+                    invocation,
+                    decision_change_key(invocation, "decision_prepared"),
+                    None,
+                    proposal=after,
+                )
+                if prepared is not None and prepared.plan.proposal != after:
+                    # An interrupted earlier attempt reserved the first clocks;
+                    # reuse them exactly or refuse. They never extend a bound.
+                    original = prepared.plan.proposal
+                    if (
+                        not isinstance(original, DecisionJobState)
+                        or datetime.fromisoformat(original.expiresAt) > deadline
+                    ):
+                        raise ServiceFault("journal_conflict", 409)
+                    if datetime.fromisoformat(original.expiresAt) <= now:
+                        raise ServiceFault("authority_expired", 403)
+                    job, session = _launch_records(
+                        self.store.settings.instance_id,
+                        invocation,
+                        session_id,
+                        context,
+                        registration,
+                        seconds,
+                        original.createdAt,
+                        original.expiresAt,
+                    )
+                    row = self._launch_row(invocation, job, session)
+                    after = decision_job_state(row)
+                    if after != original:
+                        raise ServiceFault("journal_conflict", 409)
             token = secrets.token_urlsafe(32)
             binding = hashlib.sha256(
                 rfc8785.dumps([reference, context, normal, timestamp(complete_by)])
@@ -410,7 +651,39 @@ class DecisionStore:
                     session=rfc8785.dumps(session).decode(),
                 ),
             )
-            return DecisionSession(invocation, token), job, normal
+            if prepared is not None:
+                self.store.session.save(connection, prepared, after)
+        if prepared is not None:
+            # The D1 terminal must exist before the process is dispatched.
+            self._publish(prepared.key)
+        return DecisionSession(invocation, token), job, normal
+
+    def _launch_row(
+        self, invocation: UUID, job: dict[str, Any], session: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Return the safe columns of a new occupied row (never the token verifier)."""
+        return dict(
+            job_id=invocation,
+            holder=self.holder,
+            job=job,
+            session=session,
+            occupied=True,
+            outcome="running",
+            worker_instance=None,
+        )
+
+    def _publish(self, key: UUID) -> None:
+        """Publish a committed relay before acknowledgement or dispatch, or deny."""
+        if not self._try_publish(key):
+            raise ServiceFault("journal_capture_pending")
+
+    def _try_publish(self, key: UUID) -> bool:
+        """Publish a committed relay; a failure leaves it pending for ``publish_due``."""
+        try:
+            self.store.session.publish(key)
+        except ServiceFault, OSError, SQLAlchemyError:
+            return False
+        return True
 
     def _session(self, connection: Connection, session: DecisionSession) -> dict[str, Any]:
         row = (
@@ -499,53 +772,232 @@ class DecisionStore:
             except ServiceFault:
                 result = failed_decision(job["role"], result.process)
             stopped = result.process is not None and result.process.worker_instance is not None
-            self._close(
+            closing = self._close(
                 connection,
                 row,
                 result.state,
                 stopped,
                 result.process.worker_instance if result.process is not None else None,
             )
+        if closing.captured:
+            # D2: the result reaches its consumer only after the published close.
+            # A lost close (D3, including decision 8's degraded D2) never yields
+            # a result; its relay is still published when custody allows.
+            published = closing.key is not None and self._try_publish(closing.key)
+            if not (closing.released and published):
+                result = failed_decision(job["role"], result.process)
         return result
 
-    @staticmethod
     def _close(
+        self,
         connection: Connection,
         row: dict[str, Any],
         outcome: str,
         stopped: bool,
         instance: str | None,
-    ) -> None:
-        job, session = row["job"], row["session"]
-        now = timestamp(datetime.now(UTC))
-        job.update(state="stopped" if stopped else "lost", updatedAt=now)
+    ) -> _Closing:
+        """Close a decision job under its row lock; only stop evidence frees the slot.
+
+        With capture inactive this is the legacy close. With capture active a
+        close with installed stop evidence is D2 (``decision_closed``) or, for
+        a launcher reconciliation, D4 (``decision_reconciled``). Without
+        evidence it is the mandatory D3 ``decision_lost`` close. If a D2 close
+        cannot be captured (custody loss, an unpublished chain or a refused
+        relay), decision 8 degrades it to D3: the session is revoked, the
+        stop observation is discarded, the slot stays occupied and the consumer
+        receives ``failed_decision``. A D4 failure is refused instead, so the
+        slot stays occupied.
+        """
+        if not self.store.session.active(connection):
+            job, session, evidence = _closed_records(
+                row,
+                stopped=stopped,
+                instance=instance,
+                clock=timestamp(datetime.now(UTC)),
+                observation=uuid4(),
+            )
+            self._write_close(connection, row["job_id"], job, session, evidence, outcome, instance)
+            return _Closing(captured=False, released=stopped)
         if stopped:
-            observation = uuid4()
-            never_started = instance is not None and instance.startswith(
-                ("runtime-never-started:", "launcher-never-started:")
+            operation: SessionOperation = (
+                "decision_reconciled" if outcome == "interrupted" else "decision_closed"
             )
-            evidence = dict(
-                observationId=str(observation),
-                agentId=job["agentId"],
-                jobId=job["jobId"],
-                supervisorId=str(row["holder"]),
-                generation=job["generation"],
-                observedAt=now,
-                state="never_started" if never_started else "stopped",
-                **({"launchClosed": True} if never_started else {"workerInstanceId": instance}),
+            try:
+                # The savepoint keeps a refused D2 from leaving partial SQL
+                # behind before it degrades to the D3 shape.
+                with connection.begin_nested():
+                    return self._close_stopped(connection, row, operation, outcome, instance)
+            except (ServiceFault, OSError, SQLAlchemyError, ValueError) as error:
+                if operation == "decision_reconciled":
+                    if isinstance(error, ValueError):
+                        raise ServiceFault("journal_invalid_request", 400) from None
+                    raise
+            outcome = failed_decision(row["job"]["role"]).state
+        return self._close_lost(connection, row, outcome)
+
+    def _close_stopped(
+        self,
+        connection: Connection,
+        row: dict[str, Any],
+        operation: SessionOperation,
+        outcome: str,
+        instance: str | None,
+    ) -> _Closing:
+        """Commit an ordinary D2/D4 close bound to the fully published D1 chain."""
+        job_id = row["job_id"]
+        chain = self.store.session.chain(connection, _FAMILY, job_id)
+        if chain is None:
+            # A job prepared before enrollment has no captured root.
+            raise ServiceFault("worker_launch_capture_required", 409)
+        chain.require_published()
+        root, parent = chain.link()
+        before = decision_job_state(row)
+        observation = derived_identity(job_id, f"decision-evidence:{operation}")
+
+        def closed(clock: str) -> tuple[dict[str, Any], dict[str, Any] | None, DecisionJobState]:
+            job, session, evidence = _closed_records(
+                row, stopped=True, instance=instance, clock=clock, observation=observation
             )
-            validate_record("SupervisorStopEvidence", evidence)
+            after_row = row | dict(
+                job=job, session=session, occupied=False, outcome=outcome, worker_instance=instance
+            )
+            return after_row, evidence, decision_job_state(after_row, evidence)
+
+        after_row, evidence, after = closed(timestamp(datetime.now(UTC)))
+        prepared = self.store.session.prepare(
+            connection,
+            operation,
+            job_id,
+            decision_change_key(job_id, operation),
+            before,
+            root=root,
+            parent_hash=parent,
+            proposal=after,
+        )
+        if prepared is None:
+            raise ServiceFault("journal_capture_pending")
+        if prepared.plan.proposal != after:
+            # Reuse the reserved clock of an interrupted earlier close exactly.
+            original = prepared.plan.proposal
+            if not isinstance(original, DecisionJobState) or original.stopEvidence is None:
+                raise ServiceFault("journal_conflict", 409)
+            after_row, evidence, after = closed(original.stopEvidence.observedAt)
+            if after != original:
+                raise ServiceFault("journal_conflict", 409)
+        self._write_close(
+            connection,
+            job_id,
+            after_row["job"],
+            after_row["session"],
+            evidence,
+            outcome,
+            instance,
+        )
+        self.store.session.save(connection, prepared, after)
+        return _Closing(captured=True, released=True, key=prepared.key)
+
+    def _close_lost(self, connection: Connection, row: dict[str, Any], outcome: str) -> _Closing:
+        """Commit the mandatory D3 close: revoke the session and keep the slot occupied.
+
+        It always commits. Without custody, an authenticated chain or a valid
+        relay it records a sticky gap instead, so slot reuse and retained
+        result reuse stay denied with the proof pending explicitly.
+        """
+        job_id = row["job_id"]
+        key = decision_change_key(job_id, "decision_lost")
+
+        def closed(clock: str) -> tuple[dict[str, Any], DecisionJobState]:
+            job, session, _ = _closed_records(
+                row, stopped=False, instance=None, clock=clock, observation=None
+            )
+            after_row = row | dict(
+                job=job, session=session, occupied=True, outcome=outcome, worker_instance=None
+            )
+            return after_row, decision_job_state(after_row)
+
+        after_row, after = closed(timestamp(datetime.now(UTC)))
+        prepared = None
+        try:
+            root, parent, deadline = self._lost_link(connection, job_id)
+            prepared = self.store.session.prepare(
+                connection,
+                "decision_lost",
+                job_id,
+                key,
+                decision_job_state(row),
+                root=root,
+                parent_hash=parent,
+                proposal=after,
+                deadline=deadline,
+            )
+            if prepared is not None and prepared.plan.proposal != after:
+                # Reuse the reserved clock of an interrupted earlier close; a
+                # proposal that still differs is recorded as a gap below.
+                original = prepared.plan.proposal
+                if isinstance(original, DecisionJobState) and original.revokedAt is not None:
+                    after_row, after = closed(original.revokedAt)
+        except ServiceFault, ValueError:
+            # A row or chain that cannot be described still commits the
+            # restriction; the gap keeps every dependent use denied.
+            prepared = None
+        self._write_close(
+            connection,
+            job_id,
+            after_row["job"],
+            after_row["session"],
+            None,
+            outcome,
+            None,
+        )
+        if prepared is None or prepared.plan.proposal != after:
+            self.store.session.retain_gap(connection, _FAMILY, job_id, key)
+            return _Closing(captured=True, released=False)
+        try:
+            self.store.session.save(connection, prepared, after)
+        except ServiceFault:
+            self.store.session.retain_gap(connection, _FAMILY, job_id, key)
+            return _Closing(captured=True, released=False)
+        return _Closing(
+            captured=True,
+            released=False,
+            key=prepared.key if prepared.receipt is not None else None,
+        )
+
+    def _lost_link(
+        self, connection: Connection, job_id: UUID
+    ) -> tuple[JobRootLink, str | None, float | None]:
+        """Name the D1 root of a lost close, or force a gap when it cannot be resolved.
+
+        A mandatory close may extend a pending or uncaptured root (it never
+        authorizes a dependent use). If the chain cannot be authenticated the
+        returned deadline has already elapsed, so ``prepare`` treats custody
+        as unavailable and the change commits with a gap.
+        """
+        try:
+            chain = self.store.session.chain(connection, _FAMILY, job_id)
+        except ServiceFault:
+            return JobRootLink(origin="decision_prepared", state="uncaptured"), None, 0.0
+        if chain is None:
+            return JobRootLink(origin="decision_prepared", state="uncaptured"), None, None
+        root, parent = chain.link()
+        return root, parent, None
+
+    @staticmethod
+    def _write_close(
+        connection: Connection,
+        job_id: UUID,
+        job: dict[str, Any],
+        session: dict[str, Any],
+        evidence: dict[str, Any] | None,
+        outcome: str,
+        instance: str | None,
+    ) -> None:
+        """Apply one close to the locked row; evidence exists only for a stopped job."""
+        if evidence is not None:
             connection.execute(
                 text("INSERT INTO control.worker_evidence VALUES (:id,CAST(:body AS jsonb))"),
-                {"id": observation, "body": rfc8785.dumps(evidence).decode()},
+                {"id": UUID(evidence["observationId"]), "body": rfc8785.dumps(evidence).decode()},
             )
-            job["supervisorEvidenceRef"] = {
-                "ownerAgentId": job["agentId"],
-                "artifactId": str(observation),
-            }
-        session.update(state="revoked", revokedAt=now)
-        validate_record("WorkerJob", job)
-        validate_record("JobSessionRecord", session)
         connection.execute(
             text(
                 "UPDATE control.decision_jobs SET job=CAST(:job AS jsonb),"
@@ -555,10 +1007,10 @@ class DecisionStore:
             dict(
                 job=rfc8785.dumps(job).decode(),
                 session=rfc8785.dumps(session).decode(),
-                occupied=not stopped,
+                occupied=evidence is None,
                 outcome=outcome,
                 instance=instance,
-                id=row["job_id"],
+                id=job_id,
             ),
         )
 
@@ -568,6 +1020,12 @@ class DecisionStore:
         Trusted development workers without independent stopping evidence remain
         occupied. An unavailable launcher cannot free capacity. No caller-supplied
         worker evidence is accepted by this boundary.
+
+        With session capture active this is D4: the close needs the published
+        D1 (and any D3) chain, it is refused while custody is unavailable or a
+        D3 gap exists (the slot stays occupied), and the call returns only
+        after its terminal is published. A repeated call on a closed job
+        reports that historical publication and never closes it again.
         """
         if self.launcher is None:
             raise ServiceFault("supervisor_stop_unknown")
@@ -579,6 +1037,16 @@ class DecisionStore:
             ("rootless-container:", "launcher-never-started:")
         ):
             raise ServiceFault("supervisor_stop_unknown")
+        with self.store.pools.control.begin() as connection:
+            captured = self.store.session.active(connection)
+        if captured:
+            # Resume committed relays of this row (D1/D3) without repeating
+            # their mutations; a failure leaves them pending and denies below.
+            try:
+                self.store.session.publish_scope(_FAMILY, invocation)
+            except ServiceFault, OSError, SQLAlchemyError:
+                pass
+        closing = None
         with self.store.pools.control.begin() as connection:
             self.policy._lock_authority(connection)
             row = (
@@ -592,4 +1060,9 @@ class DecisionStore:
             if row is None:
                 raise ServiceFault("not_found", 404)
             if row["occupied"]:
-                self._close(connection, dict(row), "interrupted", True, instance)
+                closing = self._close(connection, dict(row), "interrupted", True, instance)
+            else:
+                # An earlier close is acknowledged only once it is published.
+                self.store.session.require(connection, _FAMILY, invocation)
+        if closing is not None and closing.key is not None:
+            self._publish(closing.key)
