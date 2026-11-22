@@ -11,6 +11,7 @@ import hashlib
 import os
 import secrets
 import threading
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
@@ -48,11 +49,22 @@ from mycelial.services.recovery_records import (
     require_record,
     verify_record_transaction,
 )
+from mycelial.services.recovery_session_change_types import CapacityFacts
+from mycelial.services.recovery_session_changes import PUBLICATION_SECONDS, PreparedSession
 from mycelial.services.recovery_work import require_work_profile
 from mycelial.services.recovery_worker_checkpoint import publish_pending_checkpoint
+from mycelial.services.recovery_worker_interruption import (
+    INTERRUPT_BATCH,
+    INTERRUPT_PAGES,
+    JOB_FAMILY,
+    capacity_facts,
+    interrupt_key,
+    job_channel_state,
+)
 from mycelial.services.recovery_worker_launch import (
     LaunchProposal,
     PreparedLaunch,
+    job_root,
     propose_launch,
     publish_launch,
     publish_pending_launch,
@@ -140,6 +152,20 @@ class WorkerSession:
     token: str
     generation: int
     coordinator_generation: int
+
+
+@dataclass(frozen=True)
+class _InterruptionStep:
+    """One mandatory interruption between its reserved intent and its relay or gap.
+
+    ``prepared`` is ``None`` only when the closed facts or the job root could
+    not be represented; that interruption still commits and leaves a gap.
+    """
+
+    job_id: UUID
+    key: UUID
+    prepared: PreparedSession | None
+    capacity: CapacityFacts | None
 
 
 class WorkerStore:
@@ -1331,35 +1357,151 @@ class WorkerStore:
         )
 
     def interrupted(self, job_id: UUID | None = None) -> None:
-        """Revoke stale sessions and retain uncertainty/reservations; never relaunch blindly."""
+        """Revoke stale sessions and retain uncertainty/reservations; never relaunch blindly.
+
+        With ``job_id`` this is I1: the caller's own job after a post-dispatch
+        failure, an executor shutdown or a failed return. Every call also runs
+        I2, the restart sweep over active sessions of other holders. Each
+        revoked channel is a mandatory ``job_interrupted`` session change bound
+        to the original stable job and exact channel generation; it commits
+        even while custody is down, leaving a sticky gap (decision 6). The
+        sweep is bounded (decision 7): ``INTERRUPT_BATCH`` jobs per
+        transaction, ordered by job ID, and ``INTERRUPT_PAGES`` transactions
+        per call; a later poll continues with the same keys. Interruption
+        keeps running and return capacity and never proves stopping.
+        """
+        for _ in range(INTERRUPT_PAGES):
+            selected, keys = self._interrupt_batch(job_id)
+            self._publish_interruptions(keys)
+            if selected < INTERRUPT_BATCH:
+                break
+        if job_id is None:
+            self._sweep_staging()
+
+    def _interrupt_batch(self, job_id: UUID | None) -> tuple[int, list[UUID]]:
+        """Revoke one bounded page of channels in one transaction; return publishable keys."""
+        keys: list[UUID] = []
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
-            rows = connection.execute(
-                text(
-                    "SELECT * FROM control.worker_jobs WHERE session_active AND "
-                    "(holder<>:holder OR job_id=:id) FOR UPDATE"
-                ),
-                {"holder": self.holder, "id": job_id},
-            ).mappings()
+            # The caller's own job sorts first so I1 is never deferred behind
+            # a long sweep of other holders' sessions.
+            rows = list(
+                connection.execute(
+                    text(
+                        "SELECT * FROM control.worker_jobs WHERE session_active AND "
+                        "(holder<>:holder OR job_id=:id) "
+                        "ORDER BY (job_id=:id) IS TRUE DESC, job_id LIMIT :limit FOR UPDATE"
+                    ),
+                    {"holder": self.holder, "id": job_id, "limit": INTERRUPT_BATCH},
+                ).mappings()
+            )
             for row in rows:
-                now = timestamp(datetime.now(UTC))
-                self._revoke(connection, dict(row), "lost", now)
-                task, _ = self._task(connection, row["task_id"])
-                view = task["record"]
-                if view["lifecycle"] == "open":
-                    view.update(progress="recovering", waitReasons=[])
-                view["executionObservation"].update(state="unknown", observedAt=now)
-                view.update(revision=view["revision"] + 1, updatedAt=now)
-                if view["cancellation"]["state"] == "requested":
-                    view["cancellation"].update(state="unconfirmed", updatedAt=now)
-                self.work._save_task(connection, task)
-        if job_id is None:
-            self._sweep_staging()
+                key = self._interrupt(connection, dict(row))
+                if key is not None:
+                    keys.append(key)
+        return len(rows), keys
+
+    def _interrupt(self, connection: Connection, row: dict[str, Any]) -> UUID | None:
+        """Revoke one active channel as ``lost`` with its mandatory session change.
+
+        The before state is projected before any mutation, the owning SQL and
+        the relay (or gap) commit together, and the returned key, if any, is
+        published after commit. ``None`` means there is nothing to publish:
+        capture is inactive, or the change committed with a gap.
+        """
+        now = timestamp(datetime.now(UTC))
+        task, _ = self._task(connection, row["task_id"])
+        step = self._begin_interruption(connection, row, task)
+        self._revoke(connection, row, "lost", now)
+        view = task["record"]
+        if view["lifecycle"] == "open":
+            view.update(progress="recovering", waitReasons=[])
+        view["executionObservation"].update(state="unknown", observedAt=now)
+        view.update(revision=view["revision"] + 1, updatedAt=now)
+        if view["cancellation"]["state"] == "requested":
+            view["cancellation"].update(state="unconfirmed", updatedAt=now)
+        self.work._save_task(connection, task)
+        return self._complete_interruption(connection, step, row, task)
+
+    def _begin_interruption(
+        self, connection: Connection, row: dict[str, Any], task: dict[str, Any]
+    ) -> _InterruptionStep | None:
+        """Reserve mandatory intent before revoking; ``None`` keeps legacy behaviour.
+
+        The record names the job root and its published head (I1/I2), or the
+        unpublished or uncaptured root without a parent (I3). Facts that the
+        closed types cannot represent, or a root that does not authenticate,
+        never block the restriction: the change still commits with a gap.
+        """
+        capture = self.store.session
+        if not capture.active(connection):
+            return None
+        job_id = row["job_id"]
+        key = interrupt_key(job_id, row["job"]["generation"], row["session"]["sessionId"])
+        try:
+            capacity = capacity_facts(connection)
+            before = job_channel_state(row, task, capacity)
+            root, parent = job_root(self.store, connection, job_id).link()
+            prepared = capture.prepare(
+                connection, "job_interrupted", job_id, key, before, root=root, parent_hash=parent
+            )
+        except ServiceFault, ValueError, KeyError, TypeError:
+            # Unrepresentable legacy facts or an unauthenticated root still
+            # restrict, with the pending proof explicit (fail closed).
+            return _InterruptionStep(job_id, key, None, None)
+        if prepared is None:
+            return None
+        return _InterruptionStep(job_id, key, prepared, capacity)
+
+    def _complete_interruption(
+        self,
+        connection: Connection,
+        step: _InterruptionStep | None,
+        row: dict[str, Any],
+        task: dict[str, Any],
+    ) -> UUID | None:
+        """Commit the relay, or a durable gap, in the owning transaction."""
+        if step is None:
+            return None
+        capture = self.store.session
+        if step.prepared is None or step.capacity is None:
+            capture.retain_gap(connection, JOB_FAMILY, step.job_id, step.key)
+            return None
+        try:
+            capture.save(connection, step.prepared, job_channel_state(row, task, step.capacity))
+        except ServiceFault, ValueError, KeyError, TypeError:
+            # A mandatory restriction never rolls back because its proof failed.
+            capture.retain_gap(connection, JOB_FAMILY, step.job_id, step.key)
+            return None
+        return step.key if step.prepared.receipt is not None else None
+
+    def _publish_interruptions(self, keys: list[UUID]) -> None:
+        """Publish committed interruptions; a failure leaves them pending, never undone.
+
+        Interruption is a restriction, so it has no acknowledgement to hold
+        back. A relay that fails to publish stays pending: every dependent use
+        (reconciliation, continuation, cancellation settlement) stays denied
+        with ``journal_capture_pending`` until ``publish_due`` resumes it.
+        """
+        deadline = time.monotonic() + PUBLICATION_SECONDS
+        for key in keys:
+            try:
+                self.store.session.publish(key, deadline=deadline)
+            except ServiceFault, OSError, SQLAlchemyError:
+                continue
 
     def poll(self) -> None:
         """Observe readiness and start in durable owner order without waiting for completion."""
         self.interrupted()
+        try:
+            # Resume committed session relays (including interruptions) only
+            # after the mandatory restart sweep has run.
+            self.store.session.publish_due()
+        except ServiceFault, OSError:
+            # Pending proof keeps every dependent denied; scheduling continues
+            # and each new launch still needs its own custody.
+            pass
         publish_pending_stop(self.store)
         publish_pending_replacement(self.store)
         publish_pending_checkpoint(self.store)
