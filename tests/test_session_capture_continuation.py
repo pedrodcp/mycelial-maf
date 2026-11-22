@@ -19,7 +19,7 @@ import pytest
 import rfc8785
 
 from mycelial.services import recovery_continued_jobs as continued
-from mycelial.services.recovery_journal import WorkerReconcileStopPlan, canonical
+from mycelial.services.recovery_journal import WorkerReconcileStopPlan
 from mycelial.services.recovery_session_change_types import (
     CapacityFacts,
     ContinuationFacts,
@@ -61,7 +61,7 @@ class Job:
     def __post_init__(self) -> None:
         ids = continued.continuation_identities(self.checkpoint)
         self.ids = ids
-        self.job = {
+        self.job: dict[str, Any] = {
             "jobId": str(ids.job),
             "attemptId": self.attempt,
             "generation": 2,
@@ -70,7 +70,7 @@ class Job:
             "updatedAt": NOW,
             "completeBy": END,
         }
-        self.session = {
+        self.session: dict[str, Any] = {
             "sessionId": str(ids.session),
             "jobId": str(ids.job),
             "generation": 2,
@@ -163,7 +163,7 @@ class Session(SessionCapture):
     def relay(self, connection: Any, key: UUID) -> Any:
         return next((item for item in self.history if item.capsule.plan.changeId == str(key)), None)
 
-    def prepare(  # type: ignore[override]
+    def prepare(
         self, connection: Any, operation: Any, subject: UUID, key: UUID, before: Any, **links: Any
     ) -> PreparedSession:
         if self.outage:
@@ -479,7 +479,7 @@ def _interrupted(job: Job, session: Session, chain: Any) -> Any:
     root, parent = chain.link()
     plan = SessionChangePlan(
         operation="job_interrupted",
-        changeId=str(interrupt_key(job.ids.job, 2, job.session["sessionId"])),
+        changeId=str(interrupt_key(job.ids.job, 2, str(job.session["sessionId"]))),
         subjectId=str(job.ids.job),
         mandatory=True,
         root=root,
@@ -501,7 +501,7 @@ def test_reconciled_stop_binds_the_exact_published_interruption() -> None:
     connection = cast(Any, _Connection(_capacity(0, 1, 1)))
     chain = continued.continued_chain(_store(session), connection, job.ids.job)
     assert chain is not None and chain.head_hash == relay.terminal.recordHash
-    key = interrupt_key(job.ids.job, 2, job.session["sessionId"])
+    key = interrupt_key(job.ids.job, 2, str(job.session["sessionId"]))
     prepared = _begin(
         job,
         session,
@@ -570,7 +570,7 @@ def _first_lost(job: Job) -> tuple[Session, dict[str, Any], Any]:
     before = job.state(_capacity(0, 1, 1))
     plan = SessionChangePlan(
         operation="job_interrupted",
-        changeId=str(interrupt_key(job.ids.job, 1, job.session["sessionId"])),
+        changeId=str(interrupt_key(job.ids.job, 1, str(job.session["sessionId"]))),
         subjectId=str(job.ids.job),
         mandatory=True,
         root=launch,
@@ -631,7 +631,6 @@ def test_interrupt_binding_is_omitted_from_legacy_reconciliation_bindings() -> N
         _bound_interrupt(_store(Session([])), cast(Any, None), cast(Any, cap))
     cap.interruptRecordHash = None
     _bound_interrupt(_store(Session([])), cast(Any, None), cast(Any, cap))
-    assert canonical  # imported binding helper stays the one ticket 31 uses
 
 
 # -- K2 over a W2 checkpoint ---------------------------------------------------------------

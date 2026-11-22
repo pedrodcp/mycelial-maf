@@ -283,6 +283,50 @@ Recorded under the user's direction to proceed with the recommended option.
     `worker_evidence`, and the runtime role has no `DELETE`, `TRUNCATE` or
     `ALL` on them. Payload cleanup deletes only `payload.worker_checkpoints`.
 
+22. Decision 22 (WP2, K1): K1 reserves its plan without a `proposal`. An exact
+    retry after interrupted SQL re-reserves the identical plan (same key
+    `continuation_change_key(checkpointId)`, same derived job, session, result
+    and decision IDs, same `completeBy`) and commits with fresh creation
+    clocks. Reason: those clocks were never committed or observed, and binding
+    the full after-state would leave a continuation permanently stale once any
+    other task moved aggregate capacity.
+23. Decision 23 (WP2): continued-job identities are derived, never random: the
+    stop evidence ID `derived_identity(job, "stop-evidence:<generation>")`, the
+    W1 next session ID `derived_identity(job, "session:<generation+1>")` and
+    the W2 checkpoint ID from the job, generation and a digest of state,
+    profile and ledger. W1/W3/W4/W5 keys are
+    `uuid5(job, "<operation>:<generation>:<sessionId>")`; W2's is
+    `uuid5(checkpointId, "checkpoint_saved")`. Racing callers share one intent
+    and the owning row lock picks one SQL winner.
+24. Decision 24 (WP2, W4): when the original bound elapsed, a continued job's
+    return records `job_finished` (one running and one return hold released,
+    no pending place), since `job_returned` requires an open task.
+25. Decision 25 (WP2, W6 risk): every continued-job transition checks on the
+    source side that the owning row is exactly the latest published
+    after-state; only the untracked `starting`→`running` step is projected
+    back (state and `updatedAt` = session `issuedAt`). Session record,
+    identities, holder and coordinator generation must be unchanged and the
+    task may only advance. A head whose plan names an unpublished root (I3)
+    never authorizes a later transition.
+26. Decision 26 (WP2, I4, ticket 31 type addition): `WorkerReconcileStopPlan`
+    gains an optional `interruptRecordHash`, omitted when `None`, so earlier
+    bindings are unchanged. A first job's reconciled stop binds the published
+    `job_interrupted` record with key `interrupt_key(...)` and checks its
+    generation, session, `revokedAt` and digests. No custodian rule was added
+    for it: like the before digests, it is bound by the producer signature and
+    checked on the source side. A continued job's W5 names that record as its
+    parent instead.
+27. Decision 27 (WP2): ticket 31 verification follows a first job into
+    `worker_history` after K1 (stop, checkpoint creation and launch checks; the
+    returned pending place is then expected to be consumed).
+    `require_capacity_publication` joins launches by `job_id`, and covers
+    continued jobs through every pending W3/W4/W5 relay plus every current
+    stopped continued job (a published relay stays published).
+28. Decision 28 (WP2, K2): with capture active a continuation refuses `yielded`
+    stop evidence (no installed producer records it).
+29. Decision 29 (WP2, W2): `CheckpointState.chargedBytes` is the checkpoint's own
+    storage charge (8192 control bytes plus the state bytes), not the relay.
+
 WP3 (D1–D5) implementation decisions 30–36, each the fail-closed option:
 
 - Decision 30: with capture active, a close whose relay is pending or gapped still
