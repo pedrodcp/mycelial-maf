@@ -2,8 +2,8 @@
 
 from alembic import op
 
-revision = "0078_child_changes"
-down_revision = "0077_retention_metadata"
+revision = "0079_child_changes"
+down_revision = "0078_action_lifecycle"
 branch_labels = None
 depends_on = None
 

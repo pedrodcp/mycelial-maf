@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -27,6 +27,10 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.policy import PolicySnapshot, PolicyStore
+from mycelial.services.recovery_action_change_base import action_change_id
+from mycelial.services.recovery_action_changes import PreparedActionChange
+from mycelial.services.recovery_approval_change_types import ConfigurationApprovalClaimPlan
+from mycelial.services.recovery_first_bound import record_id
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -47,6 +51,7 @@ class ConfigurationClaimStore:
         self.store, self.authority = store, authority
         self.policy, self.approvals = PolicyStore(store), ApprovalStore(store)
         self._retention = ConfigurationRetention(store)
+        self.actions = store.actions
 
     def _recipient(
         self,
@@ -232,36 +237,118 @@ class ConfigurationClaimStore:
             raise ServiceFault("payload_too_large", 413)
         connection.execute(
             text(
-                "UPDATE control.configuration_claims SET record=CAST(:record AS jsonb) "
-                "WHERE claim_id=:claim"
+                "UPDATE control.configuration_claims SET record=CAST(:record AS jsonb),"
+                "recovery_action_change_id=:change WHERE claim_id=:claim"
             ),
-            {"claim": row["claim_id"], "record": encoded.decode()},
+            {
+                "claim": row["claim_id"],
+                "record": encoded.decode(),
+                "change": row["recovery_action_change_id"],
+            },
         )
         return record
 
+    @staticmethod
+    def _claim_digest(row: dict[str, Any]) -> str:
+        """Bind the spent decision while current retention can still shorten its view."""
+        record = row["record"]
+        return hashlib.sha256(
+            rfc8785.dumps(
+                [
+                    record["state"],
+                    record["claimId"],
+                    record["actionId"],
+                    record.get("approvalId"),
+                    record["recipientPrincipalId"],
+                    row["request_sha256"],
+                    str(row["policy_activation_id"]),
+                    row["policy_revision"],
+                    _timestamp(row["authority_ends_at"]),
+                ]
+            )
+        ).hexdigest()
+
     def _claim_approval(
         self, connection: Connection, row: dict[str, Any], snapshot: PolicySnapshot
-    ) -> None:
+    ) -> PreparedActionChange | None:
         if snapshot.decision.effect == "deny":
             row["record"]["state"] = "denied"
-            return
+            return None
         if snapshot.decision.effect == "allow":
             row["record"]["state"] = "claimed"
-            return
+            return None
         approval = row["approval_id"]
         if approval is None:
             raise ServiceFault("configuration_claim_unavailable", 403)
         binding = self._binding(row)
         seconds = self.policy.limits(connection)["approvalSeconds"]
+        claim = row["claim_id"]
         if row["record"]["state"] == "claimed":
             self.approvals.assert_consumed(
-                connection, approval, binding, row["claim_id"], approval_seconds=seconds
+                connection, approval, binding, claim, approval_seconds=seconds
             )
-        elif self.approvals.ready(connection, approval, binding):
-            self.approvals.consume(
-                connection, approval, binding, row["claim_id"], approval_seconds=seconds
+            return None
+        if not self.approvals.ready(connection, approval, binding):
+            return None
+
+        prepared = None
+        if self.actions.active(connection):
+            grant = self.approvals.consumption_plan(
+                connection, approval, binding, approval_seconds=seconds
             )
-            row["record"]["state"] = "claimed"
+            delete_by = datetime.fromisoformat(row["record"]["deleteBy"])
+            now = datetime.now(UTC)
+            if now >= min(delete_by, datetime.fromisoformat(grant.expiresAt)):
+                raise ServiceFault("configuration_claim_unavailable", 403)
+            plan = ConfigurationApprovalClaimPlan(
+                changeId=str(action_change_id(claim, "configuration_approval_claimed")),
+                subjectId=str(claim),
+                requestSha256=row["request_sha256"],
+                beforeSha256=self._claim_digest(row),
+                occurredAt=_timestamp(now),
+                claimId=str(claim),
+                actionId=str(row["action_id"]),
+                recipientPrincipalId=str(row["recipient_principal_id"]),
+                policyActivationId=str(row["policy_activation_id"]),
+                policyRevision=row["policy_revision"],
+                authorityEndsAt=_timestamp(row["authority_ends_at"]),
+                deleteBy=_timestamp(delete_by),
+                approval=grant,
+            )
+            prepared = self.actions.prepare(connection, plan)
+            if prepared is not None:
+                row["recovery_action_change_id"] = UUID(plan.changeId)
+        self.approvals.consume(connection, approval, binding, claim, approval_seconds=seconds)
+        row["record"]["state"] = "claimed"
+        return prepared
+
+    def _publish_claim(
+        self, identity: AuthenticatedIdentity, request: dict[str, Any], digest: str
+    ) -> None:
+        """Resume only the authenticated prior claim, with no new copy authority."""
+        with self.store.pools.control.begin() as connection:
+            require_schema(connection, runtime=True)
+            self._recipient(
+                connection, identity, request["networkId"], operation=request["operation"]
+            )
+            if not self.actions.active(connection):
+                return
+            existing = connection.execute(
+                text("""
+                    SELECT approval_id,recovery_action_change_id,request_sha256
+                    FROM control.configuration_claims
+                    WHERE recipient_principal_id=:recipient AND action_id=:action
+                """),
+                {"recipient": identity.principal_id, "action": UUID(request["actionId"])},
+            ).one_or_none()
+        if existing is None:
+            return
+        if existing.request_sha256 != digest:
+            raise ServiceFault("conflict", 409)
+        if existing.approval_id is not None:
+            self.approvals.publish(existing.approval_id)
+        if existing.recovery_action_change_id is not None:
+            self.actions.publish(existing.recovery_action_change_id)
 
     def claim(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Check current owner permission for this exact publication or backup action."""
@@ -271,12 +358,12 @@ class ConfigurationClaimStore:
             raise ServiceFault("payload_too_large", 413)
         if self.authority is None:
             raise ServiceFault("configuration_authority_unavailable")
+        # Bind the registered principal independently of caller fields.
+        digest = hashlib.sha256(
+            rfc8785.dumps({"request": request, "recipientPrincipalId": str(identity.principal_id)})
+        ).hexdigest()
         try:
-            with self.store.pools.control.begin() as connection:
-                require_schema(connection, runtime=True)
-                self._recipient(
-                    connection, identity, request["networkId"], operation=request["operation"]
-                )
+            self._publish_claim(identity, request, digest)
             local = UUID(self.store.settings.instance_id)
             permit = self.authority.verify(local, local)
             with self.store.pools.ordinary.begin() as connection:
@@ -288,13 +375,6 @@ class ConfigurationClaimStore:
                 )
                 self.authority.assert_current(connection, permit)
                 source = self._source(connection, request["configurationRef"])
-                # The principal is server-derived and enters the exact approval
-                # fingerprint; the JSON networkId never selects its recipient.
-                digest = hashlib.sha256(
-                    rfc8785.dumps(
-                        {"request": request, "recipientPrincipalId": str(identity.principal_id)}
-                    )
-                ).hexdigest()
                 facts = {
                     "/identity/ownerId": self.store.settings.owner_id,
                     "/identity/agentId": self.store.settings.instance_id,
@@ -333,6 +413,14 @@ class ConfigurationClaimStore:
                     ):
                         raise ServiceFault("configuration_claim_stale", 403)
                     row["record"] = dict(row["record"])
+                    if row["recovery_action_change_id"] is not None:
+                        self.actions.require(
+                            connection,
+                            "configuration_claims",
+                            row["claim_id"],
+                            change_id=row["recovery_action_change_id"],
+                            after_sha256=self._claim_digest(row),
+                        )
                     row["record"]["deleteBy"] = _timestamp(
                         min(
                             datetime.fromisoformat(row["record"]["deleteBy"]),
@@ -342,8 +430,14 @@ class ConfigurationClaimStore:
                 else:
                     now = datetime.now(UTC)
                     activation, _ = self.policy.current(connection, "policy")
-                    approval = uuid4() if snapshot.decision.effect == "require_approval" else None
-                    identifier = uuid4()
+                    owner = self.store.settings.instance_id
+                    key = [str(identity.principal_id), request["actionId"]]
+                    approval = (
+                        record_id("configuration_body", owner, ["copy_approval", *key])
+                        if snapshot.decision.effect == "require_approval"
+                        else None
+                    )
+                    identifier = record_id("configuration_body", owner, ["copy_claim", *key])
                     record = {
                         **request,
                         "claimId": str(identifier),
@@ -369,6 +463,7 @@ class ConfigurationClaimStore:
                         "approval_id": approval,
                         "authority_ends_at": source["delete_by"],
                         "created_at": now,
+                        "recovery_action_change_id": None,
                         "history_delete_by": pin_history(
                             connection, now, self.store.settings.history_retention_seconds
                         ),
@@ -396,11 +491,24 @@ class ConfigurationClaimStore:
                             "record": rfc8785.dumps(record).decode(),
                         },
                     )
-                self._claim_approval(connection, row, snapshot)
+                prepared = None
+                if existing is not None or row["approval_id"] is None:
+                    prepared = self._claim_approval(connection, row, snapshot)
                 self.authority.assert_current(connection, permit)
                 self.store.assert_identity_current(connection, identity)
                 if datetime.now(UTC) >= source["delete_by"]:
                     raise ServiceFault("configuration_expired", 410)
-                return self._save(connection, row)
+                result = self._save(connection, row)
+                if prepared is not None:
+                    grant_plan = prepared.plan.approval
+                    if grant_plan is None:
+                        raise ServiceFault("journal_capture_pending")
+                    grant = self.approvals.observe_consumption(
+                        connection, grant_plan, row["claim_id"]
+                    )
+                    self.actions.record(
+                        connection, prepared, self._claim_digest(row), approval=grant
+                    )
+                return result
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None

@@ -688,15 +688,20 @@ def work_environment(
             "1",
             {"const": "operator-selected-signal"},
         )
+    capture_root_action = isinstance(configuration, dict) and configuration.get(
+        "capture_root_action"
+    )
     if isinstance(configuration, dict) and configuration.get("capture_root"):
         # Ticket 46: an agent with a recovery journal profile captures its
-        # requester/goal-work child changes (``child``), and an approval-consuming
-        # requester claim uses the shared ``action``/``child`` capsule. A root
-        # registry without them refuses those appends as ``journal_forbidden``.
-        # ``capture_root_child`` is therefore implied by ``capture_root``.
-        journal = capture_work_service(
-            request, fixture, root_settings, ["accounting", "action", "child", "fencing"]
-        )
+        # requester/goal-work child changes (``child``); a root registry without
+        # it refuses those appends as ``journal_forbidden``, so
+        # ``capture_root_child`` is implied by ``capture_root``. Ticket 45's
+        # action capsule alone records an approval consumption, so ``action`` is
+        # registered only for an action journal (``capture_root_action``).
+        root_scopes = ["accounting", "child", "fencing"]
+        if capture_root_action:
+            root_scopes.append("action")
+        journal = capture_work_service(request, fixture, root_settings, root_scopes)
     provider_journal = None
     if isinstance(configuration, dict) and configuration.get("capture_provider"):
         provider_scopes = ["child", "fencing"]
@@ -714,7 +719,11 @@ def work_environment(
         provider_journal = capture_work_service(request, fixture, settings, provider_scopes)
     fixture.docker("stop", "--time", "1", base.service_container)
     base.service_container = start_service(
-        fixture, root_settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
+        fixture,
+        root_settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=journal,
+        action_journal=journal if capture_root_action else None,
     )
     container = start_service(
         fixture,

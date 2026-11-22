@@ -21,6 +21,8 @@ import pytest
 from sqlalchemy import Connection
 
 from mycelial.services import requester as requester_module
+from mycelial.services.recovery_action_change_base import RequesterActionChangePlan
+from mycelial.services.recovery_approval_consumption_types import ApprovalConsumptionPlan
 from mycelial.services.recovery_child_change_types import (
     AttemptState,
     ChildChangePlan,
@@ -68,7 +70,6 @@ class FakeChild:
         before: Any,
         *,
         mandatory: bool = False,
-        approval: UUID | None = None,
         proposal: Any = None,
         deadline: float | None = None,
     ) -> PreparedChild | None:
@@ -79,7 +80,6 @@ class FakeChild:
             changeId=str(key),
             subjectId=str(subject),
             mandatory=mandatory,
-            approvalId=None if approval is None else str(approval),
             before=before,
             proposal=proposal,
         )
@@ -179,9 +179,51 @@ class FakeBroker:
 class FakeApprovals:
     def __init__(self) -> None:
         self.consumed: list[tuple[UUID, UUID]] = []
+        self.observed: list[tuple[ApprovalConsumptionPlan, UUID]] = []
 
     def consume(self, connection: Any, approval: UUID, binding: Any, claim: UUID, **_: Any) -> None:
         self.consumed.append((approval, claim))
+
+    def consumption_plan(
+        self, connection: Any, approval: UUID, binding: Any, **_: Any
+    ) -> ApprovalConsumptionPlan:
+        return ApprovalConsumptionPlan(
+            approvalId=str(approval),
+            bindingSha256="b" * 64,
+            beforeRevision=1,
+            afterRevision=2,
+            beforeRecordSha256="d" * 64,
+            grantedAt=_clock(-30),
+            expiresAt=_clock(300),
+        )
+
+    def observe_consumption(
+        self, connection: Any, plan: ApprovalConsumptionPlan, claim: UUID
+    ) -> ApprovalConsumptionPlan:
+        self.observed.append((plan, claim))
+        return plan
+
+
+class FakeActions:
+    """Mirror ticket 45's action capture for the requester claim: stable plans, records."""
+
+    def __init__(self, *, active: bool = False) -> None:
+        self.on = active
+        self.plans: dict[str, RequesterActionChangePlan] = {}
+        self.recorded: list[tuple[RequesterActionChangePlan, str, Any]] = []
+
+    def active(self, connection: Any) -> bool:
+        return self.on
+
+    def prepare(self, connection: Any, plan: RequesterActionChangePlan) -> Any:
+        # An exact retry adopts the original planned clock, as ActionChanges does.
+        original = self.plans.setdefault(plan.changeId, plan)
+        if original.retry_binding() != plan.retry_binding():
+            raise ServiceFault("journal_conflict", 409)
+        return SimpleNamespace(plan=original)
+
+    def record(self, connection: Any, prepared: Any, after: str, *, approval: Any = None) -> None:
+        self.recorded.append((prepared.plan, after, approval))
 
 
 def _rows(
@@ -265,6 +307,7 @@ def _requester(
     *,
     child: FakeChild,
     replies: list[Any] | None = None,
+    actions: FakeActions | None = None,
 ) -> tuple[WorkRequester, FakeDatabase, FakeApprovals, Peer]:
     """Bind an owner instance to fake rows; only child wiring and ordering are real."""
     database = FakeDatabase(child)
@@ -273,7 +316,10 @@ def _requester(
     peer = Peer(replies or [])
     requester = object.__new__(WorkRequester)
     requester.store = SimpleNamespace(  # type: ignore[assignment]
-        child=child, pools=SimpleNamespace(ordinary=database)
+        child=child,
+        actions=actions or FakeActions(),
+        pools=SimpleNamespace(ordinary=database),
+        settings=SimpleNamespace(instance_id=str(uuid4())),
     )
     requester.approvals = approvals  # type: ignore[assignment]
     requester.peers = {attempt["provider_id"]: peer}  # type: ignore[assignment]
@@ -339,18 +385,72 @@ def test_dispatch_claim_is_published_before_the_https_send(
     assert plan.scopes == ["child"] and approvals.consumed == []
 
 
-def test_approval_consuming_claim_shares_one_action_and_child_capsule(
+def test_approved_claim_stays_in_the_child_scope_and_consumes_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Ticket 45 alone records approval use; the child N1 capsule never repeats it."""
     search, attempt = _rows(approval=True)
     child = FakeChild()
     requester, database, approvals, peer = _requester(monkeypatch, search, attempt, child=child)
     _send(requester, database, peer)
     (plan, state), *_ = child.relays.values()
-    assert plan.scopes == ["action", "child"]
-    assert plan.approvalId == attempt["record"]["approvalId"]
+    assert plan.scopes == ["child"] and plan.approvalId is None
     assert isinstance(state, AttemptState) and state.claimId is not None
-    assert approvals.consumed == [(UUID(plan.approvalId), UUID(state.claimId))]
+    assert state.approvalId == attempt["record"]["approvalId"]
+    assert approvals.consumed == [(UUID(attempt["record"]["approvalId"]), UUID(state.claimId))]
+
+
+def test_action_and_child_capsules_describe_the_same_spent_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With ticket 45's action capture active, N1 adopts its claim ID and clock."""
+    search, attempt = _rows(approval=True)
+    child = FakeChild()
+    actions = FakeActions(active=True)
+    requester, database, approvals, peer = _requester(
+        monkeypatch, search, attempt, child=child, actions=actions
+    )
+    _send(requester, database, peer)
+    ((action_plan, after, observed),) = actions.recorded
+    (plan, state), *_ = child.relays.values()
+    record = database.rows["attempt"]["record"]
+    assert isinstance(state, AttemptState)
+    assert state.claimId == action_plan.claimId == record["claimId"]
+    assert state.dispatchedAt == action_plan.occurredAt == record["dispatchedAt"]
+    assert database.rows["attempt"]["recovery_action_change_id"] == UUID(action_plan.changeId)
+    assert after == requester._claim_digest(record)
+    # One approval consumption, owned by the action capsule; none in the child plan.
+    assert plan.scopes == ["child"] and plan.approvalId is None
+    assert action_plan.approval is not None and observed == action_plan.approval
+    assert approvals.consumed == [(UUID(record["approvalId"]), UUID(record["claimId"]))]
+    assert [event for event, _ in child.events] == ["prepare", "save", "publish", "dispatch"]
+
+
+def test_child_claim_that_disagrees_with_the_action_claim_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A child intent from a legacy claim never pairs with a different action claim."""
+    search, attempt = _rows(approval=True)
+    child = FakeChild()
+    requester, database, approvals, peer = _requester(monkeypatch, search, attempt, child=child)
+    original_save = requester._save
+    calls = {"count": 0}
+
+    def interrupted(connection: Any, row: dict[str, Any], *, attempt: bool = False) -> None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise ServiceFault("storage_unavailable")
+        original_save(connection, row, attempt=attempt)
+
+    requester._save = interrupted  # type: ignore[method-assign]
+    with pytest.raises(ServiceFault, match="storage_unavailable"):
+        _send(requester, database, peer)
+    actions = FakeActions(active=True)
+    requester.store.actions = actions  # type: ignore[assignment]
+    with pytest.raises(ServiceFault, match="conflict"):
+        _send(requester, database, peer)
+    assert "claimId" not in database.rows["attempt"]["record"]
+    assert actions.recorded == [] and FakeBroker.instances[-1].dispatched == []
 
 
 def test_exact_retry_reuses_the_original_claim_and_dispatch_clock(

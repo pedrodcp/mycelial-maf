@@ -449,25 +449,25 @@ def test_journal_records_pin_child_owner_transaction_scope_and_entities() -> Non
         )
 
 
-def test_approval_claim_uses_one_action_and_child_capsule_only_for_dispatch() -> None:
+def test_approved_claim_stays_in_the_child_scope_and_never_consumes_the_approval() -> None:
+    """Ticket 45's action capsule is the only record of an approval consumption."""
     approval = _id()
     prepared = _prepared(_attempt(), approvalId=approval)
-    plan = _plan("dispatch_claimed", prepared, approvalId=approval)
-    assert plan.scopes == ["action", "child"]
-    assert [entity.family for entity in child_change_entities(plan)] == [
-        "work_attempts",
-        "approvals",
-    ]
+    plan = _plan("dispatch_claimed", prepared)
+    assert plan.scopes == ["child"]
+    assert [entity.family for entity in child_change_entities(plan)] == ["work_attempts"]
     chain = _Chain()
     intent = chain.append(_intent(plan), phase="intent")
     chain.append(
         ChildChangeCapsule(intentHash=intent.recordHash, plan=plan, after=_claimed(prepared)),
         phase="commit",
     )
-    with pytest.raises(ValidationError, match="child_approval_scope"):
-        _plan("attempt_prepared", _attempt(approvalId=approval), approvalId=approval)
-    with pytest.raises(ValidationError, match="child_approval_scope"):
-        _plan("dispatch_claimed", prepared, approvalId=_id())
+    for operation, before in (
+        ("dispatch_claimed", prepared),
+        ("attempt_prepared", _attempt(approvalId=approval)),
+    ):
+        with pytest.raises(ValidationError, match="child_approval_scope"):
+            _plan(operation, before, approvalId=approval)
 
 
 def test_binding_and_transaction_identity_are_deterministic() -> None:

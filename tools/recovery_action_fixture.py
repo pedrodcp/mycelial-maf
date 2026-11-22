@@ -35,7 +35,7 @@ _BROKER = """
 import hashlib,json,os,ssl,sys,time
 from datetime import datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID,uuid4
 from joserfc.jwk import RSAKey,ECKey
 from sqlalchemy import text
 from mycelial.broker import OperationManifest,OperationRegistry
@@ -55,6 +55,9 @@ value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':
     None if value.get('omitProfile') else '/producer/profile.json'})
+if value.get('captureActionChanges'):
+    settings=settings.model_copy(update={'recovery_action_journal_profile':
+        '/producer/profile.json'})
 if value.get('captureAccounting'):
     settings=settings.model_copy(update={'recovery_accounting_journal_profile':
         '/producer/profile.json'})
@@ -155,7 +158,7 @@ if value.get('gateIntent'):
         return result
     JournalClient.reserve_intent=controlled_reserve
 if (value.get('gateCommit') or value.get('interruptAfterTerminal')
-        or value.get('interruptBeforeTerminal')):
+        or value.get('interruptBeforeTerminal') or value.get('interruptActionChange')):
     # Inject loss/delay only at the approved public custody SDK boundary. The
     # original real signed RPC runs unless the source exits first; no receipt
     # or transaction outcome is fabricated.
@@ -165,6 +168,12 @@ if (value.get('gateCommit') or value.get('interruptAfterTerminal')
                              'first_retention_bound'}:
         raise ValueError('invalid_fixture_terminal_kind')
     def controlled_commit(client,receipt,capsule):
+        change_plan=getattr(capsule,'plan',None)
+        if (value.get('interruptActionChange')
+                and getattr(change_plan,'operation',None)==value['interruptActionChange']):
+            print(json.dumps({'interruptedActionChange':change_plan.operation,
+                              'actionId':change_plan.subjectId}),flush=True)
+            os._exit(8)
         selected=terminal_kind is None or capsule.kind==terminal_kind
         if value.get('captureKind') and capsule.kind=='first_retention_bound':
             selected=selected and capsule.boundPlan.recordRef.recordKind==value['captureKind']
@@ -211,18 +220,71 @@ try:
                 'sha256':retained.origin_ref['sha256']}
     broker=ProtectedBroker(store,OperationRegistry((manifest,)),http,authority=authority,
         context_authority=context,secret_resolver=lambda handle:
-            'synthetic-secret' if handle=='ledger' else None,compatibility_only=True,
+            'synthetic-secret' if handle=='ledger' and not value.get('omitActionCredential')
+            else None,compatibility_only=True,
         retain_result=retain_result if value.get('retainResult') else None)
     if gate:
         Path('/gate/'+gate+'-ready').touch(mode=0o600)
         wait_flag(gate+'-start',60)
-    if value.get('operation')=='resume':
+    if value.get('operation')=='configurePolicy':
+        from mycelial.policy import definition_reference
+        identity=AuthenticatedIdentity(UUID(int=301),UUID(settings.instance_id),'harness','fresh')
+        with pools.control.begin() as connection:
+            activation,body=broker.policy.current(connection,'policy')
+        body['name']='broker-'+uuid4().hex
+        body['rules'][0]['effect']=value['policyEffect']
+        broker.policy.register(identity,json.dumps({
+            'commandId':str(uuid4()),'kind':'policy','body':body}).encode())
+        broker.policy.change(identity,json.dumps({
+            'commandId':str(uuid4()),'expectedRevision':activation['revision'],'kind':'policy',
+            'definitionRef':definition_reference(body),'command':'activate'}).encode())
+        print(json.dumps({'configured':True}))
+        raise SystemExit(0)
+    if value.get('operation')=='grantApproval':
+        identity=AuthenticatedIdentity(UUID(value['ownerPrincipalId']),UUID(settings.instance_id),
+            'harness','fresh')
+        approval=UUID(value['approvalId'])
+        result=broker.approvals.change(identity,approval,json.dumps({
+            'commandId':str(uuid4()),'approvalId':str(approval),
+            'expectedRevision':value['expectedRevision'],'command':'grant'}).encode())
+        print(json.dumps({'state':result['state']}))
+        raise SystemExit(0)
+    if value.get('operation') in {'reconcileEffect','actionLedger'}:
+        from types import SimpleNamespace
+        from mycelial.services.recovery import ExecutionRecovery
+        def fence(connection,expected):
+            # This installed recovery adapter has its own source fence. The old
+            # worker token is intentionally unavailable after an interrupted send.
+            broker._lock(connection)
+            generation=connection.execute(text(
+                'SELECT generation FROM control.coordinator WHERE singleton')).scalar_one()
+            if expected is not None and generation!=expected:
+                raise ServiceFault('coordinator_fenced')
+            return generation
+        work=SimpleNamespace(policy=broker.policy,fence=fence)
+        workers=SimpleNamespace(store=store,work=work,broker=broker)
+        recovery=ExecutionRecovery(workers,compatibility_only=True)
+        if value['operation']=='reconcileEffect':
+            recovery.reconcile_action(UUID(value['actionId']),value['adapterRef'],
+                value['parametersSha256'],value['receipt'])
+            print(json.dumps({'reconciled':True}))
+        else:
+            with pools.ordinary.begin() as connection:
+                fence(connection,None)
+                _,refs=recovery.ledger(connection,UUID(value['taskId']))
+            print(json.dumps({'receiptRefs':refs}))
+        raise SystemExit(0)
+    if value.get('operation')=='inspect':
+        result=broker.inspect(value['session'],UUID(value['actionId']))
+    elif value.get('operation')=='resume':
         result=broker.resume_approval(value['session'],UUID(value['actionId']))
     else:
         result=broker.execute(value['session'],value['actionKey'],value['adapterRef'],
             '/effects/add',{'amount':1},parameters_ref=value['parametersRef'])
     response={'actionId':result.intent['actionId'],'state':result.intent['state'],
               'receipt':result.receipt}
+    if value.get('operation')=='inspect' and 'approvalRef' in result.intent:
+        response['approvalRef']=result.intent['approvalRef']
     if value.get('retainResult'):
         response['resultAvailable']=result.result_available
     print(json.dumps(response))
@@ -353,7 +415,11 @@ def action_as_producer(
     )
     allowed = (
         {0, 7, 8}
-        if request.get("interruptAfterTerminal") or request.get("interruptBeforeTerminal")
+        if (
+            request.get("interruptAfterTerminal")
+            or request.get("interruptBeforeTerminal")
+            or request.get("interruptActionChange")
+        )
         else {0, 7}
     )
     if result.returncode not in allowed or len(result.stdout.encode()) > 65536:

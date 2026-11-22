@@ -440,7 +440,7 @@ class ChildChangePlan(BaseModel):
 
     @property
     def scopes(self) -> list[Literal["action", "child"]]:
-        """Use the shared action/child capsule only for an approval-consuming claim."""
+        """Return the child scope; approval consumption is ticket 45's action capsule."""
         return ["action", "child"] if self.approvalId is not None else ["child"]
 
     @model_validator(mode="after")
@@ -456,11 +456,10 @@ class ChildChangePlan(BaseModel):
                 raise ValueError("child_before_type")
             if _subject(self.before) != self.subjectId:
                 raise ValueError("child_subject_mismatch")
-        if self.approvalId is not None and (
-            self.operation != "dispatch_claimed"
-            or not isinstance(self.before, AttemptState)
-            or self.before.approvalId != self.approvalId
-        ):
+        if self.approvalId is not None:
+            # Ticket 45's action capsule is the only record of an approval
+            # consumption, so a child plan never claims the action scope or
+            # consumes an approval a second time.
             raise ValueError("child_approval_scope")
         if _canonical_size(self) > MAX_PLAN_BYTES:
             raise ValueError("child_plan_too_large")
@@ -587,7 +586,7 @@ def _validate_attempt(
             or used != 1
             or after.termsSha256 != before.termsSha256
             or after.approvalId != before.approvalId
-            or approval != before.approvalId
+            or approval is not None
         ):
             raise ValueError("child_attempt_dispatch")
     elif operation == "decision_observed":

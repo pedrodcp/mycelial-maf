@@ -29,7 +29,17 @@ from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.policy import PolicySnapshot, PolicyStore
+from mycelial.services.recovery_broker_change_types import BrokerActionChangePlan
+from mycelial.services.recovery_broker_changes import (
+    broker_proposal_digest,
+    broker_receipt_digest,
+    prepare_broker_outcome,
+    prepare_broker_proposal,
+    publish_broker_history,
+    require_broker_proposal,
+)
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_policy import activation_slot
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
@@ -233,10 +243,9 @@ class ProtectedBroker:
         }
         snapshot = self.policy.decide(connection, "action.execute", facts)
         approval_ref = intent.get("approvalRef")
-        if phase == "propose":
-            if snapshot.decision.effect == "deny":
-                raise ServiceFault("policy_denied", 403)
-        elif approval_ref is not None:
+        if snapshot.decision.effect == "deny":
+            raise ServiceFault("policy_denied", 403)
+        if phase != "propose" and approval_ref is not None:
             if snapshot.decision.effect != "require_approval":
                 raise ServiceFault("approval_path_changed", 403)
             if phase == "dispatch":
@@ -250,7 +259,7 @@ class ProtectedBroker:
                     approval_seconds=limits["approvalSeconds"],
                 )
                 deadline = min(deadline, expiry)
-        else:
+        elif phase != "propose":
             self.policy.assert_current(connection, snapshot)
         if permit is not None:
             if self.authority is None or {agent for agent, _ in permit.members} != {
@@ -507,7 +516,11 @@ class ProtectedBroker:
         with self.store.pools.ordinary.begin() as connection:
             self._lock(connection)
             context = self._context(connection, session)
-            result, body, _ = self._owned(connection, context, actual)
+            result, body, row = self._owned(connection, context, actual)
+            require_broker_proposal(self.store, connection, row)
+            approval = result.intent.get("approvalRef")
+            if approval is not None:
+                self.approvals.require_publication(connection, UUID(approval))
         if "approvalRef" in result.intent:
             return result
         return self._dispatch(session, actual, body, self.registry.resolve(adapter_ref))
@@ -560,22 +573,31 @@ class ProtectedBroker:
                     connection, context, key_sha, request_sha, pending_snapshot=True
                 )
             if retained is not None:
-                from mycelial.services.recovery_action import (
-                    ActionClaimCapture,
-                    ActionObservationCapture,
-                )
-
-                # A retry can finish historical custody, but cannot repeat the
-                # business mutation, dispatch, or an uncertain external effect.
-                ActionClaimCapture(self).publish_existing(UUID(retained.intent["actionId"]))
-                ActionObservationCapture(self).publish_existing(UUID(retained.intent["actionId"]))
+                # Finish historical custody. A spent claim never gets another send.
+                self._publish_retained(retained)
                 with self.store.pools.ordinary.begin() as connection:
                     self._lock(connection)
                     context = self._context(connection, session)
                     current = self._retained(connection, context, key_sha, request_sha)
                     if current is None:
                         raise ServiceFault("not_found", 404)
-                    return current
+                    identifier = UUID(current.intent["actionId"])
+                    row = self._control_row(connection, identifier)
+                    if (
+                        row["recovery_proposal_id"] is None
+                        or row["claim_id"] is not None
+                        or row["receipt"] is not None
+                        or row["result_sha256"] is not None
+                        or not current.content_available
+                        or "approvalRef" in current.intent
+                        or current.intent["jobId"] != context.job["jobId"]
+                        or current.intent["generation"] != context.job["generation"]
+                    ):
+                        return current
+                    # An interrupted publication can leave the original proposal
+                    # complete without any claim. Resume only that exact action.
+                    _, body, _ = self._read(connection, identifier)
+                return self._dispatch(session, identifier, body, self.registry.resolve(adapter_ref))
             manifest = self.registry.resolve(adapter_ref)
             manifest.destination(path)
             validate_instance(manifest.input_schema, normal)
@@ -655,6 +677,30 @@ class ProtectedBroker:
                 )
                 if _preparing:
                     return admission
+                source_row = dict(
+                    action_id=identifier,
+                    job_id=UUID(context.job["jobId"]),
+                    generation=context.job["generation"],
+                    task_id=UUID(context.job["context"]["taskRef"]["taskId"]),
+                    operation_id=UUID(context.job["context"]["operationId"]),
+                    action_key_sha256=key_sha,
+                    request_sha256=request_sha,
+                    body_sha256=hashlib.sha256(encoded).hexdigest(),
+                )
+                bind_quota_owner(connection, uuid5(identifier, "broker-action"), request_sha)
+                captured = prepare_broker_proposal(
+                    self.store, connection, source_row, intent, snapshot
+                )
+                if captured is not None:
+                    plan = captured.plan
+                    if not isinstance(plan, BrokerActionChangePlan) or plan.occurredAt is None:
+                        raise ServiceFault("journal_capture_pending")
+                    now = plan.occurredAt
+                    intent.update(createdAt=now, updatedAt=now)
+                    encoded = rfc8785.dumps(body)
+                    source_row["body_sha256"] = hashlib.sha256(encoded).hexdigest()
+                    if source_row["body_sha256"] != plan.bodySha256:
+                        raise ServiceFault("action_capture_stale", 409)
                 complete_record(
                     self.store,
                     connection,
@@ -667,7 +713,6 @@ class ProtectedBroker:
                 )
                 # Reserve future result/receipt capacity before any dispatch. Later
                 # failures can record uncertainty without growing unreserved storage.
-                bind_quota_owner(connection, uuid5(identifier, "broker-action"), request_sha)
                 charge(connection, 2048, len(encoded) + 1048576 + 4096)
                 connection.execute(
                     text(
@@ -679,8 +724,9 @@ class ProtectedBroker:
                 connection.execute(
                     text(
                         "INSERT INTO control.broker_actions(action_id,job_id,task_id,operation_id,"
-                        "generation,action_key_sha256,request_sha256,body_sha256) "
-                        "VALUES (:id,:job,:task,:operation,:generation,:key,:request,:body)"
+                        "generation,action_key_sha256,request_sha256,body_sha256,"
+                        "recovery_proposal_id) VALUES "
+                        "(:id,:job,:task,:operation,:generation,:key,:request,:body,:capture)"
                     ),
                     {
                         "id": identifier,
@@ -690,7 +736,8 @@ class ProtectedBroker:
                         "operation": UUID(context.job["context"]["operationId"]),
                         "key": key_sha,
                         "request": request_sha,
-                        "body": hashlib.sha256(encoded).hexdigest(),
+                        "body": source_row["body_sha256"],
+                        "capture": UUID(captured.plan.changeId) if captured is not None else None,
                     },
                 )
                 bind_journal(
@@ -707,6 +754,10 @@ class ProtectedBroker:
                         approval,
                         self._approval_binding(connection, context, body),
                         snapshot,
+                    )
+                if captured is not None:
+                    self.store.actions.record(
+                        connection, captured, broker_proposal_digest(source_row)
                     )
             return identifier
         except SQLAlchemyError:
@@ -762,37 +813,112 @@ class ProtectedBroker:
         if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:
             raise ServiceFault("execution_boundary_unavailable", 403)
         try:
-            dispatch: tuple[dict[str, Any], OperationManifest] | None = None
+            self._refuse_closed_approval(session, identifier)
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
-                record, body, row = self._owned(connection, context, identifier)
-                from mycelial.services.recovery_action import require_action_publication
-
-                if row["claim_id"] is None and row["result_sha256"] is None:
-                    require_action_publication(self.store, connection, identifier)
-                    if "approvalRef" not in record.intent:
-                        raise ServiceFault("approval_unavailable", 403)
-                    dispatch = (body, self.registry.resolve(record.intent["adapterRef"]))
-            if dispatch is not None:
-                return self._dispatch(session, identifier, *dispatch)
-            from mycelial.services.recovery_action import (
-                ActionClaimCapture,
-                ActionObservationCapture,
-            )
-
+                original, original_body, _ = self._owned(connection, context, identifier)
             # Resume may complete the original committed claim's publication,
             # never consume its grant or dispatch again. No SQL lock spans RPC.
-            ActionClaimCapture(self).publish_existing(identifier)
-            ActionObservationCapture(self).publish_existing(identifier)
-            with self.store.pools.ordinary.begin() as connection:
-                self._lock(connection)
-                context = self._context(connection, session)
-                current = self._owned(connection, context, identifier)[0]
-                require_action_publication(self.store, connection, identifier)
-                return current
+            try:
+                self._publish_retained(original)
+                with self.store.pools.ordinary.begin() as connection:
+                    self._lock(connection)
+                    context = self._context(connection, session)
+                    record, body, row = self._owned(connection, context, identifier)
+                    self._require_retained(connection, record)
+                    if any(
+                        row[key] is not None for key in ("claim_id", "receipt", "result_sha256")
+                    ):
+                        return record
+                    if "approvalRef" not in record.intent:
+                        raise ServiceFault("approval_unavailable", 403)
+                    manifest = self.registry.resolve(record.intent["adapterRef"])
+            except ServiceFault as error:
+                self._refuse_closed_approval(session, identifier)
+                self._retain_claim_refusal(identifier, original_body, error, resume_session=session)
+                raise
+            return self._dispatch(session, identifier, body, manifest)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    def _refuse_closed_approval(self, session: object, identifier: UUID) -> None:
+        """Keep a local refusal available before proposal and private-history proof."""
+        with self.store.pools.ordinary.begin() as connection:
+            if not self.store.actions.active(connection):
+                return
+            self._lock(connection)
+            context = self._context(connection, session)
+            job = context.job
+            binding = job["context"]
+            needs_receipt = connection.execute(
+                text(
+                    "SELECT receipt IS NULL FROM control.broker_actions "
+                    "WHERE action_id=:id AND job_id=:job "
+                    "AND task_id=:task AND operation_id=:operation AND generation=:generation "
+                    "AND state='recorded' AND claim_id IS NULL AND claimed_at IS NULL "
+                    "AND result_sha256 IS NULL AND response_status IS NULL "
+                    "AND (receipt IS NULL OR (receipt->>'outcome'='failed' "
+                    "AND receipt->>'effectState'='confirmed_not_applied')) FOR UPDATE"
+                ),
+                {
+                    "id": identifier,
+                    "job": UUID(job["jobId"]),
+                    "task": UUID(binding["taskRef"]["taskId"]),
+                    "operation": UUID(binding["operationId"]),
+                    "generation": job["generation"],
+                },
+            ).scalar_one_or_none()
+            if needs_receipt is None:
+                return
+            approval_id = record_id(
+                "broker_action", self.store.settings.instance_id, f"{identifier}/approval"
+            )
+            row = self._local_approval(connection, approval_id, identifier)
+            if row is None:
+                return
+            retained = row["record"]["binding"]
+            if (
+                retained["operationKind"] != "action.execute"
+                or retained["context"] != binding
+                or not self._approval_closed(connection, row)
+            ):
+                return
+        proof_fault = None
+        if row["record"]["state"] in {"pending", "granted"}:
+            try:
+                self.approvals.persist_denials({approval_id})
+            except ServiceFault as error:
+                if not capture_unavailable(error):
+                    raise
+                # Approval SQL can commit while its publication stays pending.
+                # Keep the broker's own mandatory refusal independent of that proof.
+                proof_fault = error
+        if needs_receipt:
+            # The receipt transaction also rechecks that no claim has been spent.
+            self._finish(identifier, None, "failed", "confirmed_not_applied", None)
+            raise proof_fault or ServiceFault("approval_unavailable", 403)
+        if proof_fault is not None:
+            raise proof_fault
+
+    def _publish_retained(self, record: BrokerRecord) -> None:
+        from mycelial.services.recovery_action import ActionClaimCapture, ActionObservationCapture
+
+        identifier = UUID(record.intent["actionId"])
+        publish_broker_history(self, identifier)
+        approval = record.intent.get("approvalRef")
+        if approval is not None:
+            self.approvals.publish(UUID(approval))
+        ActionClaimCapture(self).publish_existing(identifier)
+        ActionObservationCapture(self).publish_existing(identifier)
+
+    def _require_retained(self, connection: Connection, record: BrokerRecord) -> None:
+        from mycelial.services.recovery_action import require_action_publication
+
+        require_action_publication(self.store, connection, UUID(record.intent["actionId"]))
+        approval = record.intent.get("approvalRef")
+        if approval is not None:
+            self.approvals.require_publication(connection, UUID(approval))
 
     def _retained(
         self,
@@ -822,18 +948,145 @@ class ProtectedBroker:
             return None
         if row["request_sha256"] != request_sha:
             raise ServiceFault("conflict", 409)
-        from mycelial.services.recovery_action import require_action_publication
-
         # Only execute's first internal snapshot can defer this check. It
         # publishes outside SQL, then reauthenticates and reads with this gate.
+        result = self._read(connection, row["action_id"])[0]
         if not pending_snapshot:
-            require_action_publication(self.store, connection, row["action_id"])
-        return self._read(connection, row["action_id"])[0]
+            self._require_retained(connection, result)
+        return result
 
     def _permit(self, body: dict[str, Any]) -> MembershipPermit:
         if self.authority is None:
             raise ServiceFault("membership_authority_unavailable", 403)
         return self.authority.verify(self.agent, UUID(body["peerAgentId"]))
+
+    def _retain_claim_refusal(
+        self,
+        identifier: UUID,
+        body: dict[str, Any],
+        error: ServiceFault,
+        *,
+        resume_session: object | None = None,
+    ) -> None:
+        """Keep a definite original no-send decision separate from pending authority."""
+        if self.store.settings.recovery_action_journal_profile is None:
+            return
+        terminal = {"authority_expired", "membership_removed", "policy_denied"}
+        if resume_session is None:
+            if error.code not in terminal | {
+                "approval_path_changed",
+                "approval_unavailable",
+                "journal_capture_pending",
+                "membership_not_approved",
+                "policy_unavailable",
+            }:
+                return
+        elif "approvalRef" not in body.get("intent", {}) or not (
+            error.code.startswith("journal_") or error.code == "approval_unavailable"
+        ):
+            return
+        with self.store.pools.ordinary.begin() as connection:
+            self._lock(connection)
+            row = self._control_row(connection, identifier)
+            if (
+                row["claim_id"] is not None
+                or row["receipt"] is not None
+                or row["result_sha256"] is not None
+                or row["body_sha256"] != _digest(body)
+            ):
+                return
+            require_broker_proposal(self.store, connection, row, fresh=True)
+            denied = (
+                self._resume_restriction(connection, resume_session, identifier, body)
+                if resume_session is not None
+                else error.code in terminal or self._authority_closed(connection, body, error.code)
+            )
+        if denied:
+            # Recheck the absent claim in the receipt's own locked transaction.
+            # An independently pending dispatch intent remains untouched.
+            self._finish(identifier, None, "failed", "confirmed_not_applied", None)
+
+    def _resume_restriction(
+        self, connection: Connection, session: object, identifier: UUID, body: dict[str, Any]
+    ) -> bool:
+        """Recheck local denial without publishing or spending a pending grant."""
+        context = self._context(connection, session)
+        original = body["intent"]
+        if (
+            original["jobId"] != context.job["jobId"]
+            or original["generation"] != context.job["generation"]
+            or self._owned(connection, context, identifier)[1] != body
+        ):
+            return False
+        if self._authority_closed(connection, body, "approval_unavailable"):
+            return True
+        try:
+            self._guard(connection, context, body, phase="claim")
+        except ServiceFault as error:
+            return error.code in {"authority_expired", "policy_denied"}
+        return False
+
+    def _authority_closed(self, connection: Connection, body: dict[str, Any], code: str) -> bool:
+        """Recognize explicit restriction instead of consuming a stale or pending proof."""
+        if code == "membership_not_approved":
+            return bool(
+                connection.execute(
+                    text(
+                        "SELECT EXISTS(SELECT 1 FROM control.membership_observations "
+                        "WHERE agent_id IN (:local,:peer) AND state IN ('suspended','removed'))"
+                    ),
+                    {"local": self.agent, "peer": UUID(body["peerAgentId"])},
+                ).scalar_one()
+            )
+        if code in {"journal_capture_pending", "policy_unavailable"}:
+            slot = activation_slot(connection, "policy")
+            return slot is not None and slot["record"]["state"] == "revoked"
+        approval = body["intent"].get("approvalRef")
+        if approval is None:
+            return False
+        row = self._local_approval(connection, UUID(approval), UUID(body["intent"]["actionId"]))
+        return row is not None and self._approval_closed(connection, row)
+
+    def _local_approval(
+        self, connection: Connection, approval: UUID, action: UUID
+    ) -> dict[str, Any] | None:
+        """Read only the immutable control binding for an exact unspent approval."""
+        try:
+            row = self.approvals._load(connection, approval)
+        except ServiceFault as error:
+            if error.code in {"not_found", "approval_unavailable"}:
+                return None
+            raise
+        record = row["record"]
+        if (
+            row["action_id"] != action
+            or record["approvalId"] != str(approval)
+            or record["binding"]["actionId"] != str(action)
+            or row["consumed_claim_id"] is not None
+            or record["state"] == "consumed"
+        ):
+            return None
+        return row
+
+    @staticmethod
+    def _approval_closed(connection: Connection, row: dict[str, Any]) -> bool:
+        """Use local policy only to confirm an irreversible restriction."""
+        record = row["record"]
+        slot = activation_slot(connection, "policy")
+        if slot is not None and slot["record"]["state"] in {"active", "revoked"}:
+            current = slot["record"]
+            if (
+                current["state"] == "revoked"
+                or current["activationId"] != str(row["policy_activation_id"])
+                or current["revision"] != row["policy_revision"]
+                or current["definitionRef"] != record["binding"]["policyRef"]
+            ):
+                return True
+        expiry = record.get("expiresAt", record["binding"]["authorityEndsAt"])
+        return record["state"] in {"denied", "revoked", "expired"} or (
+            record["state"] in {"pending", "granted"}
+            and datetime.now(UTC) >= datetime.fromisoformat(expiry)
+        )
 
     def _dispatch(
         self, session: object, identifier: UUID, body: dict[str, Any], manifest: OperationManifest
@@ -841,12 +1094,13 @@ class ProtectedBroker:
         from mycelial.services.recovery_action import ActionClaimCapture, require_action_profile
 
         recovery = ActionClaimCapture(self)
-        prepared = recovery.prepare(session, identifier, body)
-        publication_complete = prepared is None
+        publication_complete = False
         claim: UUID | None = None
         committed = False
         response_status = None
         try:
+            prepared = recovery.prepare(session, identifier, body)
+            publication_complete = prepared is None
             permit = self._permit(body)
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
@@ -867,6 +1121,7 @@ class ProtectedBroker:
 
                     require_action_publication(self.store, connection, identifier)
                     return record
+                require_broker_proposal(self.store, connection, row, fresh=True)
                 deadline, snapshot, approval_seconds = self._guard(
                     connection, context, body, permit, phase="claim"
                 )
@@ -986,6 +1241,8 @@ class ProtectedBroker:
         except DispatchDenied:
             return self._finish(identifier, claim, "failed", "confirmed_not_applied", None)
         except (ServiceFault, ValueError, TypeError) as error:
+            if not committed and isinstance(error, ServiceFault):
+                self._retain_claim_refusal(identifier, body, error)
             if not publication_complete or (
                 isinstance(error, ServiceFault)
                 and (
@@ -1126,7 +1383,18 @@ class ProtectedBroker:
                     return self._read(connection, identifier)[0]
                 except ServiceFault:
                     return self._control_record(row, "unavailable")
-            if prepared is None and require_action_profile(self.store, connection):
+            supplemental = (
+                prepare_broker_outcome(
+                    self.store, connection, row, outcome, effect, response_status
+                )
+                if prepared is None
+                else None
+            )
+            if (
+                prepared is None
+                and supplemental is None
+                and require_action_profile(self.store, connection)
+            ):
                 # Another producer may enroll after legacy preparation commits.
                 # Its earlier decision never authorizes an uncaptured receipt.
                 raise ServiceFault("journal_capture_pending")
@@ -1139,6 +1407,15 @@ class ProtectedBroker:
                 effectState=effect,
                 evidenceRefs=[],
             )
+            if supplemental is not None:
+                plan = supplemental.plan
+                if (
+                    not isinstance(plan, BrokerActionChangePlan)
+                    or plan.observation is None
+                    or plan.occurredAt is None
+                ):
+                    raise ServiceFault("journal_capture_pending")
+                receipt.update(receiptId=plan.observation.receiptId, observedAt=plan.occurredAt)
             validate_record("ActionReceipt", receipt)
             result_sha = None
             if capture_gap:
@@ -1208,7 +1485,8 @@ class ProtectedBroker:
             connection.execute(
                 text(
                     "UPDATE control.broker_actions SET receipt=CAST(:receipt AS jsonb),"
-                    "response_status=:status,result_sha256=:sha,state=:state WHERE action_id=:id"
+                    "response_status=:status,result_sha256=:sha,state=:state,"
+                    "recovery_receipt_id=:capture WHERE action_id=:id"
                 ),
                 dict(
                     id=identifier,
@@ -1216,10 +1494,15 @@ class ProtectedBroker:
                     status=response_status,
                     sha=result_sha,
                     state="settled" if effect != "unknown" and claim is not None else row["state"],
+                    capture=UUID(supplemental.plan.changeId) if supplemental is not None else None,
                 ),
             )
             if prepared is not None:
                 prepared = observation.record(connection, prepared)
+            if supplemental is not None:
+                self.store.actions.record(
+                    connection, supplemental, broker_receipt_digest(row, receipt)
+                )
             current = self._control_row(connection, identifier)
             try:
                 recorded = self._read(connection, identifier)[0]

@@ -332,7 +332,6 @@ class ChildCapture:
         before: ChildState | None,
         *,
         mandatory: bool = False,
-        approval: UUID | None = None,
         proposal: ChildState | None = None,
         deadline: float | None = None,
     ) -> PreparedChild | None:
@@ -361,7 +360,6 @@ class ChildCapture:
                 changeId=str(key),
                 subjectId=str(subject),
                 mandatory=mandatory,
-                approvalId=None if approval is None else str(approval),
                 before=before,
                 proposal=proposal,
             )

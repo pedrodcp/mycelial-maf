@@ -44,6 +44,12 @@ from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.peer_access import require_peer
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicySnapshot, PolicyStore
+from mycelial.services.recovery_action_change_base import (
+    RequesterActionChangePlan,
+    action_change_id,
+)
+from mycelial.services.recovery_action_changes import PreparedActionChange
+from mycelial.services.recovery_approval_consumption_types import ApprovalConsumptionPlan
 from mycelial.services.recovery_child_change_types import (
     AttemptState,
     ChildOperation,
@@ -396,7 +402,9 @@ class WorkRequester:
         if len(encoded) > 12288:
             raise ServiceFault("payload_too_large", 413)
         statement = (
-            "UPDATE control.work_attempts SET record=CAST(:record AS jsonb) WHERE action_id=:action"
+            "UPDATE control.work_attempts SET record=CAST(:record AS jsonb),"
+            "recovery_action_change_id=coalesce(:change,recovery_action_change_id) "
+            "WHERE action_id=:action"
             if attempt
             else "UPDATE control.work_searches SET record=CAST(:record AS jsonb) WHERE "
             "goal_id=:goal AND operation_id=:operation"
@@ -406,6 +414,7 @@ class WorkRequester:
             {
                 "record": encoded.decode(),
                 "action": row.get("action_id"),
+                "change": row.get("recovery_action_change_id"),
                 "goal": row["goal_id"],
                 "operation": row["operation_id"],
             },
@@ -546,7 +555,6 @@ class WorkRequester:
         after: ChildState,
         *,
         fresh: set[str] | dict[str, Any] | None = None,
-        approval: UUID | None = None,
     ) -> tuple[PreparedChild | None, ChildState]:
         """Reserve one stable child intent and return the result to commit.
 
@@ -569,7 +577,7 @@ class WorkRequester:
             ),
         )
         prepared = self.store.child.prepare(
-            connection, operation, subject, key, before, approval=approval, proposal=after
+            connection, operation, subject, key, before, proposal=after
         )
         if prepared is None:
             return None, after
@@ -680,6 +688,7 @@ class WorkRequester:
             ):
                 raise ServiceFault("delegation_origins_missing", 403)
         message, record = attempt["message"], attempt["record"]
+        self._require_claim(connection, attempt)
         if message is None or attempt["contract"] is None:
             raise ServiceFault("context_unavailable", 403)
         if not repeating and datetime.now(UTC) >= datetime.fromisoformat(
@@ -753,6 +762,52 @@ class WorkRequester:
             return self.parent_work.inherited_limits(connection, scope.parent_task_id)
         goal = self.goals.load(connection, scope.goal_id)
         return self.policy.limits(connection, [goal["inherited_limits"]])
+
+    @staticmethod
+    def _claim_digest(record: dict[str, Any]) -> str:
+        """Hash the spent request facts that remain after a peer settles it."""
+        return digest([record["claimId"], record["dispatchedAt"], record["messageSha256"]])
+
+    def _require_claim(self, connection: Connection, attempt: dict[str, Any]) -> None:
+        marker = attempt.get("recovery_action_change_id")
+        if marker is not None:
+            self.store.actions.require(
+                connection,
+                "work_attempts",
+                attempt["action_id"],
+                change_id=marker,
+                after_sha256=self._claim_digest(attempt["record"]),
+            )
+
+    def _prepare_claim(
+        self,
+        connection: Connection,
+        attempt: dict[str, Any],
+        claim: UUID,
+        attempts: int,
+        dispatched_at: str,
+        approval: ApprovalConsumptionPlan | None,
+    ) -> PreparedActionChange:
+        action = attempt["action_id"]
+        plan = RequesterActionChangePlan(
+            changeId=str(action_change_id(action, "requester_claim")),
+            subjectId=str(action),
+            requestSha256=attempt["record"]["messageSha256"],
+            beforeSha256=digest(attempt["record"]),
+            occurredAt=dispatched_at,
+            goalId=str(attempt["goal_id"]),
+            requestId=str(attempt["request_id"]),
+            operationId=str(attempt["operation_id"]),
+            recipientId=str(attempt["provider_id"]),
+            claimId=str(claim),
+            acceptBy=attempt["message"]["payload"]["acceptBy"],
+            attemptsBefore=attempts,
+            approval=approval,
+        )
+        prepared = self.store.actions.prepare(connection, plan)
+        if prepared is None:
+            raise ServiceFault("journal_capture_pending")
+        return prepared
 
     def _binding(self, attempt: dict[str, Any]) -> dict[str, Any]:
         message = attempt["message"]
@@ -1380,12 +1435,19 @@ class WorkRequester:
                         snapshot = self._guard(connection, scope, search, current)
                         approval_id: UUID | None = None
                         if snapshot.decision.effect == "require_approval":
-                            approval_id = uuid4()
+                            # Ticket 45's deterministic approval identity, so an exact
+                            # retry proposes the same approval and R3 binds it.
+                            approval_id = record_id(
+                                "work_attempt",
+                                self.store.settings.instance_id,
+                                [str(action), "requester-approval"],
+                            )
                             current["record"]["approvalId"] = str(approval_id)
                         prepare_after: ChildState | None = None
                         if prepare_before is not None and fresh_search is not None:
                             # R3: bind the allocation, terms digest and approval link.
-                            # An exact retry reuses the originally proposed approval ID.
+                            # The approval ID is ticket 45's deterministic identity, so an
+                            # exact retry must recover the same one.
                             prepared_change, prepare_after = self._child_change(
                                 connection,
                                 "attempt_prepared",
@@ -1395,12 +1457,10 @@ class WorkRequester:
                                 fresh={"approvalId"},
                             )
                             if not isinstance(prepare_after, AttemptState) or (
-                                prepare_after.approvalId is None
-                            ) != (approval_id is None):
+                                prepare_after.approvalId
+                                != (None if approval_id is None else str(approval_id))
+                            ):
                                 raise ServiceFault("conflict", 409)
-                            if prepare_after.approvalId is not None:
-                                approval_id = UUID(prepare_after.approvalId)
-                                current["record"]["approvalId"] = prepare_after.approvalId
                         connection.execute(
                             text(
                                 "UPDATE payload.work_attempts SET message=CAST(:message AS jsonb) "
@@ -1421,6 +1481,15 @@ class WorkRequester:
                 # _send and the terms comparisons need R3's terminal.
                 if prepared_change is not None:
                     self.store.child.publish(prepared_change.key)
+            marker = attempt.get("recovery_action_change_id")
+            proposed_approval = attempt["record"].get("approvalId")
+            if proposed_approval is not None:
+                self.approvals.publish(UUID(proposed_approval))
+            if marker is not None:
+                self.store.actions.publish(marker)
+                with self.store.pools.ordinary.begin() as connection:
+                    attempt = self._attempt(connection, action)
+                    self._require_claim(connection, attempt)
             peer = self.peers[attempt["provider_id"]]
             if attempt["record"]["state"] == "prepared":
                 with self.store.pools.ordinary.begin() as connection:
@@ -1640,23 +1709,62 @@ class WorkRequester:
             ):
                 raise ServiceFault("attempt_limit", 409)
             check_disk(connection, dispatch=True)
+            approval_seconds = self._limits(connection, scope)["approvalSeconds"]
+            approval_id = current["record"].get("approvalId")
+            binding = self._binding(current) if approval_id is not None else None
             claim = uuid4()
-            capture = self.store.child.active(connection)
-            claim_before = self._attempt_state(current_search, current) if capture else None
+            dispatched_at = timestamp(datetime.now(UTC))
+            prepared = None
+            plan = None
+            if self.store.actions.active(connection):
+                claim = record_id(
+                    "work_attempt",
+                    self.store.settings.instance_id,
+                    [str(action), "requester-claim"],
+                )
+                approval = (
+                    self.approvals.consumption_plan(
+                        connection,
+                        UUID(approval_id),
+                        binding,
+                        approval_seconds=approval_seconds,
+                    )
+                    if approval_id is not None and binding is not None
+                    else None
+                )
+                prepared = self._prepare_claim(
+                    connection,
+                    current,
+                    claim,
+                    current_search["record"]["attemptsUsed"],
+                    dispatched_at,
+                    approval,
+                )
+                if not isinstance(prepared.plan, RequesterActionChangePlan):
+                    raise ServiceFault("journal_capture_pending")
+                plan = prepared.plan
+                if datetime.now(UTC) >= datetime.fromisoformat(plan.acceptBy):
+                    raise ServiceFault("authority_expired", 403)
+                dispatched_at = plan.occurredAt
+            claim_before = (
+                self._attempt_state(current_search, current)
+                if self.store.child.active(connection)
+                else None
+            )
             current["record"].update(
                 state="uncertain",
                 claimId=str(claim),
-                dispatchedAt=timestamp(datetime.now(UTC)),
+                dispatchedAt=dispatched_at,
                 attemptCharged=True,
             )
             current_search["record"]["attemptsUsed"] += 1
             claimed: PreparedChild | None = None
             claim_after: ChildState | None = None
             if claim_before is not None:
-                # N1: the spent, possibly ambiguous send. When it consumes an
-                # approval the claim and consumption share one action/child capsule.
-                # An exact retry recovers the original claim ID and dispatch clock.
-                approval = current["record"].get("approvalId")
+                # N1: the spent, possibly ambiguous send, in the child scope only.
+                # Ticket 45's action capsule alone records the claim's approval
+                # consumption, so the child capsule never repeats it. An exact retry
+                # recovers the original claim ID and dispatch clock.
                 claimed, claim_after = self._child_change(
                     connection,
                     "dispatch_claimed",
@@ -1664,24 +1772,39 @@ class WorkRequester:
                     claim_before,
                     self._attempt_state(current_search, current),
                     fresh={"claimId", "dispatchedAt"},
-                    approval=None if approval is None else UUID(approval),
                 )
                 if not isinstance(claim_after, AttemptState) or claim_after.claimId is None:
+                    raise ServiceFault("conflict", 409)
+                if plan is not None and (
+                    claim_after.claimId != str(claim) or claim_after.dispatchedAt != dispatched_at
+                ):
+                    # Both capsules must describe the same spent claim; otherwise fail closed.
                     raise ServiceFault("conflict", 409)
                 claim = UUID(claim_after.claimId)
                 current["record"].update(
                     claimId=claim_after.claimId, dispatchedAt=claim_after.dispatchedAt
                 )
-            if "approvalId" in current["record"]:
+            if approval_id is not None and binding is not None:
                 self.approvals.consume(
                     connection,
-                    UUID(current["record"]["approvalId"]),
-                    self._binding(current),
+                    UUID(approval_id),
+                    binding,
                     claim,
-                    approval_seconds=self._limits(connection, scope)["approvalSeconds"],
+                    approval_seconds=approval_seconds,
                 )
+            if plan is not None:
+                current["recovery_action_change_id"] = UUID(plan.changeId)
             self._save(connection, current_search)
             self._save(connection, current, attempt=True)
+            if plan is not None:
+                observed = (
+                    self.approvals.observe_consumption(connection, plan.approval, claim)
+                    if plan.approval is not None
+                    else None
+                )
+                self.store.actions.record(
+                    connection, prepared, self._claim_digest(current["record"]), approval=observed
+                )
             if claim_after is not None:
                 self.store.child.save(connection, claimed, claim_after)
         # The HTTPS send runs only after N1's signed terminal exists.

@@ -41,6 +41,9 @@ from mycelial.services.recovery_journal import (
     TERMINAL_RESERVE,
     AccountingChangeCapsule,
     AccountingChangeIntent,
+    ActionChangeCapsule,
+    ActionChangeIntent,
+    ActionClaimedCapsule,
     AllocationClaimClosedCapsule,
     AllocationClaimCloseIntent,
     AllocationClaimedCapsule,
@@ -56,6 +59,7 @@ from mycelial.services.recovery_journal import (
     AllocationTaskTransactionState,
     AllocationTransactionState,
     AppendReceipt,
+    ApprovedActionClaimedCapsule,
     ApprovedTaskAcceptancePlan,
     AuthorityRegistration,
     BaselineChunk,
@@ -924,6 +928,7 @@ class JournalCustodian:
         ):
             raise ServiceFault("journal_unavailable")
         self._record_removal_parents(ledger, record)
+        self._action_change_parent(ledger, record)
         if record.phase == "intent":
             if (
                 not isinstance(
@@ -932,6 +937,7 @@ class JournalCustodian:
                         IntentRequest,
                         AccountingChangeIntent,
                         ChildChangeIntent,
+                        ActionChangeIntent,
                         CollectionPlanIntent,
                         DerivedCollectionPlanIntent,
                         TaskDerivationPlanIntent,
@@ -1091,6 +1097,10 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, ChildChangeIntent) != isinstance(
             record.data, ChildChangeCapsule
+        ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, ActionChangeIntent) != isinstance(
+            record.data, ActionChangeCapsule
         ):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, WorkerCheckpointIntent):
@@ -1900,6 +1910,7 @@ class JournalCustodian:
         data: IntentRequest
         | AccountingChangeIntent
         | ChildChangeIntent
+        | ActionChangeIntent
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
         | TaskDerivationPlanIntent
@@ -1934,6 +1945,7 @@ class JournalCustodian:
                     IntentRequest,
                     AccountingChangeIntent,
                     ChildChangeIntent,
+                    ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -1973,6 +1985,7 @@ class JournalCustodian:
                     IntentRequest,
                     AccountingChangeIntent,
                     ChildChangeIntent,
+                    ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -2016,6 +2029,7 @@ class JournalCustodian:
                 (
                     IntentRequest,
                     AccountingChangeIntent,
+                    ActionChangeIntent,
                     ChildChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
@@ -2046,6 +2060,48 @@ class JournalCustodian:
             bindingSha256=intent.bindingSha256,
             data=data,
         )
+
+    @staticmethod
+    def _action_change_parent(ledger: _Ledger, record: JournalRecord) -> None:
+        """Check any captured spent claim named by a new effect observation."""
+        data = record.data
+        if not isinstance(data, ActionChangeIntent) or data.plan.family != "broker_actions":
+            return
+        plan = data.plan
+        observed = plan.observation
+        if observed is None or observed.claimRecordHash is None:
+            return
+        parent = next(
+            (
+                entry.signed.record
+                for entry in reversed(ledger.entries)
+                if entry.signed.recordHash == observed.claimRecordHash
+            ),
+            None,
+        )
+        if (
+            parent is None
+            or parent.phase != "commit"
+            or parent.sequence >= record.sequence
+            or not isinstance(parent.data, (ActionClaimedCapsule, ApprovedActionClaimedCapsule))
+            or (
+                parent.data.actionId,
+                parent.data.claimId,
+                parent.data.requestSha256,
+                parent.data.bodySha256,
+                parent.data.adapterSha256,
+                parent.data.parametersSha256,
+            )
+            != (
+                plan.subjectId,
+                observed.claimId,
+                plan.requestSha256,
+                plan.bodySha256,
+                observed.adapterSha256,
+                observed.parametersSha256,
+            )
+        ):
+            raise ServiceFault("journal_conflict", 409)
 
     @staticmethod
     def _owner(transaction: _Transaction, source: SourceRegistration) -> None:
@@ -2272,15 +2328,16 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     reconciliation=transaction.intent.signed.record.data.reconciliation,
                 )
-            accounting = transaction.intent.signed.record.data
+            retained = transaction.intent.signed.record.data
             return TransactionState(
                 state="committed" if transaction.terminal else "pending",
                 intentReceipt=receipt,
                 terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
-                accountingPlan=accounting.plan
-                if isinstance(accounting, AccountingChangeIntent)
+                accountingPlan=retained.plan
+                if isinstance(retained, AccountingChangeIntent)
                 else None,
-                childPlan=accounting.plan if isinstance(accounting, ChildChangeIntent) else None,
+                actionPlan=retained.plan if isinstance(retained, ActionChangeIntent) else None,
+                childPlan=retained.plan if isinstance(retained, ChildChangeIntent) else None,
             )
         if source.role != "producer":
             raise ServiceFault("journal_forbidden", 403)
@@ -2331,7 +2388,9 @@ class JournalCustodian:
                     if not isinstance(intent, (FirstRetentionBoundIntent, RecordRemovalIntent)):
                         raise ServiceFault("journal_invalid_request", 400)
                 elif (
-                    not isinstance(intent, (AccountingChangeIntent, ChildChangeIntent))
+                    not isinstance(
+                        intent, (AccountingChangeIntent, ActionChangeIntent, ChildChangeIntent)
+                    )
                     and (entity.family not in {"registered_content", "broker_actions"})
                     and (entity.id != request.authorityRef.id)
                 ):
@@ -2359,6 +2418,7 @@ class JournalCustodian:
                     raise ServiceFault("journal_capture_pending")
             removal_record = self._record(ledger, request, intent)
             self._record_removal_parents(ledger, removal_record)
+            self._action_change_parent(ledger, removal_record)
             entry = self._entry(removal_record)
             self._append(ledger, entry, pending_delta=1)
         elif request.operation == "commit":
@@ -2392,6 +2452,10 @@ class JournalCustodian:
                 raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, ChildChangeIntent) != isinstance(
                 capsule, ChildChangeCapsule
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, ActionChangeIntent) != isinstance(
+                capsule, ActionChangeCapsule
             ):
                 raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, FirstRetentionBoundIntent):

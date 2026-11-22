@@ -118,8 +118,10 @@ existing bounded replay view. The new measurement stays in source storage.
 Child-task capture is active for every agent that sets
 `recovery_journal_profile`. It uses that profile. There is no separate setting.
 In the custodian registry, give the producer of that profile the `child` scope.
-Also give it the `action` scope for approved dispatch claims. Without these
-scopes, child changes fail closed with `journal_forbidden`.
+Without it, child changes fail closed with `journal_forbidden`. Child records
+use the `child` scope only. The approval consumption of an approved dispatch
+claim is recorded once, in the ticket 45 action capsule
+(`recovery_action_journal_profile`), not in the child record.
 Keep the profile and its source binding after enrollment. Capture stays active
 after enrollment or after a gap, even if you remove the profile setting.
 
@@ -171,13 +173,13 @@ it never sends the request, and later retries do not send it either. The
 attempt is spent and stays `uncertain`, although nothing was sent. This fails
 closed. Ticket 48 owns resuming a claimed but unsent request.
 
-Migration `0078_child_changes` adds `control.recovery_child_changes`,
+Migration `0079_child_changes` (after `0078_action_lifecycle`) adds `control.recovery_child_changes`,
 `control.recovery_child_changes_enrollment` and `control.recovery_child_gaps`.
 A trigger pins each relay to the enrolled role and transaction. It allows one
 terminal update and forbids deletion. The runtime role gets `SELECT` and
 `INSERT` on the three tables and `UPDATE(terminal_receipt)` on the relay table.
 A gap row records `requester_id` only for a gap on an unknown row.
-Startup checks these grants. Control archives use table set `control-v78`.
+Startup checks these grants. Control archives use table set `control-v79`.
 
 Limits:
 

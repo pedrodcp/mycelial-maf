@@ -31,7 +31,7 @@ their protected owners.
 
 | ID | Owning transition | Dependent use and installed check |
 | --- | --- | --- |
-| N1 | `WorkRequester._send` records the dispatch claim (`claimId`, `state="uncertain"`, `dispatchedAt`, `attemptCharged`, `attemptsUsed+1`). This is the spent, possibly ambiguous send. Ticket 45 owns the approval consumption inside it, and that consumption shares one capsule with the claim. Ticket 48 owns the delivery receipt. | `broker.dispatch` (the HTTPS send) runs only after N1's terminal. Retry and attempt-limit checks count the spent claim. An exact retry never re-claims, and a lost reply stays `uncertain`. If N1 publication fails after the claim commits, later retries never dispatch the request: the attempt is spent and stays `uncertain` although nothing was sent (fail closed). Ticket 48 owns resuming a claimed but unsent request. |
+| N1 | `WorkRequester._send` records the dispatch claim (`claimId`, `state="uncertain"`, `dispatchedAt`, `attemptCharged`, `attemptsUsed+1`). This is the spent, possibly ambiguous send. Ticket 45 owns the approval consumption, recorded only in its own action capsule (decision 7). Ticket 48 owns the delivery receipt. | `broker.dispatch` (the HTTPS send) runs only after N1's terminal. Retry and attempt-limit checks count the spent claim. An exact retry never re-claims, and a lost reply stays `uncertain`. If N1 publication fails after the claim commits, later retries never dispatch the request: the attempt is spent and stays `uncertain` although nothing was sent (fail closed). Ticket 48 owns resuming a claimed but unsent request. |
 | N2 | `WorkRequester.advance` records the provider's decision. Declined/expired/withdrawn sets `state="declined"` and may move the search back to `seeking`. Accepted records `taskRef`. Anything else, including a timeout, is `uncertain`. | `start` (next candidate or slot reuse), `retry` and the returned `_view` need N2's terminal. A timeout or missing decision never moves to declined or refunds an attempt. |
 | N3 | Provider-side negative decisions in `work.py`: `WorkStore._close` called from `_process_acceptance`, `_admission_contract` and `_advance` (declined policy/contract/invalid/busy, expired), the initial decisions in `_receive`, and `_receive_withdrawal` (withdrawn plus the `work_withdrawals` tombstone). | `WorkStore.request` returns a non-pending decision only after N3's terminal. Withdrawal and expiry commit during custody outage with a gap. Ticket 44 C2's capacity release is retained. A delayed original request stays fenced. |
 | N4 | Root-side controls in `goal_work.py`. `GoalWorkStore.close/_ensure/command` and `GoalWorkTracker.reconcile/_message` cover requestState, withdrawalState, cancellationState, availability and the persisted withdraw/cancel message IDs. | Requester `_guard` (the `goal_work` closed check), `GoalWorkStore.page` and the command response need publication. Goal close is a mandatory restriction. |
@@ -73,13 +73,14 @@ Recorded under the user's 2026-11-21 direction to proceed with the recommended
 option for each open question.
 
 1. Child records are signed by the existing `recovery_journal_profile`. A
-   v0078 enrollment table pins its digest, role and uid. Capture stays active
+   v0079 enrollment table pins its digest, role and uid. Capture stays active
    once enrollment or a gap exists. No third profile setting is added.
 2. N2 returns the spent attempt on a definite decline only when the capsule
    records an authenticated provider decision. A timeout or absent decision
    never refunds it.
-3. N1 uses one atomic `["action", "child"]` capsule when the same claim
-   consumes an approval. Message delivery remains ticket 48's.
+3. Superseded by decision 7 when ticket 45 merged. N1 first used one atomic
+   `["action", "child"]` capsule when the same claim consumed an approval.
+   Message delivery remains ticket 48's.
 4. S1 is the parent's child-scope view. The accounting-side
    `allocation_task_reconciled` capsule remains authoritative for capacity.
 5. `childrenStopState` becomes `confirmed` only from published S1 rows. This
@@ -98,3 +99,19 @@ option for each open question.
    record their gap, even past `MAX_GAPS`. Operators keep custody available or
    restore it, and the poll then publishes the pending relays. Gapped rows stay
    denied, and they are never deleted by hand.
+7. Merge with ticket 45 (`df05bf4`, 2026-11-22). Ticket 45's
+   `RequesterActionChangePlan` (`requester_claim`) now records the dispatch
+   claim and its approval consumption in its own action capsule. Ticket 45 is
+   merged and reviewed, so its semantics stay unchanged, and the child capsule
+   no longer repeats the consumption. N1 is a `["child"]`-only capsule:
+   `ChildChangePlan` refuses any `approvalId` (`child_approval_scope`), and the
+   N1 owner never passes one. When action capture is active, N1 adopts the
+   action claim's deterministic `claimId` and `occurredAt`. An N1 intent whose
+   recovered claim or clock differs (for example from a pre-merge legacy claim)
+   fails closed with `conflict` (409) before the approval is consumed or the
+   request is sent. R3 binds ticket 45's deterministic approval ID
+   (`record_id(..., "requester-approval")`), and a differing recovered ID also
+   fails closed. The child migration is renumbered `0079_child_changes` after
+   `0078_action_lifecycle`, with backup `control_backup_v79.py` /
+   `control-v79`. The custodian registry no longer needs the `action` scope
+   for child records; it needs it only for an action journal.

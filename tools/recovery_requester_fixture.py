@@ -155,7 +155,8 @@ def requester_run(value):
         else:
             result=requester.start(opaque,UUID(value['contentId']),value.get('capability','echo'))
         deadline=time.monotonic()+45
-        while (not value.get('once') and result['state'] not in {'accepted','unfulfilled'}
+        while (not value.get('once') and not value.get('singleStep')
+               and result['state'] not in {'accepted','unfulfilled'}
                and time.monotonic()<deadline):
             time.sleep(.2)
             result=requester.advance(opaque)
@@ -183,6 +184,15 @@ if value.get('fault'):
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 try:
+    if value.get('holdApprovalProposal'):
+        from mycelial.services.recovery_journal import ActionChangeCapsule,JournalClient
+        commit_intent=JournalClient.commit_intent
+        def hold_approval_proposal(client,receipt,capsule):
+            if (isinstance(capsule,ActionChangeCapsule)
+                    and capsule.plan.operation=='approval_proposed'):
+                raise ServiceFault('journal_unavailable')
+            return commit_intent(client,receipt,capsule)
+        JournalClient.commit_intent=hold_approval_proposal
     if value['operation'] in {'goal_submit','goal_cancel'}:
         from mycelial.services.goals import GoalStore
         goals=GoalStore(store)

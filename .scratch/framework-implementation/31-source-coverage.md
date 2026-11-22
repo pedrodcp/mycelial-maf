@@ -573,6 +573,20 @@ stages metadata charges and retains confirmed refunds for separate publication.
 See the [independent reviews](reviews/44-code-review.md). The `accounting` scope
 stays uncovered for restore enablement.
 
+## Ticket 45 action producer update
+
+[Ticket 45](issues/45-recovery-action-capture.md) supplements the frozen action
+row. The [action matrix](45-action-matrix.md) links approvals, broker proposals
+and observations, disclosure claims, and grant consumption to their owners.
+The original disclosure authority checks local policy and consent before it
+loads private decision history. It can close the exact decision during outage.
+The [validation record](45-validation.md) records the installed evidence.
+
+The installed reconciliation boundary retains authoritative evidence for the
+original spent claim. HTTP results retain their transport classification.
+The signed prefix keeps unresolved evidence. Tickets 49 and 50 own scope
+qualification and fresh work.
+
 ## Ticket 46 child producer update
 
 [Ticket 46](issues/46-recovery-child-capture.md) supplements the frozen `child`

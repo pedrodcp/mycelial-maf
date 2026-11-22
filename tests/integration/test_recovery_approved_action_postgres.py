@@ -42,6 +42,7 @@ from tools.recovery_action_fixture import (
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.service_fixture import start_service
 
 authority_environment = _authority_environment
 broker_environment = _broker_environment
@@ -86,25 +87,40 @@ def _separate_owner_api(e: Environment) -> tuple[ApprovalClient, ServiceTokenCli
     return owner_api, owner_tokens
 
 
+@pytest.mark.parametrize("authority_environment", ["legacy-owner-grant"], indirect=True)
 def test_owner_grant_consumption_and_claim_have_custody_before_effect(
     approval_environment: Environment,
 ) -> None:
     """Publish one exact consumed approval with its claim before applying the effect."""
     b = approval_environment.broker
     base = b.authority
-    journal = RecoveryJournalFixture.start(authority_id=base.agent_settings.instance_id)
+    journal = RecoveryJournalFixture.start(
+        authority_id=base.agent_settings.instance_id, total_bytes=64 * 1048576
+    )
     observed: list[dict[str, Any]] = []
     owner_tokens = owner_api = None
+    captured_owner_service = None
+    original_owner_service = base.service_container
     try:
         owner_api, owner_tokens = _separate_owner_api(approval_environment)
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            # The broker body has an independently captured first retention bound.
+            producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         activate_policy(b, "require_approval")
         request, ca_pem = _action_request(b)
+        # The grant has its own first-bound command result after broker enrollment.
+        # Keep the same public owner endpoint on an independently captured service.
+        base.fixture.docker("stop", "--time", "1", original_owner_service)
+        captured_owner_service = base.service_container = start_service(
+            base.fixture,
+            base.agent_settings,
+            os.environ["MYCELIAL_SERVICE_IMAGE"],
+            recovery_journal=journal,
+        )
         with (
             source_profile(journal, base.agent_settings) as source_volume,
             source_network_profile(
@@ -124,8 +140,14 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
             )
             assert "error" not in proposed and proposed["state"] == "recorded"
             action = UUID(proposed["actionId"])
-            record = b.broker.inspect(b.session, action)
-            approval = UUID(record.intent["approvalRef"])
+            record = action_as_producer(
+                journal,
+                source_volume,
+                network_volume,
+                transport,
+                {**request, "operation": "inspect", "actionId": str(action)},
+            )
+            approval = UUID(record["approvalRef"])
             pending = owner_api.read(approval)
             assert pending["state"] == "pending" and b.destination.effects == []
             granted = owner_api.change(
@@ -211,7 +233,13 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
             owner_api.close()
         if owner_tokens is not None:
             owner_tokens.close()
-        journal.close()
+        try:
+            if captured_owner_service is not None:
+                base.fixture.docker("rm", "--force", "--volumes", captured_owner_service)
+                base.fixture.containers.remove(captured_owner_service)
+                base.service_container = original_owner_service
+        finally:
+            journal.close()
 
 
 @pytest.mark.parametrize(
