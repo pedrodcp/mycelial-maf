@@ -7154,7 +7154,9 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                 if entity.family == "memberships":
                     if profile.authorityRef.kind != "network":
                         raise ServiceFault("journal_identity_mismatch", 403)
-                elif entity.family == "membership_observations":
+                elif entity.family in {"membership_observations", "work_attempts", "goal_work"}:
+                    # Agent-owned rows named by their own IDs: membership
+                    # observations and the ticket 46 child families.
                     if profile.authorityRef.kind != "agent":
                         raise ServiceFault("journal_identity_mismatch", 403)
                 elif (
