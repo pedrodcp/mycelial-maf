@@ -693,6 +693,9 @@ class ExecutionRecovery:
             job_id, "job_stop_reconciled", row["job"]["generation"], row["session"]["sessionId"]
         )
         relay = committed_change(self.store, connection, job_id, key)
+        if relay is None:
+            # The job stopped through another transition (W3/W4).
+            raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
         after = relay.capsule.after
         instance = (
             None

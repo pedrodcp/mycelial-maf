@@ -639,9 +639,11 @@ def require_continued_stop(
 def require_continued_stops(store: ControlStore, connection: Connection, limit: int) -> None:
     """Authenticate every continued job's stop before aggregate free capacity is reused.
 
-    This covers each continued job with a recorded W3/W4/W5 change and every
-    stopped continued job, so a stop without its published relay denies.
-    Exceeding ``limit`` denies rather than checking a prefix.
+    This covers every W3/W4/W5 change still awaiting its terminal (relays are
+    immutable and a terminal is set once, so a published stop stays published)
+    and every current stopped continued job, so capacity released by a stop
+    without its published relay denies. Exceeding ``limit`` denies rather
+    than checking a prefix.
     """
     if not store.session.active(connection):
         return
@@ -649,8 +651,9 @@ def require_continued_stops(store: ControlStore, connection: Connection, limit: 
         connection.execute(
             text("""
             SELECT c.subject FROM control.recovery_session_changes c
-            WHERE c.family='worker_jobs' AND c.capsule->'plan'->>'operation'
-                IN ('job_finished','job_returned','job_stop_reconciled')
+            WHERE c.family='worker_jobs' AND c.terminal_receipt IS NULL
+                AND c.capsule->'plan'->>'operation'
+                    IN ('job_finished','job_returned','job_stop_reconciled')
             UNION
             SELECT j.job_id FROM control.worker_jobs j
             WHERE j.job->>'state'='stopped'
@@ -684,13 +687,14 @@ class ContinuedJob:
 
 def committed_change(
     store: ControlStore, connection: Connection, job_id: UUID, key: UUID
-) -> SessionRelay:
+) -> SessionRelay | None:
     """Return one committed (possibly still unpublished) change of a job by its key.
 
     An exact retry after the owning commit uses this to publish the original
-    relay instead of repeating the mutation.
+    relay instead of repeating the mutation. ``None`` means no such change
+    committed, so the retry does not match the original transition.
     """
     for relay in store.session.relays(connection, "worker_jobs", job_id):
         if relay.capsule.plan.changeId == str(key):
             return relay
-    raise ServiceFault("journal_capture_pending")
+    return None
