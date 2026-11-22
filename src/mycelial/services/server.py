@@ -50,6 +50,7 @@ from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_authority import AuthorityCapture
 from mycelial.services.recovery_child_changes import ChildCapture
 from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
+from mycelial.services.recovery_session_changes import SessionCapture
 from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -197,6 +198,7 @@ async def _serve(
     authority_capture: AuthorityCapture | None = None,
     accounting_capture: AccountingCapture | None = None,
     child_capture: ChildCapture | None = None,
+    session_capture: SessionCapture | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -361,6 +363,24 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(publish_child_evidence()))
+        if session_capture is not None:
+
+            async def publish_session_evidence() -> None:
+                # Resume committed session relays; never repeat the owning
+                # mutation, re-issue a channel or release a hold.
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(
+                            session_capture.publish_due, control=False
+                        )
+                    except ServiceFault, SQLAlchemyError:
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(publish_session_evidence()))
         if workers is not None:
 
             async def execute_work() -> None:
@@ -467,6 +487,8 @@ def serve(settings: ServiceSettings) -> None:
             store.accounting.enroll()
         if settings.kind == "agent" and settings.recovery_journal_profile is not None:
             store.child.enroll()
+            # Session capture signs under the provider work enrollment (ticket 47).
+            store.session.enroll()
         if settings.recovery_action_journal_profile is not None:
             store.actions.enroll()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
@@ -629,6 +651,9 @@ def serve(settings: ServiceSettings) -> None:
                 AuthorityCapture(store) if settings.recovery_authority_journal_profile else None,
                 store.accounting if settings.recovery_accounting_journal_profile else None,
                 store.child
+                if settings.kind == "agent" and settings.recovery_journal_profile
+                else None,
+                store.session
                 if settings.kind == "agent" and settings.recovery_journal_profile
                 else None,
             )

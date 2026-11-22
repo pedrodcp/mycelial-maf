@@ -32,6 +32,8 @@ from mycelial.services.recovery_journal import (
     worker_launch_entities,
     worker_launch_transaction_id,
 )
+from mycelial.services.recovery_session_change_types import JobRootLink
+from mycelial.services.recovery_session_changes import JobChain
 from mycelial.services.recovery_work import (
     WorkCaptureProfile,
     require_work_profile,
@@ -424,6 +426,83 @@ def require_launch_publication(store: ControlStore, connection: Connection, task
     profile = work_capture_profile(store, connection)
     _verify(profile, relay)
     _source(store, connection, relay, profile)
+
+
+def job_root(store: ControlStore, connection: Connection, job_id: UUID) -> JobChain:
+    """Resolve the one root and the published head of a stable capability job (decision 3).
+
+    A first job is rooted by ticket 31's ``worker_launch_claimed`` relay; its
+    head is the latest of that launch, its ticket 31 replacements and any later
+    session change (I1-I3). A continued job is rooted by its K1
+    ``job_continued`` session change and every later link is a session change.
+    A job with neither is ``uncaptured`` (legacy, I3). Both roots for one job
+    is a conflict. This only reads and authenticates retained receipts; it
+    never writes, re-issues a channel or authorizes use by itself: callers use
+    ``JobChain.require_published`` for ordinary dependents and ``link`` to
+    name the root and parent in a new plan.
+    """
+    continued = store.session.chain(connection, "worker_jobs", job_id)
+    row = (
+        connection.execute(
+            text("SELECT task_id FROM control.recovery_worker_launches WHERE job_id=:id"),
+            {"id": job_id},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if continued is not None:
+        if row is not None:
+            raise ServiceFault("worker_launch_evidence_conflict", 409)
+        return continued
+    later = store.session.relays(connection, "worker_jobs", job_id)
+    if row is None:
+        return JobChain(JobRootLink(origin="worker_launch", state="uncaptured"), None, None)
+    launch = _relay(connection, row["task_id"])
+    if launch is None or launch.capsule.jobId != str(job_id):
+        raise ServiceFault("worker_launch_evidence_conflict", 409)
+    profile = work_capture_profile(store, connection)
+    _verify(profile, launch, pending=True)
+    if launch.terminal is None:
+        root = JobRootLink(
+            origin="worker_launch", state="pending", recordHash=launch.intent.recordHash
+        )
+        return JobChain(root, None, None)
+    from mycelial.services.recovery_worker_session import _records
+    from mycelial.services.recovery_worker_session import _verify as _verify_replacement
+
+    replacements = _records(connection, job_id)
+    for replacement in replacements:
+        _verify_replacement(profile, replacement, pending=True)
+    head_hash: str | None = launch.terminal.recordHash
+    head_generation = 1
+    if replacements:
+        last = replacements[-1]
+        head_hash = last.terminal.recordHash if last.terminal is not None else None
+        head_generation = last.capsule.afterGeneration
+    complete = all(item.terminal is not None for item in replacements)
+    if later:
+        # Session changes of a first job (interruption) follow every ticket 31
+        # replacement: the revoked channel can never be replaced again.
+        if any(item.capsule.plan.root is None for item in later) or any(
+            item.capsule.after.generation < head_generation for item in later
+        ):
+            raise ServiceFault("worker_launch_evidence_conflict", 409)
+        tail = later[-1]
+        head_hash = tail.terminal.recordHash if tail.terminal is not None else None
+        head_generation = tail.capsule.after.generation
+    complete = (
+        complete
+        and head_hash is not None
+        and not store.session.pending(connection, "worker_jobs", job_id)
+    )
+    root = JobRootLink(
+        origin="worker_launch",
+        state="published" if complete else "pending",
+        recordHash=launch.terminal.recordHash,
+    )
+    if not complete:
+        return JobChain(root, None, None)
+    return JobChain(root, head_hash, head_generation)
 
 
 def publish_launch(store: ControlStore, task: UUID) -> None:

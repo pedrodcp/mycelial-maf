@@ -1,0 +1,716 @@
+"""Bind typed session changes to independent intent and terminal custody (ticket 47).
+
+This is the shared foundation used by the worker, recovery and decision owners
+for the ticket 47 session matrix. It mirrors ``ChildCapture``:
+
+1. ``prepare`` reserves an independently durable, signed intent under the
+   caller's owner lock before the owning SQL mutation runs.
+2. ``save`` commits an immutable relay row in the same owning transaction, or,
+   for a mandatory restriction whose custody is unavailable, a sticky gap row.
+3. ``publish`` (after commit) obtains the signed terminal and records it.
+4. ``require``/``require_change``/``require_history`` deny dependent fresh use
+   until the terminal proof exists and authenticates.
+
+Session records are signed with the existing ``recovery_journal_profile`` and
+the provider work enrollment (decision 2): capture is active whenever that
+profile is configured, the work enrollment exists, or a session gap exists, so
+one stable job can never start captured and stop uncaptured. Records are
+producer evidence only: they never grant ``session`` scope coverage, and
+restored work stays quarantined. Only an installed supervisor stop observation
+proves that a worker stopped; nothing here infers stopping from expiry,
+revocation or interruption.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Sequence
+from contextlib import nullcontext
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
+from uuid import UUID
+
+from pydantic import ValidationError
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.services.recovery_journal import (
+    AppendReceipt,
+    JournalClient,
+    SessionChangeCapsule,
+    SessionChangeIntent,
+    TransactionState,
+    authority_completion_hash,
+    session_change_binding,
+    session_change_entities,
+    session_change_transaction_id,
+    verify_append_receipt,
+)
+from mycelial.services.recovery_session_change_types import (
+    ContinuationFacts,
+    JobRootLink,
+    SessionChangePlan,
+    SessionFamily,
+    SessionOperation,
+    SessionState,
+    mandatory_rule,
+)
+from mycelial.services.recovery_work import (
+    WorkCaptureProfile,
+    ensure_work_enrollment,
+    work_capture_profile,
+)
+from mycelial.services.settings import ServiceFault
+
+if TYPE_CHECKING:
+    from mycelial.services.store import ControlStore
+
+RELAY_BYTES = 32_768
+# Relays are immutable and retained, so a cap on every row would become a
+# lifetime cap on the agent's work. Only unpublished relays are bounded globally
+# for ordinary work: the publication poll drains them once custody returns.
+# Published relays are bounded by storage charging. Gaps never count here: they
+# are sticky until ticket 49 reconciliation, so counting them would turn one
+# custody outage into permanent agent-wide denial of ordinary work.
+MAX_PENDING_RELAYS = 4096
+# Session gaps need no separate global bound (ticket 46 decision 6). Every
+# mandatory session operation changes an existing owning row (it requires a
+# before state), the gap key is that row, and the PK keeps one gap per row, so
+# gaps are bounded by the owning job and decision-job rows. A mandatory change
+# therefore always commits its gap.
+MAX_HISTORY_RELAYS = 4096
+MAX_HISTORY_SUBJECTS = 1024
+MAX_PUBLICATION_BATCH = 16
+CUSTODY_SECONDS = 0.75
+PUBLICATION_SECONDS = 5.0
+
+
+def _transaction(profile: WorkCaptureProfile, plan: SessionChangePlan) -> str:
+    value = profile.value
+    return session_change_transaction_id(
+        value.authorityRef, value.streamId, value.epoch, value.serviceId, value.keyId, plan.changeId
+    )
+
+
+@dataclass(frozen=True)
+class PreparedSession:
+    """Keep the authenticated intent or the explicitly unresolved mandatory change."""
+
+    plan: SessionChangePlan
+    profile: WorkCaptureProfile | None
+    receipt: AppendReceipt | None
+    mandatory: bool
+
+    @property
+    def key(self) -> UUID:
+        """Return the stable change identity to publish after the owning commit."""
+        return UUID(self.plan.changeId)
+
+
+@dataclass(frozen=True)
+class SessionRelay:
+    """One authenticated relay row: its capsule, intent and optional terminal receipt."""
+
+    capsule: SessionChangeCapsule
+    intent: AppendReceipt
+    terminal: AppendReceipt | None
+
+
+@dataclass(frozen=True)
+class JobChain:
+    """The root and head of one stable job chain, as committed in this source.
+
+    ``root`` is ready to place in a plan. ``head_hash`` is the latest published
+    record of the chain (the record a new change names as ``parentHash``); it
+    is ``None`` whenever any link is pending or gapped, or the job is
+    uncaptured. ``head_generation`` is the channel generation that head binds.
+    """
+
+    root: JobRootLink
+    head_hash: str | None
+    head_generation: int | None
+
+    @property
+    def published(self) -> bool:
+        """Report whether the whole chain, root through head, carries signed terminals."""
+        return self.root.state == "published" and self.head_hash is not None
+
+    def link(self) -> tuple[JobRootLink, str | None]:
+        """Return ``(root, parentHash)`` for a plan that extends this chain."""
+        return self.root, self.head_hash if self.published else None
+
+    def require_published(self) -> None:
+        """Deny an ordinary dependent use until the chain is fully published."""
+        if self.root.state == "uncaptured":
+            raise ServiceFault("worker_launch_capture_required", 409)
+        if not self.published:
+            raise ServiceFault("journal_capture_pending")
+
+
+_RELAY_COLUMNS = "change_id,family,subject,profile_sha256,capsule,intent_receipt,terminal_receipt"
+_ROOT_OPERATIONS: dict[str, Literal["job_continued", "decision_prepared"]] = {
+    "job_continued": "job_continued",
+    "decision_prepared": "decision_prepared",
+}
+
+
+class SessionCapture:
+    """Capture owning session SQL without conferring live or restored authority."""
+
+    def __init__(self, store: ControlStore) -> None:
+        """Use the source role and recovery journal profile of the installed service."""
+        self.store = store
+
+    def active(self, connection: Connection) -> bool:
+        """Keep a previously enrolled or degraded agent fail-closed after restart.
+
+        This never reads the profile itself, so a removed or unreadable profile
+        still leaves capture active: ordinary changes then fail closed and
+        mandatory restrictions commit with a gap.
+        """
+        settings = self.store.settings
+        if settings.kind != "agent":
+            return False
+        if settings.recovery_journal_profile is not None:
+            return True
+        return bool(
+            connection.execute(
+                text("""
+            SELECT EXISTS(SELECT FROM control.recovery_work_enrollment)
+                OR EXISTS(SELECT FROM control.recovery_session_gaps)
+        """)
+            ).scalar_one()
+        )
+
+    def enroll(self) -> None:
+        """Pin the configured producer before an installed agent accepts work.
+
+        Enrollment runs in its own transaction so its quota owner never binds
+        inside an owner's transaction. A reservation without enrollment fails
+        closed (ordinary changes are refused, mandatory ones record a gap).
+        """
+        with self.store.pools.ordinary.begin() as connection:
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            ensure_work_enrollment(
+                self.store, connection, work_capture_profile(self.store, connection)
+            )
+
+    def _profile(self, connection: Connection, *, enrolled: bool = False) -> WorkCaptureProfile:
+        """Authenticate the work capture profile; a reservation also needs its enrollment."""
+        profile = work_capture_profile(self.store, connection)
+        if (
+            enrolled
+            and connection.execute(
+                text("SELECT 1 FROM control.recovery_work_enrollment WHERE singleton")
+            ).scalar_one_or_none()
+            is None
+        ):
+            raise ServiceFault("journal_profile_required")
+        return profile
+
+    @staticmethod
+    def _scope(family: SessionFamily, subject: UUID) -> dict[str, Any]:
+        return {"family": family, "subject": subject}
+
+    def pending(self, connection: Connection, family: SessionFamily, subject: UUID) -> bool:
+        """Check whether an owning session change still needs proof or reconciliation."""
+        return bool(
+            connection.execute(
+                text("""
+                SELECT EXISTS(SELECT FROM control.recovery_session_gaps
+                    WHERE family=:family AND subject=:subject)
+                OR EXISTS(SELECT FROM control.recovery_session_changes
+                    WHERE family=:family AND subject=:subject AND terminal_receipt IS NULL)
+            """),
+                self._scope(family, subject),
+            ).scalar_one()
+        )
+
+    def require(self, connection: Connection, family: SessionFamily, subject: UUID) -> None:
+        """Require authenticated terminal proof of the latest change before fresh use."""
+        if not self.active(connection):
+            return
+        if self.pending(connection, family, subject):
+            raise ServiceFault("journal_capture_pending")
+        # Authenticate the profile first: an active capture without a valid
+        # profile denies even a row that has no relay yet.
+        profile = self._profile(connection)
+        latest = self._latest_row(connection, family, subject)
+        if latest is not None:
+            self._validate_relay(latest, profile)
+
+    def _latest_row(self, connection: Connection, family: SessionFamily, subject: UUID) -> Any:
+        return (
+            connection.execute(
+                text(f"""
+                SELECT {_RELAY_COLUMNS}
+                FROM control.recovery_session_changes WHERE family=:family AND subject=:subject
+                ORDER BY ordinal DESC LIMIT 1
+            """),  # noqa: S608 -- fixed module column list only.
+                self._scope(family, subject),
+            )
+            .mappings()
+            .one_or_none()
+        )
+
+    def latest_state(
+        self, connection: Connection, family: SessionFamily, subject: UUID
+    ) -> SessionState | None:
+        """Return the latest published session state after requiring its proof."""
+        self.require(connection, family, subject)
+        if not self.active(connection):
+            return None
+        row = self._latest_row(connection, family, subject)
+        if row is None:
+            return None
+        relay = self._validate_relay(row, self._profile(connection))
+        if relay.terminal is None:
+            raise ServiceFault("journal_capture_pending")
+        return relay.capsule.after
+
+    def relays(
+        self, connection: Connection, family: SessionFamily, subject: UUID
+    ) -> list[SessionRelay]:
+        """Return every authenticated relay of one row in commit order (bounded).
+
+        Pending relays are returned with ``terminal=None``; a relay that does not
+        authenticate denies. More than ``MAX_HISTORY_RELAYS`` rows deny rather
+        than silently returning a prefix.
+        """
+        if not self.active(connection):
+            return []
+        rows = (
+            connection.execute(
+                text(f"""
+                SELECT {_RELAY_COLUMNS}
+                FROM control.recovery_session_changes WHERE family=:family AND subject=:subject
+                ORDER BY ordinal LIMIT :limit
+            """),  # noqa: S608 -- fixed module column list only.
+                self._scope(family, subject) | {"limit": MAX_HISTORY_RELAYS + 1},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) > MAX_HISTORY_RELAYS:
+            raise ServiceFault("journal_capacity_exceeded", 429)
+        if not rows:
+            return []
+        profile = self._profile(connection)
+        return [self._validate_relay(row, profile) for row in rows]
+
+    def chain(
+        self, connection: Connection, family: Literal["worker_jobs", "decision_jobs"], job: UUID
+    ) -> JobChain | None:
+        """Resolve a chain rooted by a session change (K1 or D1), or ``None``.
+
+        The first relay of a K1- or D1-rooted chain is its root. ``None`` means
+        the job has no session-change root here; ``job_root`` then falls back
+        to ticket 31's first launch for capability jobs.
+        """
+        history = self.relays(connection, family, job)
+        if not history or history[0].capsule.plan.operation not in _ROOT_OPERATIONS:
+            return None
+        first = history[0]
+        origin = _ROOT_OPERATIONS[first.capsule.plan.operation]
+        if any(relay.capsule.plan.operation in _ROOT_OPERATIONS for relay in history[1:]) or any(
+            relay.capsule.plan.root is None for relay in history[1:]
+        ):
+            # One stable job has exactly one root (decision 3).
+            raise ServiceFault("journal_conflict", 409)
+        if first.terminal is None:
+            root = JobRootLink(origin=origin, state="pending", recordHash=first.intent.recordHash)
+            return JobChain(root, None, None)
+        last = history[-1]
+        # ``pending`` covers both a relay without its terminal and a sticky gap.
+        complete = not self.pending(connection, family, job) and last.terminal is not None
+        root = JobRootLink(
+            origin=origin,
+            state="published" if complete else "pending",
+            recordHash=first.terminal.recordHash,
+        )
+        if not complete or last.terminal is None:
+            return JobChain(root, None, None)
+        return JobChain(root, last.terminal.recordHash, _generation(last.capsule.after))
+
+    def require_history(
+        self, connection: Connection, subjects: list[tuple[SessionFamily, UUID]]
+    ) -> None:
+        """Deny while any retained change of the named rows is pending or unauthenticated.
+
+        The scan is bounded: at most ``MAX_HISTORY_SUBJECTS`` subjects and
+        ``MAX_HISTORY_RELAYS`` relay rows of those subjects only (relays of other
+        rows never count). Exceeding either bound denies rather than silently
+        checking a prefix.
+        """
+        if not self.active(connection) or not subjects:
+            return
+        if len(subjects) > MAX_HISTORY_SUBJECTS:
+            raise ServiceFault("journal_capacity_exceeded", 429)
+        selected = {
+            "families": [family for family, _ in subjects],
+            "subjects": [str(subject) for _, subject in subjects],
+        }
+        gap = connection.execute(
+            text("""
+                SELECT EXISTS(SELECT FROM control.recovery_session_gaps g
+                    JOIN unnest(CAST(:families AS text[]),CAST(:subjects AS uuid[]))
+                        AS wanted(family,subject)
+                    ON g.family=wanted.family AND g.subject=wanted.subject)
+            """),
+            selected,
+        ).scalar_one()
+        if gap:
+            raise ServiceFault("journal_capture_pending")
+        rows = (
+            connection.execute(
+                text(f"""
+                SELECT {", ".join("c." + name for name in _RELAY_COLUMNS.split(","))}
+                FROM control.recovery_session_changes c
+                JOIN unnest(CAST(:families AS text[]),CAST(:subjects AS uuid[]))
+                    AS wanted(family,subject)
+                ON c.family=wanted.family AND c.subject=wanted.subject
+                ORDER BY c.ordinal LIMIT :limit
+            """),  # noqa: S608 -- fixed module column list only.
+                selected | {"limit": MAX_HISTORY_RELAYS + 1},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) > MAX_HISTORY_RELAYS:
+            raise ServiceFault("journal_capacity_exceeded", 429)
+        if not rows:
+            return
+        profile = self._profile(connection)
+        for row in rows:
+            if self._validate_relay(row, profile).terminal is None:
+                raise ServiceFault("journal_capture_pending")
+
+    def prepare(
+        self,
+        connection: Connection,
+        operation: SessionOperation,
+        subject: UUID,
+        key: UUID,
+        before: SessionState | None,
+        *,
+        root: JobRootLink | None = None,
+        parent_hash: str | None = None,
+        continuation: ContinuationFacts | None = None,
+        proposal: SessionState | None = None,
+        deadline: float | None = None,
+    ) -> PreparedSession | None:
+        """Reserve under the caller's owner lock with a short custody deadline.
+
+        Mandatory operations (interruption, lost decision close) are prepared
+        as mandatory by their frozen rule; callers never choose the flag. For a
+        mandatory change a custody failure returns an unresolved preparation so
+        the restriction still commits with a durable gap. An ordinary change is
+        refused when custody is unavailable, when its row has a pending change
+        or gap, or at ``MAX_PENDING_RELAYS``; the legacy state stays unchanged.
+        ``None`` means capture is inactive and the owner keeps legacy behaviour.
+        """
+        if not self.active(connection):
+            return None
+        mandatory = mandatory_rule(operation) == "always"
+        custody_deadline = time.monotonic() + CUSTODY_SECONDS
+        if deadline is not None:
+            custody_deadline = min(custody_deadline, deadline)
+        try:
+            plan = SessionChangePlan(
+                operation=operation,
+                changeId=str(key),
+                subjectId=str(subject),
+                mandatory=mandatory,
+                root=root,
+                parentHash=parent_hash,
+                continuation=continuation,
+                before=before,
+                proposal=proposal,
+            )
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        try:
+            if time.monotonic() >= custody_deadline:
+                raise ServiceFault("journal_unavailable")
+            if not mandatory:
+                self.require(connection, plan.family, subject)
+                # Only ordinary work is refused at capacity. A mandatory change
+                # skips this check so a capacity refusal can never mint a gap.
+                if self._pending_count(connection) >= MAX_PENDING_RELAYS:
+                    raise ServiceFault("journal_capacity_exceeded", 429)
+            profile = self._profile(connection, enrolled=True)
+            intent = SessionChangeIntent(
+                transactionId=_transaction(profile, plan),
+                bindingSha256=session_change_binding(plan),
+                scopes=plan.scopes,
+                entities=session_change_entities(plan),
+                plan=plan,
+            )
+            with JournalClient(profile.path, deadline=custody_deadline) as client:
+                if proposal is not None:
+                    original = self._original_proposal(client, intent)
+                    if original is not None:
+                        return PreparedSession(original[0], profile, original[1], mandatory)
+                receipt = client.reserve_session_change(intent)
+            return PreparedSession(plan, profile, receipt, mandatory)
+        except ServiceFault, OSError, SQLAlchemyError:
+            if not mandatory:
+                raise
+            return PreparedSession(plan, None, None, True)
+
+    @staticmethod
+    def _pending_count(connection: Connection) -> int:
+        """Count unpublished relays only; published relays and gaps never count."""
+        return int(
+            connection.execute(
+                text("""
+                SELECT count(*) FROM control.recovery_session_changes
+                WHERE terminal_receipt IS NULL
+            """)
+            ).scalar_one()
+        )
+
+    @staticmethod
+    def _original_proposal(
+        client: JournalClient, intent: SessionChangeIntent
+    ) -> tuple[SessionChangePlan, AppendReceipt] | None:
+        """Recover the first clocks and IDs after an interrupted pre-SQL transition."""
+        try:
+            retained = client.read_transaction(intent.transactionId)
+        except ServiceFault as error:
+            if error.code == "journal_not_found":
+                return None
+            raise
+        if (
+            not isinstance(retained, TransactionState)
+            or retained.sessionPlan is None
+            or retained.sessionPlan.proposal is None
+            or retained.sessionPlan.model_dump(exclude={"proposal"})
+            != intent.plan.model_dump(exclude={"proposal"})
+            or retained.terminalReceipt is not None
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        return retained.sessionPlan, retained.intentReceipt
+
+    def retain_gap(
+        self, connection: Connection, family: SessionFamily, subject: UUID, key: UUID
+    ) -> None:
+        """Keep an unresolved mandatory change visible after the source commits."""
+        connection.execute(
+            text("""
+                INSERT INTO control.recovery_session_gaps(family,subject,first_change_id)
+                VALUES(:family,:subject,:change) ON CONFLICT DO NOTHING
+            """),
+            self._scope(family, subject) | {"change": key},
+        )
+
+    def save(
+        self, connection: Connection, prepared: PreparedSession | None, after: SessionState
+    ) -> None:
+        """Commit an immutable relay or durable gap within the owning transaction."""
+        if prepared is None:
+            return
+        plan, profile, receipt = prepared.plan, prepared.profile, prepared.receipt
+        subject, key = UUID(plan.subjectId), UUID(plan.changeId)
+        try:
+            # Validate even an unresolved mandatory result so a gap cannot hide
+            # a regressing or capacity-releasing change behind "mandatory".
+            plan.validate_completion(after)
+        except ValueError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        if profile is None or receipt is None:
+            self.retain_gap(connection, plan.family, subject, key)
+            return
+        try:
+            capsule = SessionChangeCapsule(intentHash=receipt.recordHash, plan=plan, after=after)
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        try:
+            with connection.begin_nested() if prepared.mandatory else nullcontext():
+                from mycelial.services.store import charge
+
+                charge(connection, RELAY_BYTES, 0, safety=prepared.mandatory, admission=False)
+                connection.execute(
+                    text("""
+                        INSERT INTO control.recovery_session_changes
+                            (change_id,family,subject,profile_sha256,mutation_xid,capsule,
+                             intent_receipt)
+                        VALUES(:change,:family,:subject,:digest,pg_current_xact_id()::text,
+                            CAST(:capsule AS jsonb),CAST(:intent AS jsonb))
+                    """),
+                    self._scope(plan.family, subject)
+                    | {
+                        "change": key,
+                        "digest": profile.sha256,
+                        "capsule": capsule.model_dump_json(),
+                        "intent": receipt.model_dump_json(),
+                    },
+                )
+        except ServiceFault, SQLAlchemyError:
+            if not prepared.mandatory:
+                raise
+            self.retain_gap(connection, plan.family, subject, key)
+
+    @staticmethod
+    def _validate_relay(row: Any, profile: WorkCaptureProfile) -> SessionRelay:
+        try:
+            capsule = SessionChangeCapsule.model_validate(row["capsule"])
+            intent = AppendReceipt.model_validate(row["intent_receipt"])
+            terminal = (
+                None
+                if row["terminal_receipt"] is None
+                else AppendReceipt.model_validate(row["terminal_receipt"])
+            )
+        except ValidationError:
+            raise ServiceFault("journal_capture_pending") from None
+        verify_append_receipt(profile.value, intent)
+        if (
+            row["profile_sha256"] != profile.sha256
+            or str(row["change_id"]) != capsule.plan.changeId
+            or row["family"] != capsule.plan.family
+            or str(row["subject"]) != capsule.plan.subjectId
+            or intent.phase != "intent"
+            or intent.transactionId != _transaction(profile, capsule.plan)
+            or intent.recordHash != capsule.intentHash
+            or intent.bindingSha256 != capsule.transition_binding()
+        ):
+            raise ServiceFault("journal_capture_pending")
+        if terminal is not None:
+            verify_append_receipt(profile.value, terminal)
+            if (
+                terminal.phase != "commit"
+                or terminal.transactionId != intent.transactionId
+                or terminal.bindingSha256 != intent.bindingSha256
+                or terminal.completionSha256 != authority_completion_hash(capsule)
+                or terminal.sequence <= intent.sequence
+            ):
+                raise ServiceFault("journal_capture_pending")
+        return SessionRelay(capsule, intent, terminal)
+
+    def _load(
+        self, connection: Connection, key: UUID
+    ) -> tuple[WorkCaptureProfile, SessionRelay] | None:
+        row = (
+            connection.execute(
+                text(f"""
+                SELECT {_RELAY_COLUMNS}
+                FROM control.recovery_session_changes WHERE change_id=:change
+            """),  # noqa: S608 -- fixed module column list only.
+                {"change": key},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        profile = self._profile(connection)
+        return profile, self._validate_relay(row, profile)
+
+    def _load_exact(
+        self, connection: Connection, key: UUID
+    ) -> tuple[WorkCaptureProfile, SessionRelay] | None:
+        result = self._load(connection, key)
+        if (
+            result is None
+            and connection.execute(
+                text("SELECT 1 FROM control.recovery_session_gaps WHERE first_change_id=:key"),
+                {"key": key},
+            ).scalar_one_or_none()
+            is not None
+        ):
+            raise ServiceFault("journal_capture_pending")
+        return result
+
+    def publish(self, key: UUID, *, deadline: float | None = None) -> None:
+        """Publish a committed relay and never repeat the underlying mutation.
+
+        Call this after the owning commit and before acknowledging the change,
+        returning a new channel or dispatching a process. Retrying it only
+        reports the historical commit; it never reruns code, re-issues a
+        channel or releases a hold.
+        """
+        with self.store.pools.control.begin() as connection:
+            result = self._load_exact(connection, key)
+        if result is None or result[1].terminal is not None:
+            return
+        profile, relay = result
+        with JournalClient(profile.path, deadline=deadline) as client:
+            receipt = client.commit_intent(relay.intent, relay.capsule)
+        with self.store.pools.control.begin() as connection:
+            connection.execute(
+                text("""
+                    UPDATE control.recovery_session_changes
+                    SET terminal_receipt=CAST(:receipt AS jsonb)
+                    WHERE change_id=:change AND terminal_receipt IS NULL
+                """),
+                {"change": key, "receipt": receipt.model_dump_json()},
+            )
+            stored = self._load(connection, key)
+            if stored is None or stored[0] != profile or stored[1].terminal != receipt:
+                raise ServiceFault("journal_capture_pending")
+
+    def require_change(self, connection: Connection, key: UUID, *, required: bool = False) -> None:
+        """Verify a retained change before exposing its result, or permit legacy state."""
+        if not required and not self.active(connection):
+            return
+        result = self._load_exact(connection, key)
+        if (result is None and required) or (result is not None and result[1].terminal is None):
+            raise ServiceFault("journal_capture_pending")
+
+    def publish_scope(self, family: SessionFamily, subject: UUID) -> None:
+        """Resume a bounded set of committed but unacknowledged changes of one row."""
+        with self.store.pools.control.begin() as connection:
+            keys = (
+                connection.execute(
+                    text("""
+                    SELECT change_id FROM control.recovery_session_changes
+                    WHERE family=:family AND subject=:subject AND terminal_receipt IS NULL
+                    ORDER BY ordinal LIMIT :limit
+                """),
+                    self._scope(family, subject) | {"limit": MAX_PUBLICATION_BATCH},
+                )
+                .scalars()
+                .all()
+            )
+        self._publish_each(keys)
+
+    def _publish_each(self, keys: Sequence[UUID]) -> None:
+        """Attempt every key, then surface the first failure.
+
+        One permanently failing relay must not block publication of the others.
+        A failed key stays pending, so its dependents remain denied, and the
+        first failure is re-raised after the rest were attempted.
+        """
+        deadline = time.monotonic() + PUBLICATION_SECONDS
+        failure: ServiceFault | OSError | None = None
+        for key in keys:
+            try:
+                self.publish(key, deadline=deadline)
+            except (ServiceFault, OSError) as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+
+    def publish_due(self) -> None:
+        """Resume source relays after interruption without retrying the source mutation."""
+        with self.store.pools.control.begin() as connection:
+            if not self.active(connection):
+                return
+            keys = (
+                connection.execute(
+                    text("""
+                SELECT change_id FROM control.recovery_session_changes
+                WHERE terminal_receipt IS NULL ORDER BY ordinal LIMIT :limit
+            """),
+                    {"limit": MAX_PUBLICATION_BATCH},
+                )
+                .scalars()
+                .all()
+            )
+        self._publish_each(keys)
+
+
+def _generation(state: SessionState) -> int:
+    """Return the channel generation a state binds (checkpoints bind their job's)."""
+    return state.generation
