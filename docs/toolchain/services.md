@@ -276,6 +276,34 @@ Control archives use table set `control-v80`.
 Session capture is producer evidence only. The `session` scope stays
 uncovered, restored work stays quarantined and `coverageScopes` stays empty.
 
+#### Custody outage during a restart sweep
+
+Each runtime poll first sweeps the active job sessions of other runtime
+holders, for example after a restart. Each revoked channel is a mandatory
+interruption (I2). The sweep handles at most 16 jobs per transaction and 16
+transactions per poll, so larger backlogs finish on later polls. Each custody
+call during the sweep has a 0.75-second deadline, which bounds how long a
+transaction holds the storage and coordinator locks.
+
+If custody is down during the sweep, the channels are still revoked, the tasks
+show `recovering` with execution `unknown`, and each job gets a gap. Running
+and return capacity stay held. Reconciling the stopped worker, continuing a
+checkpoint and settling cancellation of those jobs are denied with
+`journal_capture_pending`. This is accepted until ticket 49 closes gaps. It
+never turns an unknown execution into a known stop.
+
+To limit the impact:
+
+1. Check the custodian before you restart an agent runtime. A restart with
+   custody down turns every stale channel into a gap.
+2. List the affected jobs with
+   `SELECT subject, first_change_id FROM control.recovery_session_gaps WHERE family = 'worker_jobs';`.
+3. Don't delete gaps, edit `worker_jobs` or change `work_capacity` by hand.
+   The held capacity is the safe state.
+4. If held capacity blocks new work, record the job IDs and wait for the
+   ticket 49 reconciliation. Restoring custody publishes pending relays, but
+   it doesn't clear a gap.
+
 ## Provision, migrate and bootstrap
 
 Use a dedicated, separately controlled PostgreSQL cluster per owner, with a
