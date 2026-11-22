@@ -65,6 +65,11 @@ def installed(tmp_path: Path, role: str, expression: str) -> WorkerHandler:
 
 
 def job(handler: WorkerHandler) -> dict[str, Any]:
+    # completeBy bounds the whole run: input schema check, worker startup and
+    # output schema check, each a fresh interpreter. Keep it generous so CPU
+    # contention (parallel runs, cold bytecode) cannot exhaust it. The 1-2 s
+    # post-ready decision budget is what these tests exercise, and the
+    # timeout test sets its own completeBy explicitly.
     now = datetime.now(UTC)
     return dict(
         jobId=str(uuid4()),
@@ -79,7 +84,7 @@ def job(handler: WorkerHandler) -> dict[str, Any]:
         state="running",
         createdAt=now.isoformat().replace("+00:00", "Z"),
         updatedAt=now.isoformat().replace("+00:00", "Z"),
-        completeBy=(now + timedelta(seconds=7)).isoformat().replace("+00:00", "Z"),
+        completeBy=(now + timedelta(seconds=30)).isoformat().replace("+00:00", "Z"),
     )
 
 
