@@ -118,7 +118,7 @@ work here is the guards and installed cases.
 
 | ID | Owner and transition | Rule, shape, scope | Guarded dependent uses | Finished | Missing | Proof specifics |
 | --- | --- | --- | --- | --- | --- | --- |
-| Q1 | `requester.py:WorkRequester._send` and `_dispatch_claimed`: the attempt claim, then `DisclosureBroker.dispatch` whose target calls `WorkClient.deliver(work.request, disclosure_receipt=...)`. The returned `ApiReceipt` is validated by `WorkClient` and then discarded. | n/a, guard | The HTTPS send needs the published N1 (46) and `requester_claim` (45 A8) terminals. `_dispatch_claimed` only resumes publication and never sends twice. | Ticket 46 N1 `dispatch_claimed`, ticket 45 A8 ([45 matrix](45-action-matrix.md), [46 matrix](46-child-matrix.md), `tests/test_child_capture_requester_resume.py`). | Tests: lost 202 reply and invalid response leave the attempt `uncertain` with the attempt spent; the provider's V2 receipt binds the same `messageSha256`. The resend question is open (O-1). | N, O (no send while N1 is pending), S, R (no second send after restart), L. |
+| Q1 | `requester.py:WorkRequester._send` and `_dispatch_claimed`: the attempt claim, then `DisclosureBroker.dispatch` whose target calls `WorkClient.deliver(work.request, disclosure_receipt=...)`. The returned `ApiReceipt` is validated by `WorkClient` and then discarded. | n/a, guard | The HTTPS send needs the published N1 (46) and `requester_claim` (45 A8) terminals. `_dispatch_claimed` only resumes publication and never sends twice. | Ticket 46 N1 `dispatch_claimed`, ticket 45 A8 ([45 matrix](45-action-matrix.md), [46 matrix](46-child-matrix.md), `tests/test_child_capture_requester_resume.py`). | Tests: lost 202 reply and invalid response leave the attempt `uncertain` with the attempt spent; the provider's V2 receipt binds the same `messageSha256`. No resend (decision 18, resolving O-1). | N, O (no send while N1 is pending), S, R (no second send after restart), L. |
 | Q2 | `disclosure_broker.py:DisclosureBroker.dispatch/_observe`: `disclosure_send_claimed` before I/O and `disclosure_send_observed` with `delivered`/`not_sent`/`unknown`. | n/a, guard | `delivered` means the local stream completed and the target returned. It is never recipient acceptance or execution. `not_sent` is local evidence only (transport never entered). | Ticket 45 A7 ([45 matrix](45-action-matrix.md), `tests/integration/test_recovery_disclosure_action_postgres.py`). | Tests that no delivery projection reads `unknown` as undelivered. | N, O, L. |
 | Q3 | `delegation_tracker.py:DelegationTracker.reconcile`: `client.deliver(stopMessage)` (`work.withdraw`, then `task.cancel`). | n/a, guard | Send only after the N5 stop-intent terminal. The reply is not stored; the decision read (S1) settles the outcome. | Ticket 46 N5 and S1. | Tests: lost reply keeps `childState` unchanged; a resend uses the same persisted `messageId`, which the provider deduplicates (V4). | N, O, R, L. |
 | Q4 | `goal_work.py:GoalWorkTracker._reconcile/_deliver`: root withdraw and cancel messages. | n/a, guard | Send only after the N4 terminal for the persisted message ID. | Ticket 46 N4 and S4. | Same tests as Q3 for the root. | N, O, R, L. |
@@ -131,7 +131,7 @@ work here is the guards and installed cases.
 | X1 | Adoption of rows committed before delivery enrollment: every `control.inbox` row and every `control.outbox` row that has no delivery change. A bounded sweep (decision 13) records `delivery_adopted` from the current SQL facts with `origin=pre_enrollment`. | O, ITR, `delivery`+`accounting` | P1/P2/P3, D2 and V4/V5 refuse an unadopted legacy row with `journal_capture_pending`. Adoption never changes SQL. | Ticket 41 first bounds for rows admitted after 41. | The sweep, its page bounds and the guard. | N (legacy pending event processed only after adoption), O, R (restart resumes with the same keys), C (two sweepers), L. |
 | X2 | Spent delivery identities: inbox keys `(principal, channel, source, external)` and outbox `intent_id`/`messageId`. They are never deleted (cleanup nulls only `payload.deliveries.body`). | n/a, guard | The custodian and restore reader authenticate V/P/D/X records and count them deferred (decision 16). A restored identity is never re-admitted as new. | Ticket 41 D16 keeps control rows after payload removal. | Reader and custodian registration (WP0), tests. | N, L. |
 | X3 | Pending and ambiguous outbox sends at source loss (D2 without D3). | n/a, guard | Restore keeps them `uncertain` and held; ticket 50 owns any re-dispatch. | — | Tests only. | L. |
-| X4 | Ambiguous requester sends at source loss (N1 or A7 claim without a provider decision). | n/a, guard | They stay spent and `uncertain`; no resend (O-1). | Tickets 45 and 46. | Tests only. | L. |
+| X4 | Ambiguous requester sends at source loss (N1 or A7 claim without a provider decision). | n/a, guard | They stay spent and `uncertain`; no resend (decision 18). | Tickets 45 and 46. | Tests only. | L. |
 | X5 | Missing receipts: the `{}` stop response, a lost reply, a gap, a removed payload. | n/a, guard | No record, projection or counter derives non-delivery, non-processing or a refund from them. | — | A negative test per source of absence. | N, O, L. |
 
 ## Accounting coordination with ticket 44
@@ -288,16 +288,20 @@ Each is marked recommended with its reason.
     commits fresh receipt clocks and sequence, because those were never
     committed or observed (ticket 47 decision 22). Reason: stable identity
     without a permanent conflict.
+18. Decided by the user, resolving O-1: ticket 48 does not resume a claimed
+    but unsent requester `work.request`. The fail-closed behaviour of ticket
+    45 A8 and ticket 46 N1 stays; Q1/X4 test it. Any automatic resend needs a
+    separate issue.
 
-### Open decision for the user
+### Resolved decision for the user
 
-- **O-1 (would weaken an existing guard, not chosen).** Ticket 46 N1 hands
+- **O-1 (resolved by decision 18).** Ticket 46 N1 hands
   "resuming a claimed but unsent request" to ticket 48. Any automatic resend
   of a claimed `work.request` relaxes ticket 45 A8 and ticket 46 N1 ("an
   uncertain spent claim cannot issue another dispatch"; "the attempt is spent
-  and stays `uncertain` although nothing was sent"). Until the user decides,
-  the implementation keeps the current fail-closed behaviour: no resend, and
-  Q1/X4 test that. A resend capability would need its own issue.
+  and stays `uncertain` although nothing was sent"). The user chose to keep
+  the current fail-closed behaviour: no resend, and Q1/X4 test that. A resend
+  capability needs its own issue.
 
 ### Known risk (unchanged behaviour)
 
