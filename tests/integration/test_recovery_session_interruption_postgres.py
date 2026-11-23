@@ -257,3 +257,146 @@ def test_restart_sweep_during_custody_loss_commits_a_sticky_gap_and_keeps_holds(
                 text("SELECT pending,running,return_reserved FROM control.work_capacity")
             ).one()
         ) == (0, 1, 1)
+
+
+CHANNEL_DENIED = ["job_authority_unavailable", 403]
+
+
+def _driven(e: WorkEnvironment) -> dict[str, Any]:
+    """Wait for the installed session driver's single bounded result."""
+    result = wait_session_driver(e.disclosure.case[0].fixture, e.container)
+    assert result["status"] == "continued", result
+    return result
+
+
+def _relay_published(e: WorkEnvironment, key: UUID) -> bool | None:
+    """Report whether one session relay has its terminal (``None``: no relay)."""
+    with e.operator.begin() as connection:
+        value = connection.execute(
+            text(
+                "SELECT terminal_receipt IS NOT NULL FROM control.recovery_session_changes "
+                "WHERE change_id=:key"
+            ),
+            {"key": key},
+        ).scalar_one_or_none()
+    return None if value is None else bool(value)
+
+
+def _assert_interrupted_own_job(result: dict[str, Any]) -> dict[str, Any]:
+    """I1: the caller's own job is lost and revoked; every hold and the task stay."""
+    launched: dict[str, Any] = result["launched"]
+    after: dict[str, Any] = result["afterInterrupt"]
+    assert (launched["job_state"], launched["session_active"]) == ("starting", True)
+    assert launched["relays"] == launched["gaps"] == 0
+    assert (after["job_state"], after["session_state"]) == ("lost", "revoked")
+    assert after["session_active"] is False and after["relays"] == 1 and after["gaps"] == 0
+    # Interruption never proves stopping: capacity stays held, the task stays open.
+    assert after["capacity"] == launched["capacity"] == [0, 1, 1]
+    assert (after["lifecycle"], after["observation"]) == ("open", "unknown")
+    # Dependents: the old channel is dead and the task cannot launch again.
+    assert result["oldGuard"] == CHANNEL_DENIED
+    assert result["relaunch"] is not None, result
+    # R: an exact retry is a no-op (the revoked row is no longer selected).
+    assert result["afterRetry"] == after
+    return after
+
+
+def _interruption_commit(records: list[dict[str, Any]], key: str) -> dict[str, Any]:
+    """Return the single committed interruption with this key; exactly one intent exists."""
+    commits = _interruptions(records, "commit")
+    intents = _interruptions(records, "intent")
+    assert len(commits) == len(intents) == 1
+    record: dict[str, Any] = commits[0]["record"]
+    assert record["data"]["plan"]["changeId"] == key
+    return record
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_own_job_interruption_after_a_lost_outcome_publishes_and_denies_dependents(
+    work_environment: WorkEnvironment,
+) -> None:
+    """I1 N/R: ``run_prepared`` loses the outcome after a real dispatch."""
+    e = work_environment
+    journal = e.provider_journal
+    assert journal is not None
+    prepared_session_driver(e, "session_interrupt_own")
+    result = _driven(e)
+    _assert_interrupted_own_job(result)
+    assert result["afterInterrupt"]["published"] == 1 and result["lostTerminal"] is False
+    assert _relay_published(e, UUID(result["interruptKey"])) is True
+    records = all_records(journal)
+    record = _interruption_commit(records, result["interruptKey"])
+    assert record["scopes"] == ["child", "session"]
+    plan = record["data"]["plan"]
+    launches = [
+        item
+        for item in records
+        if item["record"]["phase"] == "commit"
+        and item["record"]["data"].get("kind") == "worker_launch_claimed"
+    ]
+    assert len(launches) == 1
+    assert plan["mandatory"] is True
+    assert plan["root"] == {
+        "origin": "worker_launch",
+        "state": "published",
+        "recordHash": launches[0]["recordHash"],
+    }
+    # Decision 9: the bound before-state is the dispatched (running) row.
+    assert plan["before"]["jobState"] == "running"
+    after = record["data"]["after"]
+    assert (after["jobState"], after["sessionState"]) == ("lost", "revoked")
+    assert after["executionObservation"] == "unknown" and after.get("stopEvidence") is None
+    replay = read_restore_prefix(journal)
+    assert replay["records"] == all_records(journal)
+    assert replay["checkpoint"]["coverageScopes"] == []
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_cancellation_of_a_lost_job_settles_only_after_its_interruption_is_published(
+    work_environment: WorkEnvironment,
+) -> None:
+    """I5: settlement is refused while the I1 terminal is pending, then allowed."""
+    e = work_environment
+    journal = e.provider_journal
+    assert journal is not None
+    prepared_session_driver(e, "session_interrupt_settle")
+    result = _driven(e)
+    after = _assert_interrupted_own_job(result)
+    # The I1 terminal publication failed once: the relay is committed, pending.
+    assert result["lostTerminal"] is True and after["published"] == 0
+    assert result["afterCancel"]["cancellation"] == "requested"
+    pending = result["settleWhilePending"]
+    assert pending["cancellation"] == "requested" and pending["published"] == 0
+    assert pending["capacity"] == after["capacity"]
+    settled = result["settleAfterPublication"]
+    assert settled["published"] == 1 and settled["cancellation"] == "unconfirmed"
+    # Settlement of a lost job releases nothing: only stop evidence does.
+    assert settled["capacity"] == after["capacity"]
+    assert (settled["job_state"], settled["session_state"]) == ("lost", "revoked")
+    assert _relay_published(e, UUID(result["interruptKey"])) is True
+    _interruption_commit(all_records(journal), result["interruptKey"])
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_lease_denials_during_custody_loss_write_nothing_and_release_nothing(
+    work_environment: WorkEnvironment,
+) -> None:
+    """I6 N/O: expired process and SQL leases deny the live channel lazily."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    prepared_session_driver(e, "session_fence_outage")
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert boundary["phase"] == "launched", boundary
+    before = all_records(journal)
+    journal.stop_custodian()
+    release_session_boundary(fixture, e.container)
+    result = _driven(e)
+    assert result["processLeaseDenial"] == CHANNEL_DENIED
+    assert result["sqlLeaseDenial"] == CHANNEL_DENIED
+    # A denial is not a stop: no SQL change, no record, no gap, no release.
+    assert result["afterDenials"] == result["launched"]
+    assert result["launched"]["session_active"] is True
+    assert result["launched"]["relays"] == result["launched"]["gaps"] == 0
+    journal.start_custodian()
+    assert all_records(journal) == before

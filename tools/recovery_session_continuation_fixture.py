@@ -1,4 +1,4 @@
-"""Drive captured checkpoint continuations inside the installed source (ticket 47 K1/W1-W4).
+"""Drive captured session rows inside the installed source (ticket 47 K1, W1-W5, I1, I4-I6).
 
 Captured continuations need the producer custody profile and the custody
 socket. Only the service container's registered source UID has them, so the
@@ -23,6 +23,22 @@ Modes:
 - ``continuation_concurrent``: two continuations of one checkpoint start
   together. The storage lock and the source's bounded pool and lock waits
   (one second each) serialize them.
+- ``continuation_reconcile``: a continued job's worker really exits, I1
+  interrupts the job, then the job gates. The host arms a custody loss at the
+  next session-change reservation, and W5 (``reconcile_stopped``) is retried
+  until custody returns.
+- ``continuation_finish_outage``: it gates after K1. The host arms a custody
+  loss, so W3 (the continued job's finish) is refused after a real dispatch
+  and falls back to a mandatory I1 gap.
+- ``session_interrupt_own``: I1 on the caller's own first job after a real
+  dispatch whose outcome the supervisor lost (an ``OSError``), then an exact
+  retry.
+- ``session_interrupt_settle``: like ``session_interrupt_own``, but the I1
+  terminal publication fails once. An owner cancellation is then settled by
+  ``WorkStore.poll`` (I5): first while the proof is pending, then after
+  ``publish_due``.
+- ``session_fence_outage``: it gates after the launch. With custody down the
+  host-side lease clocks deny the live channel (I6).
 """
 
 from __future__ import annotations
@@ -36,6 +52,11 @@ ContinuationMode = Literal[
     "continuation_custody_outage",
     "continuation_before_terminal",
     "continuation_concurrent",
+    "continuation_reconcile",
+    "continuation_finish_outage",
+    "session_interrupt_own",
+    "session_interrupt_settle",
+    "session_fence_outage",
 ]
 
 CONTINUATION_MODES: frozenset[str] = frozenset(
@@ -46,11 +67,19 @@ CONTINUATION_MODES: frozenset[str] = frozenset(
         "continuation_custody_outage",
         "continuation_before_terminal",
         "continuation_concurrent",
+        "continuation_reconcile",
+        "continuation_finish_outage",
+        "session_interrupt_own",
+        "session_interrupt_settle",
+        "session_fence_outage",
     }
 )
 
 _CONTINUATION_BODY = """
+import rfc8785
+from uuid import uuid4
 from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.services.recovery_worker_interruption import interrupt_key
 from mycelial.services.recovery_continued_jobs import continuation_identities
 from mycelial.services.recovery_session_changes import SessionCapture
 from mycelial.services.recovery_worker_checkpoint import (
@@ -100,6 +129,58 @@ def run_job(session,job,value):
 def identities(checkpoint):
     derived=continuation_identities(checkpoint)
     return {'key':str(derived.key),'jobId':str(derived.job),'sessionId':str(derived.session)}
+def job_facts(job_id):
+    # The job, task and capacity facts a session row must or must not change.
+    with pools.ordinary.begin() as connection:
+        row=connection.execute(text(
+            "SELECT j.job->>'state' AS job_state,j.session->>'state' AS session_state,"
+            "j.session_active,(j.job->>'generation')::int AS generation,"
+            "j.session->>'sessionId' AS session_id,"
+            "(SELECT count(*) FROM control.recovery_session_changes c "
+            "WHERE c.subject=j.job_id) AS relays,"
+            "(SELECT count(*) FROM control.recovery_session_changes c "
+            "WHERE c.subject=j.job_id AND c.terminal_receipt IS NOT NULL) AS published,"
+            "(SELECT count(*) FROM control.recovery_session_gaps g "
+            "WHERE g.subject=j.job_id) AS gaps,"
+            "(SELECT json_build_array(pending,running,return_reserved) "
+            "FROM control.work_capacity) AS capacity,"
+            "t.record->'cancellation'->>'state' AS cancellation,"
+            "t.record->>'lifecycle' AS lifecycle,"
+            "t.record->'executionObservation'->>'state' AS observation "
+            "FROM control.worker_jobs j JOIN control.work_tasks t ON t.task_id=j.task_id "
+            "WHERE j.job_id=:job"
+        ),{'job':job_id}).mappings().one()
+        return {key:row[key] for key in row.keys()}
+def retry_through_outage(call,job_id):
+    # Retry one ordinary transition while custody is down; nothing may change.
+    before=job_facts(job_id)
+    refusals=[]
+    changed=[]
+    deadline=time.monotonic()+60
+    while True:
+        try:
+            value=call()
+            return value,{'refusals':refusals,'changedWhileRefused':changed,
+                'refusedFacts':before}
+        except (ServiceFault,OSError) as error:
+            code=getattr(error,'code',None) or type(error).__name__
+            if code not in refusals and len(refusals)<4:
+                refusals.append(code)
+            after=job_facts(job_id)
+            if after!=before and len(changed)<2:
+                changed.append(sorted(key for key in after if after[key]!=before[key]))
+            if time.monotonic()>=deadline:
+                raise RuntimeError('continuation_fixture_custody_not_restored')
+            time.sleep(.5)
+def lose_outcome_after_dispatch():
+    # The real worker runs, then the supervisor loses its outcome (an OSError
+    # after dispatch), which is I1's post-dispatch failure path.
+    real_run=workers.runner.run
+    def lose(*args,**kwargs):
+        real_run(*args,**kwargs)
+        raise OSError('supervisor_outcome_lost')
+    workers.runner.run=lose
+    return real_run
 try:
     deadline=time.monotonic()+15
     while not coordinator.acquire():
@@ -117,6 +198,70 @@ try:
     phase='prepare'
     old,handler,job,value=workers.prepare(task_id)
     profile=CheckpointProfile(handler.registration['handlerRef'],SCHEMA)
+    if mode.startswith('session_'):
+        first_facts=job_facts(old.job_id)
+        key=interrupt_key(old.job_id,old.generation,first_facts['session_id'])
+        result.update(jobId=str(old.job_id),interruptKey=str(key),launched=first_facts)
+        if mode=='session_fence_outage':
+            gate({'phase':'launched','jobId':str(old.job_id)})
+            # Custody is down now. I6: lease clocks deny the channel lazily,
+            # with no SQL, no record and no release.
+            stopped.set()
+            heartbeat.join(timeout=5)
+            phase='process_lease'
+            valid_until=coordinator._valid_until
+            coordinator._valid_until=time.monotonic()
+            result['processLeaseDenial']=refusal(lambda:workers.guard(old))
+            coordinator._valid_until=valid_until
+            phase='sql_lease'
+            with pools.ordinary.begin() as connection:
+                connection.execute(text(
+                    "UPDATE control.coordinator SET expires_at='-infinity'"))
+            result['sqlLeaseDenial']=refusal(lambda:workers.guard(old))
+            result['afterDenials']=job_facts(old.job_id)
+        else:
+            lost_terminal=[]
+            if mode=='session_interrupt_settle':
+                publish=SessionCapture.publish
+                def lose_terminal(capture,change_key,**kwargs):
+                    # Lose only the first terminal publication of this I1.
+                    if change_key==key and not lost_terminal:
+                        lost_terminal.append(True)
+                        raise ServiceFault('journal_unavailable')
+                    return publish(capture,change_key,**kwargs)
+                SessionCapture.publish=lose_terminal
+            phase='run_prepared'
+            real_run=lose_outcome_after_dispatch()
+            workers.run_prepared(old,handler,job,value)
+            workers.runner.run=real_run
+            result['afterInterrupt']=job_facts(old.job_id)
+            result['lostTerminal']=bool(lost_terminal)
+            result['oldGuard']=refusal(lambda:workers.guard(old))
+            result['relaunch']=refusal(lambda:workers.prepare(task_id))
+            phase='retry_interrupt'
+            workers.interrupted(old.job_id)
+            result['afterRetry']=job_facts(old.job_id)
+            if mode=='session_interrupt_settle':
+                phase='owner_cancel'
+                with pools.ordinary.begin() as connection:
+                    revision=connection.execute(text(
+                        "SELECT (record->>'revision')::int FROM control.work_tasks "
+                        "WHERE task_id=:task"),{'task':task_id}).scalar_one()
+                work.cancellation.command(identity,task_id,rfc8785.dumps({
+                    'commandId':str(uuid4()),'taskId':str(task_id),
+                    'expectedRevision':revision,'command':'cancel',
+                    'reasonCode':'owner_cancelled'}))
+                result['afterCancel']=job_facts(old.job_id)
+                phase='settle_while_pending'
+                work.poll()
+                result['settleWhilePending']=job_facts(old.job_id)
+                phase='publish_due'
+                store.session.publish_due()
+                phase='settle_after_publication'
+                work.poll()
+                result['settleAfterPublication']=job_facts(old.job_id)
+        print('WORKER_SESSION_DRIVER_RESULT '+json.dumps(result,default=str),flush=True)
+        raise SystemExit(0)
     phase='checkpoint'
     first=UUID(recovery.checkpoint(old,{'next':2},profile)['checkpointId'])
     # K2: no continuation before the first job's published stop.
@@ -275,6 +420,47 @@ try:
             continuedJobId=winners[0]['jobId'] if winners else None,
             afterRace=owning_facts(first))
         result['retryContinue']=refusal(lambda:recovery.continue_checkpoint(task_id,first,profile))
+    elif mode=='continuation_reconcile':
+        phase='continue'
+        second_session,_,second_job,second_value=recovery.continue_checkpoint(
+            task_id,first,profile)
+        phase='observe_continued_exit'
+        second_stopping=run_job(second_session,second_job,second_value)
+        phase='interrupt_continued'
+        workers.interrupted(second_session.job_id)
+        interrupted_facts=job_facts(second_session.job_id)
+        result.update(secondJobId=second_job['jobId'],afterInterrupt=interrupted_facts,
+            interruptKey=str(interrupt_key(second_session.job_id,second_session.generation,
+                interrupted_facts['session_id'])))
+        gate({'phase':'continued_interrupted','jobId':second_job['jobId']})
+        phase='reconcile_outage'
+        _,outage=retry_through_outage(
+            lambda:recovery.reconcile_stopped(second_session.job_id,second_stopping),
+            second_session.job_id)
+        result.update(outage=outage,afterReconcile=job_facts(second_session.job_id))
+        phase='reconcile_retry'
+        recovery.reconcile_stopped(second_session.job_id,second_stopping)
+        result['afterRetry']=job_facts(second_session.job_id)
+        result['continuedGuard']=refusal(lambda:workers.guard(second_session))
+    elif mode=='continuation_finish_outage':
+        phase='continue'
+        continued,continued_handler,continued_job,continued_value=(
+            recovery.continue_checkpoint(task_id,first,profile))
+        continued_facts=job_facts(continued.job_id)
+        result.update(continuedJobId=continued_job['jobId'],afterContinue=continued_facts,
+            interruptKey=str(interrupt_key(continued.job_id,continued.generation,
+                continued_facts['session_id'])))
+        gate({'phase':'continued','jobId':continued_job['jobId']})
+        phase='run_prepared'
+        # Custody is lost at W3's own reservation, after a real dispatch.
+        workers.run_prepared(continued,continued_handler,continued_job,continued_value)
+        result['afterFinishOutage']=job_facts(continued.job_id)
+        result['continuedGuard']=refusal(lambda:workers.guard(continued))
+        with pools.ordinary.begin() as connection:
+            gap=connection.execute(text(
+                "SELECT first_change_id FROM control.recovery_session_gaps WHERE subject=:job"
+            ),{'job':continued.job_id}).scalar_one_or_none()
+        result['gapKey']=str(gap) if gap is not None else None
     else:
         raise RuntimeError('continuation_fixture_mode_invalid')
     print('WORKER_SESSION_DRIVER_RESULT '+json.dumps(result,default=str),flush=True)

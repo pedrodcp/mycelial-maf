@@ -15,6 +15,9 @@ from __future__ import annotations
 import json
 import os
 import platform
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -25,10 +28,10 @@ from sqlalchemy import Engine, text
 
 from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.database import create_pool
+from tests.integration.record_removal_fixtures import all_records
 from tests.test_decisions import installed
 from tools.recovery_capture_fixture import run_captured_source_sdk, source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import read_record_page
 from tools.restore_drill_fixture import RestoreDrillDatabase
 
 pytestmark = [
@@ -64,6 +67,10 @@ value=json.load(sys.stdin)
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 if not value.get('setup'):
     settings=settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json'})
+    if value.get('accounting'):
+        # Captured check reuse (D5) exists only with accounting capture active.
+        settings=settings.model_copy(
+            update={'recovery_accounting_journal_profile':'/producer/profile.json'})
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 policy=PolicyStore(store)
@@ -84,6 +91,8 @@ try:
         print(json.dumps({'ready':True}))
     else:
         store.session.enroll()
+        if value.get('accounting'):
+            store.accounting.enroll()
         if value.get('fault')=='close_custody':
             prepare=SessionCapture.prepare
             def unavailable(client,operation,**fields):
@@ -100,19 +109,22 @@ try:
                 raise ServiceFault('journal_unavailable')
             JournalClient.reserve_session_change=unavailable_launch
         runtime=DecisionStore(policy,catalog,guard)
-        effect=runtime.evaluate_policy('share.input',{'/data/classification':'internal'},
-            value['context'],datetime.fromisoformat(value['deadline'])).effect
-        print(json.dumps({'effect':effect}))
+        deadline=datetime.fromisoformat(value['deadline'])
+        effects=[runtime.evaluate_policy('share.input',{'/data/classification':'internal'},
+            value['context'],deadline).effect for _ in range(value.get('repeat',1))]
+        print(json.dumps({'effect':effects[0]} if 'repeat' not in value else {'effects':effects}))
 finally:
     pools.close()
 """
 
 
-def _start_session_custodian(journal: RecoveryJournalFixture) -> None:
+def _start_session_custodian(
+    journal: RecoveryJournalFixture, scopes: tuple[str, ...] = ("session",)
+) -> None:
     registry = journal.read_registry()
     registry["registryRevision"] += 1
     for source in registry["authorities"][0]["sources"]:
-        source["scopes"] = ["session"] if source["role"] == "producer" else ["fencing", "session"]
+        source["scopes"] = list(scopes) if source["role"] == "producer" else ["fencing", *scopes]
     journal.replace_registry(registry)
     journal.start_custodian()
 
@@ -139,14 +151,35 @@ def _decision_rows(engine: Engine) -> list[dict[str, Any]]:
         return [dict(row) for row in rows]
 
 
-def test_decision_jobs_publish_launch_and_close_and_degrade_without_custody(
-    tmp_path: Path,
-) -> None:
-    """D1/D2 normal publication, decision 8 degradation and a refused launch."""
+@dataclass
+class CapturedDecisions:
+    """One installed source with an activated custom policy check and its custody."""
+
+    journal: RecoveryJournalFixture
+    operator: Engine
+    volume: str
+    context: dict[str, Any]
+
+    def evaluate(self, **payload: Any) -> dict[str, Any]:
+        """Run the installed DecisionStore once in a fresh source process."""
+        payload.setdefault("deadline", (datetime.now(UTC) + timedelta(minutes=3)).isoformat())
+        return run_captured_source_sdk(
+            self.journal,
+            self.volume,
+            _DECISION_SESSION_SDK,
+            content=json.dumps({"context": self.context, **payload}),
+        )
+
+
+@contextmanager
+def captured_decisions(
+    tmp_path: Path, scopes: tuple[str, ...] = ("session",)
+) -> Iterator[CapturedDecisions]:
+    """Provision TLS PostgreSQL, custody with ``scopes`` and an activated policy check."""
     journal = RecoveryJournalFixture.start()
     source = operator = None
     try:
-        _start_session_custodian(journal)
+        _start_session_custodian(journal, scopes)
         source = RestoreDrillDatabase.start()
         assert isinstance(source, RestoreDrillDatabase)
         owner, principal = uuid4(), uuid4()
@@ -196,60 +229,97 @@ def test_decision_jobs_publish_launch_and_close_and_degrade_without_custody(
                 _DECISION_SESSION_SDK,
                 content=json.dumps({"principalId": str(principal), "setup": body}),
             ) == {"ready": True}
-
-            def evaluate(fault: str | None = None) -> dict[str, Any]:
-                deadline = datetime.now(UTC) + timedelta(minutes=3)
-                return run_captured_source_sdk(
-                    journal,
-                    volume,
-                    _DECISION_SESSION_SDK,
-                    content=json.dumps(
-                        {"context": context, "deadline": deadline.isoformat(), "fault": fault}
-                    ),
-                )
-
-            # N: D1 and D2 are both published before the result is used.
-            assert evaluate() == {"effect": "allow"}
-            [first] = _decision_rows(operator)
-            assert [(relay["operation"], relay["published"]) for relay in first["relays"]] == [
-                ("decision_prepared", True),
-                ("decision_closed", True),
-            ]
-            assert not first["occupied"] and not first["gapped"]
-            assert (first["job_state"], first["session_state"]) == ("stopped", "revoked")
-            launch, close = first["relays"]
-            assert launch["after"]["occupied"] and not close["after"]["occupied"]
-            assert close["after"]["stopEvidence"]["state"] == "stopped"
-            # Records carry digests only: no token verifier or instance string.
-            recorded = json.dumps(first["relays"])
-            assert first["worker_instance"] and first["worker_instance"] not in recorded
-            assert first["session_sha256"] not in recorded
-            records = read_record_page(journal, after_sequence=1, limit=64)["records"]
-            assert [row["record"]["phase"] for row in records][-4:] == [
-                "intent",
-                "commit",
-                "intent",
-                "commit",
-            ]
-
-            # Decision 8: custody lost at the close keeps the slot and denies.
-            assert evaluate("close_custody") == {"effect": "deny"}
-            second = _decision_rows(operator)[1]
-            assert [(relay["operation"], relay["published"]) for relay in second["relays"]] == [
-                ("decision_prepared", True)
-            ]
-            assert second["occupied"] and second["gapped"]
-            assert (second["job_state"], second["session_state"]) == ("lost", "revoked")
-            assert second["revoked_at"] is not None
-
-            # O for D1: without custody no row commits and no process starts.
-            published = read_record_page(journal, after_sequence=1, limit=64)["records"]
-            assert evaluate("launch_custody") == {"effect": "deny"}
-            assert len(_decision_rows(operator)) == 2
-            assert read_record_page(journal, after_sequence=1, limit=64)["records"] == published
+            yield CapturedDecisions(journal, operator, volume, context)
     finally:
         if operator is not None:
             operator.dispose()
         if source is not None:
             source.close()
         journal.close()
+
+
+def test_decision_jobs_publish_launch_and_close_and_degrade_without_custody(
+    tmp_path: Path,
+) -> None:
+    """D1/D2 normal publication, decision 8 degradation and a refused launch."""
+    with captured_decisions(tmp_path) as decisions:
+        journal, operator = decisions.journal, decisions.operator
+        # N: D1 and D2 are both published before the result is used.
+        assert decisions.evaluate() == {"effect": "allow"}
+        [first] = _decision_rows(operator)
+        assert [(relay["operation"], relay["published"]) for relay in first["relays"]] == [
+            ("decision_prepared", True),
+            ("decision_closed", True),
+        ]
+        assert not first["occupied"] and not first["gapped"]
+        assert (first["job_state"], first["session_state"]) == ("stopped", "revoked")
+        launch, close = first["relays"]
+        assert launch["after"]["occupied"] and not close["after"]["occupied"]
+        assert close["after"]["stopEvidence"]["state"] == "stopped"
+        # Records carry digests only: no token verifier or instance string.
+        recorded = json.dumps(first["relays"])
+        assert first["worker_instance"] and first["worker_instance"] not in recorded
+        assert first["session_sha256"] not in recorded
+        records = all_records(journal)
+        assert [row["record"]["phase"] for row in records][-4:] == [
+            "intent",
+            "commit",
+            "intent",
+            "commit",
+        ]
+
+        # Decision 8: custody lost at the close keeps the slot and denies.
+        assert decisions.evaluate(fault="close_custody") == {"effect": "deny"}
+        second = _decision_rows(operator)[1]
+        assert [(relay["operation"], relay["published"]) for relay in second["relays"]] == [
+            ("decision_prepared", True)
+        ]
+        assert second["occupied"] and second["gapped"]
+        assert (second["job_state"], second["session_state"]) == ("lost", "revoked")
+        assert second["revoked_at"] is not None
+
+        # O for D1: without custody no row commits and no process starts.
+        published = all_records(journal)
+        assert decisions.evaluate(fault="launch_custody") == {"effect": "deny"}
+        assert len(_decision_rows(operator)) == 2
+        assert all_records(journal) == published
+
+
+def test_a_published_decision_close_is_reused_only_by_its_live_runtime(
+    tmp_path: Path,
+) -> None:
+    """D5 N, with D1 R: reuse needs the published close and the live retained result.
+
+    Captured check reuse exists only while accounting capture is active, so
+    this source enrolls both the accounting and the session scopes.
+    """
+    with captured_decisions(tmp_path, ("accounting", "session")) as decisions:
+        journal, operator = decisions.journal, decisions.operator
+        deadline = (datetime.now(UTC) + timedelta(minutes=3)).isoformat()
+        # One process, the same exact check twice: one decision job, one result.
+        assert decisions.evaluate(accounting=True, repeat=2, deadline=deadline) == {
+            "effects": ["allow", "allow"]
+        }
+        [job] = _decision_rows(operator)
+        assert [(relay["operation"], relay["published"]) for relay in job["relays"]] == [
+            ("decision_prepared", True),
+            ("decision_closed", True),
+        ]
+        assert not job["occupied"] and not job["gapped"]
+        assert job["outcome"] == "valid"
+        published = all_records(journal)
+        # A new runtime has no retained result: the spent invocation is never
+        # dispatched again (job_already_dispatched), and the check denies.
+        assert decisions.evaluate(accounting=True, deadline=deadline, repeat=1) == {
+            "effects": ["deny"]
+        }
+        assert len(_decision_rows(operator)) == 1
+        assert [
+            (relay["operation"], relay["published"])
+            for relay in _decision_rows(operator)[0]["relays"]
+        ] == [("decision_prepared", True), ("decision_closed", True)]
+        assert [
+            item
+            for item in all_records(journal)[len(published) :]
+            if item["record"]["data"].get("plan", {}).get("operation", "").startswith("decision_")
+        ] == []
