@@ -540,7 +540,11 @@ class DeliveryChangePlan(BaseModel):
             raise ValueError("delivery_proposal_mismatch")
         if after.queue.delta != queue_delta(self.operation):
             raise ValueError("delivery_queue_delta")
-        if (self.operation == "delivery_adopted") != (after.origin == "pre_enrollment"):
+        # Only adoption creates a pre-enrollment row; later changes keep the
+        # origin of their row as an unchanged identity fact.
+        if self.before is None and (
+            (self.operation == "delivery_adopted") != (after.origin == "pre_enrollment")
+        ):
             raise ValueError("delivery_origin")
         before = self.before
         if isinstance(after, InboxReceiptState):

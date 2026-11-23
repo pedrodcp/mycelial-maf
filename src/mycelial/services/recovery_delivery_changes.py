@@ -675,6 +675,11 @@ class DeliveryCapture:
         before inserting, so the owning transaction rolls back. Gaps on
         existing rows pass ``None`` and always commit. The gap is sticky
         until ticket 49: its table refuses update, delete and truncate.
+
+        Owners also call this directly, without ``prepare``, for a mandatory
+        change whose row has no published head to name as its parent (an
+        unadopted, pending or gapped row; decision 24). ``key`` is then the
+        change's frozen key from ``delivery_change_key``.
         """
         scope = self._scope(family, row_id) | {"row": UUID(str(row_id)), "change": key}
         if principal is not None:
@@ -1052,7 +1057,8 @@ class DeliveryCapture:
         saved: list[UUID] = []
         with self.store.pools.ordinary.begin() as connection:
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
-            bind_delivery_quota(connection, prepared[0])
+            # ``save`` binds the first relay actually written as the page's
+            # quota owner, so a skipped row never owns the page's charge.
             for item in prepared:
                 if self._has_evidence(connection, family, item.row_id):
                     continue  # Another sweeper or a captured owner recorded it first.
