@@ -399,6 +399,14 @@ Installed-run decisions (coordinator run of the Docker cases), from 50:
   revoke a live holder's channel. This answers WP1's open question. The
   installed custody-loss case loses custody at the sweep's own reservation (the
   fixture fault `session_reserve_exit`).
+- Decision 51: installed continuation cases run every source step in the
+  service container through the installed supervisor driver
+  (`tools/recovery_session_continuation_fixture.py`, which reuses the ticket 31
+  driver prelude). The host-side `worker_harness` is not used for captured
+  continuations. Reason: only the registered source UID in that container
+  holds the producer profile and the custody socket. Handing the host either
+  one would bypass the custody separation that the cases are meant to prove.
+  This answers WP2's open question.
 
 ## Work packages
 

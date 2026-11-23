@@ -86,10 +86,13 @@ try:
         store.session.enroll()
         if value.get('fault')=='close_custody':
             prepare=SessionCapture.prepare
+            def unavailable(client,operation,**fields):
+                raise ServiceFault('journal_unavailable')
             def unavailable_close(capture,connection,operation,*args,**kwargs):
-                # Custody is lost exactly at the close (decision 8).
+                # Custody is lost exactly at the close (decision 8) and stays
+                # lost, so the degraded D3 close also finds it unavailable.
                 if operation=='decision_closed':
-                    raise ServiceFault('journal_unavailable')
+                    JournalClient._rpc=unavailable
                 return prepare(capture,connection,operation,*args,**kwargs)
             SessionCapture.prepare=unavailable_close
         if value.get('fault')=='launch_custody':
