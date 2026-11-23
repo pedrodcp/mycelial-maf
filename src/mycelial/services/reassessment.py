@@ -89,6 +89,46 @@ def _expiry_head(
         return None
 
 
+def _require_woken_delivery(
+    connection: Connection, capture: DeliveryCapture, evaluation: UUID
+) -> None:
+    """Deny an evaluation woken by an event whose P2 terminal is not yet published.
+
+    ``ingest`` (P2) wakes or reuses a pending evaluation and links it in
+    ``goal_events`` in the same transaction that commits the receipt's
+    ``event_ingested`` relay; the terminal is published only after commit.
+    A tick, outcome check or planning retry in that window would otherwise
+    use the woken evaluation before the routing proof exists (decision 36).
+
+    The check is one indexed query over the bounded unpublished inbox relays
+    and the inbox gaps, probing ``goal_events`` by its primary key, so it
+    never scans or truncates the evaluation's event history. Any unpublished
+    relay or sticky gap on a waking receipt denies with
+    ``journal_capture_pending``: the poll publishes the relay, while a gap
+    stays denied until ticket 49. A receipt with no relay passed P2 while
+    capture was inactive (legacy), because an active P2 always commits its
+    relay or rolls back. A published terminal was authenticated by
+    ``publish`` before it was recorded, and the relay trigger refuses any
+    later change to it. Inactive capture keeps the legacy behaviour.
+    """
+    if not capture.active(connection):
+        return
+    blocked = connection.execute(
+        text("""
+            SELECT 1 FROM control.goal_events g
+            WHERE g.evaluation_id=:evaluation AND g.receipt_id IN (
+                SELECT row_id FROM control.recovery_delivery_changes
+                WHERE family='inbox' AND terminal_receipt IS NULL
+                UNION ALL
+                SELECT row_id FROM control.recovery_delivery_gaps WHERE family='inbox')
+            LIMIT 1
+        """),
+        {"evaluation": evaluation},
+    ).scalar_one_or_none()
+    if blocked is not None:
+        raise ServiceFault("journal_capture_pending")
+
+
 def _processed_state(
     before: DeliveryState,
     connection: Connection,
@@ -330,8 +370,8 @@ class GoalController:
         - P3 (mandatory, ``event_expired``): the expiry always commits. When
           custody or the receipt's published head is unavailable it commits
           with a sticky gap (decision 24) and the inbox slot stays held, so
-          queue reuse never runs ahead of the missing proof (proposed
-          decision 25; ticket 49 reconciles the counter when it closes gaps).
+          queue reuse never runs ahead of the missing proof (decision 25;
+          ticket 49 reconciles the counter when it closes gaps).
 
         The terminal is published after commit and before this returns, i.e.
         before the woken goals or the released slot are used. Records keep only
@@ -631,6 +671,7 @@ class GoalController:
             self._evaluation_quota(
                 connection, due["quota_operation_id"], due["quota_event_operation_id"]
             )
+            _require_woken_delivery(connection, self.store.delivery_changes, due["evaluation_id"])
         from mycelial.services.renewal import RenewalStore
 
         RenewalStore(self.goals).process(self.identity, due["goal_id"])
@@ -670,6 +711,7 @@ class GoalController:
             self._evaluation_quota(
                 connection, retained.quota_operation_id, retained.quota_event_operation_id
             )
+            _require_woken_delivery(connection, self.store.delivery_changes, retained.evaluation_id)
         return self._plan_evaluation(retained.goal_id, retained.evaluation_id)
 
     def _tick(self, goal_id: UUID | None = None) -> bool:
@@ -697,6 +739,8 @@ class GoalController:
                 connection, evaluation["quota_operation_id"], evaluation["quota_event_operation_id"]
             )
             identifier, goal = evaluation["evaluation_id"], evaluation["goal_id"]
+            # Before the evaluation is claimed or used (decision 36).
+            _require_woken_delivery(connection, self.store.delivery_changes, identifier)
             connection.execute(
                 text("UPDATE control.goal_evaluations SET holder=:holder WHERE evaluation_id=:id"),
                 {"id": identifier, "holder": self.planner.holder},

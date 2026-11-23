@@ -676,3 +676,115 @@ def test_cleanup_expiry_adds_no_delivery_record_and_ingest_never_reprocesses_it(
     assert f.controller.ingest() is False
     assert f.sql("UPDATE control.inbox") == [] and f.sql("delivery_usage SET") == []
     assert not any(entry[0] in {"prepare", "retain_gap", "save"} for entry in f.events)
+
+
+# -- Decision 36: a woken evaluation waits for its P2 terminal -------------------------
+
+
+class _WakeStop(Exception):
+    """Mark that an evaluation passed the guard and reached its first dependent use."""
+
+
+@dataclass
+class _WakeConnection:
+    """Answer the evaluation-selection statements and the decision 36 guard query."""
+
+    evaluation: UUID
+    goal: UUID
+    blocked: bool
+    statements: list[str] = field(default_factory=list)
+    info: dict[str, Any] = field(default_factory=dict)
+
+    def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> _Rows:
+        sql = " ".join(str(statement).split())
+        self.statements.append(sql)
+        due = {
+            "evaluation_id": self.evaluation,
+            "goal_id": self.goal,
+            "quota_operation_id": None,
+            "quota_event_operation_id": None,
+        }
+        if sql.startswith("SELECT 1 FROM control.goal_events g"):
+            assert parameters == {"evaluation": self.evaluation}
+            assert "terminal_receipt IS NULL" in sql and "recovery_delivery_gaps" in sql
+            return _Rows(1 if self.blocked else None)
+        if "FROM control.goal_evaluations e WHERE" in sql or sql.startswith(
+            "SELECT evaluation_id,goal_id,quota_operation_id"
+        ):
+            return _Rows(due)
+        if sql.startswith("SELECT e.evaluation_id,e.goal_id"):
+            return _Rows(SimpleNamespace(**due))
+        return _Rows(None)
+
+
+def _wake_controller(
+    connection: _WakeConnection, *, active: bool = True, outcomes: Any = None
+) -> tuple[GoalController, SimpleNamespace]:
+    """Build a controller whose dependent uses after the guard raise ``_WakeStop``."""
+
+    @contextlib.contextmanager
+    def begin() -> Iterator[_WakeConnection]:
+        yield connection
+
+    def stop(*args: Any, **kwargs: Any) -> Any:
+        raise _WakeStop
+
+    store = SimpleNamespace(
+        pools=SimpleNamespace(ordinary=SimpleNamespace(begin=begin)),
+        accounting=SimpleNamespace(active=lambda connection: False),
+        delivery_changes=SimpleNamespace(active=lambda connection: active),
+        settings=SimpleNamespace(instance_id=INSTANCE),
+    )
+    planner = SimpleNamespace(
+        store=store,
+        goals=SimpleNamespace(load=stop),
+        holder="holder",
+        _manage=lambda connection, identity: None,
+        retryable_evaluations=lambda identity, goal: [],
+        plan=stop,
+    )
+    if outcomes is not None:
+        outcomes.planner = planner
+    controller = GoalController(cast(Any, planner), cast(Any, object()), outcomes=outcomes)
+    return controller, planner
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_tick_uses_an_event_woken_evaluation_only_after_its_p2_terminal(blocked: bool) -> None:
+    connection = _WakeConnection(uuid4(), uuid4(), blocked)
+    controller, _ = _wake_controller(connection)
+    if blocked:
+        with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+            controller._tick()
+        # The evaluation is neither claimed nor loaded before the proof exists.
+        assert not any("SET holder" in sql for sql in connection.statements)
+    else:
+        with pytest.raises(_WakeStop):
+            controller._tick()
+        assert any("SET holder" in sql for sql in connection.statements)
+
+
+def test_outcome_check_and_planning_retry_require_the_p2_terminal() -> None:
+    evaluation, goal = uuid4(), uuid4()
+    outcomes = SimpleNamespace(evaluate=lambda *args, **kwargs: pytest.fail("evaluated"))
+    connection = _WakeConnection(evaluation, goal, blocked=True)
+    controller, _ = _wake_controller(connection, outcomes=outcomes)
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        controller.tick()
+    assert any(sql.startswith("SELECT 1 FROM control.goal_events") for sql in connection.statements)
+    retry = _WakeConnection(evaluation, goal, blocked=True)
+    controller, planner = _wake_controller(retry)
+    planner.retryable_evaluations = lambda identity, goal: [evaluation]
+    # ``_plan_evaluation`` (``planner.plan``) is never reached while denied.
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        controller._retry_planning(goal)
+
+
+def test_inactive_capture_keeps_the_legacy_evaluation_path() -> None:
+    connection = _WakeConnection(uuid4(), uuid4(), blocked=True)
+    controller, _ = _wake_controller(connection, active=False)
+    with pytest.raises(_WakeStop):
+        controller._tick()
+    assert not any(
+        sql.startswith("SELECT 1 FROM control.goal_events") for sql in connection.statements
+    )
