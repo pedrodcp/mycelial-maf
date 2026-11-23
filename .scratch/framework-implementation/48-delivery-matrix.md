@@ -515,6 +515,21 @@ safer option, under the same direction.
     risk. Reason: a per-publisher bound changes the frozen design and every
     other relay family shares the same charge, so it belongs in the reclaim
     design rather than in one family.
+44. Decided by the coordinator under the user's "go with your
+    recommendation" rule (installed finding D-1, 2026-11-23): a V3 stop
+    committed during a custody outage also marks the ticket 41 sticky record
+    gap (`retention_health.capture_gap`, `mark_record_gap`). While that gap
+    stands, every first-bound capture is refused, so a redelivery of the
+    gapped stop is refused 503 (`journal_capture_pending`) and stays
+    retryable until ticket 49 closes the gap. The stop effect is already
+    committed, no receipt is invented, and the delivery gap stays as
+    evidence. Ticket 48 does not bypass or clear the ticket 41 gap. The
+    after-gap receipt of decision 20 therefore applies only when the record
+    capture succeeds and only the delivery capture failed, or after ticket 49
+    has cleared the record gap. Known risk, as in Phase A: the requester's
+    `WorkClient` retries the stop until then. Reason: clearing or bypassing
+    the ticket 41 gap weakens an existing fail-closed guard, and only ticket
+    49 may resolve gaps.
 
 ### Resolved decision for the user
 
@@ -565,7 +580,7 @@ WP4 covers these Q rows with unit tests only (`tests/test_delivery_capture_reque
 because they need fixtures that do not exist yet: the installed stop-send
 lost reply (Q3/Q4) needs a server-side fault seam, and the installed Q2
 deletion report and the X4 restore case need their own fixtures. They are
-listed as not done in the validation record.
+listed as not done in the [validation record](48-validation.md).
 
 Every existing installed harness whose journal-profile agent receives
 messages or events or runs the coordinator registers the `accounting` and

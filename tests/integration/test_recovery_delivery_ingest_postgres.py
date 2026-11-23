@@ -50,6 +50,8 @@ pytestmark = [
 ]
 
 EVENT_TYPE = {"name": "changed", "version": "1"}
+# Long enough that a receipt through a fresh source process lands before expiry.
+EXPIRY_SECONDS = 10
 
 
 @contextmanager
@@ -114,18 +116,32 @@ def _delivery_harness(name: str) -> Iterator[_Harness]:
 
 def _subscribed_source(h: _Harness) -> tuple[str, str]:
     """Register one event source for the harness publisher and subscribe one goal to it."""
+    from tools.recovery_event_fixture import event_configuration_call
+    from tools.recovery_floor_fixture import retention_operator_profile
+
     source = "private-ingest-source-" + uuid4().hex
-    registered = h.call(
-        {
-            "operation": "register_event_configuration",
-            "sourceId": source,
-            "typeName": EVENT_TYPE["name"],
-            "typeVersion": EVENT_TYPE["version"],
-            "payloadSchema": {"type": "integer"},
-        }
-    )
-    assert registered == {"registered": True}, registered
+    # Registration is an operator action under its own producer identity (the
+    # runtime producer is refused), as in the ticket 41 event-bound cases. Event
+    # sources admit only finite signals (``validate_signal_source``).
+    with retention_operator_profile(h.journal, h.settings, h.migrator) as (volume, _service):
+        registered = event_configuration_call(
+            h.journal,
+            volume,
+            {
+                "principalId": str(h.principal),
+                "sourceId": source,
+                "typeName": EVENT_TYPE["name"],
+                "typeVersion": EVENT_TYPE["version"],
+                "payloadSchema": {"enum": [1]},
+            },
+        )
+    assert registered.get("registered") is True, registered
     goal = _setup(h)
+    # ``goal_event_sources`` references ``goal_watches``: install the watch
+    # through the installed controller first (a long interval, so no tick runs).
+    assert h.call({"operation": "goal_watch", "goalId": goal, "intervalSeconds": 86400}) == {
+        "watched": True
+    }
     # The fixture has no subscribe operation; the operator writes the same
     # exact-publisher binding ``GoalController.subscribe`` would.
     with h.operator.begin() as connection:
@@ -147,7 +163,9 @@ def _receive(h: _Harness, source: str, *, expires_in: float | None = None) -> UU
         "payload": 1,
     }
     if expires_in is not None:
-        event["expiresAt"] = (datetime.now(UTC) + timedelta(seconds=expires_in)).isoformat()
+        expires = datetime.now(UTC) + timedelta(seconds=expires_in)
+        # The protocol Time pattern requires a UTC "Z" suffix.
+        event["expiresAt"] = expires.isoformat().replace("+00:00", "Z")
     receipt = h.call({"operation": "receive_event", "event": event})
     assert "receiptId" in receipt, receipt
     return UUID(receipt["receiptId"])
@@ -199,7 +217,8 @@ def _delivery_records(h: _Harness, operation: str) -> list[dict[str, Any]]:
     return [
         entry["record"]
         for entry in all_records(h.journal)
-        if entry["record"]["data"].get("kind") == "delivery_changed"
+        if entry["record"]["phase"] == "commit"
+        and entry["record"]["data"].get("kind") == "delivery_changed"
         and entry["record"]["data"]["plan"]["operation"] == operation
     ]
 
@@ -213,7 +232,7 @@ def test_event_ingest_publishes_before_wake_and_survives_source_loss() -> None:
         assert _changes(h, receipt) == [("receipt_recorded", True), ("event_ingested", True)]
         assert _inbox(h, receipt) == ("processed", None, total - 1, publisher - 1)
         records = _delivery_records(h, "event_ingested")
-        assert len(records) == 2  # intent and terminal
+        assert len(records) == 1  # one committed record per change
         after = records[-1]["data"]["after"]
         assert after["processing"]["goalIds"] == [goal]
         assert after["queue"]["delta"] == -1
@@ -277,9 +296,9 @@ def test_ingest_interrupted_before_terminal_never_reroutes_the_event() -> None:
 def test_expired_event_commits_with_a_gap_and_keeps_its_slot_held() -> None:
     with _delivery_harness("delivery_expiry_gap") as h:
         source, _ = _subscribed_source(h)
-        receipt = _receive(h, source, expires_in=1)
+        receipt = _receive(h, source, expires_in=EXPIRY_SECONDS)
         _, _, total, publisher = _inbox(h, receipt)
-        time.sleep(1.2)
+        time.sleep(EXPIRY_SECONDS + 0.5)
         h.journal.pause_custodian()
         try:
             assert h.call({"operation": "ingest_event"}) == {"processed": True}
@@ -297,15 +316,25 @@ def test_expired_event_commits_with_a_gap_and_keeps_its_slot_held() -> None:
 def test_expired_event_with_custody_releases_after_its_terminal() -> None:
     with _delivery_harness("delivery_expiry_normal") as h:
         source, _ = _subscribed_source(h)
-        receipt = _receive(h, source, expires_in=1)
+        receipt = _receive(h, source, expires_in=EXPIRY_SECONDS)
         _, _, total, publisher = _inbox(h, receipt)
-        time.sleep(1.2)
+        time.sleep(EXPIRY_SECONDS + 0.5)
         assert h.call({"operation": "ingest_event"}) == {"processed": True}
         assert _changes(h, receipt) == [("receipt_recorded", True), ("event_expired", True)]
         assert _gap(h, receipt) is None
         assert _inbox(h, receipt) == ("processed", "expired_content", total - 1, publisher - 1)
         after = _delivery_records(h, "event_expired")[-1]["data"]["after"]
-        assert after["processing"] == {"route": "expiry", "expiredBound": "expires_at"}
+        # The journal keeps the closed model with its empty fields: the expiry
+        # names its elapsed bound and wakes, claims and enqueues nothing.
+        assert after["processing"] == {
+            "route": "expiry",
+            "coordinatorGeneration": None,
+            "holderId": None,
+            "intentIds": [],
+            "goalIds": [],
+            "evaluationIds": [],
+            "expiredBound": "expires_at",
+        }
         receipt_record = _delivery_records(h, "receipt_recorded")[-1]["data"]["after"]
         # L: the original clocks are kept, never the clock of the expiry.
         assert after["receivedAt"] == receipt_record["receivedAt"]
@@ -316,9 +345,9 @@ def test_cleanup_expires_a_pending_event_without_custody_and_publishes_its_remov
     """P4 (decision 14): no delivery record; the ticket 41 removal is the join input."""
     with _delivery_harness("delivery_cleanup_expiry") as h:
         source, _ = _subscribed_source(h)
-        receipt = _receive(h, source, expires_in=1)
+        receipt = _receive(h, source, expires_in=EXPIRY_SECONDS)
         _, _, total, publisher = _inbox(h, receipt)
-        time.sleep(1.2)
+        time.sleep(EXPIRY_SECONDS + 0.5)
         h.journal.pause_custodian()
         try:
             with h.operator.begin() as connection:

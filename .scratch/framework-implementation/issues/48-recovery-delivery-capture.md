@@ -75,5 +75,5 @@ passed. Existing source specification requirements remain authoritative.
   per-publisher bound, must be resolved before tickets 37, 38 and 39 can
   pass), S-3 to S-6 and S-8 are resolved, and S-1 and the S-7 docstring are
   owned by the installed-validation step. Exit criteria 2, 4 and 6 are met;
-  3 and 5 stay open until the installed validation record `48-validation.md`
+  3 and 5 stay open until the installed [validation record](../48-validation.md)
   lands. Status stays `ready-for-agent` until merge.

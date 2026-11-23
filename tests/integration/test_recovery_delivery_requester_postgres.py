@@ -197,9 +197,11 @@ def test_claimed_but_unsent_request_is_never_resent_after_restart(
     assert exited.get("exitCode") == 8, exited
     assert sent == []
     action, message, record = _attempt(base.operator, request["operationId"])
-    # The source ended after the claim committed and before its terminal.
+    # The source ended after the claim committed and before its terminal. The
+    # live service's publication poll may already have published the retained
+    # claim (historical publication only), so only its single existence is fixed.
     assert record["state"] == "uncertain" and "claimId" in record
-    assert _claims(base.operator, action) == [("dispatch_claimed", False)]
+    assert [operation for operation, _ in _claims(base.operator, action)] == ["dispatch_claimed"]
     assert _received(e.operator, message) == 0
     for _ in range(2):
         resumed, resent = _probed(

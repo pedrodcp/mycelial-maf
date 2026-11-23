@@ -28,10 +28,8 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from joserfc.jwk import ECKey
 from sqlalchemy import Engine, text
 
-from mycelial.identity import ServiceTokenClient
 from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.recovery_delivery_change_types import publisher_digest
 from mycelial.services.recovery_delivery_changes import MAX_PRINCIPAL_GAPS
@@ -281,7 +279,7 @@ def _stop(e: WorkEnvironment, kind: str, payload: dict[str, Any]) -> dict[str, A
 
 
 @pytest.mark.parametrize("work_environment", [PROVIDER], indirect=True)
-def test_v3_withdrawal_commits_with_a_gap_during_outage_and_records_the_later_receipt(
+def test_v3_withdrawal_commits_with_a_gap_during_outage_and_stays_refused_until_recovery(
     work_environment: WorkEnvironment,
 ) -> None:
     e = work_environment
@@ -300,19 +298,26 @@ def test_v3_withdrawal_commits_with_a_gap_during_outage_and_records_the_later_re
         e.provider_journal.resume_custodian()
     gaps = _gaps(e.operator)
     assert len(gaps) == 1 and gaps[0]["principal_id"] is None
+    relays_before = _relays(e.operator)
     with e.operator.begin() as connection:
         decision = connection.execute(
             text("SELECT decision->>'decision' FROM control.work_requests WHERE request_id=:id"),
             {"id": request},
         ).scalar_one()
     assert decision == "withdrawn"
-    # Decision 6/20: the redelivery records the ordinary after-gap receipt, and
-    # only that published receipt is returned; the gap stays as evidence.
-    receipt = e.client.deliver(withdrawal)
-    (relay,) = _relays(e.operator, UUID(receipt["receiptId"]))
-    assert relay["published"] and relay["capsule"]["plan"]["afterGapChangeId"] == str(
-        gaps[0]["first_change_id"]
-    )
+    # Decision 44: the outage stop also marked the ticket 41 sticky record gap,
+    # so every later first-bound capture, including this redelivery, stays
+    # refused and retryable until ticket 49 closes the gap. The stop effect is
+    # already committed, no receipt is invented, and the gap stays as evidence.
+    with e.operator.begin() as connection:
+        assert connection.execute(
+            text("SELECT capture_gap FROM control.retention_health WHERE singleton")
+        ).scalar_one()
+    for _ in range(2):
+        with pytest.raises(ServiceFault) as refused:
+            e.client.deliver(withdrawal)
+        assert refused.value.status == 503
+    assert _relays(e.operator) == relays_before
     assert _gaps(e.operator) == gaps
 
 
@@ -337,6 +342,55 @@ def test_v3_unknown_subject_stop_gaps_are_bounded_per_principal(
     assert len(gaps) == MAX_PRINCIPAL_GAPS and len({gap["principal_id"] for gap in gaps}) == 1
 
 
+@pytest.mark.parametrize("work_environment", [PROVIDER], indirect=True)
+def test_v2_task_input_and_v3_task_cancel_receipts_publish_before_acknowledgement(
+    work_environment: WorkEnvironment,
+) -> None:
+    """V2 ``task.input`` and V3 ``task.cancel`` on one accepted task, custody up."""
+    from tests.integration.test_recovery_provider_acceptance_postgres import (
+        published_decision,
+    )
+    from tests.integration.test_work_postgres import input_with_disclosure
+
+    e = work_environment
+    assert e.provider_journal is not None
+    _allow_delivery(e.provider_journal)
+    message, permission = request_with_disclosure(
+        e, accept_seconds=60, input_seconds=90, complete_seconds=180
+    )
+    e.client.deliver(message, disclosure_receipt=permission)
+    decision = published_decision(e, UUID(message["payload"]["requestId"]))
+    assert decision["decision"] == "accepted", decision
+    task = e.client.task(UUID(decision["taskRef"]["taskId"]))
+    # V2: the input receipt is processed in its own transaction (net delta 0)
+    # and its terminal exists before the 202; the redelivery is identical.
+    input_message, input_permission = input_with_disclosure(e, task)
+    received = e.client.deliver(input_message, disclosure_receipt=input_permission)
+    (relay,) = _relays(e.operator, UUID(received["receiptId"]))
+    after = relay["capsule"]["after"]
+    assert relay["published"] and relay["capsule"]["plan"]["operation"] == "message_received"
+    assert after["messageKind"] == "task.input" and after["state"] == "processed"
+    assert after["queue"]["delta"] == 0 and after["safety"] is False
+    assert "hello" not in json.dumps(relay["capsule"])
+    assert e.client.deliver(input_message, disclosure_receipt=input_permission) == received
+    assert len(_relays(e.operator, UUID(received["receiptId"]))) == 1
+    # V3: the cancel stop is a mandatory safety receipt, published before the 202.
+    cancel = _stop(e, "task.cancel", {"taskRef": decision["taskRef"]})
+    stopped = e.client.deliver(cancel)
+    (stop,) = _relays(e.operator, UUID(stopped["receiptId"]))
+    after = stop["capsule"]["after"]
+    assert stop["published"] and stop["capsule"]["plan"]["operation"] == "stop_received"
+    assert after["messageKind"] == "task.cancel" and after["safety"] is True
+    assert after["state"] == "processed" and after["queue"]["delta"] == 0
+    assert e.client.deliver(cancel) == stopped
+    assert len(_relays(e.operator, UUID(stopped["receiptId"]))) == 1
+    assert e.client.task(UUID(decision["taskRef"]["taskId"]))["cancellation"]["state"] in {
+        "requested",
+        "confirmed",
+    }
+    assert _gaps(e.operator) == []
+
+
 # -- V4/V5: deduplicated returns and receipt reads ------------------------------------
 
 
@@ -353,25 +407,11 @@ def test_v4_conflicting_digest_is_409_and_v5_owner_read_needs_the_terminal(
     with pytest.raises(ServiceFault, match="conflict"):
         e.client.deliver(changed, disclosure_receipt=permission)
     fixture = e.disclosure.case[0].fixture
-    # The provisioned owner automation principal (as in the delivery HTTP case)
-    # reads the receipt through the owner SDK only after its terminal exists.
-    with e.operator.begin() as connection:
-        connection.execute(
-            text(
-                "UPDATE control.principals SET scopes=array_append(scopes,'owner:records:read') "
-                "WHERE principal_id=:id AND NOT 'owner:records:read'=ANY(scopes)"
-            ),
-            {"id": UUID(int=304)},
-        )
-    tokens = ServiceTokenClient(
-        "owner-automation",
-        f"{fixture.issuer}/protocol/openid-connect/token",
-        fixture.service_key,
-        ECKey.generate_key("P-256"),
-        tls=fixture.tls,
-    )
+    # The provider's enabled owner service principal (``owner:records:read``;
+    # the fixture disables the provisioned owner principals) reads the receipt
+    # through the owner SDK on the control origin, only after its terminal.
     owner = DeliveryClient(
-        e.settings.public_origin, UUID(e.settings.instance_id), tokens, tls=fixture.tls
+        e.settings.control_origin, UUID(e.settings.instance_id), e.policies.session, tls=fixture.tls
     )
     try:
         assert owner.read_receipt(UUID(message["messageId"])) == receipt

@@ -260,7 +260,10 @@ def test_approved_resume_publishes_committed_consumption_without_repeating_effec
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            # Ticket 48: the journal-profile service also captures its inbox and
+            # outbox as ``delivery`` records with ``accounting`` queue facts. No
+            # ``deletion`` scope: these cases read the broker body from the host.
+            producer["scopes"] = ["accounting", "action", "delivery", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         activate_policy(b, "require_approval")
@@ -466,7 +469,10 @@ def test_withdrawn_grant_between_intent_and_claim_cannot_be_consumed(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            # Ticket 48: the journal-profile service also captures its inbox and
+            # outbox as ``delivery`` records with ``accounting`` queue facts. No
+            # ``deletion`` scope: these cases read the broker body from the host.
+            producer["scopes"] = ["accounting", "action", "delivery", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         activate_policy(b, "require_approval")
