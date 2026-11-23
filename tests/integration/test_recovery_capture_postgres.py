@@ -395,7 +395,9 @@ def _fencing_source(
             registry = journal.read_registry()
             registry["registryRevision"] += 1
             for registration in registry["authorities"][0]["sources"]:
-                registration["scopes"] = ["deletion", "fencing"]
+                # Ticket 48: the received event and coordinator work are also
+                # captured as ``delivery`` records with ``accounting`` queue facts.
+                registration["scopes"] = ["accounting", "deletion", "delivery", "fencing"]
             journal.replace_registry(registry)
         journal.start_custodian()
         source = RestoreDrillDatabase.start()

@@ -131,15 +131,18 @@ def _harness(
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["deletion", "fencing"]
-            if capture_accounting:
-                producer["scopes"].insert(0, "accounting")
+            # Ticket 48: the source's journal profile also captures every inbox
+            # receipt, processing and outbox change as ``delivery`` records with
+            # ``accounting`` queue facts, so both scopes are always registered.
+            # ``capture_accounting`` still selects the separate accounting profile.
+            producer_scopes = {"accounting", "deletion", "delivery", "fencing"}
             if capture_action:
-                producer["scopes"].insert(int(capture_accounting), "action")
+                producer_scopes.add("action")
             if capture_policy_authority:
-                producer["scopes"].append("revocation")
+                producer_scopes.add("revocation")
                 if producer["role"] == "producer":
                     producer["revocationFamilies"] = ["policy_activations"]
+            producer["scopes"] = sorted(producer_scopes)
         journal.replace_registry(registry)
         journal.start_custodian()
         source = RestoreDrillDatabase.start()

@@ -71,7 +71,9 @@ def captured_disclosure(
         for registration in registry["authorities"][0]["sources"]:
             scopes = {*registration["scopes"], "action"}
             if capture_history:
-                scopes.add("deletion")
+                # Ticket 48: the journal-profile service also captures its inbox
+                # and outbox as ``delivery`` records with ``accounting`` queue facts.
+                scopes.update({"accounting", "deletion", "delivery"})
             if hold_authority is not None:
                 scopes.add("revocation")
                 if registration["role"] == "producer":
