@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: Phase A matrix frozen.
+Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `delivery` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -29,7 +29,7 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 ## Finite exit criteria
 
-- [ ] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
+- [x] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
 - [ ] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
 - [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
 - [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
@@ -55,3 +55,4 @@ passed. Existing source specification requirements remain authoritative.
 ## Comments
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+- 2026-11-23: Phase A froze the remaining matrix in [48-delivery-matrix.md](../48-delivery-matrix.md) on branch `claude/48-delivery-capture` from develop `de6d05a`: V1–V5 (inbox receipts and receipt guards), P1–P4 (inbox processing), D1–D5 (coordinator outbox claim and send), Q1–Q5 (requester and disclosure send guards) and X1–X5 (pre-enrollment adoption, spent identities, ambiguous sends, missing receipts), with the ticket 44 queue/quota coordination and decisions 1–17 recorded per the user's direction. O-1 (resending a claimed but unsent request) stays open because it would relax an existing guard. No product code changed.
