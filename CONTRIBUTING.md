@@ -16,7 +16,7 @@ ticket is specified work, not a report that its implementation/tests passed.
   release-ready changes. Its existence does not imply a released product.
 - `develop` integrates reviewed work for the next release.
 - Create short-lived work branches from the current `develop`. Agent-created
-  branches use `codex/<topic>`.
+  branches use `<agent>/<topic>`, such as `codex/<topic>` or `claude/<topic>`.
 - Open feature and documentation pull requests against `develop`. Squash merge
   these pull requests to keep each completed change together.
 - Open release pull requests from `develop` into `main`. Use a merge commit to
