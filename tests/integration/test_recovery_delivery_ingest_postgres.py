@@ -114,18 +114,32 @@ def _delivery_harness(name: str) -> Iterator[_Harness]:
 
 def _subscribed_source(h: _Harness) -> tuple[str, str]:
     """Register one event source for the harness publisher and subscribe one goal to it."""
+    from tools.recovery_event_fixture import event_configuration_call
+    from tools.recovery_floor_fixture import retention_operator_profile
+
     source = "private-ingest-source-" + uuid4().hex
-    registered = h.call(
-        {
-            "operation": "register_event_configuration",
-            "sourceId": source,
-            "typeName": EVENT_TYPE["name"],
-            "typeVersion": EVENT_TYPE["version"],
-            "payloadSchema": {"type": "integer"},
-        }
-    )
-    assert registered == {"registered": True}, registered
+    # Registration is an operator action under its own producer identity (the
+    # runtime producer is refused), as in the ticket 41 event-bound cases. Event
+    # sources admit only finite signals (``validate_signal_source``).
+    with retention_operator_profile(h.journal, h.settings, h.migrator) as (volume, _service):
+        registered = event_configuration_call(
+            h.journal,
+            volume,
+            {
+                "principalId": str(h.principal),
+                "sourceId": source,
+                "typeName": EVENT_TYPE["name"],
+                "typeVersion": EVENT_TYPE["version"],
+                "payloadSchema": {"enum": [1]},
+            },
+        )
+    assert registered.get("registered") is True, registered
     goal = _setup(h)
+    # ``goal_event_sources`` references ``goal_watches``: install the watch
+    # through the installed controller first (a long interval, so no tick runs).
+    assert h.call({"operation": "goal_watch", "goalId": goal, "intervalSeconds": 86400}) == {
+        "watched": True
+    }
     # The fixture has no subscribe operation; the operator writes the same
     # exact-publisher binding ``GoalController.subscribe`` would.
     with h.operator.begin() as connection:
@@ -199,7 +213,8 @@ def _delivery_records(h: _Harness, operation: str) -> list[dict[str, Any]]:
     return [
         entry["record"]
         for entry in all_records(h.journal)
-        if entry["record"]["data"].get("kind") == "delivery_changed"
+        if entry["record"]["phase"] == "commit"
+        and entry["record"]["data"].get("kind") == "delivery_changed"
         and entry["record"]["data"]["plan"]["operation"] == operation
     ]
 
@@ -213,7 +228,7 @@ def test_event_ingest_publishes_before_wake_and_survives_source_loss() -> None:
         assert _changes(h, receipt) == [("receipt_recorded", True), ("event_ingested", True)]
         assert _inbox(h, receipt) == ("processed", None, total - 1, publisher - 1)
         records = _delivery_records(h, "event_ingested")
-        assert len(records) == 2  # intent and terminal
+        assert len(records) == 1  # one committed record per change
         after = records[-1]["data"]["after"]
         assert after["processing"]["goalIds"] == [goal]
         assert after["queue"]["delta"] == -1

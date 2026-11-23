@@ -370,8 +370,9 @@ def test_v4_conflicting_digest_is_409_and_v5_owner_read_needs_the_terminal(
         ECKey.generate_key("P-256"),
         tls=fixture.tls,
     )
+    # Owner receipt reads are served on the control origin (the owner audience).
     owner = DeliveryClient(
-        e.settings.public_origin, UUID(e.settings.instance_id), tokens, tls=fixture.tls
+        e.settings.control_origin, UUID(e.settings.instance_id), tokens, tls=fixture.tls
     )
     try:
         assert owner.read_receipt(UUID(message["messageId"])) == receipt
