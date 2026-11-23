@@ -59,12 +59,17 @@ _ENVIRONMENT = {
     "capture_provider": True,
     "capture_provider_worker": True,
 }
+# The provider registry already grants the sorted scopes accounting, child,
+# fencing and session; this also gives the services the accounting profile.
+_ACCOUNTING_ENVIRONMENT = _ENVIRONMENT | {"capture_provider_accounting": True}
 
 
-def _abandon_launch(e: WorkEnvironment) -> tuple[Any, UUID, dict[str, Any]]:
+def _abandon_launch(
+    e: WorkEnvironment, *, accounting: bool = False
+) -> tuple[Any, UUID, dict[str, Any]]:
     """Leave one captured, active launch behind a supervisor that exits without stopping it."""
     fixture = e.disclosure.case[0].fixture
-    settings, task = prepared_session_driver(e, "launch_only")
+    settings, task = prepared_session_driver(e, "launch_only", accounting=accounting)
     boundary = wait_session_driver(fixture, e.container, boundary=True)
     assert boundary["phase"] == "launch_acknowledged", boundary
     release_session_boundary(fixture, e.container)
@@ -400,3 +405,143 @@ def test_lease_denials_during_custody_loss_write_nothing_and_release_nothing(
     assert result["launched"]["relays"] == result["launched"]["gaps"] == 0
     journal.start_custodian()
     assert all_records(journal) == before
+
+
+def _accounting_gaps(e: WorkEnvironment) -> int:
+    with e.operator.begin() as connection:
+        return int(
+            connection.execute(
+                text("SELECT count(*) FROM control.recovery_accounting_gaps")
+            ).scalar_one()
+        )
+
+
+def _interruption_relay(e: WorkEnvironment, job: UUID) -> tuple[UUID, bool]:
+    """Return the job's interruption relay key and whether its terminal exists."""
+    with e.operator.begin() as connection:
+        row = connection.execute(
+            text(
+                "SELECT change_id,terminal_receipt IS NOT NULL "
+                "FROM control.recovery_session_changes WHERE subject=:job "
+                "AND capsule->'plan'->>'operation'='job_interrupted'"
+            ),
+            {"job": job},
+        ).one()
+    return row[0], bool(row[1])
+
+
+@pytest.mark.parametrize("work_environment", [_ACCOUNTING_ENVIRONMENT], indirect=True)
+def test_restart_sweep_with_accounting_capture_publishes_without_a_quota_gap(
+    work_environment: WorkEnvironment,
+) -> None:
+    """I2 N with accounting enrolled: the relay charge has its owner (decision 54)."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, task, job = _abandon_launch(e, accounting=True)
+    e.container = start_service(
+        fixture,
+        settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=journal,
+        accounting_journal=journal,
+    )
+    row = _wait_lost(e, task)
+    assert row["job"]["jobId"] == job["jobId"] and row["job"]["state"] == "lost"
+    key, published = _interruption_relay(e, row["job_id"])
+    deadline = time.monotonic() + 20
+    while not published:
+        assert time.monotonic() < deadline, "interruption_terminal_not_published"
+        time.sleep(0.2)
+        key, published = _interruption_relay(e, row["job_id"])
+    assert key == uuid5(UUID(job["jobId"]), f"interrupt:1:{row['session']['sessionId']}")
+    assert _accounting_gaps(e) == 0
+    with e.operator.begin() as connection:
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM control.recovery_session_gaps")
+            ).scalar_one()
+            == 0
+        )
+        assert tuple(
+            connection.execute(
+                text("SELECT pending,running,return_reserved FROM control.work_capacity")
+            ).one()
+        ) == (0, 1, 1)
+    records = all_records(journal)
+    assert len(_interruptions(records, "commit")) == 1
+    # The relay's storage charge is an accounting change owned by the
+    # interruption's own session intent.
+    [intent] = _interruptions(records, "intent")
+    owners = [
+        item
+        for item in records
+        if item["record"]["phase"] == "intent"
+        and item["record"]["data"].get("plan", {}).get("ownerOperationId")
+        == intent["record"]["transactionId"]
+    ]
+    assert len(owners) == 1, owners
+
+
+@pytest.mark.parametrize("work_environment", [_ACCOUNTING_ENVIRONMENT], indirect=True)
+def test_custody_lost_at_an_interruption_quota_charge_commits_the_page_with_a_quota_gap(
+    work_environment: WorkEnvironment,
+) -> None:
+    """I2 O with accounting: custody dies at the page's quota reservation.
+
+    The page still commits (the session intent is durable), the quota gap is
+    sticky, the sweep does not stop, and the interruption terminal is
+    published after custody returns. Crossing a second page needs more than
+    ``INTERRUPT_BATCH`` (16) abandoned channels, which this rig cannot launch
+    cheaply. That part is covered by the unit tests only.
+    """
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, task, job = _abandon_launch(e, accounting=True)
+    journal.stop_custodian()
+    journal.start_custodian(registry_fault="interrupt_quota_exit")
+    e.container = start_service(
+        fixture,
+        settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=journal,
+        accounting_journal=journal,
+    )
+    row = _wait_lost(e, task)
+    deadline = time.monotonic() + 30
+    while not journal.custodian_has_exited():
+        assert time.monotonic() < deadline, "custody_loss_not_observed"
+        time.sleep(0.1)
+    assert row["job"]["jobId"] == job["jobId"] and row["job"]["state"] == "lost"
+    key, published = _interruption_relay(e, row["job_id"])
+    assert key == uuid5(UUID(job["jobId"]), f"interrupt:1:{row['session']['sessionId']}")
+    # The session relay committed with its intent; only the quota proof gapped.
+    assert published is False
+    assert _accounting_gaps(e) == 1
+    with e.operator.begin() as connection:
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM control.recovery_session_gaps")
+            ).scalar_one()
+            == 0
+        )
+        assert tuple(
+            connection.execute(
+                text("SELECT pending,running,return_reserved FROM control.work_capacity")
+            ).one()
+        ) == (0, 1, 1)
+    journal.start_custodian()
+    deadline = time.monotonic() + 30
+    while not published:
+        assert time.monotonic() < deadline, "interruption_terminal_not_resumed"
+        time.sleep(0.2)
+        _, published = _interruption_relay(e, row["job_id"])
+    # The service kept polling after the gapped page; the quota gap is sticky.
+    assert json.loads(fixture.docker("inspect", "--format", "{{json .State}}", e.container))[
+        "Running"
+    ]
+    assert _accounting_gaps(e) == 1
+    records = all_records(journal)
+    assert len(_interruptions(records, "commit")) == 1
+    assert len(_interruptions(records, "intent")) == 1

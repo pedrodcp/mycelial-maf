@@ -58,8 +58,13 @@ def prepared_session_driver(
     input_seconds: int = 60,
     complete_seconds: int = 180,
     before_launch: Callable[[ServiceSettings, UUID], None] | None = None,
+    accounting: bool = False,
 ) -> tuple[ServiceSettings, UUID]:
-    """Use real HTTP admission/input, then the installed supervisor's public SDK."""
+    """Use real HTTP admission/input, then the installed supervisor's public SDK.
+
+    ``accounting`` also gives the driver the accounting profile, which an
+    environment with ``capture_provider_accounting`` has enrolled.
+    """
     fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
     assert journal is not None
     settings, registration = install_worker(e, "echo", source=source)
@@ -89,6 +94,7 @@ def prepared_session_driver(
         settings,
         os.environ["MYCELIAL_SERVICE_IMAGE"],
         recovery_journal=journal,
+        accounting_journal=journal if accounting else None,
         worker_session_task=task,
         worker_session_mode=mode,
     )

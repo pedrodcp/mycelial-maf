@@ -77,6 +77,27 @@ elif fault == 'session_reserve_exit':
         return execute(self, request, source, ledger)
 
     JournalCustodian._execute = lose_custody
+elif fault == 'interrupt_quota_exit':
+    from mycelial.services.recovery_journal import AccountingChangeIntent, SessionChangeIntent
+    from mycelial.services.recovery_journal_custodian import JournalCustodian
+
+    execute = JournalCustodian._execute
+
+    def lose_custody_at_quota(self, request, source, ledger):
+        # The daemon dies on the first live quota reservation whose owner is a
+        # reserved interruption (decision 54), so the interruption's own
+        # session intent is durable while its storage charge is not.
+        intent = getattr(request, 'intent', None)
+        if getattr(request, 'operation', None) == 'reserve' and isinstance(
+            intent, AccountingChangeIntent
+        ):
+            owner = ledger.transactions.get(str(intent.plan.ownerOperationId))
+            data = owner.intent.signed.record.data if owner is not None else None
+            if isinstance(data, SessionChangeIntent) and data.plan.operation == 'job_interrupted':
+                os._exit(9)
+        return execute(self, request, source, ledger)
+
+    JournalCustodian._execute = lose_custody_at_quota
 elif fault:
     from mycelial.services.recovery_journal_custodian import JournalCustodian
     from mycelial.services.settings import ServiceFault
@@ -399,7 +420,9 @@ class RecoveryJournalFixture:
     def start_custodian(
         self,
         *,
-        registry_fault: Literal["floor", "terminal", "terminal_rename", "session_reserve_exit"]
+        registry_fault: Literal[
+            "floor", "terminal", "terminal_rename", "session_reserve_exit", "interrupt_quota_exit"
+        ]
         | None = None,
         max_files: int | None = None,
     ) -> None:
@@ -408,6 +431,9 @@ class RecoveryJournalFixture:
         ``session_reserve_exit`` makes the daemon exit on its first
         session-change reservation: a real custody loss after the runtime has
         already acquired its captured coordinator lease.
+        ``interrupt_quota_exit`` makes it exit on the first quota reservation
+        owned by an interruption: custody is lost in the middle of a sweep
+        page, after that page's session intents are durable.
         """
         self._run(
             "exec",
