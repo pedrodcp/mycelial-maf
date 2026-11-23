@@ -191,7 +191,7 @@ and the profiles for [structured planning](docs/contracts/v1/structured-planning
 
 ## Contributing and security
 
-- [Contribution workflow](CONTRIBUTING.md): `codex/<topic>` branches from
+- [Contribution workflow](CONTRIBUTING.md): `<agent>/<topic>` branches from
   `develop`, pull requests into `develop`, merge-commit releases into `main`.
 - [Implementation instructions](AGENTS.md): security, readability, verification
   and clarification rules.
