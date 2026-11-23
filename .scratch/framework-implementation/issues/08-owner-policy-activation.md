@@ -1,11 +1,11 @@
 # 08: Activate and enforce owner policies
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 07
 Milestone: M2
-Execution: Merged in PR #9 after independent review and local macOS/Linux qualification.
-Updated: 2026-11-07
+PR: [#9](https://github.com/pedrodcp/mycelial-maf/pull/9)
+Updated: 2026-11-23
 
 **What to build:** An owner can review and explicitly activate immutable policy/limits definitions that determine permitted runtime actions outside planner reasoning.
 

@@ -1,11 +1,11 @@
 # 32: Upgrade capabilities and recover administration safely
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 28, 31
 Milestone: M6
-Execution: Upgrade slice (criteria 1–2) implemented; criteria 3–5 deferred to 51–53 at the user's direction.
-Updated: 2026-11-17
+PR: [#34](https://github.com/pedrodcp/mycelial-maf/pull/34)
+Updated: 2026-11-23
 
 **What to build:** An operator can replace installed implementations or recover sole-administrator access without silently changing accepted work or resurrecting authority.
 
@@ -16,7 +16,7 @@ Updated: 2026-11-17
 - [ ] (Deferred to [51](51-locked-schema-migrations.md)) Run explicit locked expand/backfill/contract migrations with permitted backups, compatibility/invariant probes and resumable backfills; reject blind schema downgrade or old-action replay.
 - [ ] (Deferred to [52](52-image-rollback-and-forward-repair.md)) Exercise compatible image rollback/forward repair and failure during drain/migration without resetting usage, uncertainty or retained contract identities.
 - [ ] (Deferred to [53](53-sole-admin-recovery.md)) Document and demonstrate offline protected sole-admin recovery: fence changes, authenticate the operator/replacement MFA principal, advance authority revision, revoke old authority and audit restoration of exactly one administrator.
-- [ ] (Partial for the upgrade slice) Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
+- [ ] (Upgrade slice verified. Deferred to [51](51-locked-schema-migrations.md), [52](52-image-rollback-and-forward-repair.md) and [53](53-sole-admin-recovery.md) for their boundaries) Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
 - [x] (Upgrade slice) Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
 ## Verification scope

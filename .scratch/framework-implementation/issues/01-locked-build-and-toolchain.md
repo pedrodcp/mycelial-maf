@@ -1,11 +1,11 @@
 # 01: Lock the build and verification toolchain
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: None (can start immediately)
 Milestone: M0
-Execution: Implemented, independently reviewed and CI-verified; PR #2 awaiting integration.
-Updated: 2026-11-05
+PR: [#2](https://github.com/pedrodcp/mycelial-maf/pull/2)
+Updated: 2026-11-23
 
 **What to build:** A developer can install the selected framework stack reproducibly and run the contract and quality checks from a clean environment.
 

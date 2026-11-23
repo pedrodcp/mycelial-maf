@@ -1,11 +1,11 @@
 # 04: Start isolated, authenticated services
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 02, 03
 Milestone: M1
-Execution: Complete; PR #5 merged into develop.
-Updated: 2026-11-06
+PR: [#5](https://github.com/pedrodcp/mycelial-maf/pull/5)
+Updated: 2026-11-23
 
 **What to build:** An operator can start one-agent runtime instances and a separate network service, inspect safe diagnostics, and manage each service only through its authorised identity boundary.
 

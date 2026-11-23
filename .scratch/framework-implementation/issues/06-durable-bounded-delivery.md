@@ -1,11 +1,11 @@
 # 06: Deliver messages durably under bounded capacity
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 05
 Milestone: M1
-Execution: Merged into develop through PR #7.
-Updated: 2026-11-06
+PR: [#7](https://github.com/pedrodcp/mycelial-maf/pull/7)
+Updated: 2026-11-23
 
 **What to build:** Authenticated messages receive durable receipts and survive duplicate delivery, notification loss and coordinator restart within explicit storage and processing limits.
 

@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 38
 Milestone: M6
-Execution: Pending reference hardware; user confirmed unavailable 2026-11-06.
-Updated: 2026-11-06
+Updated: 2026-11-23
 
 **What to build:** An operator can demonstrate two hours of nominal operation on the qualified configuration without unbounded retained state, quota violations or excessive steady-state memory growth.
 

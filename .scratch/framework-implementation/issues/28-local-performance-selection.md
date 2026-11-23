@@ -1,11 +1,11 @@
 # 28: Select collaborators using local performance evidence
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 27
 Milestone: M5
-Execution: Integrated via PR #29 at 0272c38; local component qualification complete.
-Updated: 2026-11-11
+PR: [#29](https://github.com/pedrodcp/mycelial-maf/pull/29)
+Updated: 2026-11-23
 
 **What to build:** A requester rotates among eligible collaborators by default and can optionally rank them using bounded local capability-specific evidence.
 

@@ -1,11 +1,11 @@
 # 27: Validate results with pinned requester checks
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 25, 26
 Milestone: M5
-Execution: Implemented and independently reviewed; local component verification complete; PR integration pending.
-Updated: 2026-11-11
+PR: [#28](https://github.com/pedrodcp/mycelial-maf/pull/28)
+Updated: 2026-11-23
 
 **What to build:** A requester sees provider completion and its own pinned validation outcome separately, and dependent work advances only on the required trusted evidence.
 

@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31, 41, 42, 43, 44, 45, 46, 47, 48
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Updated: 2026-11-23
 
 **What to build:** Integrate the completed scope producers with trusted fenced
 baseline/epoch linkage, complete latest-state replay and authenticated live

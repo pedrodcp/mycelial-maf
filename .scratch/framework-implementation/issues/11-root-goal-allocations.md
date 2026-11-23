@@ -1,11 +1,11 @@
 # 11: Manage root-goal budgets and request allocations
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 08
 Milestone: M2
-Execution: Completed in PR #12 with independent review and local Linux qualification.
-Updated: 2026-11-07
+PR: [#12](https://github.com/pedrodcp/mycelial-maf/pull/12)
+Updated: 2026-11-23
 
 **What to build:** An owner can manage a root goal and its cumulative allowances while participants obtain and claim exact request units from that goal authority.
 

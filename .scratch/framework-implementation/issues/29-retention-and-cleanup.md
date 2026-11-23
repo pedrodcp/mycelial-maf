@@ -1,11 +1,11 @@
 # 29: Enforce retention and report cleanup accurately
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 25, 26
 Milestone: M5
-Execution: Integrated via PR #30 at 0c99e3c; local component evidence complete.
-Updated: 2026-11-12
+PR: [#30](https://github.com/pedrodcp/mycelial-maf/pull/30)
+Updated: 2026-11-23
 
 **What to build:** Content becomes unusable at its permitted expiry, cleanup preserves only authorised safety/history records, and owners receive accurate deletion outcomes.
 

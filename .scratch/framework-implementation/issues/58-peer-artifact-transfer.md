@@ -1,11 +1,11 @@
 # 58: Transfer disclosed artifacts between agent services
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 54, 55
 Milestone: M5
-Execution: Implemented and component-verified on codex/33-reference-applications (draft PR 42); all stated HTTPS and transport-boundary cases have passing latest outcomes.
-Updated: 2026-11-19
+PR: [#42](https://github.com/pedrodcp/mycelial-maf/pull/42)
+Updated: 2026-11-23
 
 **What to build:** A requester's service streams a disclosed artifact to the
 accepted provider's service over an authenticated peer route, and the provider

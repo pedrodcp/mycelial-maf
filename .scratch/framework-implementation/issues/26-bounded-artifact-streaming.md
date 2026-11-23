@@ -1,23 +1,23 @@
 # 26: Transfer retained artifacts within quotas
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 24
 Milestone: M5
-Execution: Implemented, independently reviewed and locally component-verified; feature PR publication is the stopping point.
-Updated: 2026-11-11
+PR: [#27](https://github.com/pedrodcp/mycelial-maf/pull/27)
+Updated: 2026-11-23
 
 **What to build:** An authorised caller can upload, disclose and retrieve identified retained artifacts through bounded streams without exposing incomplete content or selecting host resources.
 
 ## Acceptance criteria
 
-- [ ] Reserve quota atomically, stage partial data privately, verify byte length/digest and durably commit the manifest before making content readable.
-- [ ] Enforce selected object/storage/stream concurrency/chunk/time bounds, including concurrent uploads, retries, disk-full conditions and partial/digest-mismatched objects.
-- [ ] Resolve opaque artifact identities only through trusted manifests/private storage; reject path/symlink traversal and peer-selected URL fetching.
-- [ ] Bind each peer stream to the exact current original-authority disclosure and retention/task deadlines; recheck authority within the specified active-stream interval and at chunk/read boundaries.
-- [ ] Stop further bytes once expiry/revocation is known and expose safe expired/not-found/denied outcomes; CLI uploads remain explicit and never forward agent credentials to the user.
-- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
-- [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
+- [x] Reserve quota atomically, stage partial data privately, verify byte length/digest and durably commit the manifest before making content readable.
+- [x] Enforce selected object/storage/stream concurrency/chunk/time bounds, including concurrent uploads, retries, disk-full conditions and partial/digest-mismatched objects.
+- [x] Resolve opaque artifact identities only through trusted manifests/private storage; reject path/symlink traversal and peer-selected URL fetching.
+- [x] Bind each peer stream to the exact current original-authority disclosure and retention/task deadlines; recheck authority within the specified active-stream interval and at chunk/read boundaries.
+- [x] Stop further bytes once expiry/revocation is known and expose safe expired/not-found/denied outcomes; CLI uploads remain explicit and never forward agent credentials to the user.
+- [x] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
+- [x] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
 ## Verification scope
 

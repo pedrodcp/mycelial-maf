@@ -1,11 +1,11 @@
 # 17: Cancel and expire work with stopping evidence
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 16
 Milestone: M3
-Execution: Implemented, independently reviewed and locally qualified; awaiting feature PR integration.
-Updated: 2026-11-09
+PR: [#18](https://github.com/pedrodcp/mycelial-maf/pull/18)
+Updated: 2026-11-23
 
 **What to build:** An authorised cancellation or reached deadline blocks fresh actions and exposes separately whether local execution, delegated work and external effects have stopped.
 

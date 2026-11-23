@@ -1,11 +1,11 @@
 # 46: Complete the remaining child-task capture
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 31
 Milestone: M5
-Execution: Implemented on branch `claude/zealous-sagan-n725e8` from `5b6e2b7` in [PR #48](https://github.com/pedrodcp/mycelial-maf/pull/48).
-Updated: 2026-11-21
+PR: [#48](https://github.com/pedrodcp/mycelial-maf/pull/48)
+Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `child` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -65,3 +65,11 @@ passed. Existing source specification requirements remain authoritative.
 - 2026-11-22: The [Standards/Spec review](../reviews/46-standards-spec-review.md) is PASS WITH FINDINGS. `05f6ae8` bounds gaps per requester and authorizes delegation roots first. S-1 to S-7 are resolved, and F10/S-6 move to [ticket 60](60-bound-child-confirmation-lock-work.md). New installed cases cover concurrent contention, restart, source loss, R4/N5/S1 delegation and the S5 history bound. They found two product defects, fixed in `36f452a` and `c7d4832`. Every matrix row now passes through the installed service and SDK on `6aed599`, and the native checks pass with no deselect. See [46-validation.md](../46-validation.md). Criteria 3 and 5 are ticked.
 - 2026-11-22: `733bfd5` merges `develop` (ticket 45, `df05bf4`). The child schema is renumbered `0079_child_changes` after `0078_action_lifecycle`, with backup `control-v79`. N1 is now a `child`-only capsule, and ticket 45's action capsule alone records the approval consumption (matrix decision 7). A conflicting claim fails closed. Native checks pass, and the child, ticket 45 and legacy installed cases pass on image `mycelial-m1:local`. One contention run and one ticket 45 requester run each failed once and were not reproduced. See [46-validation.md](../46-validation.md).
 - 2026-11-22: The one post-merge source-loss failure was a product defect: `_guard` in the dispatch scope check denied while a concurrently committed root `goal_work` relay was unpublished, which stranded the spent claim. `1fa3adc` resumes committed relays and retries the dispatch at most twice; gaps and outages still deny. `9a956fe` merges develop (PRs #49, #50). Every installed case and the native checks pass on `9a956fe`; see [46-validation.md](../46-validation.md).
+
+## Answer
+
+The finite transition matrix in [46-child-matrix.md](../46-child-matrix.md) is implemented and
+merged; the PR line above links it. The [validation record](../46-validation.md),
+[code review](../reviews/46-code-review.md) and
+[Standards/Spec review](../reviews/46-standards-spec-review.md) hold the evidence.
+Restored work stays quarantined until tickets 49 and 50.

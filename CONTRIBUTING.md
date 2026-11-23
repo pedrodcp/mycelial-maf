@@ -3,11 +3,10 @@
 ## Current stage
 
 The repository contains the implementation-ready v0.1 specification, with Q1–Q7
-design decisions closed. Build, identity and private service foundations are being
-implemented through reviewed tickets; integrated application and release
-qualification remain pending.
+design decisions closed. Each ticket's `Status:` line in the
+[implementation map](.scratch/framework-implementation/map.md) records progress.
 Follow [AGENTS.md](AGENTS.md), the [specification](.scratch/framework/spec.md) and
-the dependency-ordered [implementation map](.scratch/framework/map.md). A ready
+the [milestone map](.scratch/framework/map.md). A ready
 ticket is specified work, not a report that its implementation/tests passed.
 
 ## Branches and pull requests

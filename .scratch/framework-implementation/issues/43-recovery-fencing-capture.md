@@ -1,11 +1,11 @@
 # 43: Complete the remaining fencing capture
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 31
 Milestone: M5
-Execution: Component complete in [PR #45](https://github.com/pedrodcp/mycelial-maf/pull/45).
-Updated: 2026-11-21
+PR: [#45](https://github.com/pedrodcp/mycelial-maf/pull/45)
+Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `fencing` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.

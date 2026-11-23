@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 35, 36, 37
 Milestone: M6
-Execution: Pending reference hardware; user confirmed unavailable 2026-11-06.
-Updated: 2026-11-06
+Updated: 2026-11-23
 
 **What to build:** An operator can reproduce three measured 50-agent runs and assess every Q7 nominal-load, burst, latency, resource and backlog gate from complete raw evidence.
 

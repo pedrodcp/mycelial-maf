@@ -1,11 +1,11 @@
 # 54: Commit received artifacts as task-bound provider inputs
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 26, 29
 Milestone: M5
-Execution: Implemented and component-validated; real-service authority/task integration verified at ticket 55's installed seam. Full application transport remains ticket 33.
-Updated: 2026-11-19
+PR: [#36](https://github.com/pedrodcp/mycelial-maf/pull/36)
+Updated: 2026-11-23
 
 **What to build:** A provider durably commits disclosed artifact bytes as a
 received, task-bound object. Its jobs can later read the object. This produces

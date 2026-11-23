@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 55
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-18
+Updated: 2026-11-23
 
 **What to build:** The restricted-profile half of
 [ticket 55](55-worker-artifact-input.md). The runtime uploads verified received

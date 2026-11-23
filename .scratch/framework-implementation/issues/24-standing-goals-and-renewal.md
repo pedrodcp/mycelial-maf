@@ -1,11 +1,11 @@
 # 24: Operate standing goals with explicit renewal
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 23
 Milestone: M4
-Execution: Implemented, independently reviewed and verified on `codex/24-standing-goals-and-renewal`; ready for feature PR into `develop`, without merging.
-Updated: 2026-11-11
+PR: [#25](https://github.com/pedrodcp/mycelial-maf/pull/25)
+Updated: 2026-11-23
 
 **What to build:** A standing goal continually reports satisfaction and reacts to authorised changes while any allowance renewal follows an explicitly activated owner policy.
 

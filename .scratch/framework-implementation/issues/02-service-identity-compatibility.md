@@ -1,11 +1,11 @@
 # 02: Prove service identity compatibility
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 01
 Milestone: M0
-Execution: Complete; PR #3 merged into `develop` at `898ad98` on 2026-11-06.
-Updated: 2026-11-06
+PR: [#3](https://github.com/pedrodcp/mycelial-maf/pull/3)
+Updated: 2026-11-23
 
 **What to build:** A reproducible real-Keycloak compatibility harness obtains and verifies the selected service-token profile before application services depend on it.
 

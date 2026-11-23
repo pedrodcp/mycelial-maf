@@ -1,11 +1,11 @@
 # 31: Restore verified control records into conservative quarantine
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 30
 Milestone: M5
-Execution: Conservative slice implemented; terminal local results and broader capture regressions recorded in draft PR33; not merge-ready.
-Updated: 2026-11-17
+PR: [#33](https://github.com/pedrodcp/mycelial-maf/pull/33)
+Updated: 2026-11-23
 
 **What to build:** Restore authenticated control records into isolated passive
 storage, apply available independently current restrictive evidence and deny

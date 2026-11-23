@@ -1,11 +1,11 @@
 # 59: Return bounded task results with original-authority provenance
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 55, 58
 Milestone: M6
-Execution: Implemented and component-verified on codex/33-reference-applications (draft PR 42), with preserved original authorities, bounded local custody and requester validation.
-Updated: 2026-11-19
+PR: [#42](https://github.com/pedrodcp/mycelial-maf/pull/42)
+Updated: 2026-11-23
 
 **What to build:** A provider exports an actual retained task result through an
 installed owner-authorised adapter, discloses it to the recorded requester over

@@ -1,11 +1,11 @@
 # 03: Prove human management login
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 01
 Milestone: M0
-Execution: Complete; PR #4 merged into develop.
-Updated: 2026-11-06
+PR: [#4](https://github.com/pedrodcp/mycelial-maf/pull/4)
+Updated: 2026-11-23
 
 **What to build:** An owner or network administrator can authenticate through the selected browser flow, while unattended automation receives separately scoped authority.
 

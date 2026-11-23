@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31, 41, 42, 43, 44, 45, 46, 47, 48, 49
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Updated: 2026-11-23
 
 **What to build:** Add explicit positive re-enablement only for operations whose
 complete dependency closure, current authority, accounting and effects are

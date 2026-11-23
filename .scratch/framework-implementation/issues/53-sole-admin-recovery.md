@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 32
 Milestone: M6
-Execution: Not started.
-Updated: 2026-11-17
+Updated: 2026-11-23
 
 **What to build:** An explicit offline operator procedure restores exactly one
 network administrator without resurrecting old authority.

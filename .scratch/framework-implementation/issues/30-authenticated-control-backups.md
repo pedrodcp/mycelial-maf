@@ -1,11 +1,11 @@
 # 30: Create authenticated control-only backups
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 29
 Milestone: M5
-Execution: Integrated via PR #31 at 21f93ad; local component evidence complete.
-Updated: 2026-11-12
+PR: [#31](https://github.com/pedrodcp/mycelial-maf/pull/31)
+Updated: 2026-11-23
 
 **What to build:** An operator creates a bounded, encrypted and authenticated control-only backup whose contents and permitted lifetime are independently verifiable.
 

@@ -1,11 +1,11 @@
 # 33: Ship both reference applications through public interfaces
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 28, 31, 54, 55, 58, 59
 Milestone: M6
-Execution: Implemented and component-verified on codex/33-reference-applications (draft PR 42), including blockers 58 and 59. Pending integration; later qualification gates remain separate.
-Updated: 2026-11-19
+PR: [#35](https://github.com/pedrodcp/mycelial-maf/pull/35), [#42](https://github.com/pedrodcp/mycelial-maf/pull/42)
+Updated: 2026-11-23
 
 **What to build:** Developers can run the exact CSV-profiling and byte-checksum reference capabilities through the same general-purpose SDK/CLI collaboration flow.
 
