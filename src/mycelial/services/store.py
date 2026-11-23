@@ -161,6 +161,11 @@ class ControlStore:
 
         # Session capture (ticket 47) is wired here; owners call it explicitly.
         self.session = SessionCapture(self)
+        from mycelial.services.recovery_delivery_changes import DeliveryCapture
+
+        # Delivery capture (ticket 48) is wired here; owners call it explicitly.
+        # ``delivery`` already names ``DeliveryStore`` in callers (decision 1).
+        self.delivery_changes = DeliveryCapture(self)
 
     def require_quota_publication(
         self, connection: Connection, publisher: UUID | None = None
@@ -274,6 +279,9 @@ class ControlStore:
                         ('control.recovery_child_gaps',ARRAY['SELECT','INSERT']),
                         ('control.recovery_session_changes',ARRAY['SELECT','INSERT']),
                         ('control.recovery_session_gaps',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_delivery_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_delivery_changes',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_delivery_gaps',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_closures',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_claims',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_observations',ARRAY['SELECT','INSERT']),
@@ -495,6 +503,16 @@ class ControlStore:
                                 'control.recovery_session_changes','DELETE')
                             AND NOT has_table_privilege(current_user,
                                 'control.recovery_session_gaps','DELETE,UPDATE')
+                            AND has_column_privilege(current_user,
+                                'control.recovery_delivery_changes','terminal_receipt','UPDATE')
+                            AND NOT has_column_privilege(current_user,
+                                'control.recovery_delivery_changes','capsule','UPDATE')
+                            AND NOT has_table_privilege(current_user,
+                                'control.recovery_delivery_changes','DELETE,TRUNCATE')
+                            AND NOT has_table_privilege(current_user,
+                                'control.recovery_delivery_gaps','DELETE,UPDATE,TRUNCATE')
+                            AND NOT has_table_privilege(current_user,
+                                'control.recovery_delivery_enrollment','DELETE,UPDATE,TRUNCATE')
                         """)
                     ).scalar_one()
                     or grants is not True

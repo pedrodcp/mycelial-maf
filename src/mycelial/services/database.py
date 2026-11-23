@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture
     from mycelial.services.recovery_action_changes import ActionChanges
 
-SCHEMA_REVISION = "0080_session_changes"
+SCHEMA_REVISION = "0081_delivery_changes"
 _DENIED_APPROVALS = "mycelial_denied_approvals"
 
 

@@ -49,6 +49,7 @@ from mycelial.services.received_transfer import ReceivedTransfers
 from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_authority import AuthorityCapture
 from mycelial.services.recovery_child_changes import ChildCapture
+from mycelial.services.recovery_delivery_changes import DeliveryCapture
 from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
 from mycelial.services.recovery_session_changes import SessionCapture
 from mycelial.services.retention import RetentionStore
@@ -199,6 +200,7 @@ async def _serve(
     accounting_capture: AccountingCapture | None = None,
     child_capture: ChildCapture | None = None,
     session_capture: SessionCapture | None = None,
+    delivery_capture: DeliveryCapture | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -381,6 +383,25 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(publish_session_evidence()))
+        if delivery_capture is not None:
+
+            async def publish_delivery_evidence() -> None:
+                # Resume committed delivery relays, then adopt a bounded page set
+                # of pre-enrollment rows (X1, decision 13). Neither step reruns a
+                # handler, re-sends a message, re-admits a receipt or releases a
+                # queue slot; a failure leaves dependents denied until a later poll.
+                while not stopped.is_set():
+                    for step in (delivery_capture.publish_due, delivery_capture.adopt_due):
+                        try:
+                            await applications[0].capacity.run(step, control=False)
+                        except ServiceFault, SQLAlchemyError:
+                            pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(publish_delivery_evidence()))
         if workers is not None:
 
             async def execute_work() -> None:
@@ -489,6 +510,8 @@ def serve(settings: ServiceSettings) -> None:
             store.child.enroll()
             # Session capture signs under the provider work enrollment (ticket 47).
             store.session.enroll()
+            # Delivery capture pins its own enrollment (ticket 48 decision 2).
+            store.delivery_changes.enroll()
         if settings.recovery_action_journal_profile is not None:
             store.actions.enroll()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
@@ -654,6 +677,9 @@ def serve(settings: ServiceSettings) -> None:
                 if settings.kind == "agent" and settings.recovery_journal_profile
                 else None,
                 store.session
+                if settings.kind == "agent" and settings.recovery_journal_profile
+                else None,
+                store.delivery_changes
                 if settings.kind == "agent" and settings.recovery_journal_profile
                 else None,
             )

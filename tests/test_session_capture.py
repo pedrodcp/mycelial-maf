@@ -1079,7 +1079,7 @@ def test_job_root_reports_uncaptured_legacy_jobs_and_refuses_two_roots() -> None
 # -- Schema catalogue --------------------------------------------------------------
 
 
-def test_schema_80_is_the_single_head_and_classifies_only_the_new_relay_tables() -> None:
+def test_schema_80_follows_79_and_classifies_only_the_new_relay_tables() -> None:
     from pathlib import Path
 
     from alembic.config import Config
@@ -1092,10 +1092,11 @@ def test_schema_80_is_the_single_head_and_classifies_only_the_new_relay_tables()
     config = Config()
     config.set_main_option("script_location", str(Path(database.__file__).with_name("migrations")))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0080_session_changes"]
+    # Later schemas (ticket 48's 0081) build on 80; it stays a single linear chain.
+    assert script.get_heads() == [database.SCHEMA_REVISION]
     revision = script.get_revision("0080_session_changes")
     assert revision is not None and revision.down_revision == "0079_child_changes"
-    assert TABLE_SET_VERSION == "control-v80"
+    assert TABLE_SET_VERSION.startswith("control-v")
     assert SUPPORTED_CATALOGS["0080_session_changes"] == "control-v80"
     added = set(control_backup_v80.SOURCE_COLUMNS) - set(control_backup_v79.SOURCE_COLUMNS)
     assert added == {"recovery_session_changes", "recovery_session_gaps"}

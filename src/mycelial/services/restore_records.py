@@ -79,6 +79,7 @@ SUPPORTED_CATALOGS = {
     "0078_action_lifecycle": "control-v78",
     "0079_child_changes": "control-v79",
     "0080_session_changes": "control-v80",
+    "0081_delivery_changes": "control-v81",
 }
 _METADATA_COLUMNS = (
     "body_id",
