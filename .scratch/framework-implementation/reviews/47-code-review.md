@@ -29,6 +29,16 @@ dependents check the published chain.
 | C-5 | Low | PLAUSIBLE | `recovery_session_changes.py:publish_due` | It always takes the oldest 16 pending relays. Sixteen relays that fail permanently block all later publication until the pending limit denies ordinary work. | Fixed: `publish_due` pages by ordinal, 16 relays per page, at most 16 pages per call, stopping early when a page uses its whole deadline. |
 | C-6 | Design risk | n/a | Decision 8 | A custody failure during a D2 close becomes a gapped D3. The slot stays used and D4 is refused while the gap exists. With two slots, two such failures keep decisions `busy` until ticket 49. | Documented: `services.md` session capture section notes that D3 gaps hold decision slots until ticket 49 and two gaps make decisions `busy`. |
 
+## Found after the review
+
+The installed decisions run found one defect the review did not list. With
+accounting and session capture both enrolled, D2 closes had no quota owner, so
+each D2 degraded to a gapped D3 and kept its slot. Fixed by decision 54:
+`SessionCapture.save` binds the session intent as the quota owner (first
+binding wins), and the D2/D3/D4 and I1/I2 owners bind it explicitly. Covered by
+`tests/test_session_capture_review.py` and the installed `ID reuse`, `II acct`
+and `II acct-outage` cases.
+
 ## Checked and found sound
 
 `pin_session_change` (xid, enrollment and receipt immutability); the

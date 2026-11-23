@@ -34,7 +34,7 @@ The recipe is the same as in the [ticket 46 record](46-validation.md#environment
 | Test source | A snapshot equal to the worktree (`diff -rq -x __pycache__` over `src`, `tests`, `tools`, `integrations` is empty) |
 | Develop base | `5e591d8` (ticket 46). Develop has not moved since |
 
-## Native checks on `80ab334`
+## Native checks on `5cf998c`
 
 ```bash
 uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf
@@ -48,16 +48,17 @@ uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-pac
 
 | Check | Result |
 | --- | --- |
-| ruff format | 649 files already formatted |
+| ruff format | 651 files already formatted |
 | ruff check | All checks passed |
-| mypy | No issues in 649 source files |
+| mypy | No issues in 651 source files |
 | import boundaries | Passed |
 | contract spec | Passed |
-| pytest | 821 passed, 859 skipped, 0 failed, 50.81 s (64 s for all checks) |
+| pytest | 877 passed, 867 skipped, 0 failed, 53.81 s (65 s for all checks) |
 
 The skipped tests are installed cases that need Docker and an explicit gate.
 
-Notes on these numbers (S-4):
+Earlier native checks on `80ab334` (S-4): 649 files, 821 passed, 859 skipped,
+50.81 s. Notes on those numbers:
 
 - `e797a9e` added only a type annotation. In the installed-run snapshot, mypy
   ran again through the snapshot's interpreter after it: no issues in 649
