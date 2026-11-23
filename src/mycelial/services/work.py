@@ -30,7 +30,7 @@ from mycelial.services.cancellation import (
 from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import require_delegation_depth
 from mycelial.services.delegation_tracker import DelegationTracker
-from mycelial.services.delivery import DeliveryStore
+from mycelial.services.delivery import DeliveryStore, ReceiptOperation
 from mycelial.services.disclosure_offers import DisclosureAdmission, DisclosureInbox
 from mycelial.services.peer_access import require_peer
 from mycelial.services.peer_configuration import PeerAuthorityClients
@@ -50,6 +50,8 @@ from mycelial.services.recovery_child_change_types import (
     provider_decision_subject,
 )
 from mycelial.services.recovery_child_changes import MAX_HISTORY_SUBJECTS
+from mycelial.services.recovery_delivery_change_types import STOP_KINDS, delivery_change_key
+from mycelial.services.recovery_delivery_changes import PreparedDelivery
 from mycelial.services.recovery_first_bound import record_id, require_first_bound
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
@@ -599,23 +601,44 @@ class WorkStore:
         content: bytes,
         *,
         safety: bool = False,
+        delivery: PreparedDelivery | None = None,
     ) -> dict[str, Any]:
+        """Record and process one work message receipt in the owning transaction.
+
+        V2 (``work.request``, ``task.input``): the receipt is recorded, set to
+        ``processed`` and its inbox slot released in this transaction, then
+        its ``message_received`` relay is saved with a net queue delta of 0.
+        V3 (``safety``, a requester stop): the processed safety receipt and its
+        mandatory ``stop_received`` relay are saved in a savepoint. If the
+        receipt cannot be captured the stop still commits: the savepoint rolls
+        back, and both the record gap and a delivery gap keyed by the
+        deterministic receipt ID are kept (decision 6), so ``{}`` is returned
+        and the missing receipt is never read as "not delivered".
+        ``delivery`` is the intent reserved by ``_prepare_inbox``.
+        """
         if safety:
             if connection.info.get("retention_safety_gap"):
                 mark_record_gap(connection)
+                self._retain_stop_gap(connection, identity, content)
                 return {}
             try:
                 with connection.begin_nested():
                     receipt = self.delivery._receive_work_message(
-                        connection, identity, content, safety=True
+                        connection, identity, content, safety=True, delivery=delivery
+                    )
+                    self.delivery.save_receipt(
+                        connection, delivery, UUID(receipt["receiptId"]), safety=True
                     )
             except (ServiceFault, SQLAlchemyError) as error:
                 if isinstance(error, ServiceFault) and not capture_unavailable(error):
                     raise
                 mark_record_gap(connection)
+                self._retain_stop_gap(connection, identity, content)
                 return {}
         else:
-            receipt = self.delivery._receive_work_message(connection, identity, content)
+            receipt = self.delivery._receive_work_message(
+                connection, identity, content, delivery=delivery
+            )
         processed = connection.execute(
             text(
                 "UPDATE control.inbox SET state='processed' WHERE receipt_id=:id AND "
@@ -631,7 +654,90 @@ class WorkStore:
                 text("UPDATE control.delivery_publishers SET inbox=inbox-1 WHERE principal_id=:id"),
                 {"id": processed},
             )
+        if not safety:
+            self.delivery.save_receipt(
+                connection, delivery, UUID(receipt["receiptId"]), safety=False
+            )
         return receipt
+
+    def _retain_stop_gap(
+        self, connection: Connection, identity: AuthenticatedIdentity, content: bytes
+    ) -> None:
+        """Keep a V3 delivery gap for a stop that committed without an inbox row.
+
+        The gap is keyed by the deterministic receipt ID and the frozen
+        ``stop_received`` change key (decision 6), so a later redelivery of the
+        same stop records the ordinary after-gap receipt (decision 20). A stop
+        for an unknown subject (no request or task row) is peer-originated: its
+        gap counts against ``MAX_PRINCIPAL_GAPS`` and ``MAX_GAPS`` and over
+        either bound raises the retryable ``journal_capacity_exceeded`` (429),
+        rolling the whole stop back (decision 5). A stop on existing work is
+        never refused. The principal's publisher row is locked first so
+        concurrent stops of one principal serialize before the count.
+        """
+        capture = self.store.delivery_changes
+        if not capture.active(connection):
+            return
+        message = decode_body(content)
+        receipt_id = UUID(
+            self.delivery.admission(
+                connection,
+                identity,
+                "message",
+                message["senderAgentId"],
+                message["messageId"],
+                digest(message),
+            ).key
+        )
+        if self.delivery.receipt_evidence(connection, receipt_id):
+            return  # Already a receipt, a relay or the same sticky gap.
+        principal: UUID | None = None
+        if self._unknown_stop_subject(connection, message):
+            principal = identity.principal_id
+            connection.execute(
+                text(
+                    "INSERT INTO control.delivery_publishers(principal_id) VALUES (:id) "
+                    "ON CONFLICT DO NOTHING"
+                ),
+                {"id": principal},
+            )
+            connection.execute(
+                text("SELECT 1 FROM control.delivery_publishers WHERE principal_id=:id FOR UPDATE"),
+                {"id": principal},
+            )
+        capture.retain_gap(
+            connection,
+            "inbox",
+            receipt_id,
+            delivery_change_key(receipt_id, "stop_received"),
+            principal=principal,
+        )
+
+    @staticmethod
+    def _unknown_stop_subject(connection: Connection, message: dict[str, Any]) -> bool:
+        """Report whether a stop names no existing request or task of its sender."""
+        if message["kind"] == "task.cancel":
+            found = connection.execute(
+                text(
+                    "SELECT 1 FROM control.work_tasks WHERE task_id=:task AND requester_id=:sender"
+                ),
+                {
+                    "task": UUID(message["payload"]["taskRef"]["taskId"]),
+                    "sender": UUID(message["senderAgentId"]),
+                },
+            ).scalar_one_or_none()
+        else:
+            found = connection.execute(
+                text(
+                    "SELECT 1 FROM control.work_requests "
+                    "WHERE requester_id=:sender AND request_id=:request"
+                ),
+                {
+                    "sender": UUID(message["senderAgentId"]),
+                    "request": UUID(message["payload"]["requestId"]),
+                },
+            ).scalar_one_or_none()
+        return found is None
 
     def _permission(
         self, identity: AuthenticatedIdentity, message: dict[str, Any], receipt: UUID
@@ -817,12 +923,17 @@ class WorkStore:
             if row["body_sha256"] != digest(message):
                 raise ServiceFault("conflict", 409)
             receipt = dict(row["receipt"])
+        receipt_id = UUID(receipt["receiptId"])
+        # V4: publish a pending relay first, then require the published
+        # terminal; a gapped or unadopted receipt is never returned.
+        self.delivery.publish_receipt(receipt_id)
         membership = self._membership(sender)
         with self.store.pools.ordinary.begin() as connection:
             require_peer(
                 self.store, connection, identity, MESSAGE_SCOPES[message["kind"]], agent=str(sender)
             )
             self._current(connection, membership)
+            self.store.delivery_changes.require_published(connection, "inbox", receipt_id)
         # Historical receipt only: no new body, task, input or dispatch permit.
         return receipt
 
@@ -833,13 +944,20 @@ class WorkStore:
         content: bytes,
         *,
         capture_gap: bool,
+        delivery: PreparedDelivery | None = None,
     ) -> dict[str, Any]:
-        """Retain only denial control when independent history capture cannot complete."""
+        """Retain only denial control when independent history capture cannot complete.
+
+        V3 is mandatory: the stop it accompanies always commits. With
+        ``capture_gap`` (the first-bound reservation failed) no inbox row is
+        written and a delivery gap is kept instead (``_retain_stop_gap``).
+        """
         if capture_gap:
             connection.info.pop("retention_safety_gap", None)
             mark_record_gap(connection)
+            self._retain_stop_gap(connection, identity, content)
             return {}
-        return self._receipt(connection, identity, content, safety=True)
+        return self._receipt(connection, identity, content, safety=True, delivery=delivery)
 
     def _receive_cancel(
         self,
@@ -848,6 +966,7 @@ class WorkStore:
         content: bytes,
         *,
         capture_gap: bool = False,
+        delivery: PreparedDelivery | None = None,
     ) -> dict[str, Any]:
         """Accept requester stop intent without disclosure or new work authority."""
         payload = message["payload"]
@@ -860,7 +979,9 @@ class WorkStore:
             row = self._task_row(connection, sender, UUID(payload["taskRef"]["taskId"]))
             # Wire labels cannot establish provider expiry or retain private explanations.
             self.cancellation.request(connection, row, "requester_cancelled")
-            return self._stop_receipt(connection, identity, content, capture_gap=capture_gap)
+            return self._stop_receipt(
+                connection, identity, content, capture_gap=capture_gap, delivery=delivery
+            )
 
     def _receive_withdrawal(
         self,
@@ -869,6 +990,7 @@ class WorkStore:
         content: bytes,
         *,
         capture_gap: bool = False,
+        delivery: PreparedDelivery | None = None,
     ) -> dict[str, Any]:
         """Close unanswered or delayed requests; accepted tasks retain their separate stop state."""
         request = UUID(message["payload"]["requestId"])
@@ -908,6 +1030,22 @@ class WorkStore:
                 },
             ).scalar_one_or_none()
             if recorded is not None:
+                # V4: a concurrent redelivery already recorded this stop. Return
+                # its historical receipt only if a relay records it (an unadopted
+                # legacy row or a gap-only row is denied); ``receive`` publishes a
+                # pending relay and requires its terminal before acknowledging.
+                # No new intent is used: the identity is spent.
+                receipt_id = UUID(
+                    self.delivery.admission(
+                        connection,
+                        identity,
+                        "message",
+                        str(sender),
+                        message["messageId"],
+                        digest(message),
+                    ).key
+                )
+                self.delivery.require_receipt_evidence(connection, receipt_id)
                 return self._stop_receipt(connection, identity, content, capture_gap=capture_gap)
             key = {"sender": sender, "request": request}
             prior = connection.execute(
@@ -998,7 +1136,9 @@ class WorkStore:
                 # An accepted decision stays accepted. The requester must use
                 # task.cancel separately; suspension/achievement withdrawal alone
                 # cannot stop valid accepted work.
-            return self._stop_receipt(connection, identity, content, capture_gap=capture_gap)
+            return self._stop_receipt(
+                connection, identity, content, capture_gap=capture_gap, delivery=delivery
+            )
 
     def _receive_input(
         self,
@@ -1057,7 +1197,7 @@ class WorkStore:
             > datetime.fromisoformat(terms["inputDueBy"])
         ):
             raise ServiceFault("disclosure_binding_changed", 403)
-        self._prepare_inbox(identity, message, permission)
+        delivery = self._prepare_inbox(identity, message, permission)
         with self.store.pools.ordinary.begin() as connection:
             ceiling = local_record_deadline(self.store, connection, "task_input", str(task))
         provenance = {"request": row["provenance"], "input": binding}
@@ -1164,15 +1304,23 @@ class WorkStore:
                 revision=row["record"]["revision"] + 1,
             )
             self._save_task(connection, row)
-            return self._receipt(connection, identity, content)
+            return self._receipt(connection, identity, content, delivery=delivery)
 
     def _prepare_inbox(
         self,
         identity: AuthenticatedIdentity,
         message: dict[str, Any],
         permission: DisclosureAdmission | None = None,
-    ) -> None:
-        """Reserve exact message history after actual authority and original-owner consent."""
+    ) -> PreparedDelivery | None:
+        """Reserve exact message history after actual authority and original-owner consent.
+
+        After the ticket 41 first-bound record, the V2 (``message_received``)
+        or V3 (``stop_received``) delivery intent is reserved under the same
+        guard (decision 7) and returned for the owning transaction to save.
+        An ordinary reservation raises while custody is unavailable, so the
+        request or input is refused before any SQL; a stop's mandatory
+        reservation returns an unresolved intent instead.
+        """
 
         def authorize(connection: Connection) -> None:
             sender = require_peer(
@@ -1204,6 +1352,10 @@ class WorkStore:
                 digest(message),
             )
         prepare_records(self.store, (admission,), authorize)
+        operation: ReceiptOperation = (
+            "stop_received" if message["kind"] in STOP_KINDS else "message_received"
+        )
+        return self.delivery.prepare_receipt(UUID(admission.key), operation, authorize)
 
     def receive(
         self,
@@ -1257,6 +1409,8 @@ class WorkStore:
         )
         if child_subject is not None:
             self.store.child.publish_scope(TASK_FAMILY, child_subject)
+        # V2/V3/V4: the receipt's delivery terminal is published before the 202.
+        self.delivery.publish_receipt(identifier)
         with self.store.pools.control.begin() as connection:
             require_peer(
                 self.store,
@@ -1267,6 +1421,7 @@ class WorkStore:
             )
             self.store.require_quota_publication(connection, identity.principal_id)
             require_first_bound(self.store, connection, "inbox", identifier)
+            self.store.delivery_changes.require_published(connection, "inbox", identifier)
             if child_subject is not None:
                 self.store.child.require(connection, TASK_FAMILY, child_subject)
         return result
@@ -1290,15 +1445,20 @@ class WorkStore:
                 return known
             if message["kind"] in {"task.cancel", "work.withdraw"}:
                 capture_gap = False
+                delivery: PreparedDelivery | None = None
                 try:
-                    self._prepare_inbox(identity, message)
+                    delivery = self._prepare_inbox(identity, message)
                 except ServiceFault as error:
                     if not capture_unavailable(error):
                         raise
                     capture_gap = True
                 if message["kind"] == "task.cancel":
-                    return self._receive_cancel(identity, message, content, capture_gap=capture_gap)
-                return self._receive_withdrawal(identity, message, content, capture_gap=capture_gap)
+                    return self._receive_cancel(
+                        identity, message, content, capture_gap=capture_gap, delivery=delivery
+                    )
+                return self._receive_withdrawal(
+                    identity, message, content, capture_gap=capture_gap, delivery=delivery
+                )
             if message["kind"] == "task.input":
                 return self._receive_input(identity, message, content, receipt)
         except SQLAlchemyError:
@@ -1358,7 +1518,7 @@ class WorkStore:
             # They must not age the earlier original-authority observation past
             # its five-second fence. Recheck the same exact permissions, without
             # extending their deadlines, immediately before durable admission.
-            self._prepare_inbox(identity, message, permission)
+            request_delivery = self._prepare_inbox(identity, message, permission)
 
             def authorize_request(connection: Connection) -> None:
                 require_peer(
@@ -1556,7 +1716,7 @@ class WorkStore:
                     row = self._load(connection, sender, UUID(request["requestId"]))
                     if row["request_sha256"] != digest(request):
                         raise ServiceFault("conflict", 409)
-                result = self._receipt(connection, identity, content)
+                result = self._receipt(connection, identity, content, delivery=request_delivery)
                 if prepared is not None:
                     after = capacity_state(capacity_row(connection), row, limits=limits)
                     if after != prepared.plan.proposal:
@@ -1712,6 +1872,9 @@ class WorkStore:
                 ).scalar_one_or_none()
                 if receipt_id is not None:
                     require_first_bound(self.store, connection, "inbox", receipt_id)
+                    # V5: provider acceptance uses the receipt only after its
+                    # delivery terminal is published (or an X1 adoption).
+                    self.store.delivery_changes.require_published(connection, "inbox", receipt_id)
                 elif self.store.settings.recovery_journal_profile is not None:
                     raise ServiceFault("journal_capture_pending")
                 require_record(self.store, connection, "work_request", f"{sender}/{request}")
