@@ -236,24 +236,37 @@ yet. They run in the next full installed run.
 
 ### Uncovered cells
 
-Not covered by any test:
-
-- W1 L; W2 O, S, C, L; W3 S, L; W4 S, C, L; W5 S, C, L.
-- W6 L; I6 L (restore clocks).
-- D4 L; I1 L; I4 S, C, L.
+Every cell now has at least one test. `UO` (`tests/test_session_capture_continued_owners.py`)
+added the cells that had no test before: W1 L; W2 O, S, C, L; W3 S, L; W4 S,
+C, L; W5 S, C, L; W6 L; I6 L; D4 L; I1 L; I4 S, C, L.
 
 Covered by unit tests only (no installed case):
 
-- W1 O, S, R, C; W3 R, C; W4 O, R.
-- D1 S, C, L; D2 S, R, C, L; D3 N, S, R, L; D4 N, O, S, R, C.
+- W1 O, S, R, C, L; W2 O, S, C, L; W3 R, C, S, L; W4 O, R, S, C, L; W5 S, C, L.
+- W6 L; I6 L; I4 S, C, L; I1 L.
+- D1 S, C, L; D2 S, R, C, L; D3 N, S, R, L; D4 N, O, S, R, C, L.
 - D5 refusals; I1 C; I2 R, C; I3 O.
 - K3 O, L; K4 O, S.
 
+Limits of the unit evidence:
+
+- I4 S and C cover the continued-job form only. The ticket 31 first-job form
+  (`propose_reconciled_stop`, `reserve_stop`, `retain_stop`) is covered by its
+  installed reconcile cases.
+- The I1 L test replays a hand-built I1 record that passes
+  `validate_completion`, not one written by `WorkerStore.interrupted`.
+- UO's fake custody reproduces the custodian's `journal_conflict` for a
+  different plan under one key. The real `SessionCapture` retry path is
+  covered by `tests/test_session_capture_review.py`.
+- C cells model concurrency as serialized callers, because the storage and
+  row locks serialize the owners.
+
 Notes:
 
-1. The W rows' unit tests drive `begin_job_change` and `complete_job_change`
-   with fakes, not the `WorkerStore` owners. The installed cases drive the
-   owners.
+1. The W rows' tests in `UO` drive the real owners (`replace_session`,
+   `checkpoint`, `finish`, `return_pending`, `reconcile_stopped`) over a fake
+   source and an independent fake custody. The older W unit tests drive
+   `begin_job_change` and `complete_job_change` directly.
 2. D5's refusal path has no installed seam. A retained result is cached only
    after a published D2, and decision 31 caches nothing for any other close.
    So no installed sequence holds a cached result with an unpublished close.
