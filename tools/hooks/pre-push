@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run the offline project checks before any push that sends commits.
+#
+# Enabled by `python3 tools/setup_worktree.py` (git config core.hooksPath
+# tools/hooks). The checks run against this worktree's files, so commit or
+# stash unrelated edits first. A push that only deletes remote branches sends
+# no commits and is not checked. Bypass once with `git push --no-verify` and
+# record the reason in the pull request.
+set -eu
+
+sends_commits=no
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+  case "$local_sha" in
+    *[!0]*) sends_commits=yes ;;
+  esac
+done
+[ "$sends_commits" = yes ] || exit 0
+
+root=$(git rev-parse --show-toplevel)
+if [ ! -x "$root/.venv/bin/python" ]; then
+  echo "pre-push: $root has no .venv; run: python3 tools/setup_worktree.py" >&2
+  exit 1
+fi
+cd "$root"
+exec .venv/bin/python tools/check.py
