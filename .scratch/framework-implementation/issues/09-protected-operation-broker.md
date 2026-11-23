@@ -1,11 +1,11 @@
 # 09: Broker protected operations with durable intent
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 08
 Milestone: M2
-Execution: Merged in PR #10 after independent review and complete local/Linux qualification.
-Updated: 2026-11-07
+PR: [#10](https://github.com/pedrodcp/mycelial-maf/pull/10)
+Updated: 2026-11-23
 
 **What to build:** A registered protected operation passes through the runtime broker, which records its exact intent before external I/O and exposes uncertain effects honestly.
 

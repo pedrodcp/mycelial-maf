@@ -1,11 +1,11 @@
 # 23: Apply goal outcomes and owner controls
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 22
 Milestone: M4
-Execution: Implemented and verified on `codex/23-goal-outcomes-and-controls`; ready for feature PR into `develop`, without merging.
-Updated: 2026-11-11
+PR: [#24](https://github.com/pedrodcp/mycelial-maf/pull/24)
+Updated: 2026-11-23
 
 **What to build:** An owner observes and controls goal pursuit with accurate achievement, blockage, suspension, failure, cancellation and expiry outcomes independent of task stopping.
 

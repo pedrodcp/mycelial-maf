@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 34
 Milestone: M6
-Execution: Not started.
-Updated: 2026-11-05
+Updated: 2026-11-23
 
 **What to build:** Release evidence shows the integrated identity, owner-policy and original-authority disclosure boundaries reject the specified adversarial cases without forbidden effects.
 

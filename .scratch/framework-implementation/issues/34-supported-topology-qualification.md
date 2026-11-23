@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 32, 33
 Milestone: M6
-Execution: Not started.
-Updated: 2026-11-05
+Updated: 2026-11-23
 
 **What to build:** An operator can reproduce the supported development and restricted-Linux deployments and demonstrate collaboration across separately controlled owner boundaries.
 

@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 32
 Milestone: M6
-Execution: Not started.
-Updated: 2026-11-17
+Updated: 2026-11-23
 
 **What to build:** Replace the bare forward `database migrate` with explicit,
 locked expand/backfill/contract migration jobs that stop affected admission,

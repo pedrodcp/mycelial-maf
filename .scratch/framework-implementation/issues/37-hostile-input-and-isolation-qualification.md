@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 34
 Milestone: M6
-Execution: Not started.
-Updated: 2026-11-05
+Updated: 2026-11-23
 
 **What to build:** Release evidence demonstrates that hostile content and installed handlers remain within the specified parsing, storage, worker and outbound boundaries on the supported Linux profile.
 

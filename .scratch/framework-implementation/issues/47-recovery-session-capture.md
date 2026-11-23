@@ -1,10 +1,10 @@
 # 47: Complete the remaining session capture
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 31
 Milestone: M5
-Execution: In progress on branch `claude/47-session-capture` from `develop` `5e591d8`; matrix frozen in [47-session-matrix.md](../47-session-matrix.md); [PR #51](https://github.com/pedrodcp/mycelial-maf/pull/51).
+PR: [#40](https://github.com/pedrodcp/mycelial-maf/pull/40), [#51](https://github.com/pedrodcp/mycelial-maf/pull/51)
 Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `session` producer/guard matrix
@@ -59,3 +59,12 @@ passed. Existing source specification requirements remain authoritative.
 - 2026-11-22: Phase A froze the remaining matrix in [47-session-matrix.md](../47-session-matrix.md): W1–W6 and D1–D5 (continued-job generations and decision-job roles), I1–I6 (mandatory interruption/revocation and remaining stop guards), K1–K5 (continuation and retained-checkpoint lifecycle), with decisions 1–13 recorded per the user's direction. No product code changed.
 - 2026-11-23: WP0–WP5 implement the matrix. `recovery_session_change_types.py` and `recovery_session_changes.py` add the closed typed capture (`store.session`), with one captured root per job (`job_root`). Migration `0080_session_changes` adds the relay, enrollment and gap tables, replaces the `worker_jobs` foreign keys with guard triggers, and keeps `worker_jobs`, `worker_history` and retained checkpoint metadata append-only. Control backup `control-v80`. The owners in `workers.py`, `recovery.py`, `decisions.py`, `cancellation.py` and `recovery_worker_checkpoint.py` use it, and the custodian and restore reader join the new records. Decisions 14–53 are in the matrix: 14–40 from the work packages, 50–51 from the installed runs (a runtime without a captured coordinator lease does not sweep; continuation cases run in the service container), and 52–53 from the [code review](../reviews/47-code-review.md) (exact retries survive moved capacity counters; W2 checkpoints bind their handler). Retention changes to saved checkpoints move to [ticket 61](61-checkpoint-retention-capture.md). The installed runs found only fixture defects. The [Standards/Spec review](../reviews/47-standards-spec-review.md) is PASS WITH FINDINGS, and S-1 to S-6 are resolved. Evidence is in [47-validation.md](../47-validation.md). `coverageScopes` stays empty and restored work stays quarantined.
 - 2026-11-23: The installed decisions run found that D2 closes had no quota owner under accounting plus session capture. Decision 54 binds the session intent as the quota owner. Two installed interruption cases with accounting enrolled were added. On image `ef3060c3…` (src `2c74ba8`) all 23 session cases pass. Native checks on `5cf998c` are clean (877 passed). Exit criteria 2–6 are met with the open items listed in [47-validation.md](../47-validation.md) "Not done or uncertain". `session` stays uncovered.
+
+## Answer
+
+The finite transition matrix in [47-session-matrix.md](../47-session-matrix.md) is implemented and
+merged; the PR line above links it. The [validation record](../47-validation.md),
+[code review](../reviews/47-code-review.md) and
+[Standards/Spec review](../reviews/47-standards-spec-review.md) hold the evidence. The open items are listed under "Not done or
+uncertain" in the validation record, and `session` stays uncovered.
+Restored work stays quarantined until tickets 49 and 50.

@@ -46,26 +46,17 @@ work request, approval, work budget and more — is defined in the
 
 ## Project status
 
-Updated 2026-11-17. The authoritative, per-ticket record is the
-[implementation map](.scratch/framework-implementation/map.md).
+The [implementation map](.scratch/framework-implementation/map.md) is the
+authoritative record: each ticket's `Status:` line holds its state.
 
 - **Specification:** the [v0.1 specification](.scratch/framework/spec.md) is
   implementation-ready. Open design decisions Q1–Q7 were closed on 2026-11-05.
-- **Implementation:** work proceeds through 40 dependency-ordered tickets grouped
-  into seven milestones (M0–M6). Tickets **01–30 are integrated** on `develop`.
+- **Implementation:** dependency-ordered tickets grouped into seven milestones
+  (M0–M6), plus recovery and artifact follow-ups, are integrated on `develop`
+  ticket by ticket.
 - **Release qualification:** not started. The
   [Q7 release gates](.scratch/framework/workload-and-release.md) define the
   evidence required before a private preview.
-
-| Milestone | Scope | Tickets | State |
-| --- | --- | --- | --- |
-| M0 | Locked toolchain, service identity, human login | 01–03 | Integrated |
-| M1 | Isolated services, membership and directory, durable delivery, live authority | 04–07 | Integrated |
-| M2 | Owner policies, protected broker, single-use approvals, goal budgets, disclosure, asynchronous work | 08–13 | Integrated |
-| M3 | Trusted-process and restricted Linux workers, scheduling, cancellation, recovery, delegation, decision extensions | 14–20 | Integrated |
-| M4 | Structured planning, event reassessment, goal outcomes, standing goals | 21–24 | Integrated |
-| M5 | Observations, artifacts, validation, performance selection, retention, backups, restore | 25–31 | 25–30 integrated; 31 (quarantined restore) in progress |
-| M6 | Upgrades, reference applications, topology/security/concurrency/isolation qualification, 50-agent measurements, soak, preview evidence | 32–40 | Not started |
 
 Passing a ticket does not complete its parent milestone or any release gate.
 Functionality owned by an unfinished ticket stays unavailable and fails closed.

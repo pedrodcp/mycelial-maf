@@ -1,11 +1,11 @@
 # 14: Execute capabilities in trusted-process workers
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 13
 Milestone: M3
-Execution: Integrated through PR #15 at `71c85063f721eef47abd10340b610bc2c35c8859`.
-Updated: 2026-11-09
+PR: [#15](https://github.com/pedrodcp/mycelial-maf/pull/15)
+Updated: 2026-11-23
 
 **What to build:** A developer runs an installed capability in a separate trusted-development process and retrieves its asynchronous progress/result through authorised public interfaces.
 

@@ -1,11 +1,11 @@
 # 16: Schedule work with safe capacity reservations
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 15
 Milestone: M3
-Execution: Implemented, independently reviewed and locally qualified; awaiting feature PR review/integration. Stop at PR creation without merging.
-Updated: 2026-11-09
+PR: [#17](https://github.com/pedrodcp/mycelial-maf/pull/17)
+Updated: 2026-11-23
 
 **What to build:** Ready tasks execute in owner-controlled order without exceeding local or shared capacity, including when running work must return to pending.
 

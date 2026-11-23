@@ -49,6 +49,7 @@ Individual offline checks:
 .venv/bin/mypy
 .venv/bin/python tools/check_imports.py
 .venv/bin/python docs/contracts/v1/verify_spec.py
+.venv/bin/python tools/check_tracker.py
 .venv/bin/pytest -n auto
 ```
 
@@ -64,7 +65,10 @@ verifiers retain their original dynamic reference implementation and are execute
 separately. Their schemas, OpenAPI and wire fixtures remain authoritative.
 `verify_spec.py` reports the original specification handoff, whose frozen milestone
 records remain unchanged; current implementation progress is in the separate
-[40-ticket map](../../.scratch/framework-implementation/map.md).
+[implementation map](../../.scratch/framework-implementation/map.md).
+`check_tracker.py` fails when a ticket's `Status:` line and its map row disagree,
+or a `done` ticket lacks its `PR:` line, `## Answer`, settled criteria or done
+blockers.
 
 The quality workflow runs on Linux and macOS, pins external actions to commit
 SHAs, grants only `contents: read`, disables persisted checkout credentials, and

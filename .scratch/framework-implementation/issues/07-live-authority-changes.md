@@ -1,11 +1,11 @@
 # 07: Enforce live authority changes
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 06
 Milestone: M1
-Execution: Complete; PR #8 squash merged into `develop` as `8198e20`.
-Updated: 2026-11-06
+PR: [#8](https://github.com/pedrodcp/mycelial-maf/pull/8)
+Updated: 2026-11-23
 
 **What to build:** Membership suspension, identity revocation and authority outages block affected fresh operations while preserving durable state and visible in-flight uncertainty.
 

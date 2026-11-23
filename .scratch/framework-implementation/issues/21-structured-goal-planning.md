@@ -1,11 +1,11 @@
 # 21: Plan structured goals through approved methods
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 18, 19, 20
 Milestone: M4
-Execution: Implemented and independently reviewed; local component qualification recorded below. Feature PR targets develop; stop at creation without merging.
-Updated: 2026-11-10
+PR: [#22](https://github.com/pedrodcp/mycelial-maf/pull/22)
+Updated: 2026-11-23
 
 **What to build:** A structured developer-defined goal produces one bounded executable plan using approved hierarchical methods and permitted capability tasks.
 

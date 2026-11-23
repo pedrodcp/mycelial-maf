@@ -1,11 +1,11 @@
 # 22: Reassess goals from durable events
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 21
 Milestone: M4
-Execution: Implemented and independently reviewed on `codex/22-event-driven-reassessment`; PR publication is the stopping point.
-Updated: 2026-11-10
+PR: [#23](https://github.com/pedrodcp/mycelial-maf/pull/23)
+Updated: 2026-11-23
 
 **What to build:** Authorised events and periodic checks reassess a goal through its current coordinated plan without duplicating triggered work or silently spending allowances.
 

@@ -1,11 +1,11 @@
 # 19: Delegate accepted work under inherited constraints
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 17
 Milestone: M3
-Execution: Implemented and independently reviewed on `codex/19-bounded-delegation`; local component verification recorded below. Stop at feature PR creation.
-Updated: 2026-11-10
+PR: [#20](https://github.com/pedrodcp/mycelial-maf/pull/20)
+Updated: 2026-11-23
 
 **What to build:** A provider can fulfil an accepted task through another eligible participant while original owners retain control of disclosure and root work limits.
 

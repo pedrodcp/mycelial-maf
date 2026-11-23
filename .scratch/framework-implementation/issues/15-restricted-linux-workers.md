@@ -1,11 +1,11 @@
 # 15: Execute jobs in restricted Linux workers
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 14
 Milestone: M3
-Execution: Integrated into `develop` as PR #16 at `2734651`; local component qualification remains distinct from release qualification.
-Updated: 2026-11-09
+PR: [#16](https://github.com/pedrodcp/mycelial-maf/pull/16)
+Updated: 2026-11-23
 
 **What to build:** An operator executes the same bounded capability job through a narrow authenticated launcher and a fresh restricted Linux worker.
 

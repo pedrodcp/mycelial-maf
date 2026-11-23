@@ -1,11 +1,11 @@
 # 45: Complete the remaining action capture
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 31
 Milestone: M5
-Execution: [PR #47](https://github.com/pedrodcp/mycelial-maf/pull/47) targets `develop` at `5b6e2b7`.
-Updated: 2026-11-21
+PR: [#47](https://github.com/pedrodcp/mycelial-maf/pull/47)
+Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `action` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.

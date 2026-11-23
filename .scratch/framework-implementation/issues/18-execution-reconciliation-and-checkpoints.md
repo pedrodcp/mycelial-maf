@@ -1,11 +1,11 @@
 # 18: Recover interrupted execution safely
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 17
 Milestone: M3
-Execution: Implemented, independently reviewed and locally component-qualified; feature PR review/integration pending.
-Updated: 2026-11-09
+PR: [#19](https://github.com/pedrodcp/mycelial-maf/pull/19)
+Updated: 2026-11-23
 
 **What to build:** After restart or lost responses, an owner can inspect reconciled work and resume only when checkpoint compatibility, stopping evidence and current authority permit it.
 

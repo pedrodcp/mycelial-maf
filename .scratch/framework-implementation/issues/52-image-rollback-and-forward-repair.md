@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 32, 51
 Milestone: M6
-Execution: Not started.
-Updated: 2026-11-17
+Updated: 2026-11-23
 
 **What to build:** Demonstrate compatible image rollback and forward repair, and
 failure during drain or migration, without resetting usage, uncertainty or

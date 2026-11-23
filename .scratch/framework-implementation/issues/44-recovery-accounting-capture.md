@@ -1,11 +1,11 @@
 # 44: Complete the remaining accounting capture
 
 Type: task
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 31
 Milestone: M5
-Execution: [PR #46](https://github.com/pedrodcp/mycelial-maf/pull/46) targets `develop`.
-Updated: 2026-11-21
+PR: [#46](https://github.com/pedrodcp/mycelial-maf/pull/46)
+Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `accounting` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.

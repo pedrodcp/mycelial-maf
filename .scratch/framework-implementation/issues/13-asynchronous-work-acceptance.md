@@ -1,11 +1,11 @@
 # 13: Accept bounded asynchronous work
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 11, 12
 Milestone: M2
-Execution: Complete; locally qualified and independently reviewed for PR #14 into `develop`.
-Updated: 2026-11-08
+PR: [#14](https://github.com/pedrodcp/mycelial-maf/pull/14)
+Updated: 2026-11-23
 
 **What to build:** A requester discovers an exact contract, receives an explicit acceptance or decline, and inspects an accepted task awaiting authorised input or execution capacity.
 

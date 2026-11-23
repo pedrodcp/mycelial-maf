@@ -1,10 +1,10 @@
 # 48: Complete delivery recovery capture
 
 Type: task
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 31
 Milestone: M5
-Execution: Implemented on branch `claude/48-delivery-capture` ([PR #52](https://github.com/pedrodcp/mycelial-maf/pull/52)): WP0–WP4 capture, code review and Standards/Spec review resolved; installed PostgreSQL validation pending.
+PR: [#52](https://github.com/pedrodcp/mycelial-maf/pull/52)
 Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `delivery` producer/guard matrix

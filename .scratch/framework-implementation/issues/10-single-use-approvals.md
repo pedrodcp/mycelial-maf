@@ -1,11 +1,11 @@
 # 10: Grant and consume single-use approvals
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 09
 Milestone: M2
-Execution: Completed in PR #11 with independent review and full local/Linux qualification.
-Updated: 2026-11-07
+PR: [#11](https://github.com/pedrodcp/mycelial-maf/pull/11)
+Updated: 2026-11-23
 
 **What to build:** An authorised owner can review, grant or revoke one operation approval and observe its single-use consumption together with the protected action record.
 

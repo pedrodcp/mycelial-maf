@@ -1,11 +1,11 @@
 # 55: Stage received artifacts as read-only worker input
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 54
 Milestone: M5
-Execution: Trusted-process closeout implemented and locally verified on `codex/55-worker-input-integration`; PR integration pending. Restricted staging remains ticket 56.
-Updated: 2026-11-19
+PR: [#37](https://github.com/pedrodcp/mycelial-maf/pull/37), [#41](https://github.com/pedrodcp/mycelial-maf/pull/41)
+Updated: 2026-11-23
 
 **What to build:** Option A from the [proposal](../33-artifact-input-proposal.md).
 Before launch, the runtime stages a task's verified received artifact into the

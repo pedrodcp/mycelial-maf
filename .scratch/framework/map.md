@@ -1,5 +1,8 @@
 # Mycelial implementation map
 
+> Frozen specification baseline. Live progress is in the
+> [implementation map](../framework-implementation/map.md).
+
 Updated: 2026-11-05. Specification ready; application implementation not started.
 `ready-for-agent` means fully specified. Dependencies still apply; these tickets
 are not claimed or executed by the specification pass.

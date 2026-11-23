@@ -1,11 +1,11 @@
 # 12: Authorise disclosure through original data authorities
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 10
 Milestone: M2
-Execution: Complete; locally qualified and independently reviewed for PR #13 into `develop`.
-Updated: 2026-11-07
+PR: [#13](https://github.com/pedrodcp/mycelial-maf/pull/13)
+Updated: 2026-11-23
 
 **What to build:** A sender and recipient obtain online permission from every original data authority before disclosing identified content to a new participant.
 

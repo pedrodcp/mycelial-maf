@@ -1,11 +1,11 @@
 # 05: Enroll agents and discover exact capabilities
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 04
 Milestone: M1
-Execution: Merged into develop via PR #6 on 2026-11-06.
-Updated: 2026-11-06
+PR: [#6](https://github.com/pedrodcp/mycelial-maf/pull/6)
+Updated: 2026-11-23
 
 **What to build:** An agent requests network admission, an authorised administrator approves it, and approved participants publish and discover exact capability contracts.
 

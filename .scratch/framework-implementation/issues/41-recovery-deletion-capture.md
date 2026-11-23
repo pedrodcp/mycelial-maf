@@ -1,11 +1,11 @@
 # 41: Complete the remaining deletion capture
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 31
 Milestone: M5
-Execution: D1–D16 implemented, component-verified, and independently reviewed on PR #43. Pending integration; qualification remains separate.
-Updated: 2026-11-20
+PR: [#43](https://github.com/pedrodcp/mycelial-maf/pull/43)
+Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `deletion` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.

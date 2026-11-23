@@ -1,11 +1,11 @@
 # 42: Complete the remaining revocation capture
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 31
 Milestone: M5
-Execution: Implemented and component-verified on PR #44. Pending integration.
-Updated: 2026-11-21
+PR: [#44](https://github.com/pedrodcp/mycelial-maf/pull/44)
+Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `revocation` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.

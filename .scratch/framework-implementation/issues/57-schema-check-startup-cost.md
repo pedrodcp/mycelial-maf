@@ -1,11 +1,11 @@
 # 57: Keep schema-check subprocesses within their limit on slower hosts
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: None
 Milestone: M6
-Execution: Implemented (see Answer).
-Updated: 2026-11-18
+PR: [#38](https://github.com/pedrodcp/mycelial-maf/pull/38)
+Updated: 2026-11-23
 
 **What to build:** Every schema check runs in a fresh subprocess with a hard
 5-second limit. On slower hosts, `import jsonschema` alone took about 2.2–2.7 s,

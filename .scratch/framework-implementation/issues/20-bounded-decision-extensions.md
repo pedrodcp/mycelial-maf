@@ -1,11 +1,11 @@
 # 20: Run approved decision extensions safely
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 15
 Milestone: M3
-Execution: Implemented, independently reviewed and locally component-qualified on `codex/20-bounded-decision-extensions`. Stop at feature PR creation.
-Updated: 2026-11-10
+PR: [#21](https://github.com/pedrodcp/mycelial-maf/pull/21)
+Updated: 2026-11-23
 
 **What to build:** An owner can activate installed decision extensions whose bounded typed output informs policy or planning without acquiring work-action authority.
 

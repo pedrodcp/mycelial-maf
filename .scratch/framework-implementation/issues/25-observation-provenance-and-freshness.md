@@ -1,11 +1,11 @@
 # 25: Use observations with provenance and freshness
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 24
 Milestone: M5
-Execution: Implemented and independently reviewed on `codex/25-observation-provenance`; verified for feature PR creation into `develop`, without merging.
-Updated: 2026-11-11
+PR: [#26](https://github.com/pedrodcp/mycelial-maf/pull/26)
+Updated: 2026-11-23
 
 **What to build:** An owner can inspect persistent agent-scoped observations and use only evidence sufficiently fresh and unambiguous for the decision being made.
 

@@ -4,8 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 39
 Milestone: M6
-Execution: Blocked on ticket 38/39 reference workload and soak evidence; no release claim.
-Updated: 2026-11-06
+Updated: 2026-11-23
 
 **What to build:** A reviewer can decide whether the private v0.1 preview meets every approved release gate using a complete reproducible evidence package and operator instructions.
 
