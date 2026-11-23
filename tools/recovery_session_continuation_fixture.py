@@ -20,7 +20,9 @@ Modes:
   retries the same continuation until custody returns.
 - ``continuation_before_terminal``: K1 commits, then the source exits before
   the K1 terminal is published and before the channel is returned.
-- ``continuation_concurrent``: two continuations of one checkpoint race.
+- ``continuation_concurrent``: two continuations of one checkpoint start
+  together. The storage lock and the source's bounded pool and lock waits
+  (one second each) serialize them.
 """
 
 from __future__ import annotations
@@ -249,15 +251,6 @@ try:
         recovery.continue_checkpoint(task_id,first,profile)
         raise RuntimeError('continuation_fixture_returned_unpublished_channel')
     elif mode=='continuation_concurrent':
-        prepare=SessionCapture.prepare
-        def slow_prepare(capture,connection,operation,*args,**kwargs):
-            prepared=prepare(capture,connection,operation,*args,**kwargs)
-            if operation=='job_continued':
-                # Hold the owner locks after the reservation so the other
-                # call is surely waiting on them before this one commits.
-                time.sleep(1)
-            return prepared
-        SessionCapture.prepare=slow_prepare
         phase='concurrent_continue'
         started=threading.Barrier(2,timeout=20)
         def attempt():

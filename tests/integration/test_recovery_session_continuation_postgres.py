@@ -20,6 +20,7 @@ These cases are not run by default: they need the Docker service rig and set
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import time
@@ -47,6 +48,7 @@ from tests.integration.test_recovery_worker_session_postgres import (
 from tests.integration.test_work_postgres import WorkEnvironment
 from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_worker_session_fixture import release_session_boundary, wait_session_driver
+from tools.service_fixture import start_service
 
 pytestmark = [
     pytest.mark.acceptance("A55", "A77", "A82"),
@@ -295,3 +297,177 @@ def test_a_continued_jobs_checkpoint_removal_binds_its_w2_creation(
             text("SELECT count(*) FROM payload.worker_checkpoints")
         ).scalar_one()
     assert markers == 3 and remaining == 0
+
+
+def wait_exit(e: WorkEnvironment) -> int:
+    """Wait for the driver container to exit and return its exit code."""
+    fixture = e.disclosure.case[0].fixture
+    deadline = time.monotonic() + 20
+    while True:
+        state = json.loads(fixture.docker("inspect", "--format", "{{json .State}}", e.container))
+        if not state["Running"]:
+            return int(state["ExitCode"])
+        assert time.monotonic() < deadline, "driver_exit_not_observed"
+        time.sleep(0.1)
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_custody_outage_during_k1_changes_nothing_and_an_exact_retry_continues(
+    work_environment: WorkEnvironment,
+) -> None:
+    """K1 O and R: custody dies at the K1 reservation; the same key continues later."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    prepared_session_driver(e, "continuation_custody_outage")
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert boundary["phase"] == "first_returned", boundary
+    first = UUID(boundary["firstCheckpointId"])
+    # The custodian exits on K1's own session-change reservation, after the
+    # first job's ticket 31 capture is complete.
+    journal.stop_custodian()
+    journal.start_custodian(registry_fault="session_reserve_exit")
+    release_session_boundary(fixture, e.container)
+    deadline = time.monotonic() + 30
+    while not journal.custodian_has_exited():
+        assert time.monotonic() < deadline, "custody_loss_not_observed"
+        time.sleep(0.1)
+    # O: no relay and no consumption while custody is down.
+    assert relay_published(e, uuid5(first, "continuation")) is None
+    with e.operator.begin() as connection:
+        consumed = connection.execute(
+            text("SELECT consumed FROM control.worker_checkpoints WHERE checkpoint_id=:id"),
+            {"id": first},
+        ).scalar_one()
+        assert consumed is False
+    journal.start_custodian()
+    result = driver_result(e)
+    assert result["refusals"], result
+    print("K1_OUTAGE_REFUSALS", result["refusals"])
+    assert set(result["refusals"]) <= {"journal_unavailable", "ConnectionRefusedError"}
+    assert result["changedWhileRefused"] == []
+    refused = result["refusedFacts"]
+    assert refused["job_id"] == result["firstJobId"] and refused["job_state"] == "stopped"
+    assert refused["consumed"] is False and refused["archived"] == 0
+    assert refused["relays"] == 0 and refused["gaps"] == 0
+    # R: the retry after custody returned used the same derived identities.
+    assert result["continuedJobId"] == result["sessionJobId"] == result["derived"]["jobId"]
+    assert result["continuedGeneration"] == 2
+    assert relay_published(e, uuid5(first, "continuation")) is True
+    records = assert_restore_replays(e)
+    intents = session_items(records, "job_continued", "intent")
+    commits = session_items(records, "job_continued")
+    assert len(intents) == len(commits) == 1
+    assert commits[0]["record"]["data"]["plan"]["changeId"] == result["derived"]["key"]
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_interrupted_k1_publication_with_source_exit_never_relaunches(
+    work_environment: WorkEnvironment,
+) -> None:
+    """K1 S and L: the source dies after the K1 commit and before its terminal."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, task = prepared_session_driver(e, "continuation_before_terminal")
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert boundary["phase"] == "k1_committed", boundary
+    assert wait_exit(e) == 8
+    first, facts = UUID(boundary["firstCheckpointId"]), boundary["facts"]
+    key = uuid5(first, "continuation")
+    # The owning commit happened; its terminal did not, and no channel left.
+    assert facts["consumed"] is True and facts["archived"] == 1 and facts["relays"] == 1
+    assert facts["job_state"] == "starting" and facts["session_active"] is True
+    assert facts["job_id"] != boundary["firstJobId"]
+    assert relay_published(e, key) is False
+    records = all_records(journal)
+    assert len(session_items(records, "job_continued", "intent")) == 1
+    assert session_items(records, "job_continued") == []
+    # A restarted source publishes the retained relay only, and sweeps the
+    # abandoned channel; it never relaunches or re-issues anything.
+    e.container = start_service(
+        fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
+    )
+    deadline = time.monotonic() + 30
+    while relay_published(e, key) is not True:
+        assert time.monotonic() < deadline, "k1_terminal_not_resumed"
+        time.sleep(0.2)
+    deadline = time.monotonic() + 30
+    while True:
+        with e.operator.begin() as connection:
+            row = (
+                connection.execute(
+                    text(
+                        "SELECT job_id::text AS job_id,job->>'state' AS state,session_active,"
+                        "(SELECT count(*) FROM control.worker_history WHERE task_id=:task) "
+                        "AS archived,(SELECT json_build_array(pending,running,return_reserved) "
+                        "FROM control.work_capacity) AS capacity "
+                        "FROM control.worker_jobs WHERE task_id=:task"
+                    ),
+                    {"task": task},
+                )
+                .mappings()
+                .one()
+            )
+        if not row["session_active"]:
+            break
+        assert time.monotonic() < deadline, "restart_sweep_not_observed"
+        time.sleep(0.2)
+    assert row["job_id"] == facts["job_id"] and row["state"] == "lost"
+    assert row["archived"] == 1 and row["capacity"] == facts["capacity"]
+    records = assert_restore_replays(e)
+    intents = session_items(records, "job_continued", "intent")
+    commits = session_items(records, "job_continued")
+    assert len(intents) == len(commits) == 1
+    assert commits[0]["record"]["data"]["plan"] == intents[0]["record"]["data"]["plan"]
+    assert len(kind_items(records, "worker_launch_claimed")) == 1
+    interruptions = [
+        item
+        for item in records
+        if item["record"]["data"].get("plan", {}).get("operation") == "job_interrupted"
+        and item["record"]["data"]["plan"]["subjectId"] == facts["job_id"]
+    ]
+    with e.operator.begin() as connection:
+        gapped = connection.execute(
+            text("SELECT count(*) FROM control.recovery_session_gaps WHERE subject=:job"),
+            {"job": UUID(facts["job_id"])},
+        ).scalar_one()
+    # Exactly one mandatory interruption of the continued channel, as a relay
+    # or a gap, and it never names a root other than this K1.
+    assert (len(interruptions) > 0) != (gapped == 1), (len(interruptions), gapped)
+    print(
+        "K1_RESTART_INTERRUPTION",
+        gapped,
+        [
+            (item["record"]["phase"], item["record"]["data"]["plan"]["root"])
+            for item in interruptions
+        ],
+    )
+    for item in interruptions:
+        root = item["record"]["data"]["plan"]["root"]
+        assert root["origin"] == "job_continued", root
+        assert root["state"] in {"published", "pending"}, root
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_two_racing_continuations_of_one_checkpoint_have_one_winner(
+    work_environment: WorkEnvironment,
+) -> None:
+    """K1 C: the loser of two continuations of one checkpoint changes nothing."""
+    e = work_environment
+    prepared_session_driver(e, "continuation_concurrent")
+    result = driver_result(e)
+    assert result["winners"] == 1 and result["overlapped"] is True, result
+    # The loser either waited and revalidated against the new job, or met
+    # the source's bounded one-second pool/lock wait. Both refuse unchanged.
+    assert len(result["losers"]) == 1, result
+    print("K1_RACE_LOSER", result["losers"][0])
+    assert result["losers"][0] in (STOP_UNKNOWN, ["rate_limited", 429]), result
+    assert result["continuedJobId"] == result["derived"]["jobId"]
+    after = result["afterRace"]
+    assert after["job_id"] == result["continuedJobId"] and after["consumed"] is True
+    assert after["archived"] == 1 and after["relays"] == 1 and after["gaps"] == 0
+    assert result["retryContinue"] == STOP_UNKNOWN
+    records = assert_restore_replays(e)
+    assert len(session_items(records, "job_continued", "intent")) == 1
+    assert len(session_items(records, "job_continued")) == 1
