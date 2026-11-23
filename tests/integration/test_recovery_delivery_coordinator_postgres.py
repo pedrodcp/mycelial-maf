@@ -6,10 +6,9 @@ step runs in a fresh source process through ``tools/recovery_delivery_fixture``
 (decision 15), so each call is also a restart. The host checks only committed
 rows and the public journal pages.
 
-The pending event is received through the installed owner SDK. Until the WP1
-receive capture is merged it has no V1 relay, so the bounded X1 adoption
-sweep runs first; with V1 capture present the sweep adopts nothing and the
-cases are unchanged.
+The pending event is received through the installed owner SDK, which records
+and publishes its V1 ``receipt_recorded`` relay before returning. The bounded
+X1 adoption sweep still runs first; with V1 capture present it adopts nothing.
 
 These cases are not run by default: they need the Docker rig and set
 ``MYCELIAL_RECOVERY_DELIVERY_INTEGRATION=1``.
@@ -263,8 +262,9 @@ def test_p1_custody_outage_leaves_the_row_pending_and_held() -> None:
             refused = h.drive({"operation": "process", "intents": intents(h, 1)})
         finally:
             h.journal.resume_custodian()
-        # Refused at custody (lease acquisition or the D1/P1 reservation).
-        assert "error" in refused and refused.get("handlerRuns") is None, refused
+        # Refused at custody before any claim, handler run or send (observed
+        # exactly on the installed rig; the driver reports no handler count).
+        assert refused == {"error": "journal_unavailable", "status": 503, "sent": 0}, refused
         assert h.value("SELECT state FROM control.inbox WHERE receipt_id=:id", id=receipt) == (
             "pending"
         )
@@ -297,7 +297,10 @@ def test_p1_two_holders_one_winner() -> None:
         received_event(h)
         result = h.drive({"operation": "process_two_holders", "intents": intents(h, 1)})
         assert result["secondAcquired"] is False
-        assert result["secondError"] == "coordinator_fenced"
+        # The loser is refused before any claim or handler run. The installed
+        # run refuses it with ``journal_capture_pending`` (the ticket 43 lease
+        # proof check), not ``coordinator_fenced``.
+        assert result["secondError"] == "journal_capture_pending"
         assert result["firstProcessed"] is True and result["handlerRuns"] == 1
         assert len(relays(h, "inbox_processed")) == 1
 
@@ -362,7 +365,13 @@ def test_d4_lost_reply_stays_uncertain_and_the_retry_records_once() -> None:
         assert h.value("SELECT outbox FROM control.delivery_usage") == held
         assert relays(h, "send_recorded") == []
         invalid = h.drive({"operation": "dispatch", "transport": "invalid"})
-        assert invalid.get("error") == "invalid_service_response" or invalid.get("sent") == 0
+        if invalid.get("sent") == 1:
+            # The claim was due again (a fresh driver can outlast the claim):
+            # the invalid reply is refused and nothing is recorded.
+            assert invalid == {"error": "invalid_service_response", "status": 503, "sent": 1}
+        else:
+            assert invalid.get("dispatched") is False and invalid["sent"] == 0, invalid
+        assert outbox(h, intent)[0] == "uncertain" and relays(h, "send_recorded") == []
         await_due(h)
         result = h.drive({"operation": "dispatch", "transport": "deliver"})
         assert result["dispatched"] is True
@@ -422,3 +431,71 @@ def test_x3_restore_keeps_an_ambiguous_send_uncertain_and_covers_nothing() -> No
         assert claimed["after"]["state"] == "uncertain" and claimed["after"]["queue"]["delta"] == 0
         assert records(h, "send_recorded") == []
         assert PAYLOAD not in json.dumps(prefix) and "requestId" not in json.dumps(prefix)
+
+
+# -- X1: adoption of rows committed before delivery enrollment ---------------------
+
+
+def test_x1_legacy_rows_are_adopted_once_then_processed_and_dispatched() -> None:
+    from mycelial.services.operator import register_event_source
+
+    with _harness("delivery_x1_adopt") as h:
+        register_event_source(
+            h.operator, h.principal, "legacy-source", "changed", "1", {"const": PAYLOAD}
+        )
+
+        def legacy_event() -> UUID:
+            # A source process without a producer profile commits the row
+            # before delivery enrollment: no relay and no gap exists for it.
+            event = {
+                "sourceId": "legacy-source",
+                "eventId": str(uuid4()),
+                "typeRef": {"name": "changed", "version": "1"},
+                "payload": PAYLOAD,
+            }
+            receipt = h.call({"operation": "receive_event", "event": event, "omitProfile": True})
+            assert "error" not in receipt, receipt
+            return UUID(receipt["receiptId"])
+
+        first, second = legacy_event(), legacy_event()
+        planned = intents(h, 1)
+        intent = str(planned[0]["intentId"])
+        # The legacy (uncaptured) coordinator processes the first event and
+        # enqueues one outbox intent; still no delivery record exists.
+        legacy = h.drive({"operation": "process", "intents": planned, "omitProfile": True})
+        assert legacy == {"processed": True, "sent": 0, "handlerRuns": 1}, legacy
+        assert h.value("SELECT count(*) FROM control.recovery_delivery_changes") == 0
+        # Guard: an unadopted legacy row is never dispatched (or processed).
+        blocked = h.drive({"operation": "dispatch", "transport": "deliver"})
+        assert blocked == {"error": "journal_capture_pending", "status": 503, "sent": 0}
+        assert outbox(h, intent) == ("pending", 0)
+        # N: one bounded sweep adopts both inbox rows and the outbox row from
+        # their current SQL facts, without rerunning or sending anything.
+        adopted = h.drive({"operation": "adopt"})
+        assert adopted == {"adopted": 3, "sent": 0, "handlerRuns": 1}, adopted
+        adoptions = {
+            (str(family), str(row), bool(published))
+            for family, row, published in h.rows(
+                "SELECT family,row_id,terminal_receipt IS NOT NULL "
+                "FROM control.recovery_delivery_changes "
+                "WHERE capsule->'plan'->>'operation'='delivery_adopted'"
+            )
+        }
+        assert adoptions == {
+            ("inbox", str(first), True),
+            ("inbox", str(second), True),
+            ("outbox", intent, True),
+        }
+        # R: a restarted sweep (a fresh process) finds nothing left to adopt.
+        assert h.drive({"operation": "adopt"})["adopted"] == 0
+        # The adopted pending event is processed once, the adopted intent is
+        # dispatched once and recorded; the legacy-processed row is not rerun.
+        processed = h.drive({"operation": "process"})
+        assert processed == {"processed": True, "sent": 0, "handlerRuns": 2}, processed
+        assert [tuple(r) for r in relays(h, "inbox_processed")] == [(second, True)]
+        dispatched = h.drive({"operation": "dispatch", "transport": "deliver"})
+        assert dispatched == {"dispatched": True, "sent": 1, "handlerRuns": 2}, dispatched
+        assert outbox(h, intent) == ("recorded", 1)
+        assert [r[1] for r in relays(h, "send_recorded")] == [True]
+        assert len(records(h, "delivery_adopted")) == 3
+        assert PAYLOAD not in json.dumps(records(h, "delivery_adopted"))
