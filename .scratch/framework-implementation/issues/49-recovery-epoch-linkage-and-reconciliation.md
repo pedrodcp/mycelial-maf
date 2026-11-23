@@ -38,3 +38,4 @@ retained; qualified epoch linkage and integrated reconciliation are the new exit
 ## Comments
 
 - 2026-11-17: User-authorized split from31; breakdown shown before file creation. Deliberately follows producer tickets to avoid cyclic epoch/coverage prerequisites. No implementation started.
+- 2026-11-23: Ticket 48 decision 44 ([matrix](../48-delivery-matrix.md)): a V3 stop committed during a custody outage also sets the ticket 41 sticky record gap, so its redelivery stays refused 503 until this ticket closes that gap. Closing it must let the stop's after-gap receipt (decision 20) be recorded.

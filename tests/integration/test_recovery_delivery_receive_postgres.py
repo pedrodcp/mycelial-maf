@@ -279,7 +279,7 @@ def _stop(e: WorkEnvironment, kind: str, payload: dict[str, Any]) -> dict[str, A
 
 
 @pytest.mark.parametrize("work_environment", [PROVIDER], indirect=True)
-def test_v3_withdrawal_commits_with_a_gap_during_outage_and_records_the_later_receipt(
+def test_v3_withdrawal_commits_with_a_gap_during_outage_and_stays_refused_until_recovery(
     work_environment: WorkEnvironment,
 ) -> None:
     e = work_environment
@@ -298,19 +298,26 @@ def test_v3_withdrawal_commits_with_a_gap_during_outage_and_records_the_later_re
         e.provider_journal.resume_custodian()
     gaps = _gaps(e.operator)
     assert len(gaps) == 1 and gaps[0]["principal_id"] is None
+    relays_before = _relays(e.operator)
     with e.operator.begin() as connection:
         decision = connection.execute(
             text("SELECT decision->>'decision' FROM control.work_requests WHERE request_id=:id"),
             {"id": request},
         ).scalar_one()
     assert decision == "withdrawn"
-    # Decision 6/20: the redelivery records the ordinary after-gap receipt, and
-    # only that published receipt is returned; the gap stays as evidence.
-    receipt = e.client.deliver(withdrawal)
-    (relay,) = _relays(e.operator, UUID(receipt["receiptId"]))
-    assert relay["published"] and relay["capsule"]["plan"]["afterGapChangeId"] == str(
-        gaps[0]["first_change_id"]
-    )
+    # Decision 44: the outage stop also marked the ticket 41 sticky record gap,
+    # so every later first-bound capture, including this redelivery, stays
+    # refused and retryable until ticket 49 closes the gap. The stop effect is
+    # already committed, no receipt is invented, and the gap stays as evidence.
+    with e.operator.begin() as connection:
+        assert connection.execute(
+            text("SELECT capture_gap FROM control.retention_health WHERE singleton")
+        ).scalar_one()
+    for _ in range(2):
+        with pytest.raises(ServiceFault) as refused:
+            e.client.deliver(withdrawal)
+        assert refused.value.status == 503
+    assert _relays(e.operator) == relays_before
     assert _gaps(e.operator) == gaps
 
 

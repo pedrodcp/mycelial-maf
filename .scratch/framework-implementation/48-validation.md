@@ -78,11 +78,12 @@ MYCELIAL_RECOVERY_DELIVERY_INTEGRATION=1 <file gate>=1 .venv/bin/python -m pytes
 Run `z` is the final pass of every file below, one at a time, after the last
 fixture fix that touched it except where a rerun column is filled. Reruns
 are on the same image; "alone" means the failing case alone. Seconds are wall
-time per pytest command. **The pass is not clean**: see the triage below.
+time per pytest command. **The pass is not clean**: see the triage below. No failure is caused by
+ticket 48 `src`; items 4–6 are pre-existing or environment limits.
 
 | File | Gate | Cases | Final pass `z` | Reruns |
 | --- | --- | --- | --- | --- |
-| `test_recovery_delivery_receive_postgres.py` | delivery only | 10 | 9 passed, 1 failed (V3 withdrawal, defect D-1), 494 s | V3 alone: failed the same way, 117 s |
+| `test_recovery_delivery_receive_postgres.py` | delivery only | 10 | 9 passed, 1 failed (V3 withdrawal, D-1), 494 s | V3 alone: failed the same way, 117 s; after decision 44 the corrected case alone: 1 passed, 120 s (`d44-v3`) |
 | `test_recovery_delivery_coordinator_postgres.py` | delivery only | 12 | 12 passed, 312 s | — |
 | `test_recovery_delivery_ingest_postgres.py` | delivery only | 6 | 6 passed, 370 s | — |
 | `test_recovery_delivery_requester_postgres.py` | delivery only | 2 | 1 passed, 1 failed (unsent case, publication race, fixture), 286 s | alone: passed, 142 s; whole file after the fix: 2 passed, 301 s |
@@ -103,7 +104,7 @@ The capture skip is the existing upgrade case that needs the pre-fix
 
 | # | Case | Class | Cause and evidence | Fix |
 | --- | --- | --- | --- | --- |
-| 1 | receive `test_v3_withdrawal_commits_with_a_gap_during_outage_and_records_the_later_receipt` | **`src` defect D-1** | See "Defects found". Deterministic in 5 runs (first pass, final pass, alone, two debug runs); a fault-logging debug image shows `work.py` `receive` raising `journal_capture_pending` for every redelivery after custody returns | Not fixed (`src`). The case is left as written |
+| 1 | receive `test_v3_withdrawal_commits_with_a_gap_during_outage_and_records_the_later_receipt` (renamed `test_v3_withdrawal_commits_with_a_gap_during_outage_and_stays_refused_until_recovery`) | Test expectation, resolved by matrix decision 44 (D-1) | See "Defects found". Deterministic in 5 runs; a fault-logging debug image shows `work.py` `receive` raising `journal_capture_pending` for every redelivery after custody returns, because the ticket 41 sticky record gap stands | The case now asserts decision 44: the stop is committed, the redelivery is refused 503 twice, no relay is added and the gap is unchanged. Run `d44-v3` on the final image: 1 passed, 120 s |
 | 2 | requester `test_claimed_but_unsent_request_is_never_resent_after_restart` | Fixture race | The driver exits before the N1 terminal, but the live requester service's publication poll can publish the retained claim before the host reads it, so the claim was `published=True`. Passed alone and after the fix | `ef641a9`: assert one `dispatch_claimed` claim without fixing its published flag (`test_recovery_delivery_requester_postgres.py:204`) |
 | 3 | capture `test_pending_coordinator_publication_blocks_eligible_delivery_and_renewal` | Fixture gap (ticket 43 case vs ticket 48 rules) | Three causes, found with a traceback-printing copy: the event publisher was `UUID(int=301)`, which the closed delivery types refuse (`journal_invalid_request` from `DeliveryStore.receipt_state`; delivery, like approval records, accepts only UUIDv4 principals); the fence fault raised on the coordinator's own delivery terminals (decision 30 publishes them first); and the standalone enqueue had no D1 intent reserved on its holder (decision 29) | `ef641a9`: v4 publisher, delivery terminals pass through the fault, `reserve_and_enqueue`. Whole file then passed |
 | 4 | approved `test_approved_resume_…[approved-resume-custody-outage]`, `test_withdrawn_grant_…[revoke]`, `[expire]` | Pre-existing harness gap (not ticket 48) | The action proposal is refused `journal_forbidden` (403) because these two cases register no `deletion` scope while the broker body has a ticket 41 first bound. With `deletion` the proposal passes, but the host-side `b.broker.inspect` (`:291`, `:501`) then needs a producer profile (`journal_profile_required`). The same 3 cases fail identically on the ticket 47 image and snapshot (run `t47-approved`) | Not fixed. Proposed: register `deletion` at `test_recovery_approved_action_postgres.py:266` and `:475` and read the broker state through the source SDK with the producer profile instead of the host broker at `:291`, `:354`, `:501`. `ef641a9` only adds the `accounting` and `delivery` scopes that e258fa3 missed |
@@ -146,7 +147,7 @@ receive, coordinator, ingest and requester files above; `T41H` =
 | IR v2 | `test_v2_work_request_receipt_commits_with_capacity_accounting_and_dedups` |
 | IR v2-outage | `test_v2_custody_outage_refuses_the_request_with_no_receipt` |
 | IR task | `test_v2_task_input_and_v3_task_cancel_receipts_publish_before_acknowledgement` |
-| IR v3-gap | `test_v3_withdrawal_commits_with_a_gap_during_outage_and_records_the_later_receipt` (**fails, D-1**) |
+| IR v3-gap | `test_v3_withdrawal_commits_with_a_gap_during_outage_and_stays_refused_until_recovery` (decision 44) |
 | IR v3-bound | `test_v3_unknown_subject_stop_gaps_are_bounded_per_principal` |
 | IR v4v5 | `test_v4_conflicting_digest_is_409_and_v5_owner_read_needs_the_terminal` |
 | IC p1 / p1-outage / p1-exit / p1-holders | `test_p1_processes_with_two_outbox_intents_and_publishes_before_returning`, `test_p1_custody_outage_leaves_the_row_pending_and_held`, `test_p1_source_exit_before_terminal_never_reruns_the_handler`, `test_p1_two_holders_one_winner` |
@@ -162,7 +163,7 @@ receive, coordinator, ingest and requester files above; `T41H` =
 | --- | --- | --- | --- | --- | --- | --- |
 | V1 | `UR::test_v1_event_receipt_reserves_before_sql_and_publishes_before_return`; IR v1 (owner SDK; terminal before the receipt) | `UR::test_v1_custody_outage_refuses_the_event_without_row_or_slot`; IR v1-outage | `UR::test_v1_interruption_before_sql_retries_with_the_same_key`, `UR::test_v1_cut_before_terminal_publishes_on_retry_and_returns_the_same_receipt`; IR v1-exit | `UR::test_v1_cut_before_terminal_publishes_on_retry_and_returns_the_same_receipt`; IR v1 (exact retry) | `UR::test_v1_concurrent_duplicate_and_last_publisher_slot_have_one_winner`, `UR::test_v1_new_slot_waits_for_the_publishers_release_terminal`; — installed | `UR::test_v1_spent_identity_is_never_readmitted`; IR v1-loss |
 | V2 | `UR::test_v2_message_receipt_is_processed_and_saved_with_a_net_zero_queue_delta`; IR v2 (`work.request`), IR task (`task.input`) | `UR::test_v2_prepare_inbox_reserves_after_the_first_bound_and_refuses_without_custody`; IR v2-outage | `UR::test_ordinary_receipt_without_reserved_intent_is_refused`; — installed | `UR::test_v2_lost_reply_retry_returns_the_same_receipt_after_publication`; IR v2, IR task (identical redelivery) | — (unit C is V1's; no installed duplicate race) | — |
-| V3 | `UR::test_v3_stop_receipt_is_saved_as_a_mandatory_safety_record`; IR task (`task.cancel`) | `UR::test_v3_stop_commits_with_a_gap_during_custody_outage`, `UR::test_v3_stop_without_inbox_row_keeps_a_deterministic_gap`, `UR::test_v3_failed_safety_receipt_still_commits_the_stop_with_a_gap`, `UR::test_v3_unknown_subject_gaps_are_bounded_per_principal`; IR v3-gap (outage part passes), IR v3-bound | `UR::test_v3_failed_safety_receipt_still_commits_the_stop_with_a_gap`; — installed | `UR::test_v3_redelivery_after_a_gap_records_the_after_gap_receipt`; IR task (cancel redelivery). Installed after-gap redelivery **fails (D-1)** | — | — |
+| V3 | `UR::test_v3_stop_receipt_is_saved_as_a_mandatory_safety_record`; IR task (`task.cancel`) | `UR::test_v3_stop_commits_with_a_gap_during_custody_outage`, `UR::test_v3_stop_without_inbox_row_keeps_a_deterministic_gap`, `UR::test_v3_failed_safety_receipt_still_commits_the_stop_with_a_gap`, `UR::test_v3_unknown_subject_gaps_are_bounded_per_principal`; IR v3-gap (outage part passes), IR v3-bound | `UR::test_v3_failed_safety_receipt_still_commits_the_stop_with_a_gap`; — installed | `UR::test_v3_redelivery_after_a_gap_records_the_after_gap_receipt`; IR task (cancel redelivery). Installed redelivery stays refused until ticket 49 (IR v3-gap, decision 44) | — | — |
 | V4 | `UR::test_v4_receive_publishes_the_receipt_terminal_before_acknowledgement`; IR v1, IR v2 | `UR::test_v4_known_receipt_is_denied_while_its_relay_cannot_publish`; — installed | n/a (guard) | IR v1, IR v2, IR task | `UR::test_v4_conflicting_event_digest_is_still_a_conflict`; IR v4v5 (409) | IR v1-loss |
 | V5 | `UR::test_v5_provider_acceptance_requires_the_published_inbox_receipt`; IR v4v5 (owner SDK read on the control origin) | `UR::test_v5_owner_receipt_read_is_denied_while_pending`; — installed | n/a | n/a | n/a | — |
 
@@ -224,7 +225,8 @@ Matrix-table installed cases not added, with the reason:
   installed cases; the exact redelivery is covered (IR v2, IR task), the race
   is unit only, and a lost reply needs a client-side fault seam.
 - V3 `task.cancel` during custody outage: not done, because its redelivery
-  would hit D-1 exactly like the withdrawal case; the normal cancel is IR task.
+  is refused under decision 44 exactly like the withdrawal case; the normal
+  cancel is IR task.
 - X1 restart in the middle of a sweep: not done, because a sweep spans
   128 inbox rows per call (16 per page); unit only.
 - Q2 deletion report, Q3/Q4 stop-send lost reply, X4 restore: not done
@@ -234,9 +236,10 @@ Matrix-table installed cases not added, with the reason:
 
 ## Defects found
 
-### `src` defect (not fixed)
+### D-1 (resolved by matrix decision 44, no `src` change)
 
-**D-1. A V3 stop redelivered after a custody outage is never acknowledged.**
+**D-1. A V3 stop redelivered after a custody outage is not acknowledged
+until ticket 49.**
 Decisions 6 and 20 say the redelivery of a gapped stop records the ordinary
 `stop_received` "after gap" receipt. Installed, it is refused forever.
 
@@ -262,6 +265,12 @@ Decisions 6 and 20 say the redelivery of a gapped stop records the ordinary
   it contradicts decisions 6/20 and the matrix V3 R proof, and, by the same
   path, every later captured receipt on that agent is refused until ticket 49.
 - Unit tests pass because they fake `prepare_records`.
+- Resolution: matrix decision 44 keeps the ticket 41 guard. A redelivery
+  stays refused and retryable until ticket 49 closes the gap; the after-gap
+  receipt of decision 20 applies only when the record capture succeeds. The
+  installed case is renamed and asserts this behaviour (run `d44-v3`,
+  1 passed). The decision 20 path stays covered by the unit tests, where
+  only the delivery capture fails.
 
 ### Fixture and test defects (fixed, tests and tools only)
 
@@ -291,7 +300,9 @@ path. It is verified as a fixture device, not as product behaviour.
 
 ## Not done or uncertain
 
-- D-1 is open (`src`); the V3 R/after-gap installed proof fails.
+- D-1 is resolved by decision 44; the after-gap receipt (decision 20) has
+  no installed proof, because the installed custody outage always sets the
+  ticket 41 record gap too. It is unit only.
 - The final pass is not clean: triage items 4 (approved action, pre-existing
   ticket 41 harness gap), 5 (no native credential store) and 6 (15 s
   acceptance windows, pre-existing) are unresolved and explained above.
