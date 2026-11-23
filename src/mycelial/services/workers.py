@@ -1509,6 +1509,13 @@ class WorkerStore:
         transaction, ordered by job ID, and ``INTERRUPT_PAGES`` transactions
         per call; a later poll continues with the same keys. Interruption
         keeps running and return capacity and never proves stopping.
+
+        Each page first fences on the coordinator lease (decision 50). With
+        capture enrolled, a runtime gets that lease only through custody, so a
+        runtime started while custody is down sweeps nothing and the stale
+        channels stay active and held. "Commits during custody outage" applies
+        to a runtime that already holds the lease. Sweeping without the fence
+        could revoke a live holder's channel.
         """
         for _ in range(INTERRUPT_PAGES):
             selected, keys = self._interrupt_batch(job_id)

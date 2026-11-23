@@ -283,9 +283,15 @@ Retained checkpoints follow these rules:
   continuation's committed record. The custodian and restore reader refuse a
   removal that hides a continuation, and a continuation committed after its
   checkpoint's removal.
-- The removal of a checkpoint saved by a continued job can't be published yet.
-  It stays pending, so retention health reports pending capture until a later
-  schema change.
+- The removal of a checkpoint saved by a continued job is published like a
+  first checkpoint's removal. It must match that job's signed creation record
+  exactly: agent, checkpoint, job, state digest, original `delete_by` and the
+  reclaimed bytes. A saved state without those details never matches, so its
+  removal stays pending.
+- Until a removal is published, a restore keeps the captured `delete_by`, even
+  if a shorter retention policy set a nearer bound in the source. This is safe
+  only because restored work stays quarantined. Ticket 61 tracks the capture
+  of retention changes.
 - Checkpoint, job history, recovery decision and worker evidence metadata is
   never deleted. The runtime role has no `DELETE` on those tables. Cleanup
   removes only the saved checkpoint bytes.
@@ -302,17 +308,30 @@ transactions per poll, so larger backlogs finish on later polls. Each custody
 call during the sweep has a 0.75-second deadline, which bounds how long a
 transaction holds the storage and coordinator locks.
 
-If custody is down during the sweep, the channels are still revoked, the tasks
-show `recovering` with execution `unknown`, and each job gets a gap. Running
-and return capacity stay held. Reconciling the stopped worker, continuing a
-checkpoint and settling cancellation of those jobs are denied with
-`journal_capture_pending`. This is accepted until ticket 49 closes gaps. It
-never turns an unknown execution into a known stop.
+The sweep runs only while the runtime holds a live coordinator lease. With
+capture enrolled, a runtime gets that lease only by publishing it through
+custody. This stops two runtimes from writing at the same time. So the result
+of a custody outage depends on when it starts:
+
+- **Custody goes down after the runtime has its lease.** The sweep still runs.
+  The channels are revoked, the tasks show `recovering` with execution
+  `unknown`, and each job gets a gap. Running and return capacity stay held.
+  Reconciling the stopped worker, continuing a checkpoint and settling
+  cancellation of those jobs are denied with `journal_capture_pending`. This is
+  accepted until ticket 49 closes gaps.
+- **A runtime starts while custody is down.** It reports ready but cannot get
+  its lease, so it sweeps nothing. The stale channels stay active, and their
+  capacity stays held, until custody returns and a later poll sweeps them.
+  Every use of a stale channel is still checked by the session expiry and
+  coordinator fence guards.
+
+Neither case turns an unknown execution into a known stop.
 
 To limit the impact:
 
-1. Check the custodian before you restart an agent runtime. A restart with
-   custody down turns every stale channel into a gap.
+1. Check the custodian before you restart an agent runtime. A runtime started
+   with custody down does not sweep, and a sweep that loses custody turns each
+   stale channel into a gap.
 2. List the affected jobs with
    `SELECT subject, first_change_id FROM control.recovery_session_gaps WHERE family = 'worker_jobs';`.
 3. Don't delete gaps, edit `worker_jobs` or change `work_capacity` by hand.
