@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import text
 
 from mycelial.services.settings import ServiceFault, ServiceSettings
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
 from tests.integration.test_work_postgres import (
     WorkEnvironment,
@@ -25,7 +26,7 @@ from tests.integration.test_work_postgres import authority_environment as _autho
 from tests.integration.test_work_postgres import disclosure_environment as _disclosure_environment
 from tests.integration.test_work_postgres import work_environment as _work_environment
 from tests.integration.test_workers_postgres import install_worker
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_worker_session_fixture import (
     WorkerSessionMode,
     release_session_boundary,
@@ -123,7 +124,7 @@ def test_replacing_worker_session_retains_original_job_and_revokes_old_channel(
     assert result["processLeaseDenial"] == "job_authority_unavailable"
     assert result["processLeaseLive"] is True
     assert result["sqlLeaseDenial"] == "job_authority_unavailable"
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     launches = [r for r in records if r["record"]["data"].get("kind") == "worker_launch_claimed"]
     replacements = [
         r for r in records if r["record"]["data"].get("kind") == "worker_session_replaced"
@@ -151,7 +152,7 @@ def test_replacing_worker_session_retains_original_job_and_revokes_old_channel(
             == 0
         )
     journal.restart_custodian()
-    assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+    assert all_records(journal) == records
     replay = read_restore_prefix(journal)
     assert replay["records"] == records and replay["checkpoint"]["coverageScopes"] == []
 
@@ -185,7 +186,7 @@ def test_replacement_chain_and_concurrent_old_channel_keep_one_current_generatio
     assert result["oldRejected"] is result["newAuthorized"] is True
     assert result["generation"] == (3 if mode == "twice" else 2)
     assert result["rejectedAttempts"] == (1 if mode == "concurrent" else 0)
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     launches = [r for r in records if r["record"]["data"].get("kind") == "worker_launch_claimed"]
     replacements = [
         r for r in records if r["record"]["data"].get("kind") == "worker_session_replaced"
@@ -333,7 +334,7 @@ def test_replacement_publication_barrier_and_source_loss_never_reissue_channel_o
                 connection.execute(text("SELECT count(*) FROM payload.worker_results")).scalar_one()
                 == 0
             )
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     assert (
         len(
             [
