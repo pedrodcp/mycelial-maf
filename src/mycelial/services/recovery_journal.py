@@ -47,6 +47,14 @@ from mycelial.services.recovery_child_change_types import (
     MAX_CAPSULE_BYTES as CHILD_CAPSULE_BYTES,
 )
 from mycelial.services.recovery_child_change_types import ChildChangePlan, ChildState
+from mycelial.services.recovery_delivery_change_types import (
+    MAX_CAPSULE_BYTES as DELIVERY_CAPSULE_BYTES,
+)
+from mycelial.services.recovery_delivery_change_types import (
+    DeliveryChangePlan,
+    DeliveryScope,
+    DeliveryState,
+)
 from mycelial.services.recovery_disclosure_change_types import DisclosureActionChangePlan
 from mycelial.services.recovery_session_change_types import (
     MAX_CAPSULE_BYTES as SESSION_CAPSULE_BYTES,
@@ -464,6 +472,8 @@ class EntityRef(JournalModel):
         "work_attempts",
         "goal_work",
         "decision_jobs",
+        "inbox",
+        "outbox",
     ]
     id: Uuid
 
@@ -894,6 +904,7 @@ def authority_completion_hash(data: JournalModel) -> str | None:
             ActionChangeCapsule,
             ChildChangeCapsule,
             SessionChangeCapsule,
+            DeliveryChangeCapsule,
         ),
     ):
         return hashlib.sha256(canonical(data)).hexdigest()
@@ -4139,6 +4150,82 @@ class SessionChangeCapsule(JournalModel):
         return session_change_binding(self.plan)
 
 
+def delivery_change_entities(plan: DeliveryChangePlan) -> list[EntityRef]:
+    """Name only the owning inbox receipt or outbox intent (its v4 journal subject)."""
+    return [EntityRef(family=plan.family, id=plan.subjectId)]
+
+
+def delivery_change_binding(plan: DeliveryChangePlan) -> str:
+    """Bind the full closed delivery plan, including its parent link, before owning SQL."""
+    return hashlib.sha256(canonical(plan)).hexdigest()
+
+
+def delivery_change_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, change: str
+) -> str:
+    """Keep exact delivery retries within the registered authority and producer epoch."""
+    value = canonical(
+        {
+            "authority": authority.model_dump(),
+            "stream": stream,
+            "epoch": epoch,
+            "service": service,
+            "key": key,
+            "change": change,
+        }
+    ).decode("utf-8")
+    return str(uuid5(NAMESPACE_URL, "mycelial:delivery-change:v1:" + value))
+
+
+class DeliveryChangeIntent(JournalModel):
+    """Retain independently authenticated delivery intent before owning SQL (ticket 48).
+
+    Delivery records are producer evidence only. They never grant coverage of
+    the ``delivery`` scope; restored work stays quarantined (tickets 49 and 50).
+    The custodian and the restore reader authenticate them and count their
+    terminals as deferred; they never project them positively (decision 16).
+    """
+
+    kind: Literal["delivery_change_planned"] = "delivery_change_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[DeliveryScope] = Field(min_length=1, max_length=2)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    plan: DeliveryChangePlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Enforce exact binding and restrict scopes and entities to the named row."""
+        if (
+            self.bindingSha256 != delivery_change_binding(self.plan)
+            or self.entities != delivery_change_entities(self.plan)
+            or self.scopes != self.plan.scopes
+        ):
+            raise ValueError("journal_invalid_delivery_intent")
+        return self
+
+
+class DeliveryChangeCapsule(JournalModel):
+    """Retain the exact typed before and after delivery states committed by the owner."""
+
+    kind: Literal["delivery_changed"] = "delivery_changed"
+    intentHash: Digest
+    plan: DeliveryChangePlan
+    after: DeliveryState
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the result in the closed state family reserved by the intent."""
+        self.plan.validate_completion(self.after)
+        if len(canonical(self)) > DELIVERY_CAPSULE_BYTES:
+            raise ValueError("journal_delivery_capsule_too_large")
+        return self
+
+    def transition_binding(self) -> str:
+        """Return the binding shared with the retained intent."""
+        return delivery_change_binding(self.plan)
+
+
 ActionChangePlan = Annotated[
     ApprovalChangePlan
     | BrokerActionChangePlan
@@ -4260,6 +4347,7 @@ TransitionCapsule = (
     | AccountingChangeCapsule
     | ChildChangeCapsule
     | SessionChangeCapsule
+    | DeliveryChangeCapsule
     | ActionChangeCapsule
 )
 CAPSULE_SCOPES = {
@@ -4268,6 +4356,8 @@ CAPSULE_SCOPES = {
     "child_changed": ("child", "work_attempts"),
     # The family and scope set are the plan's own (ticket 47).
     "session_changed": ("session", "worker_jobs"),
+    # The family and scope set are the plan's own (ticket 48).
+    "delivery_changed": ("delivery", "inbox"),
     "first_retention_bound": ("deletion", "retention_records"),
     "record_local_removed": ("deletion", "retention_records"),
     "worker_checkpoint_created": ("session", "worker_checkpoints"),
@@ -5094,6 +5184,7 @@ CAPSULE_TYPES = (
     AccountingChangeCapsule,
     ChildChangeCapsule,
     SessionChangeCapsule,
+    DeliveryChangeCapsule,
     ActionChangeCapsule,
     FenceCapsule,
     IdentityRevokedCapsule,
@@ -5372,6 +5463,7 @@ class JournalRecord(JournalModel):
         | AccountingChangeIntent
         | ChildChangeIntent
         | SessionChangeIntent
+        | DeliveryChangeIntent
         | ActionChangeIntent
         | TransitionCapsule
         | CollectionPlanIntent
@@ -5427,6 +5519,7 @@ class JournalRecord(JournalModel):
                     AccountingChangeIntent,
                     ChildChangeIntent,
                     SessionChangeIntent,
+                    DeliveryChangeIntent,
                     ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
@@ -5463,6 +5556,8 @@ class JournalRecord(JournalModel):
             self._require_child_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, SessionChangeIntent):
             self._require_session_owner(self.data.plan)
+        elif self.phase == "intent" and isinstance(self.data, DeliveryChangeIntent):
+            self._require_delivery_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, ActionChangeIntent):
             self._require_action_change_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, CollectionPlanIntent):
@@ -5601,6 +5696,9 @@ class JournalRecord(JournalModel):
                 family = self.data.plan.family
             if isinstance(self.data, SessionChangeCapsule):
                 self._require_session_owner(self.data.plan)
+                family = self.data.plan.family
+            if isinstance(self.data, DeliveryChangeCapsule):
+                self._require_delivery_owner(self.data.plan)
                 family = self.data.plan.family
             if isinstance(self.data, ActionChangeCapsule):
                 self._require_action_change_owner(self.data.plan)
@@ -5781,7 +5879,9 @@ class JournalRecord(JournalModel):
                     else ["accounting", "child", "session"]
                     if isinstance(self.data, WorkerStoppedCapsules)
                     else self.data.plan.scopes
-                    if isinstance(self.data, (ChildChangeCapsule, SessionChangeCapsule))
+                    if isinstance(
+                        self.data, (ChildChangeCapsule, SessionChangeCapsule, DeliveryChangeCapsule)
+                    )
                     else [scope]
                 )
                 or not self.entities
@@ -5802,6 +5902,7 @@ class JournalRecord(JournalModel):
                             WorkerStopReconciledCapsule,
                             ChildChangeCapsule,
                             SessionChangeCapsule,
+                            DeliveryChangeCapsule,
                         ),
                     )
                     and any(entity.family != family for entity in self.entities)
@@ -5880,6 +5981,26 @@ class JournalRecord(JournalModel):
             )
         ):
             raise ValueError("journal_invalid_session_transaction")
+
+    def _require_delivery_owner(self, plan: DeliveryChangePlan) -> None:
+        """Pin delivery records to the agent producer, exact entity and stable transaction."""
+        if (
+            self.authorityRef.kind != "agent"
+            or self.entities != delivery_change_entities(plan)
+            or self.scopes != plan.scopes
+            or self.producerServiceId is None
+            or self.producerKeyId is None
+            or self.transactionId
+            != delivery_change_transaction_id(
+                self.authorityRef,
+                self.streamId,
+                self.epoch,
+                self.producerServiceId,
+                self.producerKeyId,
+                plan.changeId,
+            )
+        ):
+            raise ValueError("journal_invalid_delivery_transaction")
 
     def _require_action_change_owner(self, plan: ActionChangePlan) -> None:
         if (
@@ -6212,6 +6333,9 @@ class TransactionState(JournalModel):
     sessionPlan: SessionChangePlan | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    deliveryPlan: DeliveryChangePlan | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     actionPlan: ActionChangePlan | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -6240,6 +6364,14 @@ class TransactionState(JournalModel):
             or session_change_binding(self.sessionPlan) != self.intentReceipt.bindingSha256
         ):
             raise ValueError("journal_invalid_session_intent")
+        if self.deliveryPlan is not None and (
+            self.accountingPlan is not None
+            or self.actionPlan is not None
+            or self.childPlan is not None
+            or self.sessionPlan is not None
+            or delivery_change_binding(self.deliveryPlan) != self.intentReceipt.bindingSha256
+        ):
+            raise ValueError("journal_invalid_delivery_intent")
         if self.actionPlan is not None and (
             self.accountingPlan is not None
             or action_change_binding(self.actionPlan) != self.intentReceipt.bindingSha256
@@ -6940,6 +7072,7 @@ class RpcRequest(JournalModel):
         | AccountingChangeIntent
         | ChildChangeIntent
         | SessionChangeIntent
+        | DeliveryChangeIntent
         | ActionChangeIntent
         | FileStagingIntent
         | TaskDerivationPlanIntent
@@ -7470,10 +7603,12 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                     "work_attempts",
                     "goal_work",
                     "decision_jobs",
+                    "inbox",
+                    "outbox",
                 }:
                     # Agent-owned rows named by their own IDs: membership
-                    # observations, the ticket 46 child families and the
-                    # ticket 47 decision jobs.
+                    # observations, the ticket 46 child families, the
+                    # ticket 47 decision jobs and the ticket 48 delivery rows.
                     if profile.authorityRef.kind != "agent":
                         raise ServiceFault("journal_identity_mismatch", 403)
                 elif (
@@ -7856,6 +7991,19 @@ class JournalClient:
     def reserve_session_change(self, request: SessionChangeIntent) -> AppendReceipt:
         """Reserve an independently durable, typed session source mutation (ticket 47)."""
         request = SessionChangeIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_delivery_change(self, request: DeliveryChangeIntent) -> AppendReceipt:
+        """Reserve an independently durable, typed delivery source mutation (ticket 48)."""
+        request = DeliveryChangeIntent.model_validate(request.model_dump())
         result = self._rpc("reserve", intent=request.model_dump())
         if (
             not isinstance(result, AppendReceipt)

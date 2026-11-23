@@ -46,6 +46,8 @@ from mycelial.services.recovery_journal import (
     ClientProfile,
     CollectionPlanIntent,
     DeletionRemovalCapsule,
+    DeliveryChangeCapsule,
+    DeliveryChangeIntent,
     DerivedCollectionPlanIntent,
     EpochOpenData,
     FileCollectionCompletionCapsule,
@@ -188,6 +190,8 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     if isinstance(planned, ChildChangeIntent) != isinstance(capsule, ChildChangeCapsule):
         raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, SessionChangeIntent) != isinstance(capsule, SessionChangeCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, DeliveryChangeIntent) != isinstance(capsule, DeliveryChangeCapsule):
         raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, FileStagingIntent):
         if not isinstance(capsule, FileStagingCompletionCapsule) or (
@@ -608,6 +612,35 @@ def _derived_parents(
     validate_transitive_ancestry(planned, record.authorityRef, parents)
 
 
+def _delivery_parent(record: JournalRecord, committed: dict[str, SignedRecord]) -> None:
+    """Authenticate a delivery change's parent link, never its projection (decision 16).
+
+    A non-root delivery change must name a committed terminal of the same
+    producer whose delivery capsule describes the same row and whose recorded
+    result is exactly the plan's ``before`` state. Delivery terminals are then
+    counted as deferred by the projection; they never restore delivery state.
+    """
+    data = record.data
+    if not isinstance(data, (DeliveryChangeIntent, DeliveryChangeCapsule)):
+        return
+    plan = data.plan
+    if plan.parentHash is None:
+        return
+    parent = committed.get(plan.parentHash)
+    if parent is None:
+        raise ServiceFault("restore_journal_unavailable")
+    capsule = parent.record.data
+    if (
+        (parent.record.producerServiceId, parent.record.producerKeyId)
+        != (record.producerServiceId, record.producerKeyId)
+        or not isinstance(capsule, DeliveryChangeCapsule)
+        or capsule.plan.family != plan.family
+        or capsule.plan.subjectId != plan.subjectId
+        or capsule.after != plan.before
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+
+
 def _read(
     profile_path: Path,
     authority: AuthorityRef,
@@ -630,6 +663,8 @@ def _read(
     records: list[SignedRecord] = []
     intents: dict[str, SignedRecord] = {}
     terminals: dict[str, SignedRecord] = {}
+    # Committed delivery terminals by record hash, so a parent link joins in O(1).
+    delivery_terminals: dict[str, SignedRecord] = {}
     # Committed checkpoint creations by checkpoint ID, so a removal joins in O(1).
     creations: dict[str, list[SignedRecord]] = {}
     # Committed K1 continuations by consumed checkpoint ID, and checkpoints whose
@@ -699,6 +734,7 @@ def _read(
                             AccountingChangeIntent,
                             ChildChangeIntent,
                             SessionChangeIntent,
+                            DeliveryChangeIntent,
                             ActionChangeIntent,
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,
@@ -927,6 +963,7 @@ def _read(
                             raise ServiceFault("restore_journal_unavailable")
                     _record_removal_parents(record, intents, terminals)
                     _captured_task_parent(record, intents, terminals)
+                    _delivery_parent(record, delivery_terminals)
                     if isinstance(
                         record.data, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent)
                     ):
@@ -1006,7 +1043,10 @@ def _read(
                         consumptions.setdefault(continued, []).append(signed)
                     if isinstance(record.data, AllocationTaskReconciledCapsule):
                         _task_parent(record, record.data, terminals)
+                    _delivery_parent(record, delivery_terminals)
                     terminals[record.transactionId] = signed
+                    if isinstance(record.data, DeliveryChangeCapsule):
+                        delivery_terminals[signed.recordHash] = signed
                     created = checkpoint_creation_id(record.data)
                     if created is not None:
                         creations.setdefault(created, []).append(signed)
