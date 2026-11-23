@@ -323,6 +323,10 @@ option, recorded under the same direction.
 22. Recommended: gaps and the enrollment are immutable by trigger, every new
     table refuses `TRUNCATE`, and startup refuses a runtime role holding
     `DELETE`, `UPDATE` (other than `terminal_receipt`) or `TRUNCATE` on them.
+    Startup checks the table-level grant and the column-level grant of every
+    column (`pg_attribute`) of the three tables; the relay's
+    `terminal_receipt` is the only `UPDATE` allowed (Standards/Spec review
+    S-5, 2026-11-23; the first probe checked only `capsule`).
     Reason: least privilege plus defence in depth against a mis-granted role.
 23. Recommended: an ordinary change with a `before` state must extend the
     row's published head (`before` equal to its recorded `after`,

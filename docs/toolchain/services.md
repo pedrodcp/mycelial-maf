@@ -486,8 +486,12 @@ transaction, the enrollment's profile and its owning row. It allows one
 terminal update and forbids deletion. Gaps and the enrollment are immutable,
 and every new table refuses `TRUNCATE`. The runtime role gets `SELECT` and
 `INSERT` on the three tables and `UPDATE(terminal_receipt)` on the relay
-table. Startup refuses a runtime role that holds `DELETE`, `TRUNCATE` or any
-other `UPDATE` on them. Control archives use table set `control-v81`.
+table. Startup refuses a runtime role that holds `DELETE` or `TRUNCATE` on
+them, a table-level `UPDATE` on any of them, or a column-level `UPDATE` on any
+column other than the relay's `terminal_receipt`. The check reads every column
+from `pg_attribute`, so a column added later is covered too. The triggers
+still refuse such updates if a role is mis-granted after startup. Control
+archives use table set `control-v81`.
 
 Delivery capture is producer evidence only. The custodian and the restore
 reader authenticate delivery records and count them as deferred; they never
