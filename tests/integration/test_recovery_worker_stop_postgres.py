@@ -119,9 +119,18 @@ def test_worker_completion_retains_stop_and_capacity_release_before_acknowledgem
     assert stopped[0]["record"]["scopes"] == ["accounting", "child", "session"]
     journal.restart_custodian()
     assert e.client.task(task_id)["lifecycle"] == "completed"
-    assert all_records(journal) == records
+    # The live service keeps publishing retention records, so the prefix may
+    # grow. A custodian restart never changes or loses an earlier record, and
+    # adds no second worker_stopped.
+    current = all_records(journal)
+    assert current[: len(records)] == records
+    assert [
+        item
+        for item in current[len(records) :]
+        if item["record"]["data"].get("kind") == "worker_stopped"
+    ] == []
     replay = read_restore_prefix(journal)
-    assert replay["records"] == records
+    assert replay["records"][: len(current)] == current
     assert replay["checkpoint"]["coverageScopes"] == []
 
 
