@@ -870,6 +870,7 @@ class _Result:
 class _Connection:
     statements: list[tuple[str, dict[str, Any] | None]] = field(default_factory=list)
     savepoints: int = 0
+    info: dict[str, Any] = field(default_factory=dict)
 
     def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> _Result:
         self.statements.append((str(statement), parameters))

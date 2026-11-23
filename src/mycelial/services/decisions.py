@@ -38,6 +38,7 @@ from mycelial.services.recovery_session_change_types import (
     StopEvidenceFacts,
     derived_identity,
 )
+from mycelial.services.recovery_session_changes import bind_session_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import digest, timestamp
@@ -884,6 +885,8 @@ class DecisionStore:
             after_row, evidence, after = closed(original.stopEvidence.observedAt)
             if after != original:
                 raise ServiceFault("journal_conflict", 409)
+        # Decision 54: the close's relay charge is owned by its session intent.
+        bind_session_quota(connection, prepared)
         self._write_close(
             connection,
             job_id,
@@ -955,6 +958,8 @@ class DecisionStore:
         if prepared is None or prepared.plan.proposal != after:
             self.store.session.retain_gap(connection, _FAMILY, job_id, key)
             return _Closing(captured=True, released=False)
+        # Decision 54: bind the D3 intent before its relay's safety charge.
+        bind_session_quota(connection, prepared)
         try:
             self.store.session.save(connection, prepared, after)
         except ServiceFault:

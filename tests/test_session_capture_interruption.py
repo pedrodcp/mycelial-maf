@@ -34,6 +34,7 @@ from sqlalchemy.exc import OperationalError
 
 from mycelial.services import workers as workers_module
 from mycelial.services.cancellation import TaskCancellation
+from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
 from mycelial.services.recovery_session_change_types import (
     CapacityFacts,
     JobChannelState,
@@ -177,8 +178,40 @@ class _Result:
     def scalar_one_or_none(self) -> Any:
         return next(iter(self.rows[0].values())) if self.rows else None
 
+    def scalar_one(self) -> Any:
+        assert len(self.rows) == 1
+        return next(iter(self.rows[0].values()))
+
     def __iter__(self) -> Iterator[dict[str, Any]]:
         return iter(self.rows)
+
+
+@dataclass
+class QuotaRule:
+    """Mirror ``QuotaCaptureTransaction``'s owner rule for one SQL transaction.
+
+    An ordinary charge without an owner fails with ``journal_capture_pending``.
+    A safety charge without an owner, or with an owner while quota custody is
+    down, records a quota gap; the transaction then raises after commit.
+    """
+
+    custody: bool = True
+    instance: UUID = field(default_factory=uuid4)
+    owner: Any = None
+    charges: list[tuple[UUID, bool]] = field(default_factory=list)
+    gap: bool = False
+
+    def bind(self, owner: Any) -> None:
+        if self.owner is None and not self.charges:
+            self.owner = owner
+
+    def prepare(self, kind: str, *, safety: bool) -> None:
+        if self.owner is None and not safety:
+            raise ServiceFault("journal_capture_pending")
+        if self.owner is None or not self.custody:
+            self.gap = True
+            return
+        self.charges.append((self.owner.operation, safety))
 
 
 @dataclass
@@ -196,6 +229,11 @@ class World:
     statements: list[str] = field(default_factory=list)
     transactions: int = 0
     selected: list[list[UUID]] = field(default_factory=list)
+    # Decision 54: emulate ``RuntimePool``'s quota collector when set.
+    accounting: bool = False
+    quota_custody: bool = True
+    quota_fails_before_commit: bool = False
+    quotas: list[QuotaRule] = field(default_factory=list)
 
     def add(self, row: dict[str, Any], task: dict[str, Any]) -> None:
         self.rows[row["job_id"]] = row
@@ -214,6 +252,7 @@ class World:
 @dataclass
 class Connection:
     world: World
+    info: dict[str, Any] = field(default_factory=dict)
 
     @contextmanager
     def begin_nested(self) -> Iterator[None]:
@@ -249,6 +288,10 @@ class Connection:
             return _Result(copy.deepcopy(page))
         if "FROM control.work_capacity" in sql:
             return _Result([dict(world.capacity)])
+        if sql.startswith("SELECT EXISTS(SELECT FROM control.worker_jobs WHERE job_id=ANY"):
+            wanted = {UUID(value) for value in values["ids"]}
+            active = any(row["session_active"] for job, row in world.rows.items() if job in wanted)
+            return _Result([{"exists": active}])
         if sql.startswith("UPDATE control.worker_jobs SET session_active=false"):
             row = world.rows[values["id"]]
             row.update(
@@ -277,13 +320,24 @@ class Pool:
     def begin(self) -> Iterator[Connection]:
         state = self.world.snapshot()
         self.world.transactions += 1
+        connection = Connection(self.world)
+        quota = None
+        if self.world.accounting:
+            quota = QuotaRule(custody=self.world.quota_custody)
+            self.world.quotas.append(quota)
+            connection.info[QUOTA_CAPTURE] = quota
         try:
-            yield Connection(self.world)
+            yield connection
+            if quota is not None and quota.gap and self.world.quota_fails_before_commit:
+                raise ServiceFault("journal_capture_pending")
         except BaseException:
             self.world.restore(state)
             self.world.events.append(("rollback", None))
             raise
         self.world.events.append(("commit", None))
+        if quota is not None and quota.gap:
+            # ``RuntimePool.begin``: committed, but the quota proof is pending.
+            raise ServiceFault("journal_capture_pending")
 
 
 @dataclass
@@ -330,7 +384,11 @@ class FakeSession:
         self.world.events.append(("prepare", key))
         if not self.custody:
             return PreparedSession(plan, None, None, True)
-        return PreparedSession(plan, cast(Any, object()), cast(Any, object()), plan.mandatory)
+        receipt = SimpleNamespace(
+            transactionId=str(uuid5(key, "transaction")),
+            bindingSha256=hashlib.sha256(plan.model_dump_json().encode()).hexdigest(),
+        )
+        return PreparedSession(plan, cast(Any, object()), cast(Any, receipt), plan.mandatory)
 
     def retain_gap(self, connection: Any, family: str, subject: UUID, key: UUID) -> None:
         self.world.gaps.add((family, subject))
@@ -348,6 +406,11 @@ class FakeSession:
                 connection, prepared.plan.family, UUID(prepared.plan.subjectId), prepared.key
             )
             return
+        # Like ``SessionCapture.save``: the relay's charge goes through the quota
+        # collector, as a safety charge for a mandatory change.
+        quota = connection.info.get(QUOTA_CAPTURE)
+        if quota is not None:
+            quota.prepare("storage", safety=prepared.mandatory)
         self.world.relays[prepared.key] = [prepared.plan, after, False]
         self.world.events.append(("save", prepared.key))
 
@@ -1059,3 +1122,56 @@ def test_denials_never_stop_release_or_settle(
     view = copy.deepcopy(world.tasks[task["task_id"]])
     cancellation.settle_pending(cast(Any, Connection(world)), view)
     assert view["record"]["cancellation"]["state"] == "requested" and not released
+
+
+# -- Decision 54: interruption under accounting capture -------------------------------
+
+
+def _owner_of(capture: FakeSession, job: UUID) -> UUID:
+    plan = next(plan for plan in _interruptions(capture) if UUID(plan.subjectId) == job)
+    return uuid5(UUID(plan.changeId), "transaction")
+
+
+def test_i1_and_i2_under_accounting_are_owned_by_an_interruption_intent(
+    chain: dict[str, Any],
+) -> None:
+    world = World(accounting=True)
+    capture = FakeSession(world)
+    workers = _workers(world, capture)
+    own, own_task = _job_rows(workers.holder)
+    other, other_task = _job_rows(uuid4())
+    world.add(own, own_task)
+    world.add(other, other_task)
+    workers.interrupted(own["job_id"])
+    assert not world.rows[own["job_id"]]["session_active"]
+    assert not world.rows[other["job_id"]]["session_active"]
+    assert not any(quota.gap for quota in world.quotas)
+    # The page's quota record is owned by its first change, I1's own job (first wins).
+    charges = [charge for quota in world.quotas for charge in quota.charges]
+    assert charges == [(_owner_of(capture, own["job_id"]), True)] * 2
+    assert all(published for _, _, published in world.relays.values())
+
+
+def test_a_quota_gap_after_commit_never_stops_the_sweep(chain: dict[str, Any]) -> None:
+    world = World(accounting=True, quota_custody=False)
+    capture = FakeSession(world)
+    workers = _workers(world, capture)
+    row, task = _job_rows(uuid4())
+    world.add(row, task)
+    # The page commits with a quota gap and RuntimePool raises after commit:
+    # the restriction stays committed and its relay is still published.
+    workers.interrupted()
+    assert not world.rows[row["job_id"]]["session_active"]
+    assert any(quota.gap for quota in world.quotas)
+    assert all(published for _, _, published in world.relays.values())
+
+
+def test_a_quota_fault_before_commit_still_raises(chain: dict[str, Any]) -> None:
+    world = World(accounting=True, quota_custody=False, quota_fails_before_commit=True)
+    capture = FakeSession(world)
+    workers = _workers(world, capture)
+    row, task = _job_rows(uuid4())
+    world.add(row, task)
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        workers.interrupted()
+    assert world.rows[row["job_id"]]["session_active"]

@@ -48,6 +48,7 @@ from mycelial.services.recovery_session_changes import (
     SessionCapture,
 )
 from mycelial.services.settings import ServiceFault
+from mycelial.services.store import charge as _store_charge
 from tests.test_session_capture import (
     AUTHORITY,
     HASH,
@@ -611,3 +612,109 @@ def test_a_w2_creation_reports_the_handler_it_was_saved_under() -> None:
         before=None,
     )
     plan.validate_completion(bound)
+
+
+# -- Decision 54: the relay charge has a quota owner -----------------------------------
+
+
+@dataclass
+class _QuotaConnection:
+    """Answer the storage and quota statements of ``SessionCapture.save``."""
+
+    info: dict[str, Any] = field(default_factory=dict)
+    statements: list[tuple[str, dict[str, Any] | None]] = field(default_factory=list)
+
+    def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> Any:
+        sql = " ".join(str(statement).split())
+        self.statements.append((sql, parameters))
+        totals = {"control_bytes": 0, "payload_bytes": 0}
+        return SimpleNamespace(
+            mappings=lambda: SimpleNamespace(one=lambda: totals),
+            scalar_one=lambda: 0,
+            scalar_one_or_none=lambda: True,
+        )
+
+    @contextmanager
+    def begin_nested(self) -> Any:
+        yield
+
+
+@dataclass
+class _Accounting:
+    """Record quota reservations and gaps instead of reaching custody."""
+
+    store: Any = field(
+        default_factory=lambda: SimpleNamespace(settings=SimpleNamespace(instance_id=_id()))
+    )
+    reserved: list[dict[str, Any]] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)
+
+    def active(self, connection: Any) -> bool:
+        return True
+
+    def prepare(
+        self, connection: Any, family: str, subject: UUID, key: UUID, before: Any, **kw: Any
+    ) -> Any:
+        self.reserved.append({"family": family, **kw})
+        return SimpleNamespace(receipt=object(), plan=SimpleNamespace(changeId=str(key)))
+
+    def retain_gap(self, connection: Any, family: str, subject: UUID, key: UUID) -> None:
+        self.gaps.append(family)
+
+
+def _accounted_connection() -> tuple[_QuotaConnection, _Accounting]:
+    from mycelial.services.recovery_quota_accounting import (
+        QUOTA_CAPTURE,
+        QuotaCaptureTransaction,
+    )
+
+    accounting = _Accounting()
+    connection = _QuotaConnection()
+    connection.info[QUOTA_CAPTURE] = QuotaCaptureTransaction(cast(Any, accounting))
+    return connection, accounting
+
+
+@pytest.mark.parametrize("operation", ["job_finished", "job_interrupted"])
+def test_a_session_relay_charge_is_owned_by_its_intent(
+    custody: _Custody, operation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Use the real storage charge, so the quota collector's owner rule applies.
+    monkeypatch.setattr("mycelial.services.store.charge", _store_charge)
+    capture = _session_capture()
+    running = _channel()
+    root = _published("worker_launch" if operation == "job_interrupted" else "job_continued")
+    prepared = capture.prepare(
+        cast(Connection, _Connection()),
+        cast(Any, operation),
+        UUID(running.jobId),
+        uuid4(),
+        running,
+        root=root,
+        parent_hash=HASH,
+    )
+    assert prepared is not None and prepared.receipt is not None
+    after = (
+        _lost(running)
+        if operation == "job_interrupted"
+        else running.model_copy(
+            update={
+                "jobState": "stopped",
+                "sessionState": "revoked",
+                "revokedAt": LATER,
+                "stopEvidence": _evidence(),
+                "capacity": _capacity(1, 1, 1),
+            }
+        )
+    )
+    connection, accounting = _accounted_connection()
+    capture.save(cast(Connection, connection), prepared, after)
+    # The ordinary change is no longer refused and the mandatory one leaves no
+    # quota gap: the storage change is reserved under the session intent.
+    assert accounting.gaps == []
+    (reserved,) = accounting.reserved
+    assert reserved["owner_operation"] == UUID(prepared.receipt.transactionId)
+    assert reserved["request_sha256"] == prepared.receipt.bindingSha256
+    assert reserved["mandatory"] is prepared.mandatory
+    assert any(
+        "INSERT INTO control.recovery_session_changes" in sql for sql, _ in connection.statements
+    )

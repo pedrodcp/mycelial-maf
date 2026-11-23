@@ -444,6 +444,39 @@ Code review decisions (`reviews/47-code-review.md`), from 52:
   ticket 31's K1 checks only the handler digest; ticket 31 checks inherited
   limits at checkpoint creation, which W2 doesn't change.
 
+Installed-run defect decision (coordinator direction), from 54:
+
+- Decision 54: every session-change transaction that charges storage binds a
+  quota owner before its relay charge: the reserved session intent
+  (`transactionId`, `bindingSha256`), as `bind_change_quota` already did for
+  continued jobs. `SessionCapture.save` binds it before its charge
+  (`bind_session_quota`), so every caller is covered. D2/D4
+  (`_close_stopped`), D3 (`_close_lost`) and I1/I2 (`_complete_interruption`)
+  also bind it explicitly. Binding is first-wins per SQL transaction, so D1,
+  K1 and W2 keep their existing owners, and an interruption page is owned by
+  its first captured change. An unresolved mandatory change (no receipt)
+  charges and binds nothing; its session gap is the only record.
+  - Reason: with `capture_provider_accounting` and session capture both
+    active, an ordinary close's charge had no owner and failed with
+    `journal_capture_pending`. D2 always degraded to D3, whose safety charge
+    then left a quota gap, and the commit raised: the slot stayed occupied
+    and the consumer got `deny`. D4 used the same path, and I1/I2 left a
+    quota gap on every page.
+  - Mandatory paths keep `safety`: D3 and I1/I2 charge as safety, so with an
+    owner their quota change is reserved as a mandatory accounting change,
+    and when accounting custody is down it records a quota gap instead of
+    refusing. The restriction always commits; `RuntimePool.begin` then raises
+    `journal_capture_pending` after commit and the quota gap keeps the proof
+    pending. The ownerless safety branch is not used: it can never be
+    reserved or published, so it would turn every captured interruption into
+    a permanent quota gap.
+  - The I2 sweep absorbs that post-commit fault only after a fresh read
+    shows every selected channel of the page revoked (the page committed),
+    so one quota outage doesn't stop the sweep or later pages. A fault with
+    any selected channel still active is re-raised (fail closed). The D3
+    close still surfaces it to the consumer as a failure, which is already a
+    deny.
+
 ## Work packages
 
 WP0 must land first. WP1–WP4 can then run in parallel.

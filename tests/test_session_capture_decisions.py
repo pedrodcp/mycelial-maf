@@ -35,6 +35,7 @@ from sqlalchemy.exc import OperationalError
 from mycelial.decisions import DecisionResult
 from mycelial.services import decisions as decisions_module
 from mycelial.services.decisions import DecisionStore, decision_change_key, decision_job_state
+from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
 from mycelial.services.recovery_session_change_types import (
     DecisionJobState,
     JobRootLink,
@@ -69,6 +70,9 @@ class Database:
     gaps: dict[tuple[str, UUID], UUID] = field(default_factory=dict)
     statements: list[str] = field(default_factory=list)
     crash_on: str | None = None
+    # Decision 54: emulate ``RuntimePool``'s quota collector when set.
+    accounting: bool = False
+    quotas: list[QuotaRule] = field(default_factory=list)
 
     def snapshot(self) -> Any:
         return copy.deepcopy((self.jobs, self.evidence, self.relays, self.gaps))
@@ -83,6 +87,50 @@ class Database:
 
     def relays_of(self, subject: UUID) -> list[dict[str, Any]]:
         return [relay for relay in self.relays if relay["subject"] == subject]
+
+
+@dataclass
+class QuotaRule:
+    """Mirror ``QuotaCaptureTransaction``'s owner rule for one SQL transaction.
+
+    An ordinary charge without a bound owner fails with
+    ``journal_capture_pending``; a safety charge without one records a quota
+    gap, and the transaction then raises after it commits.
+    """
+
+    instance: UUID = field(default_factory=uuid4)
+    owner: Any = None
+    charges: list[tuple[UUID, bool]] = field(default_factory=list)
+    gap: bool = False
+
+    def bind(self, owner: Any) -> None:
+        if self.owner is None and not self.charges:
+            self.owner = owner
+
+    def prepare(
+        self,
+        connection: Any,
+        kind: str,
+        subject: UUID,
+        control: int,
+        payload: int,
+        limits: Any,
+        *,
+        safety: bool = False,
+    ) -> None:
+        if self.owner is None:
+            if not safety:
+                raise ServiceFault("journal_capture_pending")
+            self.gap = True
+            return
+        self.charges.append((self.owner.operation, safety))
+
+
+def _quota_charge(connection: Any, control: int, payload: int, **kwargs: Any) -> None:
+    """Route an owner's ``store.charge`` through the transaction's quota rule."""
+    quota = connection.info.get(QUOTA_CAPTURE)
+    if quota is not None:
+        quota.prepare(connection, "storage", quota.instance, control, payload, None, safety=False)
 
 
 @dataclass
@@ -108,6 +156,7 @@ class Connection:
     """Answer only the fixed statements that ``DecisionStore`` issues."""
 
     db: Database
+    info: dict[str, Any] = field(default_factory=dict)
 
     def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> _Result:
         sql = " ".join(str(statement).split())
@@ -192,11 +241,28 @@ class Pool:
     @contextmanager
     def begin(self) -> Iterator[Connection]:
         snapshot = self.db.snapshot()
+        connection = Connection(self.db)
+        quota = None
+        if self.db.accounting:
+            quota = QuotaRule()
+            self.db.quotas.append(quota)
+            connection.info[QUOTA_CAPTURE] = quota
         try:
-            yield Connection(self.db)
+            yield connection
         except BaseException:
             self.db.restore(snapshot)
             raise
+        if quota is not None and quota.gap:
+            # ``RuntimePool.begin``: the transaction committed with a quota gap.
+            raise ServiceFault("journal_capture_pending")
+
+
+def _receipt(plan: SessionChangePlan) -> Any:
+    """A reserved intent receipt: only its transaction and binding are read here."""
+    return SimpleNamespace(
+        transactionId=str(uuid5(UUID(plan.changeId), "transaction")),
+        bindingSha256=hashlib.sha256(plan.model_dump_json().encode()).hexdigest(),
+    )
 
 
 @dataclass
@@ -305,11 +371,9 @@ class FakeSession:
                     exclude={"proposal"}
                 ) or any(relay["key"] == key and relay["published"] for relay in self.db.relays):
                     raise ServiceFault("journal_conflict", 409)
-                return PreparedSession(
-                    original, cast(Any, object()), cast(Any, object()), mandatory
-                )
+                return PreparedSession(original, cast(Any, object()), _receipt(original), mandatory)
             self.intents[key] = plan
-            return PreparedSession(plan, cast(Any, object()), cast(Any, object()), mandatory)
+            return PreparedSession(plan, cast(Any, object()), _receipt(plan), mandatory)
         except ServiceFault:
             if not mandatory:
                 raise
@@ -329,6 +393,13 @@ class FakeSession:
         if prepared.receipt is None:
             self.retain_gap(connection, prepared.plan.family, subject, prepared.key)
             return
+        # Like ``SessionCapture.save``, the relay's storage charge goes through
+        # the transaction's quota collector (safety for a mandatory change).
+        quota = connection.info.get(QUOTA_CAPTURE)
+        if quota is not None:
+            quota.prepare(
+                connection, "storage", quota.instance, 32768, 0, None, safety=prepared.mandatory
+            )
         self.db.relays.append(
             dict(
                 key=prepared.key,
@@ -1041,3 +1112,61 @@ def test_inactive_capture_lost_then_reconciled_keeps_the_original_revocation(
     # A second reconciliation of a closed legacy job remains a no-op.
     h.decisions.reconcile(invocation)
     assert h.db.jobs[invocation] == row
+
+
+# -- Decision 54: closes under accounting capture -----------------------------------
+
+
+@pytest.fixture
+def accounted(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> Harness:
+    """Run the harness with accounting and session capture both active."""
+    from mycelial.services.recovery_quota_accounting import bind_quota_owner
+
+    monkeypatch.setattr(decisions_module, "bind_quota_owner", bind_quota_owner)
+    monkeypatch.setattr(decisions_module, "charge", _quota_charge)
+    harness.db.accounting = True
+    return harness
+
+
+def _owner(h: Harness, operation: str, invocation: UUID) -> UUID:
+    """Return the quota owner a decision change's intent binds (decision 54)."""
+    key = decision_change_key(invocation, cast(Any, operation))
+    return UUID(_receipt(h.session.intents[key]).transactionId)
+
+
+def _charges(h: Harness) -> list[tuple[UUID, bool]]:
+    return [charge for quota in h.db.quotas for charge in quota.charges]
+
+
+def test_d2_close_under_accounting_is_owned_by_its_intent_and_frees_the_slot(
+    accounted: Harness,
+) -> None:
+    h, invocation = accounted, uuid4()
+    assert h.condition(invocation) == "satisfied"
+    assert h.operations(invocation) == [("decision_prepared", True), ("decision_closed", True)]
+    assert not h.db.jobs[invocation]["occupied"]
+    assert not any(quota.gap for quota in h.db.quotas)
+    # D1 keeps its own launch owner; the D2 relay charge is owned by D2's intent.
+    assert (uuid5(invocation, "decision-launch"), False) in _charges(h)
+    assert (_owner(h, "decision_closed", invocation), False) in _charges(h)
+
+
+def test_d3_close_under_accounting_is_owned_by_its_intent_without_a_quota_gap(
+    accounted: Harness,
+) -> None:
+    h, invocation = accounted, uuid4()
+    _lost(h, invocation)
+    assert h.operations(invocation) == [("decision_prepared", True), ("decision_lost", True)]
+    assert not any(quota.gap for quota in h.db.quotas)
+    assert (_owner(h, "decision_lost", invocation), True) in _charges(h)
+    assert h.db.jobs[invocation]["occupied"]
+
+
+def test_d4_reconciliation_under_accounting_is_owned_by_its_intent(accounted: Harness) -> None:
+    h, invocation = accounted, uuid4()
+    _lost(h, invocation)
+    h.decisions.reconcile(invocation)
+    assert [operation for operation, _ in h.operations(invocation)][-1] == "decision_reconciled"
+    assert not h.db.jobs[invocation]["occupied"]
+    assert not any(quota.gap for quota in h.db.quotas)
+    assert (_owner(h, "decision_reconciled", invocation), False) in _charges(h)

@@ -310,6 +310,13 @@ def test_a_published_decision_close_is_reused_only_by_its_live_runtime(
         ]
         assert not job["occupied"] and not job["gapped"]
         assert job["outcome"] == "valid"
+        # Decision 54: the D2 relay's storage charge is owned by the D2 intent,
+        # so the close leaves no accounting gap.
+        with operator.begin() as connection:
+            gaps = connection.execute(
+                text("SELECT count(*) FROM control.recovery_accounting_gaps")
+            ).scalar_one()
+        assert gaps == 0
         published = all_records(journal)
         # A new runtime has no retained result: the spent invocation is never
         # dispatched again (job_already_dispatched), and the check denies.

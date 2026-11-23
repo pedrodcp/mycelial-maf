@@ -46,6 +46,7 @@ from mycelial.services.recovery_journal import (
     session_change_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_session_change_types import (
     CapacityFacts,
     ContinuationFacts,
@@ -117,6 +118,24 @@ class PreparedSession:
     def key(self) -> UUID:
         """Return the stable change identity to publish after the owning commit."""
         return UUID(self.plan.changeId)
+
+
+def bind_session_quota(connection: Connection, prepared: PreparedSession | None) -> None:
+    """Bind the reserved session intent as the quota owner of its owning transaction.
+
+    Decision 54: every session change that charges storage (its relay) needs
+    a quota owner while accounting capture is active, or the ordinary charge
+    fails with ``journal_capture_pending`` and a mandatory one leaves a quota
+    gap. The owner is the intent's transaction and binding, as
+    ``bind_change_quota`` does for continued jobs. Binding is first-wins per
+    transaction, so an owner bound earlier (D1, K1, W2) is kept. An
+    unresolved mandatory change (no receipt) charges nothing and binds
+    nothing: its session gap is the only record.
+    """
+    if prepared is None or prepared.receipt is None:
+        return
+    receipt = prepared.receipt
+    bind_quota_owner(connection, UUID(receipt.transactionId), receipt.bindingSha256)
 
 
 @dataclass(frozen=True)
@@ -601,6 +620,11 @@ class SessionCapture:
             capsule = SessionChangeCapsule(intentHash=receipt.recordHash, plan=plan, after=after)
         except ValidationError:
             raise ServiceFault("journal_invalid_request", 400) from None
+        # Decision 54: the relay's storage charge always has a quota owner. A
+        # mandatory change keeps ``safety``: with custody its quota change is
+        # reserved as a mandatory restriction, and without it the quota gap
+        # never blocks the restriction from committing.
+        bind_session_quota(connection, prepared)
         try:
             with connection.begin_nested() if prepared.mandatory else nullcontext():
                 from mycelial.services.store import charge

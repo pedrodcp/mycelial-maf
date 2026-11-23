@@ -63,7 +63,11 @@ from mycelial.services.recovery_records import (
     verify_record_transaction,
 )
 from mycelial.services.recovery_session_change_types import CapacityFacts
-from mycelial.services.recovery_session_changes import PUBLICATION_SECONDS, PreparedSession
+from mycelial.services.recovery_session_changes import (
+    PUBLICATION_SECONDS,
+    PreparedSession,
+    bind_session_quota,
+)
 from mycelial.services.recovery_work import require_work_profile
 from mycelial.services.recovery_worker_checkpoint import publish_pending_checkpoint
 from mycelial.services.recovery_worker_interruption import (
@@ -1526,14 +1530,46 @@ class WorkerStore:
             self._sweep_staging()
 
     def _interrupt_batch(self, job_id: UUID | None) -> tuple[int, list[UUID]]:
-        """Revoke one bounded page of channels in one transaction; return publishable keys."""
+        """Revoke one bounded page of channels in one transaction; return publishable keys.
+
+        With accounting capture active, a page whose mandatory quota change
+        had to record a gap commits and then raises ``journal_capture_pending``
+        (``RuntimePool.begin``). That pending proof stays durable in the
+        accounting gap, but it must not stop the sweep (decision 54). The fault
+        is absorbed only when a fresh read shows that every selected channel
+        really is revoked, which proves the page committed; otherwise it is
+        re-raised (fail closed).
+        """
         keys: list[UUID] = []
+        rows: list[Any] = []
+        try:
+            self._revoke_page(job_id, rows, keys)
+        except ServiceFault as error:
+            if error.code != "journal_capture_pending" or not rows or self._still_active(rows):
+                raise
+        return len(rows), keys
+
+    def _still_active(self, rows: list[Any]) -> bool:
+        """Report whether any selected channel is still active (its page rolled back)."""
+        with self.store.pools.ordinary.begin() as connection:
+            return bool(
+                connection.execute(
+                    text(
+                        "SELECT EXISTS(SELECT FROM control.worker_jobs "
+                        "WHERE job_id=ANY(CAST(:ids AS uuid[])) AND session_active)"
+                    ),
+                    {"ids": [str(row["job_id"]) for row in rows]},
+                ).scalar_one()
+            )
+
+    def _revoke_page(self, job_id: UUID | None, rows: list[Any], keys: list[UUID]) -> None:
+        """Select and revoke one page under the fence and storage lock, filling the lists."""
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             # The caller's own job sorts first so I1 is never deferred behind
             # a long sweep of other holders' sessions.
-            rows = list(
+            rows.extend(
                 connection.execute(
                     text(
                         "SELECT * FROM control.worker_jobs WHERE session_active AND "
@@ -1547,7 +1583,6 @@ class WorkerStore:
                 key = self._interrupt(connection, dict(row))
                 if key is not None:
                     keys.append(key)
-        return len(rows), keys
 
     def _interrupt(self, connection: Connection, row: dict[str, Any]) -> UUID | None:
         """Revoke one active channel as ``lost`` with its mandatory session change.
@@ -1629,6 +1664,9 @@ class WorkerStore:
         if step.prepared is None or step.capacity is None:
             capture.retain_gap(connection, JOB_FAMILY, step.job_id, step.key)
             return None
+        # Decision 54: bind this interruption's intent as the quota owner of
+        # the page (first wins) before its relay's safety charge.
+        bind_session_quota(connection, step.prepared)
         try:
             capture.save(connection, step.prepared, job_channel_state(row, task, step.capacity))
         except ServiceFault, ValueError, KeyError, TypeError:
