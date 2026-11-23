@@ -2,7 +2,7 @@
 
 Type: task
 Status: ready-for-agent
-Blocked by: 35, 36, 37
+Blocked by: 35, 36, 37, 62
 Milestone: M6
 Updated: 2026-11-23
 
@@ -41,3 +41,4 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-06: Pending reference hardware; user confirmed unavailable 2026-11-06. This records scope only; approved blocking edges and acceptance gates remain unchanged.
 
 - 2026-11-23: Cannot pass until [issue 62](62-capture-relay-storage-reclaim.md) (relay storage reclaim, or a per-publisher relay bound) is resolved; see its "Blocks" note and ticket 48 matrix decision 43. Status and `Blocked by` unchanged.
+- 2026-11-23: Blocked by [62](62-capture-relay-storage-reclaim.md) at its triage: permanent relay storage and the missing per-publisher bound would fail this ticket.
