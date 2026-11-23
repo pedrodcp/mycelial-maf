@@ -638,6 +638,8 @@ class GoalController:
                 with connection.begin_nested():
                     _lock_storage(connection)
                     DeliveryCoordinator._release(connection, principal, "inbox")
+                    # ``save`` names the storage change of the relay's own
+                    # safety charge when accounting is enrolled (decision 40).
                     after = _processed_state(head.state, connection, principal, processing, None)
                     capture.save(connection, prepared, after)
                     if _relay_written(connection, prepared.key):

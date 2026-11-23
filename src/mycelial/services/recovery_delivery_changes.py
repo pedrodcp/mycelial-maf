@@ -81,7 +81,11 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
-from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
+from mycelial.services.recovery_quota_accounting import (
+    QUOTA_CAPTURE,
+    bind_quota_owner,
+    quota_change_id,
+)
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -242,6 +246,39 @@ def bind_delivery_quota(connection: Connection, prepared: PreparedDelivery | Non
         return
     receipt = prepared.receipt
     bind_quota_owner(connection, UUID(receipt.transactionId), receipt.bindingSha256)
+
+
+def name_storage_change(
+    connection: Connection, plan: DeliveryChangePlan, after: DeliveryState
+) -> DeliveryState:
+    """Name the ticket 44 storage change this transaction commits (decision 40).
+
+    Called by ``save`` after the relay's own storage charge, so the change
+    exists whenever accounting capture is enrolled: every delivery
+    transaction that writes a relay commits one storage change, owned by the
+    first quota owner bound in the transaction (a ticket 44 Q1 owner, or the
+    delivery intent through ``bind_delivery_quota``). A state built before
+    that charge (D2, D3, or P1 and P3 with no earlier charge) gets the
+    change filled in. A state that already names a change must name this
+    one, otherwise the record would point at a change its transaction does
+    not commit, and it is refused. ``None`` from the transaction means
+    accounting capture is inactive or no owner could be bound (a mandatory
+    change during an accounting gap), and the state is kept unchanged.
+    """
+    quota = connection.info.get(QUOTA_CAPTURE)
+    change = quota.storage_change_id() if quota is not None else None
+    if change is None:
+        return after
+    if after.quotaChangeId == str(change):
+        return after
+    if after.quotaChangeId is not None:
+        raise ServiceFault("journal_invalid_request", 400)
+    try:
+        named = type(after).model_validate(after.model_dump() | {"quotaChangeId": str(change)})
+        plan.validate_completion(named)
+    except ValidationError, ValueError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+    return named
 
 
 def _clock(value: datetime | None) -> str | None:
@@ -704,7 +741,10 @@ class DeliveryCapture:
         """Commit an immutable relay or durable gap within the owning transaction.
 
         ``after`` must be the exact typed state the owning SQL committed,
-        including its ``observe_queue`` facts. ``gap_principal`` is passed only
+        including its ``observe_queue`` facts. Its ``quotaChangeId`` is set
+        here to the ticket 44 storage change that the relay's own charge
+        joins when accounting capture is enrolled (``name_storage_change``,
+        decision 40). ``gap_principal`` is passed only
         for a peer-originated change on a row that was never written; see
         ``retain_gap``.
         """
@@ -736,6 +776,16 @@ class DeliveryCapture:
                 from mycelial.services.store import charge
 
                 charge(connection, RELAY_BYTES, 0, safety=prepared.mandatory, admission=False)
+                # Decision 40: the capsule names the storage change that this
+                # relay charge joined, so it is built after the charge.
+                named = name_storage_change(connection, plan, after)
+                if named is not after:
+                    try:
+                        capsule = DeliveryChangeCapsule(
+                            intentHash=receipt.recordHash, plan=plan, after=named
+                        )
+                    except ValidationError:
+                        raise ServiceFault("journal_invalid_request", 400) from None
                 connection.execute(
                     text("""
                         INSERT INTO control.recovery_delivery_changes
