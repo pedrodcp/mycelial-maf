@@ -71,7 +71,9 @@ STOP_UNKNOWN = ["supervisor_stop_unknown", 409]
 CHANNEL_DENIED = ["job_authority_unavailable", 403]
 
 
-def session_items(records: list[dict[str, Any]], operation: str, phase: str = "commit") -> list:
+def session_items(
+    records: list[dict[str, Any]], operation: str, phase: str = "commit"
+) -> list[dict[str, Any]]:
     """Select one phase of one session-change operation from a full record prefix."""
     return [
         item
