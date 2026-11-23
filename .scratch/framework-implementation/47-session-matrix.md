@@ -387,6 +387,27 @@ WP5 (K4 for W2 checkpoints) implementation decision 40, by coordinator direction
     together. A W2 removal is built only from the signed `CheckpointState` and
     the SQL removal proof, and it must be signed by the profile's agent.
 
+Installed-run decisions (coordinator run of the Docker cases), from 50:
+
+- Decision 50: with capture enrolled, the I2 restart sweep runs only under a live
+  captured coordinator lease. `WorkerStore._interrupt_batch` fences first, and a
+  fresh runtime gets its lease only by publishing `coordinator_fenced` through
+  custody. A runtime started while custody is down stays ready but sweeps
+  nothing, and the stale channel stays active and held until custody returns.
+  "Mandatory during custody outage" applies to a runtime that already holds the
+  lease. Reason: the fence prevents two writers, and a sweep without it could
+  revoke a live holder's channel. This answers WP1's open question. The
+  installed custody-loss case loses custody at the sweep's own reservation (the
+  fixture fault `session_reserve_exit`).
+- Decision 51: installed continuation cases run every source step in the
+  service container through the installed supervisor driver
+  (`tools/recovery_session_continuation_fixture.py`, which reuses the ticket 31
+  driver prelude). The host-side `worker_harness` is not used for captured
+  continuations. Reason: only the registered source UID in that container
+  holds the producer profile and the custody socket. Handing the host either
+  one would bypass the custody separation that the cases are meant to prove.
+  This answers WP2's open question.
+
 ## Work packages
 
 WP0 must land first. WP1–WP4 can then run in parallel.

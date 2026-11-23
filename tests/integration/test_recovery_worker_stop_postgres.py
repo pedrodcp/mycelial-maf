@@ -14,6 +14,7 @@ import pytest
 
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
 from tests.integration.test_work_postgres import (
     WorkEnvironment,
@@ -25,7 +26,7 @@ from tests.integration.test_work_postgres import authority_environment as _autho
 from tests.integration.test_work_postgres import disclosure_environment as _disclosure_environment
 from tests.integration.test_work_postgres import work_environment as _work_environment
 from tests.integration.test_workers_postgres import install_worker
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_worker_stop_fixture import (
     WorkerStopFault,
     release_stop_boundary,
@@ -95,7 +96,7 @@ def test_worker_completion_retains_stop_and_capacity_release_before_acknowledgem
         time.sleep(0.1)
     assert task["lifecycle"] == "completed", task
     assert task["executionObservation"]["state"] == "completed"
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     stopped = [
         item
         for item in records
@@ -118,7 +119,7 @@ def test_worker_completion_retains_stop_and_capacity_release_before_acknowledgem
     assert stopped[0]["record"]["scopes"] == ["accounting", "child", "session"]
     journal.restart_custodian()
     assert e.client.task(task_id)["lifecycle"] == "completed"
-    assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+    assert all_records(journal) == records
     replay = read_restore_prefix(journal)
     assert replay["records"] == records
     assert replay["checkpoint"]["coverageScopes"] == []
@@ -292,7 +293,7 @@ def test_source_loss_republishes_original_stop_without_reexecution_or_double_rel
     assert task["taskRef"] == decision["taskRef"]
     assert task["executionObservation"]["state"] == "completed"
     assert task["acceptedTerms"] == decision["acceptedTerms"]
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     stops = [
         item
         for item in records

@@ -60,6 +60,15 @@ if fault == 'terminal_rename':
         return replace(source, target, **kwargs)
 
     os.replace = interrupt_terminal
+elif fault == 'session_reserve_exit':
+    from mycelial.services.recovery_journal_custodian import JournalCustodian
+
+    def lose_custody(*args, **kwargs):
+        # A genuine custody outage at an exact point: the daemon dies on the
+        # first session-change reservation, before anything becomes durable.
+        os._exit(9)
+
+    JournalCustodian._session_chain = lose_custody
 elif fault:
     from mycelial.services.recovery_journal_custodian import JournalCustodian
     from mycelial.services.settings import ServiceFault
@@ -382,10 +391,16 @@ class RecoveryJournalFixture:
     def start_custodian(
         self,
         *,
-        registry_fault: Literal["floor", "terminal", "terminal_rename"] | None = None,
+        registry_fault: Literal["floor", "terminal", "terminal_rename", "session_reserve_exit"]
+        | None = None,
         max_files: int | None = None,
     ) -> None:
-        """Launch the real installed server as the separate custodian UID."""
+        """Launch the real installed server as the separate custodian UID.
+
+        ``session_reserve_exit`` makes the daemon exit on its first
+        session-change reservation: a real custody loss after the runtime has
+        already acquired its captured coordinator lease.
+        """
         self._run(
             "exec",
             "--detach",
@@ -464,6 +479,28 @@ pid=int(open('/custodian/server.pid',encoding='ascii').read())
 assert b'mycelial.services.recovery_journal_operator' in open(f'/proc/{pid}/cmdline','rb').read()
 state=next(line for line in open(f'/proc/{pid}/status') if line.startswith('State:')).split()[1]
 raise SystemExit(0 if state in ('T','t') else 7)
+"""
+        result = self._run(
+            "exec",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            observe,
+            check=False,
+        )
+        if result.returncode not in {0, 7}:
+            raise RuntimeError("journal_fixture_state_unavailable")
+        return result.returncode == 0
+
+    def custodian_has_exited(self) -> bool:
+        """Observe that this exact fixture daemon PID is gone, without starting it."""
+        observe = """
+import os
+pid=int(open('/custodian/server.pid',encoding='ascii').read())
+raise SystemExit(0 if not os.path.exists(f'/proc/{pid}') else 7)
 """
         result = self._run(
             "exec",

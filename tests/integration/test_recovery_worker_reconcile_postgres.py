@@ -14,6 +14,7 @@ import pytest
 
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_worker_session_postgres import (
     allocation_case as allocation_case,
 )
@@ -28,7 +29,7 @@ from tests.integration.test_recovery_worker_session_postgres import (
     work_environment as work_environment,
 )
 from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_worker_session_fixture import (
     WorkerSessionMode,
     release_session_boundary,
@@ -87,7 +88,7 @@ def test_reconciled_stop_preserves_original_job_and_one_pending_place_without_re
     assert result["observedExecution"] == "completed" and result["oldChannelStatus"] == 403
     assert result["lostReply"] is (mode == "reconcile_lost_reply")
     assert result["sameIntentOnRetry"] is (mode == "reconcile_lost_reply")
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     stops = [
         record
         for record in records

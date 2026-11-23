@@ -17,6 +17,7 @@ from sqlalchemy import text
 from mycelial.policy import definition_reference
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
 from tests.integration.test_work_postgres import (
     WorkEnvironment,
@@ -30,7 +31,7 @@ from tests.integration.test_work_postgres import work_environment as _work_envir
 from tests.integration.test_workers_postgres import install_worker
 from tools.recovery_authority_fixture import release_authority_publication
 from tools.recovery_journal_fixture import PRODUCER_UID
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_worker_launch_fixture import (
     WorkerLaunchFault,
     release_launch_boundary,
@@ -101,7 +102,7 @@ def test_first_worker_launch_retains_job_session_and_capacity_before_execution(
         time.sleep(0.1)
     assert task["lifecycle"] == "completed", task
     assert task["executionObservation"]["state"] == "completed"
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     launches = [
         item
         for item in records
@@ -120,7 +121,7 @@ def test_first_worker_launch_retains_job_session_and_capacity_before_execution(
     )
     journal.restart_custodian()
     assert e.client.task(task_id)["lifecycle"] == "completed"
-    assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+    assert all_records(journal) == records
     replay = read_restore_prefix(journal)
     assert replay["records"] == records
     assert replay["checkpoint"]["coverageScopes"] == []
@@ -508,7 +509,7 @@ def test_worker_launch_barrier_and_source_loss_never_replay_execution(
     )
     assert tuple(capacity) == expected
     assert count == (0 if point == "pause_after_intent" else 1)
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     intents = [r for r in records if r["record"]["data"].get("kind") == "worker_launch_planned"]
     terminals = [r for r in records if r["record"]["data"].get("kind") == "worker_launch_claimed"]
     assert len(intents) == 1
