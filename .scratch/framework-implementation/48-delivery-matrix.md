@@ -565,7 +565,7 @@ WP4 covers these Q rows with unit tests only (`tests/test_delivery_capture_reque
 because they need fixtures that do not exist yet: the installed stop-send
 lost reply (Q3/Q4) needs a server-side fault seam, and the installed Q2
 deletion report and the X4 restore case need their own fixtures. They are
-listed as not done in the validation record.
+listed as not done in the [validation record](48-validation.md).
 
 Every existing installed harness whose journal-profile agent receives
 messages or events or runs the coordinator registers the `accounting` and
