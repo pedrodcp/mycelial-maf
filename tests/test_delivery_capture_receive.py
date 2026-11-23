@@ -48,6 +48,7 @@ from mycelial.services.delivery import DeliveryStore
 from mycelial.services.recovery_delivery_change_types import (
     DeliveryChangePlan,
     InboxReceiptState,
+    QueueFacts,
     delivery_change_key,
     delivery_subject,
     mandatory_rule,
@@ -337,6 +338,17 @@ class _Database:
         if sql.startswith("SELECT first_change_id FROM control.recovery_delivery_gaps"):
             gap = self.capture.gaps.get(values["id"])
             return _Result(None if gap is None else gap.key)
+        if sql.startswith("SELECT 1 FROM control.recovery_delivery_changes c JOIN control.inbox"):
+            # Decision 37: an unpublished slot release (delta -1) of this publisher.
+            for relay in self.capture.relays.values():
+                owner = self.inbox.get(relay.row, {}).get("principal_id")
+                if (
+                    not relay.published
+                    and relay.after.queue.delta == -1
+                    and owner == values["principal"]
+                ):
+                    return _Result(1)
+            return _Result()
         if sql.startswith("SELECT EXISTS(SELECT FROM control.recovery_delivery_changes"):
             return _Result(any(r.row == values["id"] for r in self.capture.relays.values()))
         if sql.startswith("UPDATE control.delivery_usage SET receipt_sequence"):
@@ -617,6 +629,47 @@ def test_v1_concurrent_duplicate_and_last_publisher_slot_have_one_winner(
         events.delivery.receive_event(identity, _event("another-event"))
     after = events.database.snapshot()
     assert after["inbox"] == before["inbox"] and after["relays"] == before["relays"]
+
+
+def _pending_release(events: _Harness, receipt_id: UUID) -> None:
+    """Commit a processing release (P1/P2 shape) of one receipt without its terminal."""
+    (head,) = [relay for relay in events.capture.relays.values() if relay.row == receipt_id]
+    row = events.database.inbox[receipt_id]
+    row["state"] = "processed"
+    events.database.usage -= 1
+    events.database.publishers[row["principal_id"]] -= 1
+    after = head.after.model_copy(
+        update={
+            "state": "processed",
+            "queue": QueueFacts(queue="inbox", delta=-1, totalAfter=0, publisherAfter=0),
+        }
+    )
+    release = _Relay(head.plan, receipt_id, after, published=False)
+    events.capture.relays[delivery_change_key(receipt_id, "event_ingested")] = release
+
+
+def test_v1_new_slot_waits_for_the_publishers_release_terminal(events: _Harness) -> None:
+    identity = _identity()
+    first = events.delivery.receive_event(identity, _event())
+    _pending_release(events, UUID(first["receiptId"]))
+    before = events.database.snapshot()
+    # Decision 37: the freed slot is not reused before the release is proven.
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        events.delivery.receive_event(identity, _event("next-event"))
+    after = events.database.snapshot()
+    assert after["inbox"] == before["inbox"] and after["usage"] == before["usage"]
+    assert after["sequence"] == before["sequence"]
+    # Another publisher's queue is independent of this release.
+    assert "receiptId" in events.delivery.receive_event(_identity(), _event("other"))
+    # Once the terminal is published the exact retry reuses its intent and succeeds.
+    # (Rolled-back transactions restore copies, so look the relay up again.)
+    key = delivery_change_key(UUID(first["receiptId"]), "event_ingested")
+    events.capture.relays[key].published = True
+    retry = events.delivery.receive_event(identity, _event("next-event"))
+    assert retry["receiptId"] != first["receiptId"]
+    keys = [key for _, row, key, _ in events.capture.prepared if row == UUID(retry["receiptId"])]
+    assert len(keys) == 2 and keys[0] == keys[1]
+    assert events.database.publishers[identity.principal_id] == 1
 
 
 def test_v1_spent_identity_is_never_readmitted(events: _Harness) -> None:

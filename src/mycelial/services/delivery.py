@@ -13,6 +13,10 @@ published before the receipt is returned or used. Records carry only closed
 facts; publisher-chosen source, event and type identifiers are kept as
 SHA-256 digests (decision 12), and no body, payload reference or status path
 is read into a record. A missing receipt never proves non-delivery.
+Decisions 32 to 35 record the ``delivery=`` plumbing and the 202 ordering,
+gapped-stop dedup denial, the per-principal gap serialization and the
+post-commit check of a safety redelivery; decision 37 keeps a released inbox
+slot unused until its release terminal is published.
 """
 
 from __future__ import annotations
@@ -469,6 +473,7 @@ class DeliveryStore:
         encoded = rfc8785.dumps(body)
         charge(connection, len(rfc8785.dumps(metadata)) + 512, len(encoded), safety=safety)
         if not safety:
+            self._require_published_releases(connection, identity.principal_id)
             reserve_queue(connection, identity.principal_id, "inbox")
         history_until = pin_history(
             connection, collected, self.store.settings.history_retention_seconds
@@ -529,6 +534,37 @@ class DeliveryStore:
             self.save_receipt(connection, delivery, receipt_id, safety=False)
         connection.execute(text("SELECT pg_notify('mycelial_delivery','')"))
         return receipt
+
+    def _require_published_releases(self, connection: Connection, principal: UUID) -> None:
+        """Refuse a new inbox slot while a release of this publisher lacks its terminal.
+
+        P1, P2 and P3 release one inbox slot (queue delta ``-1``) in the
+        transaction that commits their relay, and publish the terminal only
+        after commit. A new receipt reserving the freed slot in that window
+        would record queue facts that run ahead of the release proof
+        (decision 37). The receipt is refused with the retryable
+        ``journal_capture_pending`` until the publication poll, or the
+        releasing owner, publishes the terminal; the exact retry reuses its
+        reserved intent (decision 17). Gaps never release a slot (decision 25),
+        so only unpublished relays can block. Call under the storage lock,
+        which every releasing owner also holds, so the check cannot race a
+        release. The query is bounded by the unpublished-relay index
+        (``MAX_PENDING_RELAYS``). Inactive capture keeps the legacy path.
+        """
+        if not self.store.delivery_changes.active(connection):
+            return
+        blocked = connection.execute(
+            text(
+                "SELECT 1 FROM control.recovery_delivery_changes c "
+                "JOIN control.inbox i ON i.receipt_id=c.row_id "
+                "WHERE c.family='inbox' AND c.terminal_receipt IS NULL "
+                "AND i.principal_id=:principal "
+                "AND c.capsule->'after'->'queue'->>'delta'='-1' LIMIT 1"
+            ),
+            {"principal": principal},
+        ).scalar_one_or_none()
+        if blocked is not None:
+            raise ServiceFault("journal_capture_pending")
 
     def _owned_delivery(
         self,
