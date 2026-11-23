@@ -30,7 +30,7 @@ from uuid import UUID
 
 import rfc8785
 from pydantic import ValidationError
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
@@ -417,14 +417,7 @@ class DeliveryStore:
             .one_or_none()
         )
         if existing is not None:
-            if existing["body_sha256"] != digest:
-                raise ServiceFault("conflict", 409)
-            if not safety:
-                self.store.require_quota_publication(connection)
-                # A safety redelivery is checked after commit instead: raising
-                # inside its savepoint would be mistaken for a capture outage.
-                self.require_receipt_evidence(connection, existing["receipt_id"])
-            return dict(existing["receipt"])
+            return self._redelivered(connection, existing, digest, safety=safety)
         receipt_id = UUID(
             self.admission(connection, identity, channel, source, external_id, digest).key
         )
@@ -445,25 +438,17 @@ class DeliveryStore:
                 "WHERE singleton RETURNING receipt_sequence"
             )
         ).scalar_one()
-        if channel == "event":
-            receipt: dict[str, Any] = {
-                "receiptId": str(receipt_id),
-                "eventRef": {"sourceId": source, "eventId": external_id},
-                "typeRef": body["typeRef"],
-                "bodySha256": digest,
-                "receivedAt": now,
-                "receiptSequence": sequence,
-                "processingState": "pending",
-            }
-        else:
-            receipt = {
-                "receiptId": str(receipt_id),
-                "commandId": external_id,
-                "bodySha256": digest,
-                "recordedAt": now,
-                "state": "recorded",
-                "statusPath": f"/v1/agents/{identity.receiver_id}/receipts/{external_id}",
-            }
+        receipt = self._receipt_document(
+            channel,
+            receipt_id,
+            source,
+            external_id,
+            body,
+            digest,
+            recorded_at=now,
+            sequence=sequence,
+            receiver_id=identity.receiver_id,
+        )
         metadata: dict[str, Any] = {
             **key,
             "principal": str(identity.principal_id),
@@ -475,29 +460,7 @@ class DeliveryStore:
         if not safety:
             self._require_published_releases(connection, identity.principal_id)
             reserve_queue(connection, identity.principal_id, "inbox")
-        history_until = pin_history(
-            connection, collected, self.store.settings.history_retention_seconds
-        )
-        if channel == "event" and body.get("expiresAt"):
-            history_until = min(history_until, datetime.fromisoformat(body["expiresAt"]))
-        if channel == "message" and body["kind"] == "work.request":
-            source_until = connection.execute(
-                text(
-                    "SELECT delete_by FROM control.work_requests WHERE requester_id=:sender "
-                    "AND request_id=:request"
-                ),
-                {
-                    "sender": UUID(body["senderAgentId"]),
-                    "request": UUID(body["payload"]["requestId"]),
-                },
-            ).scalar_one()
-            history_until = min(history_until, source_until)
-        elif channel == "message" and body["kind"] == "task.input":
-            source_until = connection.execute(
-                text("SELECT input_delete_by FROM control.work_tasks WHERE task_id=:task"),
-                {"task": UUID(body["payload"]["taskRef"]["taskId"])},
-            ).scalar_one()
-            history_until = min(history_until, source_until)
+        history_until = self._history_bound(connection, channel, body, collected)
         first_until = complete_record(
             self.store, connection, "inbox", str(receipt_id), encoded, metadata, until=history_until
         )
@@ -534,6 +497,108 @@ class DeliveryStore:
             self.save_receipt(connection, delivery, receipt_id, safety=False)
         connection.execute(text("SELECT pg_notify('mycelial_delivery','')"))
         return receipt
+
+    def _redelivered(
+        self,
+        connection: Connection,
+        existing: RowMapping,
+        digest: str,
+        *,
+        safety: bool,
+    ) -> dict[str, Any]:
+        """Return the original receipt of a redelivery (V4), never a new one.
+
+        A different body under the same identity is a conflict (409). An
+        ordinary redelivery first requires published quota evidence and the
+        receipt's own delivery evidence (``require_receipt_evidence``), so a
+        deduplicated return never acknowledges an unproven receipt. A safety
+        redelivery is checked after commit instead: raising inside its
+        savepoint would be mistaken for a capture outage (decision 35).
+        """
+        if existing["body_sha256"] != digest:
+            raise ServiceFault("conflict", 409)
+        if not safety:
+            self.store.require_quota_publication(connection)
+            self.require_receipt_evidence(connection, existing["receipt_id"])
+        return dict(existing["receipt"])
+
+    @staticmethod
+    def _receipt_document(
+        channel: Literal["event", "message"],
+        receipt_id: UUID,
+        source: str,
+        external_id: str,
+        body: dict[str, Any],
+        digest: str,
+        *,
+        recorded_at: str,
+        sequence: int,
+        receiver_id: UUID,
+    ) -> dict[str, Any]:
+        """Build the public receipt stored on the inbox row and returned to the caller.
+
+        Event receipts carry the event identity, type and receipt sequence;
+        message receipts carry the command identity and the status path. This
+        is the caller-facing document only: delivery capture records never hold
+        ``statusPath`` or publisher strings (decision 12).
+        """
+        if channel == "event":
+            return {
+                "receiptId": str(receipt_id),
+                "eventRef": {"sourceId": source, "eventId": external_id},
+                "typeRef": body["typeRef"],
+                "bodySha256": digest,
+                "receivedAt": recorded_at,
+                "receiptSequence": sequence,
+                "processingState": "pending",
+            }
+        return {
+            "receiptId": str(receipt_id),
+            "commandId": external_id,
+            "bodySha256": digest,
+            "recordedAt": recorded_at,
+            "state": "recorded",
+            "statusPath": f"/v1/agents/{receiver_id}/receipts/{external_id}",
+        }
+
+    def _history_bound(
+        self,
+        connection: Connection,
+        channel: Literal["event", "message"],
+        body: dict[str, Any],
+        collected: datetime,
+    ) -> datetime:
+        """Return the earliest time the receipt's history may be kept until.
+
+        The configured history retention is pinned first. An event's
+        ``expiresAt``, a ``work.request``'s request ``delete_by`` and a
+        ``task.input``'s ``input_delete_by`` can only shorten it, so a receipt
+        never outlives the content it refers to.
+        """
+        history_until = pin_history(
+            connection, collected, self.store.settings.history_retention_seconds
+        )
+        if channel == "event" and body.get("expiresAt"):
+            history_until = min(history_until, datetime.fromisoformat(body["expiresAt"]))
+        if channel == "message" and body["kind"] == "work.request":
+            source_until = connection.execute(
+                text(
+                    "SELECT delete_by FROM control.work_requests WHERE requester_id=:sender "
+                    "AND request_id=:request"
+                ),
+                {
+                    "sender": UUID(body["senderAgentId"]),
+                    "request": UUID(body["payload"]["requestId"]),
+                },
+            ).scalar_one()
+            history_until = min(history_until, source_until)
+        elif channel == "message" and body["kind"] == "task.input":
+            source_until = connection.execute(
+                text("SELECT input_delete_by FROM control.work_tasks WHERE task_id=:task"),
+                {"task": UUID(body["payload"]["taskRef"]["taskId"])},
+            ).scalar_one()
+            history_until = min(history_until, source_until)
+        return history_until
 
     def _require_published_releases(self, connection: Connection, principal: UUID) -> None:
         """Refuse a new inbox slot while a release of this publisher lacks its terminal.
