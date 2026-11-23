@@ -1,7 +1,7 @@
 # 48: Complete delivery recovery capture
 
 Type: task
-Status: in-progress
+Status: done
 Blocked by: 31
 Milestone: M5
 PR: [#52](https://github.com/pedrodcp/mycelial-maf/pull/52)
@@ -31,7 +31,7 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 - [x] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
 - [x] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
-- [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
+- [ ] (Deferred to [63](63-delivery-installed-fault-proofs.md)) Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
 - [x] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
 - [x] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
 - [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
@@ -51,6 +51,16 @@ passed. Existing source specification requirements remain authoritative.
 - [Implementation and operations](../../framework/implementation-and-operations.md).
 - [Traceability](../../framework/traceability.json).
 - [Independent recovery evidence ADR](../../../docs/adr/0002-independent-recovery-evidence.md).
+
+## Answer
+
+Merged in PR #52. Every delivery matrix row (V1–V5, P1–P4, D1–D5, Q1–Q5,
+X1–X5) is captured at its owner under decisions 1–44, and every row has unit
+proofs. The installed PostgreSQL/Keycloak cases pass for receive, coordinator,
+ingest and requester ([validation record](../48-validation.md)). The proofs
+that are still unit only move to ticket
+[63](63-delivery-installed-fault-proofs.md). Relay storage reclaim is ticket
+[62](62-capture-relay-storage-reclaim.md). Restored work stays quarantined.
 
 ## Comments
 
@@ -78,3 +88,4 @@ passed. Existing source specification requirements remain authoritative.
   3 and 5 stay open until the installed [validation record](../48-validation.md)
   lands. Status stays `ready-for-agent` until merge.
 - 2026-11-23: Installed validation recorded in [48-validation.md](../48-validation.md) on image `sha256:de93d10b…`. Installed finding D-1 is resolved by matrix decision 44 (no `src` change; ticket 49 comment added). Exit criterion 5 is met: the checks, the Standards/Spec review and the source inventory links are recorded. Exit criterion 3 stays open: these proofs are unit only, because no installed fault seam or fixture exists for them: V1 peer event and concurrent last-publisher slot, V2 lost 202 reply, V3 `task.cancel` during an outage, the after-gap receipt of decision 20, X1 restart mid-sweep, Q2 deletion report, Q3/Q4 lost stop-send reply and X4 restore. These remaining failures are not caused by ticket 48: approved-action ×3 (a ticket 41 harness gap that also fails on the ticket 47 image), `test_work_postgres.py` ×7 (15 s acceptance windows on this host) and the delivery owner-event case (no native credential store in the container). The installed runs used Docker in the cloud session container, not the `mycelial-qualification` Lima VM.
+- 2026-11-23: Closed as `done` by the user's choice after PR #52. Exit criterion 3 is deferred to ticket [63](63-delivery-installed-fault-proofs.md).

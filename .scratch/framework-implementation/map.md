@@ -100,7 +100,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [45: Complete the remaining action capture](issues/45-recovery-action-capture.md) | M5 |31 | done |
 | [46: Complete the remaining child-task capture](issues/46-recovery-child-capture.md) | M5 |31 | done |
 | [47: Complete the remaining session capture](issues/47-recovery-session-capture.md) | M5 |31 | done |
-| [48: Complete delivery recovery capture](issues/48-recovery-delivery-capture.md) | M5 |31 | in-progress |
+| [48: Complete delivery recovery capture](issues/48-recovery-delivery-capture.md) | M5 |31 | done |
 | [49: Link capture epochs and reconcile restored state](issues/49-recovery-epoch-linkage-and-reconciliation.md) | M5 |31,41–48 | ready-for-agent |
 | [50: Enable proven-safe fresh work after restore](issues/50-proven-safe-restore-reenablement.md) | M5 |31,41–49 | ready-for-agent |
 | [51: Run locked expand/backfill/contract schema migrations](issues/51-locked-schema-migrations.md) | M6 | 32 | ready-for-agent |
@@ -115,6 +115,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [60: Bound children_state lock work during child confirmation](issues/60-bound-child-confirmation-lock-work.md) | M5 | None | ready-for-agent |
 | [61: Capture the retention changes to saved checkpoints](issues/61-checkpoint-retention-capture.md) | M5 | [47](issues/47-recovery-session-capture.md) | needs-triage |
 | [62: Reclaim the control storage held by published capture relays](issues/62-capture-relay-storage-reclaim.md) | M5 | [48](issues/48-recovery-delivery-capture.md) | ready-for-agent |
+| [63: Add the installed delivery proofs that are unit only](issues/63-delivery-installed-fault-proofs.md) | M5 | [48](issues/48-recovery-delivery-capture.md) | ready-for-agent |
 
 The recovery split adds no dependency edges to original32–40; the explicitly
 approved artifact/application blockers 54, 55, 58 and 59 are listed above.
