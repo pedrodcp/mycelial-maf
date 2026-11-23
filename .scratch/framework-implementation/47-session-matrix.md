@@ -278,6 +278,9 @@ Recorded under the user's direction to proceed with the recommended option.
     `control.worker_checkpoints`, `worker_history`, `recovery_decisions` or
     `worker_evidence`, and the runtime role has no `DELETE`, `TRUNCATE` or
     `ALL` on them. Payload cleanup deletes only `payload.worker_checkpoints`.
+    Review C-2 later added one trigger: `worker_history` is append-only
+    (`retain_worker_history`), because after K1 the old relays name only the
+    archived row. The other three tables stay enforced by tests and grants.
 
 22. Decision 22 (WP2, K1): K1 reserves its plan without a `proposal`. An exact
     retry after interrupted SQL re-reserves the identical plan (same key
@@ -407,6 +410,39 @@ Installed-run decisions (coordinator run of the Docker cases), from 50:
   holds the producer profile and the custody socket. Handing the host either
   one would bypass the custody separation that the cases are meant to prove.
   This answers WP2's open question.
+
+Code review decisions (`reviews/47-code-review.md`), from 52:
+
+- Decision 52 (review C-1): an exact retry after interrupted owning SQL may
+  find its change key already reserved with a plan whose only difference is
+  the agent-wide `work_capacity` counters (`before.capacity` or K1's
+  `continuation.beforeCapacity`), because other jobs moved them meanwhile.
+  `SessionCapture.prepare` then reads the retained transaction and reuses its
+  plan and intent receipt, only if the transaction is still pending, has no
+  proposal, and equals the new plan in every other field. The job, session,
+  task and chain facts are job-local and must hold exactly; any other
+  difference stays `journal_conflict` (an ordinary change is refused, a
+  mandatory one records its gap). `save` then records the retained plan's
+  counters plus this attempt's own capacity delta (after minus the counters
+  observed under the owner lock), and `validate_completion` checks that delta
+  against the operation rule, so an interruption still moves nothing and a
+  stop still releases exactly one hold. The recorded counters are those the
+  intent observed with this change applied; they don't claim the current
+  aggregate, and nothing chains capacity between records. Reason: this keeps
+  exact-retry identity (one key, one intent per transition) without a sticky
+  gap or a permanent 409 caused by unrelated jobs. Rebinding to job-local
+  facts only would change every job-channel binding.
+- Decision 53 (review C-3): `CheckpointState` gains an optional
+  `handlerSha256`, omitted when unset, so earlier canonical bytes are
+  unchanged. The W2 producer binds the handler registration digest it saved
+  under (`CheckpointSnapshot.handler_sha256`, the same digest a ticket 31
+  creation binds). `checkpoint_creation` reports it for a W2 creation, and
+  K1 (`CheckpointLaunch.continuation`) requires a handler digest from both
+  creation kinds and refuses `checkpoint_incompatible` when it is missing or
+  differs from the current registration. Ticket 31 behaviour is unchanged
+  (its creation always binds the digest). Inherited limits are not added:
+  ticket 31's K1 checks only the handler digest; ticket 31 checks inherited
+  limits at checkpoint creation, which W2 doesn't change.
 
 ## Work packages
 

@@ -251,7 +251,18 @@ change applies to an existing job row, so gaps are bounded by those rows.
 `MAX_PENDING_RELAYS` (4,096) bounds unpublished relays for ordinary changes
 only. `MAX_HISTORY_SUBJECTS` (1,024) and `MAX_HISTORY_RELAYS` (4,096) bound a
 dependent history scan. A larger scan is denied, never truncated. Background
-publication handles 16 relays per batch.
+publication handles 16 relays per batch and up to 16 batches per poll. Each
+batch starts after the last relay of the previous one, so relays that keep
+failing don't block later relays.
+
+A decision close without stop evidence (D3), including a D2 close that lost
+custody, keeps its decision slot occupied while its gap exists. Only a
+reconciled close with launcher evidence (D4) frees the slot, and D4 is refused
+while the gap exists, so the slot stays held until ticket 49 reconciles the
+gap. There are at most two decision slots, so two such gaps make every new
+decision fail with `busy` (429). Restoring custody doesn't clear the gaps. If
+decisions keep failing with `busy` after a custody outage, check
+`control.recovery_session_gaps` for `decision_jobs` rows.
 
 Migration `0080_session_changes` (after `0079_child_changes`) adds
 `control.recovery_session_changes` and `control.recovery_session_gaps`. A
@@ -270,6 +281,8 @@ existed. Triggers keep the same guarantees:
   `worker_jobs` can't be truncated.
 - A job ID changes only after the old row is archived, identical, in
   `worker_history` with a `stopped` job and a `revoked` session.
+- `worker_history` is append-only. A row can't be updated or deleted, and the
+  table can't be truncated, because the old relays then name only the archive.
 
 Control archives use table set `control-v80`.
 

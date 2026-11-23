@@ -44,7 +44,7 @@ Criteria 2–6 are left unticked, which is correct: criteria 3 and 5 are open.
 | S-2 | P2 | CONFIRMED | `31-source-coverage.md:90`; issue 47; `map.md:107` | The inventory `session` row still says checkpoint continuation is denied. The issue cites decisions 1–13 only. Status is still `ready-for-agent`. | RESOLUTION_S2 |
 | S-3 | P2 | CONFIRMED | `47-session-matrix.md:38-48`; `47-validation.md` | No row × proof map. I1, I4, I5, I6, W5 and D5 have no installed case; many S/R/C/L proofs are unit-only. | RESOLUTION_S3 |
 | S-4 | P3 | CONFIRMED | `47-validation.md` | mypy rerun after `e797a9e` not logged; pytest time 50.81 s vs 59.26 s in the snapshot log; five legacy cases predate fixture fix `0f9fd9f`. | RESOLUTION_S4 |
-| S-5 | P3 | CONFIRMED | `recovery_session_changes.py` `_latest_row`, `_validate_relay`; `recovery_session_change_types.py` `_validate_*` | Security-relevant validators have no docstrings. | RESOLUTION_S5 |
+| S-5 | P3 | CONFIRMED | `recovery_session_changes.py` `_latest_row`, `_validate_relay`; `recovery_session_change_types.py` `_validate_*` | Security-relevant validators have no docstrings. | Fixed: `_latest_row`, `_validate_relay`, `_load`, `_load_exact`, `_validate_channel`, `_validate_checkpoint` and `_validate_decision` have docstrings saying what they authenticate or refuse. |
 | S-6 | P3 | PLAUSIBLE | `services.md` retained checkpoints; issue 61 | Until removal, restore keeps the longer captured bound; the docs do not say this relies on quarantine. | Fixed: `services.md` says the captured bound relies on quarantine and names ticket 61. |
 
 ## Checked and not raised
