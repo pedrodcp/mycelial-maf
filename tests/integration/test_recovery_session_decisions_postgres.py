@@ -124,7 +124,10 @@ def _start_session_custodian(
     registry = journal.read_registry()
     registry["registryRevision"] += 1
     for source in registry["authorities"][0]["sources"]:
-        source["scopes"] = list(scopes) if source["role"] == "producer" else ["fencing", *scopes]
+        # The registry requires each scope list to be sorted and unique.
+        source["scopes"] = sorted(
+            set(scopes) if source["role"] == "producer" else {"fencing", *scopes}
+        )
     journal.replace_registry(registry)
     journal.start_custodian()
 

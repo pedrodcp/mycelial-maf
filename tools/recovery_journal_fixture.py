@@ -61,14 +61,22 @@ if fault == 'terminal_rename':
 
     os.replace = interrupt_terminal
 elif fault == 'session_reserve_exit':
+    from mycelial.services.recovery_journal import SessionChangeIntent
     from mycelial.services.recovery_journal_custodian import JournalCustodian
 
-    def lose_custody(*args, **kwargs):
-        # A genuine custody outage at an exact point: the daemon dies on the
-        # first session-change reservation, before anything becomes durable.
-        os._exit(9)
+    execute = JournalCustodian._execute
 
-    JournalCustodian._session_chain = lose_custody
+    def lose_custody(self, request, source, ledger):
+        # A genuine custody outage at an exact point: the daemon dies on the
+        # first live session-change reservation, before anything is durable.
+        # Startup ledger replay of earlier session changes is unaffected.
+        if getattr(request, 'operation', None) == 'reserve' and isinstance(
+            getattr(request, 'intent', None), SessionChangeIntent
+        ):
+            os._exit(9)
+        return execute(self, request, source, ledger)
+
+    JournalCustodian._execute = lose_custody
 elif fault:
     from mycelial.services.recovery_journal_custodian import JournalCustodian
     from mycelial.services.settings import ServiceFault
