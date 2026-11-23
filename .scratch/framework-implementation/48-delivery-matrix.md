@@ -153,8 +153,10 @@ work here is the guards and installed cases.
   Mandatory V3/P3 use the safety charge, which records a quota gap when
   accounting custody is down, as in ticket 47 decision 54.
 - Releases (P1, P2, P3, D3, V2) change no storage bytes, so they have no quota
-  relay. A failed, lost or uncertain send never refunds a queue slot or quota
-  (X5, spec A56).
+  relay. Corrected by decision 40: the release itself still moves no bytes,
+  but the transaction's own relay charge (`RELAY_BYTES`) commits a ticket 44
+  storage change, and the capsule names it. A failed, lost or uncertain send
+  never refunds a queue slot or quota (X5, spec A56).
 
 ## Finished evidence retained, not redone
 
@@ -323,6 +325,10 @@ option, recorded under the same direction.
 22. Recommended: gaps and the enrollment are immutable by trigger, every new
     table refuses `TRUNCATE`, and startup refuses a runtime role holding
     `DELETE`, `UPDATE` (other than `terminal_receipt`) or `TRUNCATE` on them.
+    Startup checks the table-level grant and the column-level grant of every
+    column (`pg_attribute`) of the three tables; the relay's
+    `terminal_receipt` is the only `UPDATE` allowed (Standards/Spec review
+    S-5, 2026-11-23; the first probe checked only `capsule`).
     Reason: least privilege plus defence in depth against a mis-granted role.
 23. Recommended: an ordinary change with a `before` state must extend the
     row's published head (`before` equal to its recorded `after`,
@@ -496,6 +502,19 @@ safer option, under the same direction.
     (needs-triage) owns compaction and reclaim. Reason: changing the charge
     would weaken the storage bound on published relays, and reclaiming needs
     a design that keeps restore fail-closed.
+43. Decided by the coordinator under the user's "go with your
+    recommendation" rule (Standards/Spec review S-2, 2026-11-23): ticket 48
+    adds no per-publisher bound on relay bytes. Relays stay charged to the
+    shared control budget (`charge`, never `charge_publisher`). Known risk:
+    an authenticated peer within its delivery limits can exhaust the shared
+    control budget permanently and block ordinary work for every principal,
+    the owner included. Issue 62 records the risk and the full list of
+    relay families. Issue 62, or a per-publisher bound it designs, must be
+    resolved before tickets 37 (hostile input and isolation), 38 (50-agent
+    workload) and 39 (two-hour soak) can pass. `services.md` documents the
+    risk. Reason: a per-publisher bound changes the frozen design and every
+    other relay family shares the same charge, so it belongs in the reclaim
+    design rather than in one family.
 
 ### Resolved decision for the user
 

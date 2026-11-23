@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-23: Cannot pass until [issue 62](62-capture-relay-storage-reclaim.md) (relay storage reclaim, or a per-publisher relay bound) is resolved; see its "Blocks" note and ticket 48 matrix decision 43. Status and `Blocked by` unchanged.

@@ -1451,6 +1451,53 @@ def test_schema_81_is_the_single_head_and_classifies_only_the_new_relay_tables()
         migration.downgrade()
 
 
+def test_startup_probe_refuses_every_delivery_update_grant_but_terminal_receipt() -> None:
+    """S-5: the startup probe checks table-level and every column-level UPDATE.
+
+    ``has_table_privilege(..., 'UPDATE')`` misses a column-level grant, so the
+    probe must enumerate every live column of the three delivery tables and
+    allow only the relay's ``terminal_receipt``. The SQL itself was run against
+    PostgreSQL 16 (see the Standards/Spec review, S-5); this test pins its shape
+    and that ``check_ready`` executes it.
+    """
+    import inspect
+    import re
+
+    from mycelial.services import store
+
+    probe = " ".join(store.DELIVERY_EVIDENCE_PRIVILEGE_PROBE.split())
+    tables = ("changes", "gaps", "enrollment")
+    for table in tables:
+        # Table-level UPDATE, DELETE and TRUNCATE are refused on every table.
+        assert (
+            f"NOT has_table_privilege(current_user, 'control.recovery_delivery_{table}',"
+            "'UPDATE,DELETE,TRUNCATE')"
+        ) in probe
+    # Every live column of the three tables is probed for a column-level grant.
+    enumerated = re.search(r"a\.attrelid IN \((.*?)\)", probe)
+    assert enumerated is not None
+    assert {
+        name.strip().strip("'").removesuffix("'::regclass")
+        for name in enumerated.group(1).split(",")
+    } == {f"control.recovery_delivery_{table}" for table in tables}
+    assert "a.attnum > 0 AND NOT a.attisdropped" in probe
+    assert "has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')" in probe
+    # The only exempt column is the relay terminal, and the role must hold it.
+    assert probe.count("a.attname =") == 1
+    assert (
+        "a.attrelid = 'control.recovery_delivery_changes'::regclass "
+        "AND a.attname = 'terminal_receipt'"
+    ) in probe
+    assert probe.startswith(
+        "SELECT has_column_privilege(current_user, "
+        "'control.recovery_delivery_changes','terminal_receipt','UPDATE')"
+    )
+    source = inspect.getsource(store.ControlStore.check_ready)
+    assert "text(DELIVERY_EVIDENCE_PRIVILEGE_PROBE)" in source
+    # The narrower capsule-only probe is gone from startup.
+    assert "'control.recovery_delivery_changes','capsule','UPDATE'" not in " ".join(source.split())
+
+
 def test_runtime_role_never_gets_delete_update_or_truncate_on_delivery_evidence() -> None:
     from mycelial.services.operator import grant_runtime
 
