@@ -499,3 +499,42 @@ def test_x1_legacy_rows_are_adopted_once_then_processed_and_dispatched() -> None
         assert [r[1] for r in relays(h, "send_recorded")] == [True]
         assert len(records(h, "delivery_adopted")) == 3
         assert PAYLOAD not in json.dumps(records(h, "delivery_adopted"))
+
+
+# -- Least privilege on delivery evidence (decision 22) ----------------------------
+
+
+def test_runtime_role_with_update_on_relay_identity_is_refused_by_check_ready() -> None:
+    from psycopg import sql
+
+    from mycelial.services.database import DatabasePools
+    from mycelial.services.settings import ServiceFault
+    from mycelial.services.store import ControlStore
+
+    with _harness("delivery_privilege_probe") as h:
+        pools = DatabasePools(h.settings.database, "agent")
+        store = ControlStore(pools, h.settings)
+        grant = sql.SQL("GRANT UPDATE(row_id) ON control.recovery_delivery_changes TO {}").format(
+            sql.Identifier(h.settings.database.role)
+        )
+        revoke = sql.SQL(
+            "REVOKE UPDATE(row_id) ON control.recovery_delivery_changes FROM {}"
+        ).format(sql.Identifier(h.settings.database.role))
+        try:
+            store.check_ready()
+            with h.operator.begin() as connection:
+                connection.exec_driver_sql(grant.as_string(None))
+            # Only ``terminal_receipt`` may be updated; any other relay column
+            # (here the SQL row identity) fails the evidence grant probe, which
+            # ``check_ready`` reports with the other relay grants.
+            with pytest.raises(ServiceFault, match="runtime_database_grants_missing"):
+                store.check_ready()
+        finally:
+            with h.operator.begin() as connection:
+                connection.exec_driver_sql(revoke.as_string(None))
+            pools.close()
+        store = ControlStore(DatabasePools(h.settings.database, "agent"), h.settings)
+        try:
+            store.check_ready()
+        finally:
+            store.pools.close()
