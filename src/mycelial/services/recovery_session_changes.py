@@ -47,7 +47,9 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_session_change_types import (
+    CapacityFacts,
     ContinuationFacts,
+    JobChannelState,
     JobRootLink,
     SessionChangePlan,
     SessionFamily,
@@ -81,6 +83,9 @@ MAX_PENDING_RELAYS = 4096
 MAX_HISTORY_RELAYS = 4096
 MAX_HISTORY_SUBJECTS = 1024
 MAX_PUBLICATION_BATCH = 16
+# ``publish_due`` pages past relays that keep failing, by ordinal, so a stuck
+# prefix never blocks later relays. At most this many pages run per call.
+MAX_PUBLICATION_PAGES = 16
 CUSTODY_SECONDS = 0.75
 PUBLICATION_SECONDS = 5.0
 
@@ -94,12 +99,19 @@ def _transaction(profile: WorkCaptureProfile, plan: SessionChangePlan) -> str:
 
 @dataclass(frozen=True)
 class PreparedSession:
-    """Keep the authenticated intent or the explicitly unresolved mandatory change."""
+    """Keep the authenticated intent or the explicitly unresolved mandatory change.
+
+    ``observed_capacity`` is set only when ``plan`` is a retained plan recovered
+    for an exact retry whose aggregate capacity counters moved (decision 52).
+    It holds the counters this attempt observed under its owner lock, so
+    ``save`` can carry over only the change's own capacity delta.
+    """
 
     plan: SessionChangePlan
     profile: WorkCaptureProfile | None
     receipt: AppendReceipt | None
     mandatory: bool
+    observed_capacity: CapacityFacts | None = None
 
     @property
     def key(self) -> UUID:
@@ -240,6 +252,7 @@ class SessionCapture:
             self._validate_relay(latest, profile)
 
     def _latest_row(self, connection: Connection, family: SessionFamily, subject: UUID) -> Any:
+        """Return the newest relay row of one owning row, unauthenticated (callers validate it)."""
         return (
             connection.execute(
                 text(f"""
@@ -408,6 +421,11 @@ class SessionCapture:
         refused when custody is unavailable, when its row has a pending change
         or gap, or at ``MAX_PENDING_RELAYS``; the legacy state stays unchanged.
         ``None`` means capture is inactive and the owner keeps legacy behaviour.
+
+        A mandatory change runs its reads and its reservation inside a
+        savepoint: a database error there rolls back only the savepoint, so the
+        owner can still commit the restriction with its gap instead of losing
+        the whole transaction.
         """
         if not self.active(connection):
             return None
@@ -430,33 +448,51 @@ class SessionCapture:
         except ValidationError:
             raise ServiceFault("journal_invalid_request", 400) from None
         try:
-            if time.monotonic() >= custody_deadline:
-                raise ServiceFault("journal_unavailable")
-            if not mandatory:
-                self.require(connection, plan.family, subject)
-                # Only ordinary work is refused at capacity. A mandatory change
-                # skips this check so a capacity refusal can never mint a gap.
-                if self._pending_count(connection) >= MAX_PENDING_RELAYS:
-                    raise ServiceFault("journal_capacity_exceeded", 429)
-            profile = self._profile(connection, enrolled=True)
-            intent = SessionChangeIntent(
-                transactionId=_transaction(profile, plan),
-                bindingSha256=session_change_binding(plan),
-                scopes=plan.scopes,
-                entities=session_change_entities(plan),
-                plan=plan,
-            )
-            with JournalClient(profile.path, deadline=custody_deadline) as client:
-                if proposal is not None:
-                    original = self._original_proposal(client, intent)
-                    if original is not None:
-                        return PreparedSession(original[0], profile, original[1], mandatory)
-                receipt = client.reserve_session_change(intent)
-            return PreparedSession(plan, profile, receipt, mandatory)
+            with connection.begin_nested() if mandatory else nullcontext():
+                return self._reserve(connection, plan, custody_deadline)
         except ServiceFault, OSError, SQLAlchemyError:
             if not mandatory:
                 raise
             return PreparedSession(plan, None, None, True)
+
+    def _reserve(
+        self, connection: Connection, plan: SessionChangePlan, custody_deadline: float
+    ) -> PreparedSession:
+        """Check the row and reserve the intent; every failure propagates to ``prepare``."""
+        mandatory, subject, proposal = plan.mandatory, UUID(plan.subjectId), plan.proposal
+        if time.monotonic() >= custody_deadline:
+            raise ServiceFault("journal_unavailable")
+        if not mandatory:
+            self.require(connection, plan.family, subject)
+            # Only ordinary work is refused at capacity. A mandatory change
+            # skips this check so a capacity refusal can never mint a gap.
+            if self._pending_count(connection) >= MAX_PENDING_RELAYS:
+                raise ServiceFault("journal_capacity_exceeded", 429)
+        profile = self._profile(connection, enrolled=True)
+        intent = SessionChangeIntent(
+            transactionId=_transaction(profile, plan),
+            bindingSha256=session_change_binding(plan),
+            scopes=plan.scopes,
+            entities=session_change_entities(plan),
+            plan=plan,
+        )
+        with JournalClient(profile.path, deadline=custody_deadline) as client:
+            if proposal is not None:
+                original = self._original_proposal(client, intent)
+                if original is not None:
+                    return PreparedSession(original[0], profile, original[1], mandatory)
+            try:
+                receipt = client.reserve_session_change(intent)
+            except ServiceFault as error:
+                if error.code != "journal_conflict":
+                    raise
+                # Decision 52: an exact retry whose only difference is the
+                # agent-wide capacity counters reuses its retained intent.
+                retained = self._retained_retry(client, intent)
+                return PreparedSession(
+                    retained[0], profile, retained[1], mandatory, _observed_capacity(plan)
+                )
+        return PreparedSession(plan, profile, receipt, mandatory)
 
     @staticmethod
     def _pending_count(connection: Connection) -> int:
@@ -492,6 +528,44 @@ class SessionCapture:
             raise ServiceFault("journal_conflict", 409)
         return retained.sessionPlan, retained.intentReceipt
 
+    @staticmethod
+    def _retained_retry(
+        client: JournalClient, intent: SessionChangeIntent
+    ) -> tuple[SessionChangePlan, AppendReceipt]:
+        """Recover the pending plan of an exact retry whose capacity counters moved.
+
+        A change key is fixed by the job, generation and session (or the
+        consumed checkpoint), but the signed before state also holds the
+        agent-wide ``work_capacity`` counters, which other jobs may move after a
+        failed owning SQL attempt. The retained plan is reused only when it is
+        still pending and equals the new plan in every other field: the job,
+        session, task and chain facts are job-local and must hold exactly.
+        Anything else stays ``journal_conflict`` (fail closed: an ordinary
+        change is refused and a mandatory one records its gap).
+        """
+        conflict = ServiceFault("journal_conflict", 409)
+        if _observed_capacity(intent.plan) is None:
+            raise conflict
+        try:
+            retained = client.read_transaction(intent.transactionId)
+        except ServiceFault as error:
+            if error.code == "journal_not_found":
+                raise conflict from None
+            raise
+        if (
+            not isinstance(retained, TransactionState)
+            or retained.state != "pending"
+            or retained.terminalReceipt is not None
+            or retained.sessionPlan is None
+            or retained.sessionPlan.proposal is not None
+            or _observed_capacity(retained.sessionPlan) is None
+            or _without_capacity(retained.sessionPlan) != _without_capacity(intent.plan)
+            or retained.intentReceipt.transactionId != intent.transactionId
+            or retained.intentReceipt.bindingSha256 != session_change_binding(retained.sessionPlan)
+        ):
+            raise conflict
+        return retained.sessionPlan, retained.intentReceipt
+
     def retain_gap(
         self, connection: Connection, family: SessionFamily, subject: UUID, key: UUID
     ) -> None:
@@ -513,6 +587,8 @@ class SessionCapture:
         plan, profile, receipt = prepared.plan, prepared.profile, prepared.receipt
         subject, key = UUID(plan.subjectId), UUID(plan.changeId)
         try:
+            if prepared.observed_capacity is not None:
+                after = _rebased_after(plan, prepared.observed_capacity, after)
             # Validate even an unresolved mandatory result so a gap cannot hide
             # a regressing or capacity-releasing change behind "mandatory".
             plan.validate_completion(after)
@@ -553,6 +629,14 @@ class SessionCapture:
 
     @staticmethod
     def _validate_relay(row: Any, profile: WorkCaptureProfile) -> SessionRelay:
+        """Authenticate a relay row's receipts, profile, identity and binding, or deny.
+
+        It refuses (``journal_capture_pending``) a row whose capsule or receipts
+        don't parse, whose receipts aren't signed by the profile's custodian,
+        whose profile, change, family or subject differ from the capsule, whose
+        intent isn't this plan's binding, or whose terminal isn't the commit of
+        that exact intent and capsule.
+        """
         try:
             capsule = SessionChangeCapsule.model_validate(row["capsule"])
             intent = AppendReceipt.model_validate(row["intent_receipt"])
@@ -590,6 +674,7 @@ class SessionCapture:
     def _load(
         self, connection: Connection, key: UUID
     ) -> tuple[WorkCaptureProfile, SessionRelay] | None:
+        """Return the authenticated relay of one change key, or ``None`` if none committed."""
         row = (
             connection.execute(
                 text(f"""
@@ -609,6 +694,7 @@ class SessionCapture:
     def _load_exact(
         self, connection: Connection, key: UUID
     ) -> tuple[WorkCaptureProfile, SessionRelay] | None:
+        """Like ``_load``, but deny a key that committed as a gap instead of a relay."""
         result = self._load(connection, key)
         if (
             result is None
@@ -694,7 +780,12 @@ class SessionCapture:
         A failed key stays pending, so its dependents remain denied, and the
         first failure is re-raised after the rest were attempted.
         """
-        deadline = time.monotonic() + PUBLICATION_SECONDS
+        failure = self._attempt_each(keys, time.monotonic() + PUBLICATION_SECONDS)
+        if failure is not None:
+            raise failure
+
+    def _attempt_each(self, keys: Sequence[UUID], deadline: float) -> ServiceFault | OSError | None:
+        """Attempt every key within one deadline and return the first failure, if any."""
         failure: ServiceFault | OSError | None = None
         for key in keys:
             try:
@@ -702,26 +793,95 @@ class SessionCapture:
             except (ServiceFault, OSError) as error:
                 if failure is None:
                     failure = error
+        return failure
+
+    def publish_due(self) -> None:
+        """Resume source relays after interruption without retrying the source mutation.
+
+        Pending relays are read in ordinal pages of ``MAX_PUBLICATION_BATCH``,
+        each page after the last ordinal of the previous one, so relays that
+        keep failing never block later ones. A call runs at most
+        ``MAX_PUBLICATION_PAGES`` pages, and stops early once a page used its
+        whole publication deadline (custody is slow, so later pages wait for
+        the next poll). Failed relays stay pending and their dependents stay
+        denied; the first failure is re-raised after every page ran.
+        """
+        failure: ServiceFault | OSError | None = None
+        after = 0
+        for _ in range(MAX_PUBLICATION_PAGES):
+            with self.store.pools.control.begin() as connection:
+                if not self.active(connection):
+                    return
+                rows = (
+                    connection.execute(
+                        text("""
+                    SELECT change_id,ordinal FROM control.recovery_session_changes
+                    WHERE terminal_receipt IS NULL AND ordinal > :after
+                    ORDER BY ordinal LIMIT :limit
+                """),
+                        {"after": after, "limit": MAX_PUBLICATION_BATCH},
+                    )
+                    .mappings()
+                    .all()
+                )
+            deadline = time.monotonic() + PUBLICATION_SECONDS
+            error = self._attempt_each([row["change_id"] for row in rows], deadline)
+            if failure is None:
+                failure = error
+            if len(rows) < MAX_PUBLICATION_BATCH or time.monotonic() >= deadline:
+                break
+            after = int(rows[-1]["ordinal"])
         if failure is not None:
             raise failure
 
-    def publish_due(self) -> None:
-        """Resume source relays after interruption without retrying the source mutation."""
-        with self.store.pools.control.begin() as connection:
-            if not self.active(connection):
-                return
-            keys = (
-                connection.execute(
-                    text("""
-                SELECT change_id FROM control.recovery_session_changes
-                WHERE terminal_receipt IS NULL ORDER BY ordinal LIMIT :limit
-            """),
-                    {"limit": MAX_PUBLICATION_BATCH},
-                )
-                .scalars()
-                .all()
-            )
-        self._publish_each(keys)
+
+def _observed_capacity(plan: SessionChangePlan) -> CapacityFacts | None:
+    """Return the aggregate counters a plan binds before its change, if it binds any."""
+    if isinstance(plan.before, JobChannelState):
+        return plan.before.capacity
+    if plan.continuation is not None:
+        return plan.continuation.beforeCapacity
+    return None
+
+
+def _without_capacity(plan: SessionChangePlan) -> dict[str, Any]:
+    """Dump a plan without its agent-wide capacity counters, for the decision 52 match."""
+    data = plan.model_dump(mode="json")
+    before = data.get("before")
+    if isinstance(before, dict):
+        before.pop("capacity", None)
+    continuation = data.get("continuation")
+    if isinstance(continuation, dict):
+        continuation.pop("beforeCapacity", None)
+    return data
+
+
+def _rebased_after(
+    plan: SessionChangePlan, observed: CapacityFacts, after: SessionState
+) -> SessionState:
+    """Carry this change's own capacity delta onto the retained plan's counters.
+
+    ``observed`` and ``after.capacity`` are both read under this attempt's
+    owner lock, so their difference is exactly this change's effect. The
+    recorded after state applies that difference to the counters the retained
+    plan observed, and ``validate_completion`` then checks the delta against
+    the operation rule (an interruption moves nothing, a stop releases exactly
+    one hold). A negative result is refused by the closed counter type.
+    """
+    retained = _observed_capacity(plan)
+    if retained is None or not isinstance(after, JobChannelState):
+        raise ValueError("session_capacity_rebase")
+    shifted = {
+        name: getattr(retained, name) + getattr(after.capacity, name) - getattr(observed, name)
+        for name in ("pending", "running", "returnReserved")
+    }
+    try:
+        capacity = CapacityFacts.model_validate(shifted)
+        return JobChannelState.model_validate(
+            after.model_dump() | {"capacity": capacity.model_dump()}
+        )
+    except ValidationError:
+        raise ValueError("session_capacity_rebase") from None
 
 
 def _generation(state: SessionState) -> int:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, cast
@@ -868,10 +869,15 @@ class _Result:
 @dataclass
 class _Connection:
     statements: list[tuple[str, dict[str, Any] | None]] = field(default_factory=list)
+    savepoints: int = 0
 
     def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> _Result:
         self.statements.append((str(statement), parameters))
         return _Result(0)
+
+    def begin_nested(self) -> contextlib.AbstractContextManager[None]:
+        self.savepoints += 1
+        return contextlib.nullcontext()
 
 
 def _capture(profile: str | None, kind: str = "agent") -> SessionCapture:

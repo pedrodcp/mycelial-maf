@@ -273,6 +273,18 @@ def test_upgrade_replaces_worker_job_foreign_keys_with_the_archive_guard(
                 ).scalar_one()
                 == seeded["job"]
             )
+            # The archive is now the only row the old relays name, so it is
+            # never updated, deleted or truncated away (review C-2).
+            for statement in (
+                "UPDATE control.worker_history SET session=session",
+                "DELETE FROM control.worker_history",
+                "TRUNCATE control.worker_history",
+            ):
+                _refused(
+                    connection,
+                    "captured_worker_history_retained",
+                    lambda statement=statement: connection.execute(text(statement)),
+                )
             # The insert check of the dropped foreign keys is kept: a relay names
             # its task's current job only.
             _refused(

@@ -215,6 +215,17 @@ class World:
 class Connection:
     world: World
 
+    @contextmanager
+    def begin_nested(self) -> Iterator[None]:
+        """Roll back only the savepoint's own effects when its block raises."""
+        state = self.world.snapshot()
+        try:
+            yield
+        except BaseException:
+            self.world.restore(state)
+            self.world.events.append(("savepoint_rollback", None))
+            raise
+
     def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> _Result:
         sql = " ".join(str(statement).split())
         values = parameters or {}
@@ -578,6 +589,37 @@ def test_unrepresentable_facts_or_an_unauthenticated_root_still_restrict(
     workers.interrupted(row["job_id"])
     assert ("worker_jobs", row["job_id"]) in world.gaps and not world.relays
     assert not world.rows[row["job_id"]]["session_active"]
+
+
+def test_a_database_error_before_the_mutation_still_commits_the_batch_with_a_gap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review C-4: a failed read rolls back its savepoint only, never the whole page."""
+    world = World()
+    capture = FakeSession(world)
+    workers = _workers(world, capture)
+    failing, failing_task = _job_rows(uuid4())
+    healthy, healthy_task = _job_rows(uuid4())
+    world.add(failing, failing_task)
+    world.add(healthy, healthy_task)
+    reset = OperationalError("SELECT", {}, Exception("connection reset"))
+
+    def resolve(store: Any, connection: Any, job_id: UUID) -> JobChain:
+        if job_id == failing["job_id"]:
+            raise reset
+        return _chain()
+
+    monkeypatch.setattr(workers_module, "job_root", resolve)
+    workers.interrupted()
+    assert ("savepoint_rollback", None) in world.events
+    assert ("commit", None) in world.events and ("rollback", None) not in world.events
+    # Both channels are revoked in the same committed page; the failed read
+    # falls back to a gap and the other job still gets its relay.
+    assert not world.rows[failing["job_id"]]["session_active"]
+    assert not world.rows[healthy["job_id"]]["session_active"]
+    assert ("worker_jobs", failing["job_id"]) in world.gaps
+    assert ("worker_jobs", healthy["job_id"]) not in world.gaps
+    assert [UUID(plan.subjectId) for plan in _interruptions(capture)] == [healthy["job_id"]]
 
 
 # -- I3: unpublished or uncaptured roots -------------------------------------------

@@ -674,7 +674,9 @@ def test_w2_producer_binds_the_state_byte_count_and_provider_agent(
     )
     root = JobRootLink(origin="job_continued", state="published", recordHash="c" * 64)
     chain = SimpleNamespace(link=lambda: (root, "c" * 64))
-    snapshot = SimpleNamespace(record={"checkpointId": facts.checkpoint}, delete_by=None)
+    snapshot = SimpleNamespace(
+        record={"checkpointId": facts.checkpoint}, delete_by=None, handler_sha256="7" * 64
+    )
     row = {"job_id": UUID(facts.job), "job": {"generation": 2}}
     recovery.ExecutionRecovery._continued_checkpoint(
         cast(Any, owner),
@@ -691,6 +693,8 @@ def test_w2_producer_binds_the_state_byte_count_and_provider_agent(
     assert after.stateBytes == len(content)
     assert after.providerAgentId == facts.agent
     assert after.chargedBytes == CHECKPOINT_CONTROL_BYTES + len(content)
+    # Decision 53: the handler registration K1 must still match is bound too.
+    assert after.handlerSha256 == "7" * 64
     assert charges == [(CHECKPOINT_CONTROL_BYTES, len(content))]
     # The state bytes themselves never enter the record.
     assert content.decode() not in after.model_dump_json()

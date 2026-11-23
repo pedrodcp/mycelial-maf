@@ -918,27 +918,30 @@ class DecisionStore:
         after_row, after = closed(timestamp(datetime.now(UTC)))
         prepared = None
         try:
-            root, parent, deadline = self._lost_link(connection, job_id)
-            prepared = self.store.session.prepare(
-                connection,
-                "decision_lost",
-                job_id,
-                key,
-                decision_job_state(row),
-                root=root,
-                parent_hash=parent,
-                proposal=after,
-                deadline=deadline,
-            )
+            # The chain and profile reads run in a savepoint so a database
+            # error falls back to the gap without aborting the owning close.
+            with connection.begin_nested():
+                root, parent, deadline = self._lost_link(connection, job_id)
+                prepared = self.store.session.prepare(
+                    connection,
+                    "decision_lost",
+                    job_id,
+                    key,
+                    decision_job_state(row),
+                    root=root,
+                    parent_hash=parent,
+                    proposal=after,
+                    deadline=deadline,
+                )
             if prepared is not None and prepared.plan.proposal != after:
                 # Reuse the reserved clock of an interrupted earlier close; a
                 # proposal that still differs is recorded as a gap below.
                 original = prepared.plan.proposal
                 if isinstance(original, DecisionJobState) and original.revokedAt is not None:
                     after_row, after = closed(original.revokedAt)
-        except ServiceFault, ValueError:
-            # A row or chain that cannot be described still commits the
-            # restriction; the gap keeps every dependent use denied.
+        except ServiceFault, SQLAlchemyError, OSError, ValueError:
+            # A row or chain that cannot be described, or a failed read, still
+            # commits the restriction; the gap keeps every dependent use denied.
             prepared = None
         self._write_close(
             connection,

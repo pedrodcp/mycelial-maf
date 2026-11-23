@@ -30,6 +30,7 @@ from uuid import UUID, uuid4, uuid5
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.exc import OperationalError
 
 from mycelial.decisions import DecisionResult
 from mycelial.services import decisions as decisions_module
@@ -780,6 +781,25 @@ def test_d3_unauthenticated_chain_still_commits_with_a_gap(harness: Harness) -> 
     assert h.condition(invocation) == "error"
     assert h.db.jobs[invocation]["job"]["state"] == "lost"
     assert (FAMILY, invocation) in h.db.gaps
+    assert decision_change_key(invocation, "decision_lost") not in h.session.intents
+
+
+def test_d3_database_error_before_the_close_still_commits_with_a_gap(harness: Harness) -> None:
+    """Review C-4: a failed chain read rolls back its savepoint, never the close."""
+    h, invocation = harness, uuid4()
+    reset = OperationalError("SELECT", {}, Exception("connection reset"))
+
+    def chain_unreadable(job: dict[str, Any]) -> None:
+        def chain(connection: Any, family: str, job_id: UUID) -> JobChain | None:
+            raise reset
+
+        vars(h.session)["chain"] = chain
+
+    h.runner.during, h.runner.instance = chain_unreadable, None
+    assert h.condition(invocation) == "error"
+    row = h.db.jobs[invocation]
+    assert row["job"]["state"] == "lost" and row["session"]["state"] == "revoked"
+    assert row["occupied"] and (FAMILY, invocation) in h.db.gaps
     assert decision_change_key(invocation, "decision_lost") not in h.session.intents
 
 

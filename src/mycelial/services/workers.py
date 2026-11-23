@@ -1580,6 +1580,13 @@ class WorkerStore:
         unpublished or uncaptured root without a parent (I3). Facts that the
         closed types cannot represent, or a root that does not authenticate,
         never block the restriction: the change still commits with a gap.
+
+        The capacity, root and profile reads run inside a savepoint, so a
+        database error there falls back to the gap instead of aborting the
+        whole interruption batch. ``active`` stays outside: if the database
+        cannot say whether capture is enrolled, the page rolls back unchanged
+        and the next poll retries, rather than minting a gap on an agent that
+        may not be captured at all.
         """
         capture = self.store.session
         if not capture.active(connection):
@@ -1587,15 +1594,22 @@ class WorkerStore:
         job_id = row["job_id"]
         key = interrupt_key(job_id, row["job"]["generation"], row["session"]["sessionId"])
         try:
-            capacity = capacity_facts(connection)
-            before = job_channel_state(row, task, capacity)
-            root, parent = job_root(self.store, connection, job_id).link()
-            prepared = capture.prepare(
-                connection, "job_interrupted", job_id, key, before, root=root, parent_hash=parent
-            )
-        except ServiceFault, ValueError, KeyError, TypeError:
-            # Unrepresentable legacy facts or an unauthenticated root still
-            # restrict, with the pending proof explicit (fail closed).
+            with connection.begin_nested():
+                capacity = capacity_facts(connection)
+                before = job_channel_state(row, task, capacity)
+                root, parent = job_root(self.store, connection, job_id).link()
+                prepared = capture.prepare(
+                    connection,
+                    "job_interrupted",
+                    job_id,
+                    key,
+                    before,
+                    root=root,
+                    parent_hash=parent,
+                )
+        except ServiceFault, SQLAlchemyError, OSError, ValueError, KeyError, TypeError:
+            # Unrepresentable legacy facts, an unauthenticated root or a failed
+            # read still restrict, with the pending proof explicit (fail closed).
             return _InterruptionStep(job_id, key, None, None)
         if prepared is None:
             return None

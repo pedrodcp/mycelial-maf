@@ -458,7 +458,8 @@ class CheckpointCreation:
     profile_sha256: str
     state_sha256: str
     action_receipt_refs_sha256: str
-    # Only ticket 31's creation binds the handler registration digest.
+    # Ticket 31 always binds the handler registration digest. A W2 creation
+    # binds it from decision 53; ``None`` (a W2 state without it) is refused.
     handler_sha256: str | None
 
 
@@ -516,7 +517,7 @@ def checkpoint_creation(
         profile_sha256=state.profileSha256,
         state_sha256=state.stateSha256,
         action_receipt_refs_sha256=state.actionReceiptRefsSha256,
-        handler_sha256=None,
+        handler_sha256=state.handlerSha256,
     )
 
 

@@ -475,6 +475,8 @@ class ExecutionRecovery:
                 # Decision 40: bind the facts the K4 removal joins exactly.
                 state_bytes=len(content),
                 provider_agent_id=self.store.settings.instance_id,
+                # Decision 53: bind the registration K1 must still match.
+                handler_sha256=snapshot.handler_sha256,
             ),
         )
         return SavedCheckpoint(record, key)
@@ -1117,6 +1119,8 @@ class CheckpointLaunch:
         and no session change of it may be pending or gapped. The checkpoint's
         published creation (ticket 31 or W2) must bind the current input,
         ledger, profile, handler and action receipt references (decision 10).
+        Both creation kinds must bind the handler registration digest
+        (decision 53): a W2 creation without it is refused, never skipped.
         """
         store = self.recovery.store
         old_job = UUID(str(old["job_id"]))
@@ -1142,7 +1146,8 @@ class CheckpointLaunch:
             or creation.ledger_sha256 != ledger
             or creation.profile_sha256 != reference["sha256"]
             or creation.action_receipt_refs_sha256 != digest(refs)
-            or (creation.handler_sha256 is not None and creation.handler_sha256 != handler_sha256)
+            or creation.handler_sha256 is None
+            or creation.handler_sha256 != handler_sha256
         ):
             raise ServiceFault("checkpoint_incompatible", 409)
         try:

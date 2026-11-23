@@ -25,8 +25,9 @@ def upgrade() -> None:
     continuation: a relay may only name the current job of its task, a captured
     job row is never deleted or truncated away, and a job identity may only be
     replaced after the old row is archived identically in ``worker_history``
-    with a ``stopped`` job and a ``revoked`` session. No captured job can
-    disappear.
+    with a ``stopped`` job and a ``revoked`` session. That archive is then the
+    only row the old relays name, so ``worker_history`` refuses every update,
+    delete and truncate. No captured job can disappear.
 
     Decision 40: a checkpoint is created either by ticket 31's relay (first
     job) or by one W2 ``checkpoint_saved`` session change (continued job). The
@@ -152,6 +153,18 @@ def upgrade() -> None:
     CREATE TRIGGER retain_worker_jobs BEFORE TRUNCATE ON control.worker_jobs
         FOR EACH STATEMENT EXECUTE FUNCTION control.retain_worker_job();
 
+    -- After a continuation the old relays name only the archived row, so the
+    -- archive is append-only: it is never updated, deleted or truncated away.
+    CREATE FUNCTION control.retain_worker_history() RETURNS trigger
+    LANGUAGE plpgsql SET search_path=pg_catalog,control AS $$
+    BEGIN
+        RAISE EXCEPTION 'captured_worker_history_retained';
+    END $$;
+    CREATE TRIGGER retain_worker_history BEFORE UPDATE OR DELETE ON control.worker_history
+        FOR EACH ROW EXECUTE FUNCTION control.retain_worker_history();
+    CREATE TRIGGER retain_worker_histories BEFORE TRUNCATE ON control.worker_history
+        FOR EACH STATEMENT EXECUTE FUNCTION control.retain_worker_history();
+
     ALTER TABLE control.recovery_worker_checkpoint_removals
         DROP CONSTRAINT recovery_worker_checkpoint_removals_checkpoint_id_fkey;
 
@@ -201,6 +214,7 @@ def upgrade() -> None:
     REVOKE ALL ON FUNCTION control.pin_session_change() FROM PUBLIC;
     REVOKE ALL ON FUNCTION control.require_current_worker_job() FROM PUBLIC;
     REVOKE ALL ON FUNCTION control.retain_worker_job() FROM PUBLIC;
+    REVOKE ALL ON FUNCTION control.retain_worker_history() FROM PUBLIC;
     REVOKE ALL ON FUNCTION control.require_worker_checkpoint_creation() FROM PUBLIC;
     REVOKE ALL ON FUNCTION control.retain_worker_checkpoint_creation() FROM PUBLIC;
     """)

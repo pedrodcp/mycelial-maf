@@ -264,11 +264,20 @@ class CheckpointState(_SessionFacts):
     joined and stays pending (fail closed). They are set together, and the
     byte count must agree with the charge. ``stateBytes`` is a count only,
     never the state itself.
+
+    ``handlerSha256`` (decision 53) is the digest of the handler registration
+    the checkpoint was saved under, the same digest a ticket 31 creation
+    binds. K1 requires it and refuses a continuation under a changed
+    registration; a W2 state without it can never be continued (fail closed).
+    It is optional and omitted when unset, like the removal facts.
     """
 
     kind: Literal["checkpoint"] = "checkpoint"
     providerAgentId: SessionId | None = Field(default=None, exclude_if=lambda value: value is None)
     stateBytes: Annotated[int, Field(ge=1, le=2**53 - 1)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    handlerSha256: SessionDigest | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     checkpointId: SessionId
@@ -619,6 +628,14 @@ def _validate_continued(continuation: ContinuationFacts | None, after: JobChanne
 def _validate_channel(
     operation: SessionOperation, before: JobChannelState, after: JobChannelState
 ) -> None:
+    """Refuse a job-channel transition outside its operation's closed rule.
+
+    The job identity, holder and original clocks never change; generation,
+    task revision, revocation clock and stop evidence never regress. W1 issues
+    exactly the next generation without moving capacity, an interruption
+    revokes the same channel and keeps every hold, and only a stop with
+    evidence releases exactly one running and one return hold.
+    """
     if any(getattr(before, name) != getattr(after, name) for name in _CHANNEL_IDENTITY):
         raise ValueError("session_channel_identity")
     if (
@@ -696,6 +713,7 @@ def _validate_channel(
 def _validate_checkpoint(
     operation: SessionOperation, before: SessionState | None, after: CheckpointState
 ) -> None:
+    """Accept only a W2 creation of an unconsumed checkpoint, with no before state."""
     if operation != "checkpoint_saved" or before is not None or after.consumed:
         raise ValueError("session_checkpoint")
 
@@ -703,6 +721,12 @@ def _validate_checkpoint(
 def _validate_decision(
     operation: SessionOperation, before: DecisionJobState | None, after: DecisionJobState
 ) -> None:
+    """Refuse a decision-job transition outside its operation's closed rule.
+
+    D1 starts an occupied running job. Later changes keep the job identity,
+    context and clocks. D2 frees the slot only with stop evidence, D3 keeps it
+    occupied, and D4 frees it only as an ``interrupted`` reconciled close.
+    """
     if before is None:
         if (
             operation != "decision_prepared"

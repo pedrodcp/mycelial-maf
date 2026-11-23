@@ -461,12 +461,15 @@ def checkpoint_state(
     *,
     state_bytes: int | None = None,
     provider_agent_id: str | None = None,
+    handler_sha256: str | None = None,
 ) -> CheckpointState:
     """Type a saved checkpoint's metadata row; custody never holds its state bytes.
 
     ``state_bytes`` and ``provider_agent_id`` are the removal join facts of
     decision 40. The W2 producer always binds both; only the byte count of the
-    state, never the state, enters the record.
+    state, never the state, enters the record. ``handler_sha256`` is the
+    handler registration digest K1 requires (decision 53); the W2 producer
+    always binds it.
     """
     record = checkpoint["record"]
     try:
@@ -486,6 +489,7 @@ def checkpoint_state(
             consumed=bool(checkpoint["consumed"]),
             stateBytes=state_bytes,
             providerAgentId=provider_agent_id,
+            handlerSha256=handler_sha256,
         )
     except ValidationError, KeyError, TypeError, AttributeError:
         raise ServiceFault("checkpoint_evidence_conflict", 409) from None

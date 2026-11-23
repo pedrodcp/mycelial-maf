@@ -7,7 +7,8 @@ from mycelial.services.control_backup_v79 import TABLES as TABLES
 
 # Schema 80 drops four foreign keys (the three ``worker_jobs`` references of
 # decision 4 and the checkpoint-removal creation reference of decision 40) and
-# adds guard triggers; it changes no exported columns. The removal marker stays
+# adds guard triggers (including the append-only ``worker_history`` guard); it
+# changes no exported columns. The removal marker stays
 # local relay state classified by schema 58. Only the two new local relay tables
 # are classified here.
 SOURCE_COLUMNS = PREVIOUS_SOURCE_COLUMNS | {
