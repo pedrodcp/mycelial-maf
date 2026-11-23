@@ -148,7 +148,8 @@ Unit modules (`tests/`): `U0` = `test_session_capture.py`,
 `UD` = `test_session_capture_decisions.py`,
 `UI` = `test_session_capture_interruption.py`,
 `UL` = `test_session_capture_checkpoint_lifecycle.py`,
-`UW` = `test_session_capture_w2_removal.py`.
+`UW` = `test_session_capture_w2_removal.py`,
+`UO` = `test_session_capture_continued_owners.py`.
 
 Installed modules (`tests/integration/`, gate
 `MYCELIAL_RECOVERY_SESSION_INTEGRATION=1`):
@@ -195,12 +196,12 @@ yet. They run in the next full installed run.
 
 | Row | N | O | S | R | C | L |
 | --- | --- | --- | --- | --- | --- | --- |
-| W1 | `UC::test_replacement_names_the_k1_root_and_published_head_and_reuses_its_key`, `U0::test_replacement_advances_one_generation_without_moving_capacity`; IC chain | `UC::test_custody_outage_refuses_ordinary_changes_before_any_mutation`; — | `UC::test_a_pending_or_gapped_head_denies_before_custody` (a pending head denies the next change); — | `UC::test_replacement_names_the_k1_root_and_published_head_and_reuses_its_key` (same key); — | `UC::test_replacement_names_the_k1_root_and_published_head_and_reuses_its_key` (racing replacements share one key), `UC::test_change_keys_name_one_transition_of_one_generation`; — | — |
-| W2 | `UC::test_saved_checkpoint_identity_takes_only_owner_digests`, `UW::test_w2_producer_binds_the_state_byte_count_and_provider_agent`, `UW::test_publish_checkpoint_publishes_a_w2_creation_through_its_session_change`; IC chain, IC again | — | — | `UC::test_saved_checkpoint_identity_takes_only_owner_digests` (deterministic ID); IC chain (exact retry returns the same checkpoint, one change) | — | — |
-| W3 | `UC::test_finish_and_return_release_exactly_one_hold_with_stop_evidence`, `U0::test_only_stop_evidence_releases_exactly_one_hold`; IC chain, IC again | `UC::test_custody_outage_refuses_ordinary_changes_before_any_mutation`; IC w3-outage (falls back to an I1 gap; holds kept) | — | `UC::test_change_keys_name_one_transition_of_one_generation`; — | `UC::test_change_keys_name_one_transition_of_one_generation` (one key per generation); — | — |
-| W4 | `UC::test_finish_and_return_release_exactly_one_hold_with_stop_evidence`; IC again | `UC::test_custody_outage_refuses_ordinary_changes_before_any_mutation`; — | — | `UC::test_change_keys_name_one_transition_of_one_generation`; — | — | — |
-| W5 | `UC::test_reconciled_stop_binds_the_exact_published_interruption`, `U0::test_reconciled_stop_keeps_the_original_revocation_clock`; IC w5 | `UC::test_reconciled_stop_is_refused_without_a_published_interruption`, `UC::test_an_interruption_over_an_unpublished_root_never_authorizes_reconciliation`; IC w5 (refused during custody loss, nothing moves) | — | IC w5 (retry after custody returns; exact repeat is a no-op) | — | — |
-| W6 | `UC::test_before_state_binds_the_untracked_running_step_of_the_published_head`, `UC::test_a_row_that_is_not_the_published_head_is_refused`; IC chain (W3 before-state is `running`), II own (I1 before-state is `running`) | n/a (no record) | n/a (no record) | n/a (no record) | n/a (no record) | — (restore treating `running` as `unknown` has no session-specific test) |
+| W1 | `UC::test_replacement_names_the_k1_root_and_published_head_and_reuses_its_key`, `U0::test_replacement_advances_one_generation_without_moving_capacity`, `UO::test_w1_owner_publishes_one_replacement_before_returning_and_kills_the_old_token`; IC chain | `UC::test_custody_outage_refuses_ordinary_changes_before_any_mutation`, `UO::test_w1_owner_custody_outage_leaves_the_channel_unchanged`; — | `UC::test_a_pending_or_gapped_head_denies_before_custody` (a pending head denies the next change), `UO::test_w1_interrupted_sql_rolls_back_and_the_exact_retry_reuses_the_intent`, `UO::test_w1_publication_interrupted_after_sql_denies_use_until_published`; — | `UC::test_replacement_names_the_k1_root_and_published_head_and_reuses_its_key` (same key), `UO::test_w1_interrupted_sql_rolls_back_and_the_exact_retry_reuses_the_intent`; — | `UC::test_replacement_names_the_k1_root_and_published_head_and_reuses_its_key` (racing replacements share one key), `UC::test_change_keys_name_one_transition_of_one_generation`, `UO::test_w1_two_replacements_of_one_generation_have_one_winner` (owner level: the loser's old token is refused, nothing changes); — | `UO::test_w1_restart_publishes_the_retained_relay_with_its_original_clocks`, `UO::test_l_restore_replays_w1_w2_w3_with_original_identities_clocks_and_limits`; — |
+| W2 | `UC::test_saved_checkpoint_identity_takes_only_owner_digests`, `UW::test_w2_producer_binds_the_state_byte_count_and_provider_agent`, `UW::test_publish_checkpoint_publishes_a_w2_creation_through_its_session_change`; IC chain, IC again | `UO::test_w2_owner_custody_outage_saves_and_charges_nothing`; — | `UO::test_w2_interrupted_sql_rolls_back_and_the_exact_retry_saves_one_checkpoint`, `UO::test_w2_publication_interrupted_after_sql_never_charges_twice`; — | `UC::test_saved_checkpoint_identity_takes_only_owner_digests` (deterministic ID), `UO::test_w2_interrupted_sql_rolls_back_and_the_exact_retry_saves_one_checkpoint`, `UO::test_w2_publication_interrupted_after_sql_never_charges_twice`; IC chain (exact retry returns the same checkpoint, one change) | `UO::test_w2_concurrent_saves_of_one_state_share_one_checkpoint_and_charge` (saved-checkpoint recheck under the storage lock); — | `UO::test_w2_retained_creation_publishes_its_original_metadata_without_bytes`, `UO::test_l_restore_replays_w1_w2_w3_with_original_identities_clocks_and_limits`; — |
+| W3 | `UC::test_finish_and_return_release_exactly_one_hold_with_stop_evidence`, `U0::test_only_stop_evidence_releases_exactly_one_hold`, `UO::test_w3_owner_finish_releases_one_hold_and_publishes_before_acknowledging`; IC chain, IC again | `UC::test_custody_outage_refuses_ordinary_changes_before_any_mutation`; IC w3-outage (falls back to an I1 gap; holds kept) | `UO::test_w3_interrupted_sql_rolls_back_every_hold_and_the_retry_releases_once`, `UO::test_w3_publication_interrupted_after_sql_keeps_capacity_reuse_denied`; — | `UC::test_change_keys_name_one_transition_of_one_generation`, `UO::test_w3_interrupted_sql_rolls_back_every_hold_and_the_retry_releases_once`; — | `UC::test_change_keys_name_one_transition_of_one_generation` (one key per generation), `UO::test_w3_finish_racing_a_replacement_has_one_winner` (either order); — | `UO::test_w3_publication_interrupted_after_sql_keeps_capacity_reuse_denied`, `UO::test_l_restore_replays_w1_w2_w3_with_original_identities_clocks_and_limits`; — |
+| W4 | `UC::test_finish_and_return_release_exactly_one_hold_with_stop_evidence`, `UO::test_w4_owner_returns_one_pending_place_and_publishes_before_acknowledging`, `UO::test_w4_elapsed_bound_records_a_finish_without_a_pending_place`; IC again | `UC::test_custody_outage_refuses_ordinary_changes_before_any_mutation`, `UO::test_w4_custody_outage_falls_back_to_the_interruption_and_keeps_holds`; — | `UO::test_w4_interrupted_sql_rolls_back_and_falls_back_to_the_interruption`, `UO::test_w4_publication_interrupted_after_sql_is_published_from_the_relay`; — | `UC::test_change_keys_name_one_transition_of_one_generation`; — | `UO::test_w4_owner_cancellation_after_the_intent_wins_and_the_return_changes_nothing`; — | `UO::test_w4_publication_interrupted_after_sql_is_published_from_the_relay`, `UO::test_l_a_terminal_lost_with_the_source_leaves_the_published_prefix_authoritative`; — |
+| W5 | `UC::test_reconciled_stop_binds_the_exact_published_interruption`, `U0::test_reconciled_stop_keeps_the_original_revocation_clock`, `UO::test_w5_owner_binds_the_published_interruption_and_publishes`; IC w5 | `UC::test_reconciled_stop_is_refused_without_a_published_interruption`, `UC::test_an_interruption_over_an_unpublished_root_never_authorizes_reconciliation`; IC w5 (refused during custody loss, nothing moves) | `UO::test_w5_i4_interrupted_sql_rolls_back_and_the_retry_binds_the_same_interruption`, `UO::test_w5_i4_publication_interrupted_after_sql_is_retried_without_repeating_sql`; — | `UO::test_w5_i4_publication_interrupted_after_sql_is_retried_without_repeating_sql`; IC w5 (retry after custody returns; exact repeat is a no-op) | `UO::test_w5_i4_two_reconciliations_have_one_winner_and_a_different_observer_conflicts`; — | `UO::test_w5_i4_publication_interrupted_after_sql_is_retried_without_repeating_sql`, `UO::test_l_restore_replays_the_interruption_and_the_reconciled_stop_it_authorized`; — |
+| W6 | `UC::test_before_state_binds_the_untracked_running_step_of_the_published_head`, `UC::test_a_row_that_is_not_the_published_head_is_refused`, `UO::test_w1_owner_publishes_one_replacement_before_returning_and_kills_the_old_token` (owner W1 before-state is `running`); IC chain (W3 before-state is `running`), II own (I1 before-state is `running`) | n/a (no record) | n/a (no record) | n/a (no record) | n/a (no record) | `UO::test_l_a_restored_running_job_stays_unknown_and_keeps_its_captured_expiry`; — |
 
 ### D rows (decision jobs)
 
@@ -209,19 +210,19 @@ yet. They run in the next full installed run.
 | D1 | `UD::test_d1_launch_is_published_before_the_process_is_dispatched`; ID close | `UD::test_d1_custody_outage_refuses_the_launch_and_starts_no_process`; ID close (`launch_custody`) | `UD::test_d1_interrupted_before_sql_retry_reuses_the_reserved_clocks`, `UD::test_d1_unpublished_launch_never_dispatches_and_publishes_historically`; — | `UD::test_d1_interrupted_before_sql_retry_reuses_the_reserved_clocks`, `UD::test_d1_retry_with_changed_launch_facts_is_a_conflict`; ID reuse (a new runtime is refused the spent invocation) | `UD::test_d1_concurrent_launches_respect_the_two_slot_limit`; — | `UD::test_d1_unpublished_launch_never_dispatches_and_publishes_historically`; — |
 | D2 | `UD::test_d2_close_releases_the_slot_only_after_its_published_terminal`; ID close | `UD::test_d2_custody_loss_degrades_to_a_lost_close_and_a_failed_decision`; ID close (`close_custody`) | `UD::test_d2_unpublished_close_keeps_the_slot_and_the_result`, `UD::test_d2_interrupted_close_leaves_only_an_intent_and_reconciles`; — | `UD::test_d2_interrupted_close_leaves_only_an_intent_and_reconciles`; — | `UD::test_d2_close_racing_a_reconciliation_has_one_winner`; — | `UD::test_d2_uncaptured_legacy_job_degrades_to_an_uncaptured_lost_close`; — |
 | D3 | `UD::test_d3_lost_close_revokes_the_session_and_keeps_the_slot`; — | `UD::test_d3_commits_a_gap_during_custody_outage_and_denies_dependents`, `UD::test_d3_unauthenticated_chain_still_commits_with_a_gap`; ID close (degraded close commits a gap) | `UD::test_d3_unpublished_lost_close_is_published_later_without_rerunning`, `UD::test_d3_interrupted_lost_close_retry_reuses_the_reserved_clock`; — | `UD::test_d3_interrupted_lost_close_retry_reuses_the_reserved_clock`; — | n/a (matrix lists no C for D3) | `UD::test_d3_unpublished_lost_close_is_published_later_without_rerunning`; — |
-| D4 | `UD::test_d4_reconciles_a_lost_job_and_keeps_its_original_revocation`, `UD::test_d4_reconciles_a_job_that_was_never_closed`; — | `UD::test_d4_custody_outage_is_refused_and_keeps_the_slot`, `UD::test_d4_legacy_uncaptured_job_keeps_its_slot`; — | `UD::test_d4_interrupted_before_sql_retry_reuses_clock_and_evidence`, `UD::test_d4_unpublished_close_is_not_acknowledged_until_published`; — | `UD::test_d4_interrupted_before_sql_retry_reuses_clock_and_evidence`; — | `UD::test_d4_two_reconciliations_close_once`; — | — |
+| D4 | `UD::test_d4_reconciles_a_lost_job_and_keeps_its_original_revocation`, `UD::test_d4_reconciles_a_job_that_was_never_closed`; — | `UD::test_d4_custody_outage_is_refused_and_keeps_the_slot`, `UD::test_d4_legacy_uncaptured_job_keeps_its_slot`; — | `UD::test_d4_interrupted_before_sql_retry_reuses_clock_and_evidence`, `UD::test_d4_unpublished_close_is_not_acknowledged_until_published`; — | `UD::test_d4_interrupted_before_sql_retry_reuses_clock_and_evidence`; — | `UD::test_d4_two_reconciliations_close_once`; — | `UO::test_l_restore_replays_d4_with_the_lost_close_clock_or_keeps_the_slot` (with and without the D4 terminal); — |
 | D5 | `UD::test_d5_reuses_a_retained_result_only_after_its_published_close`; ID reuse | n/a (guard; refusal cases below) | `UD::test_d5_refuses_reuse_while_the_close_is_pending`, `UD::test_d5_refuses_reuse_while_a_gap_exists`, `UD::test_d5_refuses_reuse_when_the_published_close_differs_from_the_row`, `UD::test_d5_refuses_reuse_of_an_uncaptured_close`; — (see note 2) | n/a | n/a | n/a |
 
 ### I rows (interruption and denials)
 
 | Row | N | O | S | R | C | L |
 | --- | --- | --- | --- | --- | --- | --- |
-| I1 | `UI::test_own_job_interruption_is_mandatory_bound_and_published_after_commit`, `UI::test_post_dispatch_fault_interrupts_the_exact_running_row`, `UI::test_failed_return_interrupts_the_original_channel_and_reraises`; II own | `UI::test_custody_outage_commits_the_restriction_with_a_sticky_gap`; IC w3-outage (I1 fallback commits a gap) | `UI::test_interrupted_sql_rolls_back_and_an_exact_retry_reuses_the_key_and_ids`, `UI::test_publication_failure_leaves_the_relay_pending_until_publish_due`; II settle (terminal lost after commit, published by `publish_due`) | `UI::test_interrupted_sql_rolls_back_and_an_exact_retry_reuses_the_key_and_ids`; II own (exact retry is a no-op) | `UI::test_two_runtimes_sweeping_record_one_interruption_per_channel`; — | — |
+| I1 | `UI::test_own_job_interruption_is_mandatory_bound_and_published_after_commit`, `UI::test_post_dispatch_fault_interrupts_the_exact_running_row`, `UI::test_failed_return_interrupts_the_original_channel_and_reraises`; II own | `UI::test_custody_outage_commits_the_restriction_with_a_sticky_gap`; IC w3-outage (I1 fallback commits a gap) | `UI::test_interrupted_sql_rolls_back_and_an_exact_retry_reuses_the_key_and_ids`, `UI::test_publication_failure_leaves_the_relay_pending_until_publish_due`; II settle (terminal lost after commit, published by `publish_due`) | `UI::test_interrupted_sql_rolls_back_and_an_exact_retry_reuses_the_key_and_ids`; II own (exact retry is a no-op) | `UI::test_two_runtimes_sweeping_record_one_interruption_per_channel`; — | `UO::test_l_restore_replays_the_interruption_and_the_reconciled_stop_it_authorized` (restore reader over a seeded I1 record, not one written by `interrupted`); — |
 | I2 | `UI::test_restart_sweep_is_bounded_ordered_and_resumes_with_the_same_keys`, `UI::test_poll_sweeps_before_publishing_and_an_outage_does_not_stop_scheduling`; II sweep | `UI::test_custody_outage_commits_the_restriction_with_a_sticky_gap`; II sweep-outage | `UI::test_publication_failure_leaves_the_relay_pending_until_publish_due`; IC k1-exit (the restart sweep of an abandoned continued channel) | `UI::test_restart_sweep_is_bounded_ordered_and_resumes_with_the_same_keys`; — | `UI::test_two_runtimes_sweeping_record_one_interruption_per_channel`; — | `UI::test_an_expired_or_closed_task_keeps_its_original_clocks_when_swept`; II sweep (restore replay after a custodian restart) |
 | I3 | `UI::test_unpublished_or_legacy_root_is_marked_and_never_names_a_parent`, `UI::test_a_published_root_without_a_parent_is_refused_and_gaps`, `UI::test_unrepresentable_facts_or_an_unauthenticated_root_still_restrict`; IC k1-exit (accepts a `pending` or `published` K1 root) | `UI::test_custody_outage_commits_the_restriction_with_a_sticky_gap`; — | n/a | n/a | n/a | n/a |
-| I4 | `UC::test_first_job_reconciliation_binds_the_published_interrupt_record`, `UC::test_first_job_interrupt_must_match_generation_session_and_revocation`, `UC::test_interrupt_binding_is_omitted_from_legacy_reconciliation_bindings`; T31R (`reconcile_stopped`), IC w5 | `UC::test_reconciled_stop_is_refused_without_a_published_interruption`; IC w5 | — | T31R (`reconcile_lost_reply`: the lost reply is retried with the same intent) | — | — |
+| I4 | `UC::test_first_job_reconciliation_binds_the_published_interrupt_record`, `UC::test_first_job_interrupt_must_match_generation_session_and_revocation`, `UC::test_interrupt_binding_is_omitted_from_legacy_reconciliation_bindings`, `UO::test_w5_owner_binds_the_published_interruption_and_publishes`; T31R (`reconcile_stopped`), IC w5 | `UC::test_reconciled_stop_is_refused_without_a_published_interruption`, `UO::test_i4_a_pending_interruption_denies_reconciliation_and_keeps_holds` (pending interrupt refused); IC w5 | `UO::test_w5_i4_interrupted_sql_rolls_back_and_the_retry_binds_the_same_interruption`, `UO::test_w5_i4_publication_interrupted_after_sql_is_retried_without_repeating_sql` (continued-job form; the first-job form is installed only, T31R); — | T31R (`reconcile_lost_reply`: the lost reply is retried with the same intent) | `UO::test_w5_i4_two_reconciliations_have_one_winner_and_a_different_observer_conflicts` (continued-job form); — | `UO::test_l_restore_replays_the_interruption_and_the_reconciled_stop_it_authorized`; — |
 | I5 | `UI::test_a_lost_job_settles_only_from_its_published_interruption`; II settle | `UI::test_a_pending_gapped_or_missing_interruption_blocks_settlement`; II settle (refused while the terminal is pending) | n/a (guard) | n/a | n/a | n/a |
-| I6 | `UI::test_denials_never_stop_release_or_settle`; II lease | II lease (custody stopped) | n/a (no SQL) | n/a | n/a | — (restored expiry using the captured `expiresAt` has no session-specific test) |
+| I6 | `UI::test_denials_never_stop_release_or_settle`; II lease | II lease (custody stopped) | n/a (no SQL) | n/a | n/a | `UO::test_l_a_restored_running_job_stays_unknown_and_keeps_its_captured_expiry`, `UO::test_l_restore_replays_w1_w2_w3_with_original_identities_clocks_and_limits` (captured `expiresAt` kept; a restore revocation only shortens it) |
 
 ### K rows (continuation and retained checkpoints)
 
@@ -235,24 +236,37 @@ yet. They run in the next full installed run.
 
 ### Uncovered cells
 
-Not covered by any test:
-
-- W1 L; W2 O, S, C, L; W3 S, L; W4 S, C, L; W5 S, C, L.
-- W6 L; I6 L (restore clocks).
-- D4 L; I1 L; I4 S, C, L.
+Every cell now has at least one test. `UO` (`tests/test_session_capture_continued_owners.py`)
+added the cells that had no test before: W1 L; W2 O, S, C, L; W3 S, L; W4 S,
+C, L; W5 S, C, L; W6 L; I6 L; D4 L; I1 L; I4 S, C, L.
 
 Covered by unit tests only (no installed case):
 
-- W1 O, S, R, C; W3 R, C; W4 O, R.
-- D1 S, C, L; D2 S, R, C, L; D3 N, S, R, L; D4 N, O, S, R, C.
+- W1 O, S, R, C, L; W2 O, S, C, L; W3 R, C, S, L; W4 O, R, S, C, L; W5 S, C, L.
+- W6 L; I6 L; I4 S, C, L; I1 L.
+- D1 S, C, L; D2 S, R, C, L; D3 N, S, R, L; D4 N, O, S, R, C, L.
 - D5 refusals; I1 C; I2 R, C; I3 O.
 - K3 O, L; K4 O, S.
 
+Limits of the unit evidence:
+
+- I4 S and C cover the continued-job form only. The ticket 31 first-job form
+  (`propose_reconciled_stop`, `reserve_stop`, `retain_stop`) is covered by its
+  installed reconcile cases.
+- The I1 L test replays a hand-built I1 record that passes
+  `validate_completion`, not one written by `WorkerStore.interrupted`.
+- UO's fake custody reproduces the custodian's `journal_conflict` for a
+  different plan under one key. The real `SessionCapture` retry path is
+  covered by `tests/test_session_capture_review.py`.
+- C cells model concurrency as serialized callers, because the storage and
+  row locks serialize the owners.
+
 Notes:
 
-1. The W rows' unit tests drive `begin_job_change` and `complete_job_change`
-   with fakes, not the `WorkerStore` owners. The installed cases drive the
-   owners.
+1. The W rows' tests in `UO` drive the real owners (`replace_session`,
+   `checkpoint`, `finish`, `return_pending`, `reconcile_stopped`) over a fake
+   source and an independent fake custody. The older W unit tests drive
+   `begin_job_change` and `complete_job_change` directly.
 2. D5's refusal path has no installed seam. A retained result is cached only
    after a published D2, and decision 31 caches nothing for any other close.
    So no installed sequence holds a cached result with an unpublished close.
