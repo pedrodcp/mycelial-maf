@@ -205,7 +205,7 @@ def test_upgrade_replaces_worker_job_foreign_keys_with_the_archive_guard(
                 connection.execute(
                     text("SELECT version_num FROM control.alembic_version")
                 ).scalar_one()
-                == "0080_session_changes"
+                == database.SCHEMA_REVISION
             )
             assert (
                 connection.execute(
@@ -493,7 +493,7 @@ def test_backup_round_trip_keeps_the_archived_captured_job_and_its_continuation(
     """Export schema 80 after a continuation and read it back with the restore reader."""
     from mycelial.services.backup_decryption import QuarantineArchiveMetadata
     from mycelial.services.backup_exporter_operator import provision_backup_exporter
-    from mycelial.services.control_exports import StreamingSnapshot
+    from mycelial.services.control_exports import TABLE_SET_VERSION, StreamingSnapshot
     from mycelial.services.restore_records import ControlRecordReader
 
     e = retained_owner
@@ -520,8 +520,9 @@ def test_backup_round_trip_keeps_the_archived_captured_job_and_its_continuation(
         chunks = list(snapshot.iter_chunks())
         header = snapshot.header
         bindings = len(snapshot.configuration_bindings)
-    assert header["schemaRevision"] == "0080_session_changes"
-    assert header["tableSetVersion"] == "agent-control-v80"
+    # Ticket 48 schema 81 adds only local relay tables; the archive uses the head.
+    assert header["schemaRevision"] == database.SCHEMA_REVISION
+    assert header["tableSetVersion"] == f"agent-{TABLE_SET_VERSION}"
     stream = b"".join(chunks)
     # Local relay state, including session relays and gaps, is never exported.
     assert b"recovery_session_changes" not in stream and b"session_changed" not in stream

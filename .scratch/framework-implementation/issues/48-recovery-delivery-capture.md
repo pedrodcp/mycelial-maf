@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: Implemented on branch `claude/48-delivery-capture` ([PR #52](https://github.com/pedrodcp/mycelial-maf/pull/52)): WP0–WP4 capture, code review and Standards/Spec review resolved; installed PostgreSQL validation pending.
+Updated: 2026-11-23
 
 **What to build:** Complete the finite missing `delivery` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -29,12 +29,12 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 ## Finite exit criteria
 
-- [ ] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
-- [ ] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
+- [x] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
+- [x] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
 - [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
-- [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
-- [ ] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
-- [ ] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
+- [x] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
+- [x] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
+- [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
 
 ## Verification scope
 
@@ -55,3 +55,26 @@ passed. Existing source specification requirements remain authoritative.
 ## Comments
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+- 2026-11-23: Phase A froze the remaining matrix in [48-delivery-matrix.md](../48-delivery-matrix.md) on branch `claude/48-delivery-capture` from develop `de6d05a`: V1–V5 (inbox receipts and receipt guards), P1–P4 (inbox processing), D1–D5 (coordinator outbox claim and send), Q1–Q5 (requester and disclosure send guards) and X1–X5 (pre-enrollment adoption, spent identities, ambiguous sends, missing receipts), with the ticket 44 queue/quota coordination and decisions 1–17 recorded per the user's direction. O-1 (resending a claimed but unsent request) stays open because it would relax an existing guard. No product code changed.
+- 2026-11-23: Implemented on branch `claude/48-delivery-capture`
+  ([PR #52](https://github.com/pedrodcp/mycelial-maf/pull/52)), per the
+  [matrix](../48-delivery-matrix.md). WP0 added the typed records,
+  `DeliveryCapture`, the X1 adoption sweep, custodian and reader
+  registration, migration v0081, backup `control-v81` and operator grants.
+  WP1 captured inbox receipts and deduplication (V1–V5), WP2 the coordinator
+  processing, enqueue, claim and send (P1, D1–D5, X3), WP3 event ingest and
+  expiry (P2–P4), and WP4 tested the requester and disclosure send guards
+  (Q1–Q5, X4, X5) without editing their owners. Decision 18 (the user's
+  answer to O-1: no resend of a claimed but unsent request) and decisions
+  19–43 are recorded in the matrix. The [code review](../reviews/48-code-review.md)
+  found R-1 to R-4; R-1 to R-3 are fixed in code with tests (decisions 39–41)
+  and R-4 is recorded as a bound (decision 42) and split to
+  [issue 62](62-capture-relay-storage-reclaim.md). The
+  [Standards/Spec review](../reviews/48-standards-spec-review.md) found S-1
+  to S-8: S-2 is recorded as a known risk under decision 43 (issue 62, or a
+  per-publisher bound, must be resolved before tickets 37, 38 and 39 can
+  pass), S-3 to S-6 and S-8 are resolved, and S-1 and the S-7 docstring are
+  owned by the installed-validation step. Exit criteria 2, 4 and 6 are met;
+  3 and 5 stay open until the installed [validation record](../48-validation.md)
+  lands. Status stays `ready-for-agent` until merge.
+- 2026-11-23: Installed validation recorded in [48-validation.md](../48-validation.md) on image `sha256:de93d10b…`. Installed finding D-1 is resolved by matrix decision 44 (no `src` change; ticket 49 comment added). Exit criterion 5 is met: the checks, the Standards/Spec review and the source inventory links are recorded. Exit criterion 3 stays open: these proofs are unit only, because no installed fault seam or fixture exists for them: V1 peer event and concurrent last-publisher slot, V2 lost 202 reply, V3 `task.cancel` during an outage, the after-gap receipt of decision 20, X1 restart mid-sweep, Q2 deletion report, Q3/Q4 lost stop-send reply and X4 restore. These remaining failures are not caused by ticket 48: approved-action ×3 (a ticket 41 harness gap that also fails on the ticket 47 image), `test_work_postgres.py` ×7 (15 s acceptance windows on this host) and the delivery owner-event case (no native credential store in the container). The installed runs used Docker in the cloud session container, not the `mycelial-qualification` Lima VM.

@@ -110,7 +110,8 @@ from mycelial.services import coordinator as coordinator_runtime
 
 def run():
     request = json.loads(sys.stdin.read(65537))
-    principal = UUID(int=301)
+    # Delivery records accept only UUIDv4 principals (as every journal entity).
+    principal = UUID('00000000-0000-4000-8000-000000000301')
     identity = AuthenticatedIdentity(principal, UUID(settings.instance_id), 'harness', 'fresh')
     delivery.receive_event(identity, rfc8785.dumps(request['event']))
     previous = coordinator()
@@ -173,7 +174,13 @@ def run():
                 'SELECT count(*) FROM payload.deliveries',
             ))
 
+    actual_commit = JournalClient.commit_intent
+
     def hold_terminal(client, intent, capsule):
+        # Ticket 48: the coordinator first publishes its own committed delivery
+        # relays (decision 30); custody is up for them. Only the fence is held.
+        if capsule.kind == 'delivery_changed':
+            return actual_commit(client, intent, capsule)
         if capsule.kind != 'coordinator_fenced':
             raise RuntimeError('fixture_unexpected_terminal')
         raise ServiceFault('journal_unavailable')
@@ -213,13 +220,20 @@ def run():
                 'SELECT expires_at>CAST(:original AS timestamptz) '
                 'FROM control.coordinator WHERE singleton'
             ), {'original': source[2]}).scalar_one()
+        def reserve_and_enqueue(owner, intent):
+            # Ticket 48 decision 29: a D1 intent reserved before SQL is held by
+            # the coordinator instance that reserved it and dropped when any of
+            # its operations exits, so the holder reserves it right before.
+            owner.prepare_outgoing((intent,))
+            enqueue(owner, intent)
+
         result['publishedOperations'] = {
             'renew': renewal,
             'renewedLater': renewed_later,
             'sameLease': renewed[:2] == source[:2],
             'process': attempt(lambda: holder.process_one(handle)),
             'dispatch': attempt(lambda: holder.dispatch_one(send)),
-            'enqueue': attempt(lambda: enqueue(holder, fresh)),
+            'enqueue': attempt(lambda: reserve_and_enqueue(holder, fresh)),
         }
         holder.publish_outgoing((fresh,))
         with pools.ordinary.begin() as connection:
@@ -384,6 +398,9 @@ finally:
 """
 
 
+_DELIVERY_PRINCIPAL = UUID("00000000-0000-4000-8000-000000000301")
+
+
 @contextmanager
 def _fencing_source(
     suffix: str, *, delivery_scope: bool = False
@@ -395,7 +412,9 @@ def _fencing_source(
             registry = journal.read_registry()
             registry["registryRevision"] += 1
             for registration in registry["authorities"][0]["sources"]:
-                registration["scopes"] = ["deletion", "fencing"]
+                # Ticket 48: the received event and coordinator work are also
+                # captured as ``delivery`` records with ``accounting`` queue facts.
+                registration["scopes"] = ["accounting", "deletion", "delivery", "fencing"]
             journal.replace_registry(registry)
         journal.start_custodian()
         source = RestoreDrillDatabase.start()
@@ -408,16 +427,19 @@ def _fencing_source(
             operator = create_pool(migrator, 1, control=False)
             try:
                 with operator.begin() as connection:
+                    # Ticket 48: delivery records carry the publisher as a UUIDv4,
+                    # so the provisioned owner gets a v4 identity (as in the
+                    # delivery cases) before it publishes the event.
                     connection.execute(
                         text(
-                            "UPDATE control.principals SET "
+                            "UPDATE control.principals SET principal_id=:new,"
                             "scopes=array_append(scopes,'owner:event:publish') "
                             "WHERE principal_id=:id"
                         ),
-                        {"id": UUID(int=301)},
+                        {"id": UUID(int=301), "new": _DELIVERY_PRINCIPAL},
                     )
                 register_event_source(
-                    operator, UUID(int=301), "source", "changed", "1", {"enum": [1, 2]}
+                    operator, _DELIVERY_PRINCIPAL, "source", "changed", "1", {"enum": [1, 2]}
                 )
             finally:
                 operator.dispose()

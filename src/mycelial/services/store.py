@@ -21,6 +21,44 @@ CONTROL_LIMIT = 124 * 1048576
 PAYLOAD_LIMIT = 256 * 1048576
 ORDINARY_PAYLOAD_LIMIT = 252 * 1048576
 
+# Startup least-privilege probe for the ticket 48 delivery evidence tables
+# (delivery matrix decision 22, Standards/Spec review S-5). It is true only
+# when the runtime role can update exactly ``terminal_receipt`` on the relay
+# table and nothing else on the three tables:
+#
+# - ``has_table_privilege(..., 'UPDATE')`` reports only a table-level grant,
+#   so it is checked explicitly next to ``DELETE`` and ``TRUNCATE``.
+# - A column-level ``UPDATE`` grant is invisible to that check, so every live
+#   column of every table is probed with ``has_column_privilege``. The only
+#   column allowed is the relay's ``terminal_receipt``. Enumerating
+#   ``pg_attribute`` keeps a column added by a later migration covered.
+#
+# The v0081 triggers still refuse such updates; this probe refuses to start
+# with a mis-granted role instead of relying on that second layer alone.
+DELIVERY_EVIDENCE_PRIVILEGE_PROBE = """
+    SELECT has_column_privilege(current_user,
+        'control.recovery_delivery_changes','terminal_receipt','UPDATE')
+    AND NOT has_table_privilege(current_user,
+        'control.recovery_delivery_changes','UPDATE,DELETE,TRUNCATE')
+    AND NOT has_table_privilege(current_user,
+        'control.recovery_delivery_gaps','UPDATE,DELETE,TRUNCATE')
+    AND NOT has_table_privilege(current_user,
+        'control.recovery_delivery_enrollment','UPDATE,DELETE,TRUNCATE')
+    AND NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_attribute AS a
+        WHERE a.attrelid IN (
+                'control.recovery_delivery_changes'::regclass,
+                'control.recovery_delivery_gaps'::regclass,
+                'control.recovery_delivery_enrollment'::regclass)
+            AND a.attnum > 0
+            AND NOT a.attisdropped
+            AND NOT (
+                a.attrelid = 'control.recovery_delivery_changes'::regclass
+                AND a.attname = 'terminal_receipt')
+            AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE'))
+"""
+
 
 def check_disk(connection: Connection, *, dispatch: bool = False) -> None:
     """Fail closed on absent/stale PostgreSQL-node telemetry, preserving control I/O.
@@ -161,6 +199,11 @@ class ControlStore:
 
         # Session capture (ticket 47) is wired here; owners call it explicitly.
         self.session = SessionCapture(self)
+        from mycelial.services.recovery_delivery_changes import DeliveryCapture
+
+        # Delivery capture (ticket 48) is wired here; owners call it explicitly.
+        # ``delivery`` already names ``DeliveryStore`` in callers (decision 1).
+        self.delivery_changes = DeliveryCapture(self)
 
     def require_quota_publication(
         self, connection: Connection, publisher: UUID | None = None
@@ -274,6 +317,9 @@ class ControlStore:
                         ('control.recovery_child_gaps',ARRAY['SELECT','INSERT']),
                         ('control.recovery_session_changes',ARRAY['SELECT','INSERT']),
                         ('control.recovery_session_gaps',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_delivery_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_delivery_changes',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_delivery_gaps',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_closures',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_claims',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_observations',ARRAY['SELECT','INSERT']),
@@ -497,6 +543,8 @@ class ControlStore:
                                 'control.recovery_session_gaps','DELETE,UPDATE')
                         """)
                     ).scalar_one()
+                    or connection.execute(text(DELIVERY_EVIDENCE_PRIVILEGE_PROBE)).scalar_one()
+                    is not True
                     or grants is not True
                     or connection.execute(
                         text(

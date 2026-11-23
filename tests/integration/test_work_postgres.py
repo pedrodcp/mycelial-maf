@@ -426,8 +426,12 @@ def capture_work_service(
     request.addfinalizer(close_capture)
     registry = journal.read_registry()
     registry["registryRevision"] = 2
+    # Ticket 48: a journal-profile agent captures every inbox receipt, its
+    # processing and every outbox enqueue and send as ``delivery`` records whose
+    # queue facts also carry ``accounting``. A registry without both scopes
+    # refuses those intents, so every captured work service registers them.
     for producer in registry["authorities"][0]["sources"]:
-        producer["scopes"] = sorted(set(scopes) | {"deletion"})
+        producer["scopes"] = sorted(set(scopes) | {"accounting", "deletion", "delivery"})
     journal.replace_registry(registry)
     journal.start_custodian()
     return journal

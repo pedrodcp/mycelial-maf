@@ -336,6 +336,12 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT SELECT,INSERT ON control.recovery_session_changes,"
         f"control.recovery_session_gaps TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_session_changes TO {role}",
+        # Delivery capture (ticket 48): append-only relays, sticky gaps and the
+        # pinned enrollment. Only the terminal receipt column may be updated;
+        # no DELETE, UPDATE of gaps or TRUNCATE is ever granted.
+        "GRANT SELECT,INSERT ON control.recovery_delivery_enrollment,"
+        f"control.recovery_delivery_changes,control.recovery_delivery_gaps TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_delivery_changes TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_allocation_closures TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_closures TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_allocation_claims TO {role}",

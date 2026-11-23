@@ -28,6 +28,7 @@ from mycelial.services.recovery_allocation_limit_history import (
 )
 from mycelial.services.recovery_allocation_limit_types import require_inherited_limits
 from mycelial.services.recovery_baseline import FencedBaseline, read_fenced_baseline
+from mycelial.services.recovery_delivery_change_types import DeliveryChangePlan
 from mycelial.services.recovery_journal import (
     CAPSULE_TYPES,
     CHECKPOINT_DOMAIN,
@@ -71,6 +72,8 @@ from mycelial.services.recovery_journal import (
     CommitFileCollectionRpcRequest,
     CustodianSettings,
     DeletionRemovalCapsule,
+    DeliveryChangeCapsule,
+    DeliveryChangeIntent,
     DerivedCollectionPlanIntent,
     DerivedCollectionTransactionState,
     Digest,
@@ -947,6 +950,7 @@ class JournalCustodian:
                         AccountingChangeIntent,
                         ChildChangeIntent,
                         SessionChangeIntent,
+                        DeliveryChangeIntent,
                         ActionChangeIntent,
                         CollectionPlanIntent,
                         DerivedCollectionPlanIntent,
@@ -1084,6 +1088,10 @@ class JournalCustodian:
                 self._session_chain(
                     ledger, record.data.plan, None, record.producerServiceId, record.producerKeyId
                 )
+            if isinstance(record.data, DeliveryChangeIntent):
+                self._delivery_parent(
+                    ledger, record.data.plan, record.producerServiceId, record.producerKeyId
+                )
             if isinstance(record.data, TaskAcceptanceIntent):
                 self._acceptance_target(ledger, record.data)
             if isinstance(record.data, AllocationTaskIntent):
@@ -1124,6 +1132,14 @@ class JournalCustodian:
                 record.data.after,
                 record.producerServiceId,
                 record.producerKeyId,
+            )
+        if isinstance(intent.record.data, DeliveryChangeIntent) != isinstance(
+            record.data, DeliveryChangeCapsule
+        ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(record.data, DeliveryChangeCapsule):
+            self._delivery_parent(
+                ledger, record.data.plan, record.producerServiceId, record.producerKeyId
             )
         if isinstance(intent.record.data, ActionChangeIntent) != isinstance(
             record.data, ActionChangeCapsule
@@ -1937,6 +1953,7 @@ class JournalCustodian:
         | AccountingChangeIntent
         | ChildChangeIntent
         | SessionChangeIntent
+        | DeliveryChangeIntent
         | ActionChangeIntent
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
@@ -1973,6 +1990,7 @@ class JournalCustodian:
                     AccountingChangeIntent,
                     ChildChangeIntent,
                     SessionChangeIntent,
+                    DeliveryChangeIntent,
                     ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
@@ -2014,6 +2032,7 @@ class JournalCustodian:
                     AccountingChangeIntent,
                     ChildChangeIntent,
                     SessionChangeIntent,
+                    DeliveryChangeIntent,
                     ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
@@ -2061,6 +2080,7 @@ class JournalCustodian:
                     ActionChangeIntent,
                     ChildChangeIntent,
                     SessionChangeIntent,
+                    DeliveryChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -2369,6 +2389,7 @@ class JournalCustodian:
                 actionPlan=retained.plan if isinstance(retained, ActionChangeIntent) else None,
                 childPlan=retained.plan if isinstance(retained, ChildChangeIntent) else None,
                 sessionPlan=retained.plan if isinstance(retained, SessionChangeIntent) else None,
+                deliveryPlan=retained.plan if isinstance(retained, DeliveryChangeIntent) else None,
             )
         if source.role != "producer":
             raise ServiceFault("journal_forbidden", 403)
@@ -2399,6 +2420,11 @@ class JournalCustodian:
                 and intent.transactionId not in ledger.transactions
             ):
                 self._session_chain(ledger, intent.plan, None, source.serviceId, source.keyId)
+            if (
+                isinstance(intent, DeliveryChangeIntent)
+                and intent.transactionId not in ledger.transactions
+            ):
+                self._delivery_parent(ledger, intent.plan, source.serviceId, source.keyId)
             if (
                 isinstance(intent, ReceivedCollectionIntent)
                 and intent.transactionId not in ledger.transactions
@@ -2435,6 +2461,7 @@ class JournalCustodian:
                             ActionChangeIntent,
                             ChildChangeIntent,
                             SessionChangeIntent,
+                            DeliveryChangeIntent,
                         ),
                     )
                     and (entity.family not in {"registered_content", "broker_actions"})
@@ -2508,6 +2535,12 @@ class JournalCustodian:
                 self._session_chain(
                     ledger, capsule.plan, capsule.after, source.serviceId, source.keyId
                 )
+            if isinstance(planned_commit, DeliveryChangeIntent) != isinstance(
+                capsule, DeliveryChangeCapsule
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(capsule, DeliveryChangeCapsule):
+                self._delivery_parent(ledger, capsule.plan, source.serviceId, source.keyId)
             if isinstance(planned_commit, ActionChangeIntent) != isinstance(
                 capsule, ActionChangeCapsule
             ):
@@ -2939,6 +2972,38 @@ class JournalCustodian:
             if terminal is not None and terminal.signed.recordHash == record_hash:
                 return terminal.signed
         return None
+
+    @classmethod
+    def _delivery_parent(
+        cls,
+        ledger: _Ledger,
+        plan: DeliveryChangePlan,
+        service_id: str | None,
+        key_id: str | None,
+    ) -> None:
+        """Authenticate a delivery change's parent link (ticket 48 decision 16).
+
+        A root change (receipt, enqueue, adoption) names no parent. Every other
+        change must name a committed terminal of the same producer whose typed
+        delivery capsule describes the same row and whose recorded result is
+        exactly this plan's ``before`` state: a forged, foreign or stale parent
+        is a conflict. The custodian never projects delivery state; latest-head
+        and fork detection across the chain belong to ticket 49's joins.
+        """
+        if plan.parentHash is None:
+            return
+        signed = cls._terminal_by_hash(ledger, plan.parentHash)
+        if signed is None:
+            raise ServiceFault("journal_conflict", 409)
+        parent = signed.record.data
+        if (
+            (signed.record.producerServiceId, signed.record.producerKeyId) != (service_id, key_id)
+            or not isinstance(parent, DeliveryChangeCapsule)
+            or parent.plan.family != plan.family
+            or parent.plan.subjectId != plan.subjectId
+            or parent.after != plan.before
+        ):
+            raise ServiceFault("journal_conflict", 409)
 
     @staticmethod
     def _session_job(data: Any) -> str | None:

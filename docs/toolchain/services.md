@@ -353,6 +353,205 @@ To limit the impact:
    ticket 49 reconciliation. Restoring custody publishes pending relays, but
    it doesn't clear a gap.
 
+### Delivery capture
+
+Delivery capture (ticket 48) uses `recovery_journal_profile` and pins its own
+enrollment, `control.recovery_delivery_enrollment`, because owner events reach
+agents that have no work profile. Capture is active on an agent when the
+profile is set, the enrollment exists or a delivery gap exists, so removing
+the setting never re-opens fresh authority. An installed agent with the
+profile enrolls at startup. Network services never capture deliveries. In the
+custodian registry, give the producer of that profile the `delivery` and
+`accounting` scopes. Without them, every receipt, processing and outbox change
+fails closed with `journal_forbidden`. Test and fixture harnesses that run a
+journal-profile agent which receives messages or events, or runs the
+coordinator, must register both scopes too.
+
+Each delivery change has a fixed scope set:
+
+| Change | Rule | Scopes |
+| --- | --- | --- |
+| Event receipt (V1), message receipt (V2) | ordinary | `accounting`, `delivery` |
+| Requester stop receipt, `work.withdraw` or `task.cancel` (V3) | mandatory | `delivery` |
+| Inbox processing (P1), event ingest (P2) | ordinary | `accounting`, `delivery` |
+| Event expiry (P3) | mandatory | `accounting`, `delivery` |
+| Outbox enqueue (D1), send record (D3) | ordinary | `accounting`, `delivery` |
+| Send claim (D2) | ordinary | `delivery` |
+| Legacy row adoption (X1) | ordinary | `accounting`, `delivery` |
+
+Each change reserves a signed intent before the owning SQL runs. The owning
+transaction commits the change and an immutable relay. The service publishes
+the signed terminal before it acknowledges the change (the returned receipt,
+a 202 response, a transport call) or before dependent fresh use: processing,
+dispatch, a retry, a deduplicated return, a woken goal evaluation or the reuse
+of a released queue slot. Records hold only typed IDs, receipt sequences,
+generations, digests, closed states, queue deltas and the original UTC clocks.
+Message and event bodies, payload references, `statusPath`, credentials, DPoP
+proofs and free-text reasons stay in their owners. Publisher-chosen event
+source, event and type identifiers are kept only as SHA-256 digests.
+
+A missing receipt never proves non-delivery. No path turns a lost reply, a
+timeout, an invalid response, an empty `{}` stop receipt, a gap or a removed
+payload into "not delivered", "not processed" or a refund. Only a validated
+recipient receipt moves an outbox intent to `recorded`, and only an owning
+local commit moves an inbox receipt to `processed`.
+
+During a custody outage:
+
+- Ordinary changes are refused with `journal_unavailable` or
+  `journal_capture_pending` (503). Nothing is written: no inbox row, no queue
+  slot and no receipt sequence for a new receipt, and a pending event or
+  outbox intent stays pending and keeps its slot. Retry after custody returns;
+  an exact retry reuses its reserved intent.
+- A stop receipt (V3) still commits, with a sticky gap. Under the known
+  ticket 48 risk the stop returns `{}` instead of a receipt, and the
+  requester's stop reconciliation retries until custody returns. A redelivery
+  of a gapped stop stays denied until ticket 49. Gaps of stops for an unknown
+  subject (no inbox row, request or task) are bounded: 64 per principal and
+  4,096 in all, refused with `journal_capacity_exceeded` (429).
+- An expired event (P3) still commits, with a sticky gap, and its inbox slot
+  stays held until ticket 49 reconciles the gap. Retention cleanup still
+  removes the expired payload.
+
+Gaps are sticky until ticket 49. The runtime role has no `UPDATE` or `DELETE`
+on the gap table, so do not delete gaps by hand. If a publisher's inbox stays
+full after an outage, check
+`SELECT family, row_id, first_change_id FROM control.recovery_delivery_gaps;`
+and record the rows for the ticket 49 reconciliation.
+
+Dependent use is fail-closed and ordered:
+
+- The coordinator publishes its own pending relays before each claim or send.
+  If one cannot be published, processing and dispatch stop until it can.
+- Processing never skips the oldest pending inbox row. If that row's receipt
+  terminal is unpublished, or the row is gapped, the whole queue waits.
+  Event ingest also waits behind an oldest event that is an unadopted legacy
+  row whose facts don't fit the closed types.
+- A new inbox reservation is refused with `journal_capture_pending` while the
+  same publisher has an unpublished slot release. The publication poll clears
+  this within seconds once custody is available.
+- A goal evaluation woken by an event is used only after that event's ingest
+  terminal is published. The check and the use hold the storage lock and the
+  evaluation's row lock together, and event ingest never links an event to an
+  evaluation that has already left `pending`.
+
+A blocked oldest event is not skipped, and it does not block forever. An
+unpublished terminal clears once custody publishes it, and a fit legacy row
+clears once adoption adopts it. A gapped row or an unfit legacy row never
+clears that way: the queue waits until that event's first bound elapses: its
+`history_delete_by`
+(the earliest of the receipt time plus `history_retention_seconds`, 30 days by
+default, the operator's history bound, the publisher's `expiresAt` and the
+ticket 41 first-bound deadline), or the removal of its payload by retention
+cleanup. Ingest then expires it (P3) and moves on to the next event. If its
+proof is still missing, the expiry commits with a sticky gap and its inbox
+slot stays held until ticket 49. In the worst case, one event the service
+can't route blocks event ingest for every publisher for the full history
+retention, and pending events behind it keep their inbox slots. As an
+operator, find the blocking row with:
+
+```sql
+SELECT i.receipt_id,
+       i.sequence,
+       i.receipt->>'receivedAt' AS received_at,
+       i.history_delete_by,
+       (SELECT count(*) FROM control.recovery_delivery_changes c
+         WHERE c.family = 'inbox' AND c.row_id = i.receipt_id) AS relays,
+       (SELECT count(*) FROM control.recovery_delivery_changes c
+         WHERE c.family = 'inbox' AND c.row_id = i.receipt_id
+           AND c.terminal_receipt IS NULL) AS unpublished_relays,
+       EXISTS (SELECT 1 FROM control.recovery_delivery_gaps g
+         WHERE g.family = 'inbox' AND g.row_id = i.receipt_id) AS gapped
+FROM control.inbox i
+WHERE i.channel = 'event' AND i.state = 'pending'
+ORDER BY i.sequence
+LIMIT 1;
+```
+
+`relays = 0` means a legacy row that adoption has not adopted (or skipped as
+unfit). `unpublished_relays > 0` means custody has not yet published its
+terminal. `gapped` means the proof is missing until ticket 49. A null
+`history_delete_by` (a row older than migration 0025) falls back to
+`received_at` plus `history_retention_seconds`. Do not edit or delete the row;
+wait for custody or for the bound, and record the row for ticket 49.
+
+The background poll publishes pending relays (16 per batch, up to 16 batches
+per poll) and adopts legacy inbox and outbox rows that predate capture (16
+rows per transaction, 16 transactions per poll, split evenly between the
+inbox and the outbox). Each family keeps its own scan position, which moves
+past every row the poll visited and starts again at the beginning after the
+last row. A legacy row whose facts don't fit the closed types is skipped and
+stays denied, but it never stops later rows from being adopted. An unadopted
+legacy row is denied for dependent use until it is adopted.
+`MAX_PENDING_RELAYS` (4,096) bounds unpublished relays for ordinary changes
+only.
+
+Each delivery capsule names the ticket 44 storage change that its transaction
+commits when accounting capture is enrolled. Every relay charges storage, so
+this includes the send claim (D2), the send record (D3) and the event expiry
+(P3).
+
+Delivery relays use control storage for the life of the agent. Each relay
+charges 32 KiB (`RELAY_BYTES`). Relays are immutable and can't be deleted,
+and nothing refunds their bytes. The ticket 44, 46 and 47 relay families
+work the same way, at 32 KiB each. Ordinary charges stop at 124 MiB
+(`CONTROL_LIMIT`), which is about 3,968 relays in all, shared with every
+other control record. With accounting enrolled, each delivery transaction
+also commits a 32 KiB ticket 44 relay. Rough lifetime budgets, if delivery
+used all of control storage:
+
+| Work | Relays per item | Items with accounting | Items without accounting |
+| --- | --- | --- | --- |
+| Owner or peer event (V1 receipt, P2 ingest) | 2 delivery + 2 accounting | about 990 | about 1,980 |
+| Outbox send (D1 enqueue, D2 claim, D3 record) | 3 delivery + up to 3 accounting | about 660 | about 1,320 |
+
+When control storage is full, ordinary delivery changes are refused with
+`rate_limited` (429) and nothing is written: new receipts, processing,
+event ingest, enqueue, send claims and send records. A send that was claimed
+and sent but can't be recorded stays `uncertain`; it is never treated as not
+delivered and never resent. Mandatory stop receipts (V3) and event expiries
+(P3) may use the last 4 MiB safety reserve (about 128 more relays). Past that
+they still commit, with a sticky gap. Monitor `control_bytes` in
+`control.storage_usage`. No release reclaims relay storage yet: issue 62
+tracks compaction and reclaim, and ticket 49 does not cover it.
+
+Known risk: relay bytes are charged to the one shared control budget, never
+per publisher. An authenticated peer that stays within its own delivery
+limits (1,000 unprocessed inbox rows) can still send about 990 events, or
+more `work.request` messages over time, and push the agent to
+`CONTROL_LIMIT` for good. After that, ordinary changes are refused with
+`rate_limited` (429) for every principal, the owner included, until relay
+storage is reclaimed. Ticket 48 keeps this behaviour (matrix decision 43).
+Issue 62, or a per-publisher bound on relay bytes that it designs, must be
+resolved before the hostile-input, 50-agent workload and two-hour soak
+qualifications (tickets 37, 38 and 39) can pass. Until then, admit only peers
+you trust not to exhaust control storage, and watch `control_bytes`.
+
+The coordinator's processing and dispatch seam (`process_one`,
+`dispatch_one`) is captured at its owner, but the production server loop
+installs no handler or transport. Today only tests and fixtures drive it. A
+claimed but unsent requester `work.request` is never resent automatically
+(decision 18): its attempt stays spent and `uncertain`.
+
+Migration `0081_delivery_changes` (after `0080_session_changes`) adds
+`control.recovery_delivery_enrollment`, `control.recovery_delivery_changes` and
+`control.recovery_delivery_gaps`. A trigger pins each relay to the inserting
+transaction, the enrollment's profile and its owning row. It allows one
+terminal update and forbids deletion. Gaps and the enrollment are immutable,
+and every new table refuses `TRUNCATE`. The runtime role gets `SELECT` and
+`INSERT` on the three tables and `UPDATE(terminal_receipt)` on the relay
+table. Startup refuses a runtime role that holds `DELETE` or `TRUNCATE` on
+them, a table-level `UPDATE` on any of them, or a column-level `UPDATE` on any
+column other than the relay's `terminal_receipt`. The check reads every column
+from `pg_attribute`, so a column added later is covered too. The triggers
+still refuse such updates if a role is mis-granted after startup. Control
+archives use table set `control-v81`.
+
+Delivery capture is producer evidence only. The custodian and the restore
+reader authenticate delivery records and count them as deferred; they never
+project them positively. The `delivery` scope stays uncovered, restored work
+stays quarantined and `coverageScopes` stays empty.
+
 ## Provision, migrate and bootstrap
 
 Use a dedicated, separately controlled PostgreSQL cluster per owner, with a
