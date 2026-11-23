@@ -90,4 +90,5 @@ addopts = ["--strict-config", "--strict-markers", "-ra"]
 markers = [
   "acceptance(*ids): contributing specification acceptance IDs; not whole-gate evidence",
   "identity_integration: real pinned Keycloak/PostgreSQL compatibility on Linux",
+  "real_decision_budget: keep the 1-2 s post-ready decision budget (see tests/conftest.py)",
 ]
