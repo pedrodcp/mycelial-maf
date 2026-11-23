@@ -1,8 +1,8 @@
 # 62: Reclaim the control storage held by published capture relays
 
 Type: task
-Status: needs-triage
-Blocked by: 48, 49
+Status: ready-for-agent
+Blocked by: 48
 Milestone: M5
 Updated: 2026-11-23
 
@@ -42,10 +42,10 @@ and reconciles restored state. It doesn't compact or delete relays.
 
 ## Blocks
 
-Recorded by the coordinator under the user's "go with your recommendation"
-rule (matrix decision 43). This issue, or a per-publisher bound on relay
-bytes that it designs, must be resolved before these qualification tickets
-can pass. Their own `Blocked by` lines are unchanged:
+First recorded by the coordinator under the user's "go with your
+recommendation" rule (matrix decision 43). At triage on 2026-11-23 the user
+made this issue a formal blocker of these qualification tickets; each one's
+`Blocked by` line and map row name 62:
 
 - [37: Verify hostile-input and Linux isolation boundaries](37-hostile-input-and-isolation-qualification.md):
   a hostile admitted peer must not deny ordinary work to other principals.
@@ -97,12 +97,43 @@ ticket 44 relays themselves.)
 was built from the `*RELAY_BYTES` constants and their `charge` calls. A
 family added later that charges relay bytes is in scope too.
 
+## Triage decisions (2026-11-23)
+
+Made by the user at triage. At the Q7 nominal rate (about 0.2 events per
+second per agent), the current bound runs an agent out of control storage in
+roughly 35–80 minutes, and one peer aiming events at a single agent does it in
+about 100 seconds. So tickets 37, 38 and 39 cannot pass without this issue.
+
+1. **Fair share: charge the publisher too.** Each relay's bytes are charged
+   to the authenticated publisher's existing quota (`charge_publisher`, 4 MiB
+   control per publisher) as well as the shared `CONTROL_LIMIT`. Reclaim
+   refunds both. A noisy peer then exhausts only its own share. 4 MiB holds
+   about 128 relays, so this works only together with decision 2. Proposed,
+   not yet decided: relays with no peer publisher (owner and local
+   transitions) charge only the shared budget; confirm with the user when the
+   matrix is frozen.
+2. **Reclaim: delete a local relay once custody holds it.** A relay may be
+   deleted, and its bytes refunded, once its terminal is durably published to
+   independent custody and no gap or pending intent names its row. This does
+   not wait for ticket 49. Growth on the custodian side belongs to ticket 49's
+   baseline/epoch work (see its comments).
+3. **Blockers:** 62 blocks 37, 38 and 39 formally. The ticket no longer waits
+   for 49, because decision 2 doesn't need a baseline.
+
+The relay family table under Scope stays as proposed. The implementing agent
+confirms each family's custody publication path in its matrix.
+
 ## Acceptance criteria
 
-- [ ] Decide, with the user, whether relay bytes also need a per-publisher
+- [ ] Before any deletion code, show for every family in the Scope table that
+  restore and the control backups (ticket 30 `control-vNN`) never treat a
+  local relay as the only proof of a change once custody holds its terminal.
+  Record it in a matrix. If any family's restore or backup depends on its
+  local relay, stop and ask the user before changing that family.
+- [x] Decide, with the user, whether relay bytes also need a per-publisher
   bound (or another fair-share rule), so one admitted peer can't exhaust the
   shared control budget (item 3). Record the decision and its reason here.
-- [ ] Decide, with the user, how relay storage is reclaimed: compaction after
+- [x] Decide, with the user, how relay storage is reclaimed: compaction after
   a qualified baseline or epoch rollover (ticket 49), deletion of published
   relays whose terminals are covered by custody, or a smaller retained form.
   Record the decision and its reason in this issue. Restore must stay
@@ -130,3 +161,6 @@ family added later that charges relay bytes is in scope too.
 - 2026-11-23: The ticket 48 Standards/Spec review (S-2, S-8) added the peer
   exhaustion risk (item 3), the "Blocks" note for tickets 37, 38 and 39
   (matrix decision 43) and the scope table of every relay capture family.
+- 2026-11-23: Triaged with the user: publisher charge, deletion once custody
+  holds the terminal, and formal blocker of 37, 38 and 39 (see Triage
+  decisions). Status `ready-for-agent`; blocked by 48 only.

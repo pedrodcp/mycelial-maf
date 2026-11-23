@@ -78,9 +78,9 @@ changing the approved scope or silently weakening security.
 | [34: Qualify supported deployment topologies](issues/34-supported-topology-qualification.md) | M6 | [32](issues/32-controlled-upgrades-and-admin-recovery.md), [33](issues/33-reference-application-examples.md) | ready-for-agent |
 | [35: Verify identity, policy, and disclosure security](issues/35-identity-policy-disclosure-security.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
 | [36: Verify concurrency, outages, and recovery](issues/36-concurrency-outage-recovery-qualification.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
-| [37: Verify hostile-input and Linux isolation boundaries](issues/37-hostile-input-and-isolation-qualification.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
-| [38: Measure the three 50-agent workload runs](issues/38-fifty-agent-measurements.md) | M6 | [35](issues/35-identity-policy-disclosure-security.md), [36](issues/36-concurrency-outage-recovery-qualification.md), [37](issues/37-hostile-input-and-isolation-qualification.md) | ready-for-agent |
-| [39: Complete the two-hour soak](issues/39-two-hour-soak.md) | M6 | [38](issues/38-fifty-agent-measurements.md) | ready-for-agent |
+| [37: Verify hostile-input and Linux isolation boundaries](issues/37-hostile-input-and-isolation-qualification.md) | M6 | [34](issues/34-supported-topology-qualification.md), [62](issues/62-capture-relay-storage-reclaim.md) | ready-for-agent |
+| [38: Measure the three 50-agent workload runs](issues/38-fifty-agent-measurements.md) | M6 | [35](issues/35-identity-policy-disclosure-security.md), [36](issues/36-concurrency-outage-recovery-qualification.md), [37](issues/37-hostile-input-and-isolation-qualification.md), [62](issues/62-capture-relay-storage-reclaim.md) | ready-for-agent |
+| [39: Complete the two-hour soak](issues/39-two-hour-soak.md) | M6 | [38](issues/38-fifty-agent-measurements.md), [62](issues/62-capture-relay-storage-reclaim.md) | ready-for-agent |
 | [40: Assemble private-preview release evidence](issues/40-private-preview-evidence.md) | M6 | [39](issues/39-two-hour-soak.md) | ready-for-agent |
 
 ## Recovery follow-ups authorized2026-11-17
@@ -114,7 +114,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [59: Return bounded task results with original-authority provenance](issues/59-peer-result-return.md) | M6 | [55](issues/55-worker-artifact-input.md), [58](issues/58-peer-artifact-transfer.md) | done |
 | [60: Bound children_state lock work during child confirmation](issues/60-bound-child-confirmation-lock-work.md) | M5 | None | ready-for-agent |
 | [61: Capture the retention changes to saved checkpoints](issues/61-checkpoint-retention-capture.md) | M5 | [47](issues/47-recovery-session-capture.md) | needs-triage |
-| [62: Reclaim the control storage held by published capture relays](issues/62-capture-relay-storage-reclaim.md) | M5 | [48](issues/48-recovery-delivery-capture.md), [49](issues/49-recovery-epoch-linkage-and-reconciliation.md) | needs-triage |
+| [62: Reclaim the control storage held by published capture relays](issues/62-capture-relay-storage-reclaim.md) | M5 | [48](issues/48-recovery-delivery-capture.md) | ready-for-agent |
 
 The recovery split adds no dependency edges to original32–40; the explicitly
 approved artifact/application blockers 54, 55, 58 and 59 are listed above.
