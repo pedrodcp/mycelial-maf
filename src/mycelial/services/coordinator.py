@@ -4,6 +4,28 @@ Handlers are trusted installed code and must do only local SQL in the supplied
 transaction. Transport is a compatibility seam: owning features must recheck live
 membership, policy and request relationships before entering dispatch. An intent
 is marked uncertain before remote I/O; no local transaction spans that I/O.
+
+Ticket 48 (WP2, matrix rows P1, D1-D5 and X3) captures this seam at its owner
+(decision 15) with ``DeliveryCapture`` (``store.delivery_changes``):
+
+- P1 ``inbox_processed``: the published V1 (or X1) head of the claimed inbox
+  row is required, the intent is reserved under the storage lock before the
+  claim, and the relay commits with ``processed`` and the slot release.
+- D1 ``intent_enqueued``: reserved by ``prepare_outgoing`` before any owning
+  SQL (decision 7), saved by ``enqueue`` in the P1 transaction.
+- D2 ``send_claimed``: reserved before the claim update, committed with it,
+  and published before ``transport`` is ever called.
+- D3 ``send_recorded``: only a validated recipient ``ApiReceipt`` records a
+  send; ``statusPath`` is checked and dropped (decision 10). The terminal is
+  published before ``dispatch_one`` acknowledges (returns ``True``).
+- D4/D5/X3 are guards: a lost reply, a transport fault or an invalid response
+  writes nothing, so the intent stays ``uncertain`` with its claim and its
+  queue slot. A retry is a new D2 with the next attempt, which requires the
+  previous D2 terminal (decision 10). No path refunds a slot.
+
+**A missing receipt never proves non-delivery.** Records hold typed IDs,
+digests, generations, closed states, queue deltas and clocks only; message
+bodies, ``statusPath`` and transport errors never enter them.
 """
 
 from __future__ import annotations
@@ -17,6 +39,7 @@ from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 import rfc8785
+from pydantic import ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -34,7 +57,21 @@ from mycelial.services.recovery_capture import (
     require_capture_barrier,
     require_published_lease,
 )
-from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_delivery_change_types import (
+    ClaimFacts,
+    DeliveryOperation,
+    InboxReceiptState,
+    OutboxIntentState,
+    ProcessingFacts,
+    SendReceiptFacts,
+    delivery_change_key,
+)
+from mycelial.services.recovery_delivery_changes import (
+    MAX_PUBLICATION_BATCH,
+    PreparedDelivery,
+    observe_queue,
+)
+from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE, bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -44,6 +81,39 @@ from mycelial.services.recovery_records import (
 )
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
+
+# The delivery operations this coordinator owns (P1, D1, D2, D3). Their pending
+# relays are published before the next claim or send, never re-executed.
+COORDINATOR_OPERATIONS: tuple[DeliveryOperation, ...] = (
+    "inbox_processed",
+    "intent_enqueued",
+    "send_claimed",
+    "send_recorded",
+)
+
+
+def _utc(value: datetime) -> str:
+    """Render one database or local instant as an explicit UTC delivery clock."""
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _storage_change(connection: Connection) -> str | None:
+    """Name the ticket 44 storage change reserved by this owning transaction, if any.
+
+    Capsules name it as ``quotaChangeId`` (decision 8). ``None`` means the
+    transaction charged nothing so far or accounting capture is inactive.
+    """
+    quota = connection.info.get(QUOTA_CAPTURE)
+    change = quota.storage_change_id() if quota is not None else None
+    return None if change is None else str(change)
+
+
+@dataclass(frozen=True)
+class _Claim:
+    """A reserved D2 send claim and the published head it extends."""
+
+    prepared: PreparedDelivery
+    before: OutboxIntentState
 
 
 @dataclass(frozen=True)
@@ -78,6 +148,11 @@ class DeliveryCoordinator:
         self._valid_until = 0.0
         self._renew_at = 0.0
         self._pending_acquisition = PendingAcquisition()
+        # D1 intents reserved by ``prepare_outgoing`` and consumed by ``enqueue``
+        # (decision 7). Each is an exact, retry-safe custody reservation.
+        self._reserved: dict[UUID, PreparedDelivery] = {}
+        # The inbox receipt whose P1 transaction is staging outbox intents.
+        self._processing_receipt: UUID | None = None
 
     def acquire(self) -> bool:
         """Acquire an expired lease or acknowledge this process's pending acquisition."""
@@ -192,7 +267,15 @@ class DeliveryCoordinator:
         return RecordAdmission("outbox", str(intent.intent_id), hashlib.sha256(encoded).hexdigest())
 
     def prepare_outgoing(self, intents: tuple[OutgoingDelivery, ...]) -> None:
-        """Reserve bounded known outbox identities before any handler or owning SQL runs."""
+        """Reserve bounded known outbox identities before any handler or owning SQL runs.
+
+        Besides the ticket 41 first-bound records, an active delivery capture
+        reserves each new intent's D1 ``intent_enqueued`` change here, before
+        the P1 transaction (decision 7). An intent whose outbox row already
+        exists is not reserved: ``enqueue`` deduplicates it and requires its
+        published head instead. A reservation never changes SQL.
+        """
+        self._reserved = {}
         if len(intents) > 25:
             raise ServiceFault("rate_limited", 429)
         for intent in intents:
@@ -221,6 +304,46 @@ class DeliveryCoordinator:
         prepare_records(
             self.delivery.store, tuple(self._outbox_record(intent) for intent in intents), authorize
         )
+        if intents:
+            self._reserved = self._reserve_enqueued(intents)
+
+    def _reserve_enqueued(
+        self, intents: tuple[OutgoingDelivery, ...]
+    ) -> dict[UUID, PreparedDelivery]:
+        """Reserve the D1 intent of every new outbox identity (none when capture is inactive).
+
+        The plan binds only the intent identity (no proposal), so an exact retry
+        after a rolled-back P1 re-reserves the identical intent (decision 17).
+        Custody failure refuses the whole P1 before any SQL change.
+        """
+        capture = self.delivery.store.delivery_changes
+        reserved: dict[UUID, PreparedDelivery] = {}
+        try:
+            with self.delivery.store.pools.ordinary.begin() as connection:
+                if not capture.active(connection):
+                    return reserved
+                self.fence(connection)
+                for intent in intents:
+                    if intent.intent_id in reserved or (
+                        connection.execute(
+                            text("SELECT 1 FROM control.outbox WHERE intent_id=:id"),
+                            {"id": intent.intent_id},
+                        ).scalar_one_or_none()
+                        is not None
+                    ):
+                        continue
+                    prepared = capture.prepare(
+                        connection,
+                        "intent_enqueued",
+                        intent.intent_id,
+                        delivery_change_key(intent.intent_id, "intent_enqueued"),
+                        None,
+                    )
+                    if prepared is not None:
+                        reserved[intent.intent_id] = prepared
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+        return reserved
 
     def publish_outgoing(self, intents: tuple[OutgoingDelivery, ...]) -> None:
         """Publish actual outbox completion after its owning transaction commits."""
@@ -228,17 +351,64 @@ class DeliveryCoordinator:
             self.delivery.store, tuple(self._outbox_record(intent) for intent in intents)
         )
 
+    def resume_publication(self) -> None:
+        """Publish committed but unacknowledged P1, D1, D2 and D3 relays first.
+
+        A source exit after an owning commit and before its terminal leaves the
+        relay pending. The next claim or send publishes it before doing new
+        work (P1 S, D2 S), so dependents never run ahead of the proof.
+        Publication reports only the historical commit: it never reruns a
+        handler, re-sends a message or releases a slot. At most
+        ``MAX_PUBLICATION_BATCH`` relays are attempted per call; any failure
+        refuses this call, and ``publish_due`` resumes the rest.
+        """
+        capture = self.delivery.store.delivery_changes
+        try:
+            with self.delivery.store.pools.control.begin() as connection:
+                keys = (
+                    connection.execute(
+                        text(
+                            "SELECT change_id FROM control.recovery_delivery_changes "
+                            "WHERE terminal_receipt IS NULL "
+                            "AND capsule->'plan'->>'operation' = ANY(:operations) "
+                            "ORDER BY ordinal LIMIT :limit"
+                        ),
+                        {
+                            "operations": list(COORDINATOR_OPERATIONS),
+                            "limit": MAX_PUBLICATION_BATCH,
+                        },
+                    )
+                    .scalars()
+                    .all()
+                )
+            for key in keys:
+                capture.publish(UUID(str(key)))
+        except SQLAlchemyError:
+            self._valid_until = 0
+            raise ServiceFault("storage_unavailable") from None
+
     def process_one(
         self,
         handler: Callable[[dict[str, Any], Connection], list[OutgoingDelivery]],
         *,
         outgoing: tuple[OutgoingDelivery, ...] = (),
     ) -> bool:
-        """Commit inbox processing, domain SQL and immutable outbox intents together."""
+        """Commit inbox processing, domain SQL and immutable outbox intents together.
+
+        Under delivery capture (P1) the selected row's published V1 or X1 head
+        is required before the claim, and the ``inbox_processed`` intent is
+        reserved before any mutation. Custody unavailability refuses the whole
+        transaction, so the row stays ``pending`` and its slot stays held. The
+        P1 and D1 terminals are published after commit and before this
+        returns ``True``; the in-transaction claim gets no record (decision 9).
+        """
+        self.resume_publication()
         self.prepare_outgoing(outgoing)
+        capture = self.delivery.store.delivery_changes
+        keys: list[UUID] = []
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
-                self.fence(connection)
+                generation = self.fence(connection)
                 # Every admission/processing path locks usage before disk evidence.
                 # Reversing these allows a queued exclusive monitor lock to form
                 # a cycle between otherwise compatible shared disk readers.
@@ -274,19 +444,22 @@ class DeliveryCoordinator:
                 )
                 if row is None:
                     return False
-                require_record(self.delivery.store, connection, "inbox", str(row["receipt_id"]))
+                receipt_id = row["receipt_id"]
+                require_record(self.delivery.store, connection, "inbox", str(receipt_id))
                 bind_quota_owner(
                     connection,
-                    uuid5(row["receipt_id"], "process-inbox"),
+                    uuid5(receipt_id, "process-inbox"),
                     hashlib.sha256(rfc8785.dumps(row["body"])).hexdigest(),
                 )
+                processing = self._prepare_processing(connection, receipt_id)
                 connection.execute(
                     text(
                         "UPDATE control.inbox SET claim_generation=:generation,"
                         "claim_until=clock_timestamp()+interval '10 seconds' WHERE receipt_id=:id"
                     ),
-                    {"generation": self.generation, "id": row["receipt_id"]},
+                    {"generation": self.generation, "id": receipt_id},
                 )
+                self._processing_receipt = receipt_id
                 intents = handler(dict(row["body"]), connection)
                 if len(intents) > 25:
                     raise ServiceFault("rate_limited", 429)
@@ -294,27 +467,104 @@ class DeliveryCoordinator:
                     self._outbox_record(intent) for intent in outgoing
                 ):
                     raise ServiceFault("conflict", 409)
+                created: list[str] = []
                 for intent in intents:
-                    self.enqueue(connection, intent)
+                    key = self._stage(connection, intent)
+                    if key is not None:
+                        created.append(str(intent.intent_id))
+                        keys.append(key)
                 # Check again after trusted handler SQL, including lease expiry.
                 self.fence(connection)
                 connection.execute(
                     text("UPDATE control.inbox SET state='processed' WHERE receipt_id=:id"),
-                    {"id": row["receipt_id"]},
+                    {"id": receipt_id},
                 )
                 self._release(connection, row["principal_id"], "inbox")
+                if processing is not None:
+                    prepared, before = processing
+                    after = self._processed_state(connection, before, generation, created)
+                    capture.save(connection, prepared, after)
+                    keys.append(prepared.key)
             self.publish_outgoing(tuple(intents))
+            # D1 terminals first, then the P1 terminal that names them.
+            for key in keys:
+                capture.publish(key)
             return True
         except SQLAlchemyError:
             self._valid_until = 0
             raise ServiceFault("storage_unavailable") from None
+        finally:
+            self._processing_receipt = None
+            self._reserved = {}
+
+    def _prepare_processing(
+        self, connection: Connection, receipt_id: UUID
+    ) -> tuple[PreparedDelivery, InboxReceiptState] | None:
+        """Require the row's published V1/X1 head and reserve its P1 change (or ``None``).
+
+        ``None`` means delivery capture is inactive and legacy behaviour is
+        kept. An unpublished, gapped or unadopted row denies with
+        ``journal_capture_pending`` and nothing is claimed.
+        """
+        capture = self.delivery.store.delivery_changes
+        head = capture.head(connection, "inbox", receipt_id)
+        if head is None:
+            return None
+        before = head.state
+        if not isinstance(before, InboxReceiptState) or before.state != "pending":
+            raise ServiceFault("journal_conflict", 409)
+        prepared = capture.prepare(
+            connection,
+            "inbox_processed",
+            receipt_id,
+            delivery_change_key(receipt_id, "inbox_processed"),
+            before,
+            parent_hash=head.record_hash,
+        )
+        if prepared is None:
+            raise ServiceFault("journal_capture_pending")
+        return prepared, before
+
+    def _processed_state(
+        self,
+        connection: Connection,
+        before: InboxReceiptState,
+        generation: int,
+        created: list[str],
+    ) -> InboxReceiptState:
+        """Build the P1 result: processed by this fenced holder, one inbox slot released."""
+        try:
+            return InboxReceiptState.model_validate(
+                dict(before)
+                | {
+                    "state": "processed",
+                    "processing": ProcessingFacts(
+                        route="coordinator",
+                        coordinatorGeneration=generation,
+                        holderId=str(self.holder),
+                        intentIds=sorted(created),
+                    ),
+                    "queue": observe_queue(connection, UUID(before.principalId), "inbox", -1),
+                    "quotaChangeId": _storage_change(connection),
+                }
+            )
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
 
     def enqueue(self, connection: Connection, intent: OutgoingDelivery) -> None:
         """Add an exact retry-safe protocol message within the domain transaction.
 
         The caller must already hold the global storage lock. This is installed
         runtime code, never an API allowing publishers to choose accounting IDs.
+        Under delivery capture the intent must have been reserved by
+        ``prepare_outgoing`` (D1); its relay is published by ``process_one``
+        or, for a direct caller, by ``resume_publication``/``publish_due``.
+        D2 refuses the intent until that terminal exists.
         """
+        self._stage(connection, intent)
+
+    def _stage(self, connection: Connection, intent: OutgoingDelivery) -> UUID | None:
+        """Stage one outbox intent; return its D1 change key when a captured row was created."""
         validate_record("ProtocolMessage", intent.message)
         if intent.message["kind"] not in {"work.withdraw", "task.cancel"}:
             raise ServiceFault("content_reference_required", 403)
@@ -335,6 +585,8 @@ class DeliveryCoordinator:
         require_capture_barrier(
             connection, self.delivery.store.settings, current.generation, holder=current.holder
         )
+        capture = self.delivery.store.delivery_changes
+        captured = capture.active(connection)
         digest = hashlib.sha256(encoded).hexdigest()
         existing = (
             connection.execute(
@@ -347,7 +599,15 @@ class DeliveryCoordinator:
         if existing is not None:
             if existing["body_sha256"] != digest or existing["principal_id"] != intent.principal_id:
                 raise ServiceFault("conflict", 409)
-            return
+            if captured:
+                # A deduplicated intent is a dependent use of its earlier D1 (or
+                # X1) record: it needs the published head, never a second row.
+                capture.require_published(connection, "outbox", intent.intent_id)
+            return None
+        prepared = self._reserved.get(intent.intent_id) if captured else None
+        if captured and prepared is None:
+            # Decision 7: no captured intent row without a reservation before SQL.
+            raise ServiceFault("journal_capture_pending")
         collected = datetime.now(UTC)
         bind_quota_owner(
             connection,
@@ -366,6 +626,14 @@ class DeliveryCoordinator:
             {"principalId": str(intent.principal_id)},
             binding=self._outbox_record(intent).binding,
         )
+        history_until = min(
+            first_until or datetime.max.replace(tzinfo=UTC),
+            pin_history(
+                connection,
+                collected,
+                self.delivery.store.settings.history_retention_seconds,
+            ),
+        )
         connection.execute(
             text("INSERT INTO payload.deliveries VALUES (:id,CAST(:body AS jsonb))"),
             {"id": intent.intent_id, "body": encoded.decode()},
@@ -381,17 +649,56 @@ class DeliveryCoordinator:
                 "principal": intent.principal_id,
                 "digest": digest,
                 "collected": collected,
-                "history_until": min(
-                    first_until or datetime.max.replace(tzinfo=UTC),
-                    pin_history(
-                        connection,
-                        collected,
-                        self.delivery.store.settings.history_retention_seconds,
-                    ),
-                ),
+                "history_until": history_until,
             },
         )
         connection.execute(text("SELECT pg_notify('mycelial_delivery','')"))
+        if prepared is None:
+            return None
+        after = self._enqueued_state(connection, intent, digest, collected, history_until)
+        capture.save(connection, prepared, after)
+        self._reserved.pop(intent.intent_id, None)
+        return prepared.key
+
+    def _enqueued_state(
+        self,
+        connection: Connection,
+        intent: OutgoingDelivery,
+        digest: str,
+        collected: datetime,
+        history_until: datetime,
+    ) -> OutboxIntentState:
+        """Build the D1 result from the committed row: identity, digest, clocks, slot +1.
+
+        Only the message identity (``messageId``, kind, recipient) is kept;
+        the body itself stays in ``payload.deliveries``.
+        """
+        record = self._outbox_record(intent).identifier(self.delivery.store)
+        first_bound = connection.execute(
+            text("SELECT 1 FROM control.recovery_retention_records WHERE record_id=:id"),
+            {"id": record},
+        ).scalar_one_or_none()
+        try:
+            return OutboxIntentState(
+                intentId=str(intent.intent_id),
+                principalId=str(intent.principal_id),
+                messageId=intent.message["messageId"],
+                messageKind=intent.message["kind"],
+                recipientAgentId=intent.message["recipientAgentId"],
+                bodySha256=digest,
+                collectedAt=_utc(collected),
+                historyDeleteBy=_utc(history_until),
+                state="pending",
+                attempt=0,
+                processingReceiptId=None
+                if self._processing_receipt is None
+                else str(self._processing_receipt),
+                firstBoundRecordId=None if first_bound is None else str(record),
+                quotaChangeId=_storage_change(connection),
+                queue=observe_queue(connection, intent.principal_id, "outbox", 1),
+            )
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
 
     @staticmethod
     def _release(connection: Connection, principal: UUID, queue: str) -> None:
@@ -424,12 +731,21 @@ class DeliveryCoordinator:
         A dispatch committed before a lease change is in flight, not proof of an
         external effect. Lost responses remain uncertain and retry only the same
         message identity with fresh authentication at the transport boundary.
+
+        Under delivery capture the D2 ``send_claimed`` terminal is published
+        after the claim commits and before ``transport`` runs; a D3
+        ``send_recorded`` change is written only for a validated receipt and
+        published before this returns ``True``. Every other outcome (lost
+        reply, transport fault, invalid response, refused D3) writes nothing:
+        the intent stays ``uncertain`` and keeps its slot (D4, decision 10).
         """
         if not self.compatibility_only:
             if self.authority is None:
                 raise ServiceFault("authority_unconfigured")
             if self.policy is None or self.policy_context is None:
                 raise ServiceFault("policy_unconfigured")
+        self.resume_publication()
+        capture = self.delivery.store.delivery_changes
         permit = None
         selected = None
         generation: int | None = None
@@ -515,18 +831,30 @@ class DeliveryCoordinator:
                     snapshot = self.policy.decide(connection, operation, facts)
                     self.policy.assert_current(connection, snapshot)
                 attempt = row["attempt_generation"] + 1
-                connection.execute(
+                claim = self._prepare_claim(
+                    connection, row["intent_id"], row["attempt_generation"], attempt
+                )
+                claim_until = connection.execute(
                     text(
                         "UPDATE control.outbox SET state='uncertain',claim_generation=:generation,"
                         "attempt_generation=:attempt,claim_until=clock_timestamp()+interval '10 "
                         "seconds',"
-                        "due_at=clock_timestamp()+interval '1 second' WHERE intent_id=:id"
+                        "due_at=clock_timestamp()+interval '1 second' WHERE intent_id=:id "
+                        "RETURNING claim_until"
                     ),
                     {"id": row["intent_id"], "generation": generation, "attempt": attempt},
-                )
+                ).scalar_one()
+                if claim is not None:
+                    after = self._claimed_state(
+                        connection, claim.before, attempt, generation, claim_until
+                    )
+                    capture.save(connection, claim.prepared, after)
             # A slow commit cannot outlive the conservative monotonic lease.
             if time.monotonic() >= self._valid_until or generation != self.generation:
                 raise ServiceFault("coordinator_fenced")
+            if claim is not None:
+                # D2: the spent claim is proven before any transport I/O.
+                capture.publish(claim.prepared.key)
             with self.delivery.store.pools.ordinary.begin() as connection:
                 require_record(self.delivery.store, connection, "outbox", str(row["intent_id"]))
                 require_history(
@@ -535,6 +863,8 @@ class DeliveryCoordinator:
                     pinned=row["history_delete_by"],
                     local_seconds=self.delivery.store.settings.history_retention_seconds,
                 )
+                if claim is not None:
+                    capture.require_change(connection, claim.prepared.key, required=True)
                 self.fence(connection, generation)
             if time.monotonic() >= self._valid_until or generation != self.generation:
                 raise ServiceFault("coordinator_fenced")
@@ -549,9 +879,13 @@ class DeliveryCoordinator:
                 != f"/v1/agents/{row['body']['recipientAgentId']}/receipts/{receipt['commandId']}"
             ):
                 raise ServiceFault("invalid_service_response")
+            recorded: PreparedDelivery | None = None
             with self.delivery.store.pools.ordinary.begin() as connection:
                 self.fence(connection, generation)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                prepared_record = self._prepare_record(
+                    connection, row["intent_id"], attempt, generation, receipt
+                )
                 completed = connection.execute(
                     text(
                         "UPDATE control.outbox SET state='recorded',receipt=CAST(:receipt AS "
@@ -570,10 +904,148 @@ class DeliveryCoordinator:
                 if completed is None:
                     raise ServiceFault("coordinator_fenced")
                 self._release(connection, completed, "outbox")
+                if prepared_record is not None:
+                    recorded, claimed, receipt_facts = prepared_record
+                    after = self._recorded_state(connection, claimed, receipt_facts)
+                    capture.save(connection, recorded, after)
+            if recorded is not None:
+                # D3: queue reuse and acknowledgement follow the terminal.
+                capture.publish(recorded.key)
             return True
         except SQLAlchemyError:
             self._valid_until = 0
             raise ServiceFault("storage_unavailable") from None
+
+    def _prepare_claim(
+        self, connection: Connection, intent_id: UUID, previous: int, attempt: int
+    ) -> _Claim | None:
+        """Require the intent's published head (D1, X1 or the previous D2) and reserve D2.
+
+        ``None`` means delivery capture is inactive. The head must be the same
+        non-recorded attempt that SQL holds; otherwise the history and the row
+        disagree and the claim is refused (``journal_conflict``). Each attempt
+        has its own key ``uuid5(intent, "send_claimed:<attempt>")`` (decision 17).
+        """
+        capture = self.delivery.store.delivery_changes
+        head = capture.head(connection, "outbox", intent_id)
+        if head is None:
+            return None
+        before = head.state
+        if (
+            not isinstance(before, OutboxIntentState)
+            or before.state == "recorded"
+            or before.attempt != previous
+            or before.messageId is None
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        prepared = capture.prepare(
+            connection,
+            "send_claimed",
+            intent_id,
+            delivery_change_key(intent_id, "send_claimed", attempt),
+            before,
+            parent_hash=head.record_hash,
+        )
+        if prepared is None:
+            raise ServiceFault("journal_capture_pending")
+        return _Claim(prepared, before)
+
+    def _claimed_state(
+        self,
+        connection: Connection,
+        before: OutboxIntentState,
+        attempt: int,
+        generation: int,
+        claim_until: datetime,
+    ) -> OutboxIntentState:
+        """Build the D2 result: the spent, possibly ambiguous attempt of this holder."""
+        try:
+            return OutboxIntentState.model_validate(
+                dict(before)
+                | {
+                    "state": "uncertain",
+                    "attempt": attempt,
+                    "claim": ClaimFacts(
+                        coordinatorGeneration=generation,
+                        holderId=str(self.holder),
+                        claimUntil=_utc(claim_until),
+                    ),
+                    "receipt": None,
+                    "queue": observe_queue(connection, UUID(before.principalId), "outbox", 0),
+                    "quotaChangeId": None,
+                }
+            )
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+
+    def _prepare_record(
+        self,
+        connection: Connection,
+        intent_id: UUID,
+        attempt: int,
+        generation: int,
+        receipt: dict[str, Any],
+    ) -> tuple[PreparedDelivery, OutboxIntentState, SendReceiptFacts] | None:
+        """Reserve D3 for a validated receipt of this holder's published claim.
+
+        ``None`` means delivery capture is inactive. The published head must be
+        this exact attempt's D2 claim; a newer claim means this holder was
+        fenced. A receipt whose facts don't fit the closed types is treated as
+        an invalid response: nothing is recorded and the intent stays
+        ``uncertain``. ``statusPath`` was checked by the caller and is dropped.
+        """
+        capture = self.delivery.store.delivery_changes
+        head = capture.head(connection, "outbox", intent_id)
+        if head is None:
+            return None
+        before = head.state
+        if (
+            not isinstance(before, OutboxIntentState)
+            or before.state != "uncertain"
+            or before.attempt != attempt
+            or before.claim is None
+            or before.claim.coordinatorGeneration != generation
+            or before.claim.holderId != str(self.holder)
+        ):
+            raise ServiceFault("coordinator_fenced")
+        try:
+            facts = SendReceiptFacts(
+                receiptId=receipt["receiptId"],
+                commandId=receipt["commandId"],
+                bodySha256=receipt["bodySha256"],
+                recordedAt=receipt["recordedAt"],
+            )
+        except ValidationError, ValueError:
+            raise ServiceFault("invalid_service_response") from None
+        prepared = capture.prepare(
+            connection,
+            "send_recorded",
+            intent_id,
+            delivery_change_key(intent_id, "send_recorded", attempt),
+            before,
+            parent_hash=head.record_hash,
+        )
+        if prepared is None:
+            raise ServiceFault("journal_capture_pending")
+        return prepared, before, facts
+
+    @staticmethod
+    def _recorded_state(
+        connection: Connection, before: OutboxIntentState, facts: SendReceiptFacts
+    ) -> OutboxIntentState:
+        """Build the D3 result: the validated receipt recorded, one outbox slot released."""
+        try:
+            return OutboxIntentState.model_validate(
+                dict(before)
+                | {
+                    "state": "recorded",
+                    "receipt": facts,
+                    "queue": observe_queue(connection, UUID(before.principalId), "outbox", -1),
+                    "quotaChangeId": None,
+                }
+            )
+        except ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
 
     def poll(
         self,
