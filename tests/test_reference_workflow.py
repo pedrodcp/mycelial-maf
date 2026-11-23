@@ -8,7 +8,10 @@ from mycelial.decisions import DecisionRunner
 from mycelial.services.worker_catalog import WorkerCatalog
 from tests.test_decisions import job
 
-pytestmark = pytest.mark.acceptance("A10", "A14", "A83")
+pytestmark = [
+    pytest.mark.acceptance("A10", "A14", "A83"),
+    pytest.mark.usefixtures("generous_decision_budget"),
+]
 
 
 @pytest.mark.parametrize(

@@ -15,7 +15,10 @@ from mycelial.decisions import DecisionRunner
 from mycelial.policy import definition_reference
 from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
 
-pytestmark = pytest.mark.acceptance("A18", "A52", "A53", "A62", "A64", "A65", "A74", "A75")
+pytestmark = [
+    pytest.mark.acceptance("A18", "A52", "A53", "A62", "A64", "A65", "A74", "A75"),
+    pytest.mark.usefixtures("generous_decision_budget"),
+]
 
 
 def operations() -> tuple[Any, dict[str, str]]:
@@ -183,19 +186,21 @@ def test_tighter_application_schema_still_restricts_fixed_policy_output(tmp_path
     assert result.output is None
 
 
+@pytest.mark.real_decision_budget
 def test_one_second_check_timeout_is_enforced_after_startup(tmp_path: Path) -> None:
-    import time
-
+    # The worker sleeps 3 s after ready, so only the 1 s budget can stop it.
+    # Asserting the stop reason, not elapsed wall-clock time, keeps this
+    # independent of startup delay under parallel load.
     handler = installed(tmp_path, "policy_check", "(__import__('time').sleep(3), {})[1]")
     specification = job(handler)
     specification["completeBy"] = (
         (datetime.now(UTC) + timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
     )
-    started = time.monotonic()
     result = DecisionRunner().run(handler, specification, {}, guard=lambda: None)
     assert result.state == "deny"
     assert result.process is not None and result.process.worker_instance is not None
-    assert time.monotonic() - started < 7
+    assert result.process.execution == "failed"
+    assert result.process.reason == "deadline_elapsed"
 
 
 def test_installed_code_change_never_produces_a_decision(

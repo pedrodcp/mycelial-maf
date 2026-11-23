@@ -26,7 +26,10 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
 from mycelial.validation import assess_validation
 
-pytestmark = pytest.mark.acceptance("A14", "A16")
+pytestmark = [
+    pytest.mark.acceptance("A14", "A16"),
+    pytest.mark.usefixtures("generous_decision_budget"),
+]
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "docs" / "contracts" / "v1"
