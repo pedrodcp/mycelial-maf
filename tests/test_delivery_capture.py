@@ -68,6 +68,7 @@ from mycelial.services.recovery_journal import (
     sign,
     unsigned,
 )
+from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
 from mycelial.services.settings import ServiceFault
 
 NOW = "2026-11-23T12:00:00Z"
@@ -932,6 +933,134 @@ def test_unknown_row_gaps_are_bounded_per_principal_and_globally(
     assert admitted.statements[-1][1]["principal"] == principal  # type: ignore[index]
 
 
+class _QuotaTransaction:
+    """Model ticket 44's first-wins storage change of one owning transaction.
+
+    Like ``QuotaCaptureTransaction``, the first bound owner is kept and the
+    storage change exists from the first storage charge; without an owner
+    a charge reserves nothing.
+    """
+
+    def __init__(self) -> None:
+        self.instance = uuid4()
+        self.owner: Any = None
+        self.change: UUID | None = None
+        self.charges: list[tuple[str, int, bool]] = []
+
+    def bind(self, owner: Any) -> None:
+        if self.owner is None and self.change is None:
+            self.owner = owner
+
+    def prepare(
+        self,
+        connection: Any,
+        kind: str,
+        subject: Any,
+        control: int,
+        payload: int,
+        limits: Any,
+        *,
+        safety: bool = False,
+    ) -> None:
+        self.charges.append((kind, control, safety))
+        if kind == "storage" and self.change is None and self.owner is not None:
+            self.change = uuid5(self.owner.operation, "storage")
+
+    def storage_change_id(self) -> UUID | None:
+        return self.change
+
+
+@dataclass(frozen=True)
+class _IntentReceipt:
+    """The intent receipt fields ``save`` reads."""
+
+    transactionId: str
+    recordHash: str = HASH
+    bindingSha256: str = HASH
+
+    def model_dump_json(self) -> str:
+        return "{}"
+
+
+def _resolved(plan: DeliveryChangePlan, row: str) -> PreparedDelivery:
+    receipt = _IntentReceipt(transactionId=_id())
+    profile = SimpleNamespace(digest=HASH)
+    return PreparedDelivery(plan, cast(Any, profile), cast(Any, receipt), plan.mandatory, UUID(row))
+
+
+def _saved_capsule(connection: _Connection) -> DeliveryChangeCapsule:
+    inserts = [
+        parameters
+        for sql, parameters in connection.statements
+        if "INSERT INTO control.recovery_delivery_changes" in sql
+    ]
+    assert len(inserts) == 1 and inserts[0] is not None
+    return DeliveryChangeCapsule.model_validate_json(inserts[0]["capsule"])
+
+
+def _delivery_cases() -> list[tuple[str, Any, Any, str]]:
+    """Return D2, D3, P1 and P3 shaped (operation, before, after, row) cases."""
+    pending = _outbox()
+    claimed = _claimed(pending)
+    event = _event()
+    return [
+        ("send_claimed", pending, claimed, pending.intentId),
+        ("send_recorded", claimed, _recorded(claimed), pending.intentId),
+        ("inbox_processed", event, _processed(event), event.receiptId),
+        ("event_expired", event, _processed(event, "expiry"), event.receiptId),
+    ]
+
+
+@pytest.mark.parametrize("case", range(4), ids=["D2", "D3", "P1", "P3"])
+def test_every_relay_names_the_storage_change_its_transaction_commits(case: int) -> None:
+    """R-2 (decision 40): with accounting enrolled the relay charge commits a change.
+
+    The states are built with ``quotaChangeId: None`` (D2, D3 and P3 charge
+    nothing before the relay; P1 here charged nothing either). ``save``
+    charges ``RELAY_BYTES`` under the bound owner (the delivery intent), which
+    creates the transaction's ticket 44 storage change, and the capsule names
+    exactly that change.
+    """
+    operation, before, after, row = _delivery_cases()[case]
+    plan = _plan(operation, after, before)
+    prepared = _resolved(plan, row)
+    quota = _QuotaTransaction()
+    connection = _Connection(info={QUOTA_CAPTURE: quota})
+    _capture("/profile.json").save(cast(Connection, connection), prepared, after)
+    assert quota.charges == [("storage", 32_768, plan.mandatory)]
+    assert quota.owner.operation == UUID(cast(Any, prepared.receipt).transactionId)
+    capsule = _saved_capsule(connection)
+    assert quota.change is not None and capsule.after.quotaChangeId == str(quota.change)
+    assert capsule.after == after.model_copy(update={"quotaChangeId": str(quota.change)})
+
+
+def test_a_named_storage_change_must_be_the_transactions_own() -> None:
+    """A state naming its owner's change keeps it; a foreign change is refused."""
+    operation, before, after, row = _delivery_cases()[0]
+    plan = _plan(operation, after, before)
+    # The owner bound earlier (a ticket 44 Q1 owner) keeps the change: first wins.
+    quota = _QuotaTransaction()
+    quota.bind(SimpleNamespace(operation=uuid4()))
+    connection = _Connection(info={QUOTA_CAPTURE: quota})
+    quota.prepare(connection, "storage", quota.instance, 1, 0, None)
+    named = after.model_copy(update={"quotaChangeId": str(quota.change)})
+    _capture("/profile.json").save(cast(Connection, connection), _resolved(plan, row), named)
+    assert _saved_capsule(connection).after == named
+    foreign = _Connection(info={QUOTA_CAPTURE: _QuotaTransaction()})
+    wrong = after.model_copy(update={"quotaChangeId": _id()})
+    with pytest.raises(ServiceFault, match="^journal_invalid_request$"):
+        _capture("/profile.json").save(cast(Connection, foreign), _resolved(plan, row), wrong)
+    assert not any("INSERT" in sql for sql, _ in foreign.statements)
+
+
+def test_without_accounting_the_relay_names_no_storage_change() -> None:
+    operation, before, after, row = _delivery_cases()[1]
+    connection = _Connection()
+    plan = _plan(operation, after, before)
+    _capture("/profile.json").save(cast(Connection, connection), _resolved(plan, row), after)
+    assert _saved_capsule(connection).after.quotaChangeId is None
+
+
 def _guarded(capture: DeliveryCapture, latest: Any, relay: Any) -> DeliveryCapture:
     vars(capture).update(
         _profile=lambda connection, enroll=False: SimpleNamespace(),
@@ -1154,7 +1283,7 @@ def _sweeper(evidence: set[UUID], fail_after: int | None = None) -> tuple[Delive
 def test_adoption_writes_each_row_once_under_the_storage_lock() -> None:
     rows = [uuid4() for _ in range(3)]
     capture, record = _sweeper({rows[1]})
-    assert capture._adopt_page("inbox", rows) == 2
+    assert capture._adopt_page("inbox", rows) == (2, rows[2])
     # A concurrent sweeper or captured owner recorded rows[1] first: one winner.
     assert record["saved"] == [rows[0], rows[2]]
     assert record["published"] == [
@@ -1165,11 +1294,12 @@ def test_adoption_writes_each_row_once_under_the_storage_lock() -> None:
     statements = [sql for sql, _ in pools.ordinary.connection.statements]
     assert statements == ["SELECT singleton FROM control.storage_usage FOR UPDATE"]
     # Custody loss mid-page keeps what was reserved and leaves the rest for later.
+    # The last visited row tells the sweep where to resume (decision 41).
     capture, record = _sweeper(set(), fail_after=1)
-    assert capture._adopt_page("inbox", rows) == 1
+    assert capture._adopt_page("inbox", rows) == (1, rows[0])
     assert record["reserved"] == [rows[0]] and record["saved"] == [rows[0]]
     capture, record = _sweeper(set(), fail_after=0)
-    assert capture._adopt_page("inbox", rows) == 0 and record["saved"] == []
+    assert capture._adopt_page("inbox", rows) == (0, None) and record["saved"] == []
 
 
 def test_adoption_sweep_is_bounded_in_rows_and_pages() -> None:
@@ -1182,15 +1312,100 @@ def test_adoption_sweep_is_bounded_in_rows_and_pages() -> None:
         pages.append((family, cursor))
         return sorted(uuid4() for _ in range(module.MAX_ADOPTION_BATCH))
 
-    vars(capture).update(_adoption_page=page, _adopt_page=lambda family, rows: len(rows))
+    vars(capture).update(
+        _adoption_page=page, _adopt_page=lambda family, rows: (len(rows), rows[-1])
+    )
     adopted = capture.adopt_due()
     assert len(pages) == module.MAX_ADOPTION_PAGES
     assert adopted == module.MAX_ADOPTION_PAGES * module.MAX_ADOPTION_BATCH
+    # Each family gets half of the page budget, from its own cursor.
+    half = module.MAX_ADOPTION_PAGES // 2
+    assert [family for family, _ in pages] == ["inbox"] * half + ["outbox"] * half
     assert pages[0] == ("inbox", "00000000-0000-0000-0000-000000000000")
+    assert pages[half] == ("outbox", "00000000-0000-0000-0000-000000000000")
     # An inactive capture stops the sweep without adopting anything.
     idle = _capture("/profile.json")
     vars(idle).update(_adoption_page=lambda family, cursor: None)
     assert idle.adopt_due() == 0
+
+
+def _table_sweeper(
+    tables: dict[str, list[UUID]], unfit: set[UUID], *, down: set[UUID] | None = None
+) -> tuple[DeliveryCapture, set[UUID]]:
+    """Run the real cursor and page logic over in-memory tables, like the SQL.
+
+    ``_adoption_page`` returns rows above the cursor without evidence, in
+    order, at most one batch. Unfit rows never get evidence; a row in
+    ``down`` fails its reservation like a custody outage.
+    """
+    from mycelial.services import recovery_delivery_changes as module
+
+    capture, record = _sweeper(set())
+    evidence: set[UUID] = set()
+    failing = down if down is not None else set()
+
+    def page(family: Any, cursor: str) -> list[UUID]:
+        rows = [row for row in tables[family] if str(row) > cursor and row not in evidence]
+        return rows[: module.MAX_ADOPTION_BATCH]
+
+    def adopted_state(connection: Any, family: Any, row: UUID, lock: bool = False) -> Any:
+        if row in failing:
+            raise ServiceFault("journal_unavailable")
+        return None if row in unfit else SimpleNamespace(row=row)
+
+    def save(connection: Any, prepared: Any, after: Any) -> None:
+        evidence.add(prepared.row_id)
+
+    vars(capture).update(
+        _adoption_page=page,
+        _adopted_state=adopted_state,
+        _has_evidence=lambda connection, family, row: row in evidence,
+        save=save,
+    )
+    del record
+    return capture, evidence
+
+
+def test_adoption_progresses_past_many_unfit_rows_and_serves_both_families() -> None:
+    """R-3 (decision 41): unfit rows cannot starve later inbox rows or the outbox.
+
+    300 unfit inbox rows sort before the adoptable ones, more than the 256
+    rows of one poll's page budget. Restarting every poll at the nil cursor
+    with one shared budget (the reverted sweep) would spend every page on
+    them forever: no later inbox row and no outbox row would be adopted.
+    """
+    from mycelial.services import recovery_delivery_changes as module
+
+    ordered = sorted((uuid4() for _ in range(310)), key=str)
+    unfit, fit = set(ordered[:300]), ordered[300:]
+    outbox = sorted((uuid4() for _ in range(5)), key=str)
+    capture, evidence = _table_sweeper({"inbox": ordered, "outbox": outbox}, unfit)
+    # The first poll already adopts the whole outbox: it has its own pages.
+    assert capture.adopt_due() == len(outbox)
+    assert evidence == set(outbox)
+    budget = (module.MAX_ADOPTION_PAGES // 2) * module.MAX_ADOPTION_BATCH
+    polls = 1
+    while not set(fit) <= evidence:
+        polls += 1
+        assert polls <= -(-len(ordered) // budget) + 1, "the inbox cursor did not progress"
+        capture.adopt_due()
+    assert evidence == set(fit) | set(outbox)
+    # The cursor wrapped at the end, so a new cycle revisits only the unfit rows.
+    assert capture._adoption_cursors["inbox"] == "00000000-0000-0000-0000-000000000000"
+    assert capture.adopt_due() == 0
+
+
+def test_adoption_resumes_at_the_row_where_custody_failed() -> None:
+    ordered = sorted((uuid4() for _ in range(40)), key=str)
+    down = {ordered[20]}
+    capture, evidence = _table_sweeper({"inbox": ordered, "outbox": []}, set(), down=down)
+    capture.adopt_due()
+    # The page stopped at the failing row; nothing after it was passed over.
+    assert evidence == set(ordered[:20])
+    assert capture._adoption_cursors["inbox"] == str(ordered[19])
+    down.clear()
+    capture.adopt_due()
+    assert evidence == set(ordered)
 
 
 # -- Schema, grants and backup classification (X2) ------------------------------------

@@ -107,7 +107,9 @@ def _storage_change(connection: Connection) -> str | None:
     """Name the ticket 44 storage change reserved by this owning transaction, if any.
 
     Capsules name it as ``quotaChangeId`` (decision 8). ``None`` means the
-    transaction charged nothing so far or accounting capture is inactive.
+    transaction charged nothing so far or accounting capture is inactive;
+    ``DeliveryCapture.save`` then names the change that the relay's own
+    charge creates (decision 40).
     """
     quota = connection.info.get(QUOTA_CAPTURE)
     change = quota.storage_change_id() if quota is not None else None
@@ -978,6 +980,8 @@ class DeliveryCoordinator:
                     ),
                     "receipt": None,
                     "queue": observe_queue(connection, UUID(before.principalId), "outbox", 0),
+                    # Nothing is charged before the relay; ``save`` names the
+                    # storage change of the relay charge (decision 40).
                     "quotaChangeId": None,
                 }
             )
@@ -1047,6 +1051,8 @@ class DeliveryCoordinator:
                     "state": "recorded",
                     "receipt": facts,
                     "queue": observe_queue(connection, UUID(before.principalId), "outbox", -1),
+                    # ``save`` names the storage change of the relay charge
+                    # (decision 40).
                     "quotaChangeId": None,
                 }
             )

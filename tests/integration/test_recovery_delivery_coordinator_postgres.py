@@ -316,6 +316,23 @@ def test_d1_to_d3_dispatch_publishes_the_claim_before_sending() -> None:
         (recorded,) = records(h, "send_recorded")
         assert recorded["after"]["receipt"]["commandId"] == recorded["after"]["messageId"]
         assert "statusPath" not in json.dumps(recorded) and "/receipts/" not in json.dumps(recorded)
+        # R-2 (decision 40): each relay charge commits a ticket 44 storage
+        # change while accounting is enrolled, and the capsule names it.
+        enrolled = h.value(
+            "SELECT EXISTS(SELECT FROM control.recovery_accounting_changes_enrollment)"
+        )
+        for operation in ("send_claimed", "send_recorded"):
+            (capsule,) = records(h, operation)
+            change = capsule["after"]["quotaChangeId"]
+            if not enrolled:
+                assert change is None
+                continue
+            assert change is not None
+            assert h.value(
+                "SELECT EXISTS(SELECT FROM control.recovery_accounting_changes "
+                "WHERE change_id=:id)",
+                id=UUID(change),
+            )
         assert h.drive({"operation": "dispatch"})["dispatched"] is False
 
 

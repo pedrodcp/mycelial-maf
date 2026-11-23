@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 import time
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -81,7 +82,11 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
-from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
+from mycelial.services.recovery_quota_accounting import (
+    QUOTA_CAPTURE,
+    bind_quota_owner,
+    quota_change_id,
+)
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -113,6 +118,8 @@ MAX_ADOPTION_PAGES = 16
 CUSTODY_SECONDS = 0.75
 PUBLICATION_SECONDS = 5.0
 _NIL = "00000000-0000-0000-0000-000000000000"
+# The families swept by X1 adoption; each gets an equal share of the pages.
+_ADOPTION_FAMILIES: tuple[DeliveryFamily, ...] = ("inbox", "outbox")
 _QUEUE_COLUMNS = {"inbox": "inbox", "outbox": "outbox"}
 
 
@@ -244,6 +251,39 @@ def bind_delivery_quota(connection: Connection, prepared: PreparedDelivery | Non
     bind_quota_owner(connection, UUID(receipt.transactionId), receipt.bindingSha256)
 
 
+def name_storage_change(
+    connection: Connection, plan: DeliveryChangePlan, after: DeliveryState
+) -> DeliveryState:
+    """Name the ticket 44 storage change this transaction commits (decision 40).
+
+    Called by ``save`` after the relay's own storage charge, so the change
+    exists whenever accounting capture is enrolled: every delivery
+    transaction that writes a relay commits one storage change, owned by the
+    first quota owner bound in the transaction (a ticket 44 Q1 owner, or the
+    delivery intent through ``bind_delivery_quota``). A state built before
+    that charge (D2, D3, or P1 and P3 with no earlier charge) gets the
+    change filled in. A state that already names a change must name this
+    one, otherwise the record would point at a change its transaction does
+    not commit, and it is refused. ``None`` from the transaction means
+    accounting capture is inactive or no owner could be bound (a mandatory
+    change during an accounting gap), and the state is kept unchanged.
+    """
+    quota = connection.info.get(QUOTA_CAPTURE)
+    change = quota.storage_change_id() if quota is not None else None
+    if change is None:
+        return after
+    if after.quotaChangeId == str(change):
+        return after
+    if after.quotaChangeId is not None:
+        raise ServiceFault("journal_invalid_request", 400)
+    try:
+        named = type(after).model_validate(after.model_dump() | {"quotaChangeId": str(change)})
+        plan.validate_completion(named)
+    except ValidationError, ValueError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+    return named
+
+
 def _clock(value: datetime | None) -> str | None:
     """Render a database instant as an explicit UTC clock, or ``None`` if unknown.
 
@@ -271,6 +311,9 @@ class DeliveryCapture:
     def __init__(self, store: ControlStore) -> None:
         """Use the source role and recovery journal profile of the installed service."""
         self.store = store
+        # X1 adoption cursors per family (decision 41), in memory only.
+        self._adoption_lock = threading.Lock()
+        self._adoption_cursors: dict[DeliveryFamily, str] = dict.fromkeys(_ADOPTION_FAMILIES, _NIL)
 
     # -- Activation and enrollment ------------------------------------------------
 
@@ -704,7 +747,10 @@ class DeliveryCapture:
         """Commit an immutable relay or durable gap within the owning transaction.
 
         ``after`` must be the exact typed state the owning SQL committed,
-        including its ``observe_queue`` facts. ``gap_principal`` is passed only
+        including its ``observe_queue`` facts. Its ``quotaChangeId`` is set
+        here to the ticket 44 storage change that the relay's own charge
+        joins when accounting capture is enrolled (``name_storage_change``,
+        decision 40). ``gap_principal`` is passed only
         for a peer-originated change on a row that was never written; see
         ``retain_gap``.
         """
@@ -736,6 +782,16 @@ class DeliveryCapture:
                 from mycelial.services.store import charge
 
                 charge(connection, RELAY_BYTES, 0, safety=prepared.mandatory, admission=False)
+                # Decision 40: the capsule names the storage change that this
+                # relay charge joined, so it is built after the charge.
+                named = name_storage_change(connection, plan, after)
+                if named is not after:
+                    try:
+                        capsule = DeliveryChangeCapsule(
+                            intentHash=receipt.recordHash, plan=plan, after=named
+                        )
+                    except ValidationError:
+                        raise ServiceFault("journal_invalid_request", 400) from None
                 connection.execute(
                     text("""
                         INSERT INTO control.recovery_delivery_changes
@@ -991,20 +1047,53 @@ class DeliveryCapture:
         one transaction under the storage lock, re-checking that the row still
         has no relay or gap, so two sweepers record one adoption. Returns the
         number of rows adopted.
+
+        Progress and fairness (decision 41): each family keeps its own cursor
+        on this instance and gets half of the page budget per call, so the
+        inbox can never starve the outbox. The cursor moves past every row the
+        sweep visited, including skipped rows, and wraps to the start when a
+        family's scan reaches its end, so unfit rows are revisited once per
+        cycle instead of filling every page. A custody failure stops that
+        family's sweep at the last visited row, so no row is passed over. The
+        cursor is in memory only: after a restart the scan starts again from
+        the beginning and still progresses, because every poll moves it.
         """
-        adopted, pages = 0, 0
-        for family in ("inbox", "outbox"):
-            cursor = _NIL
-            while pages < MAX_ADOPTION_PAGES:
-                pages += 1
+        adopted = 0
+        for family in _ADOPTION_FAMILIES:
+            count = self._adopt_family(family, MAX_ADOPTION_PAGES // len(_ADOPTION_FAMILIES))
+            if count is None:
+                return adopted
+            adopted += count
+        return adopted
+
+    def _adopt_family(self, family: DeliveryFamily, pages: int) -> int | None:
+        """Adopt up to ``pages`` pages of one family from its cursor (decision 41).
+
+        Returns the number of rows adopted, or ``None`` when capture is
+        inactive. The cursor is read and stored under a lock; the database
+        work runs without it, and a concurrent sweep from the same cursor is
+        harmless because ``_adopt_page`` records each row once.
+        """
+        with self._adoption_lock:
+            cursor = self._adoption_cursors[family]
+        adopted = 0
+        try:
+            for _ in range(pages):
                 rows = self._adoption_page(family, cursor)
                 if rows is None:
-                    return adopted
-                if rows:
-                    adopted += self._adopt_page(family, rows)
+                    return None
+                count, visited = self._adopt_page(family, rows) if rows else (0, None)
+                adopted += count
+                if visited is not None:
+                    cursor = str(visited)
+                if rows and visited != rows[-1]:
+                    break  # Custody failed mid-page: resume at the next unvisited row.
                 if len(rows) < MAX_ADOPTION_BATCH:
+                    cursor = _NIL  # End of the table: the next poll starts a new cycle.
                     break
-                cursor = str(rows[-1])
+        finally:
+            with self._adoption_lock:
+                self._adoption_cursors[family] = cursor
         return adopted
 
     def _adoption_page(self, family: DeliveryFamily, cursor: str) -> list[UUID] | None:
@@ -1030,13 +1119,21 @@ class DeliveryCapture:
                 .all()
             )
 
-    def _adopt_page(self, family: DeliveryFamily, rows: Sequence[UUID]) -> int:
-        """Reserve each adoption, write the page's relays together, then publish them."""
+    def _adopt_page(self, family: DeliveryFamily, rows: Sequence[UUID]) -> tuple[int, UUID | None]:
+        """Reserve each adoption, write the page's relays together, then publish them.
+
+        Returns the number of rows adopted and the last row visited: a row
+        that was reserved or skipped as unfit. A custody failure stops the
+        reservation loop, so the last visited row is then before the end of
+        the page (``None`` if no row was visited).
+        """
         prepared: list[PreparedDelivery] = []
+        visited: UUID | None = None
         for row in rows:
             try:
                 with self.store.pools.ordinary.begin() as connection:
                     if self._adopted_state(connection, family, row) is None:
+                        visited = row
                         continue
                     reserved = self.prepare(
                         connection,
@@ -1050,10 +1147,11 @@ class DeliveryCapture:
                 # Custody or the row is unavailable: keep what was reserved and
                 # leave the rest for a later poll. Nothing was written.
                 break
+            visited = row
             if reserved is not None:
                 prepared.append(reserved)
         if not prepared:
-            return 0
+            return 0, visited
         saved: list[UUID] = []
         with self.store.pools.ordinary.begin() as connection:
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
@@ -1071,7 +1169,7 @@ class DeliveryCapture:
             self._publish_each(saved)
         except ServiceFault, OSError:
             pass  # Committed relays stay pending; ``publish_due`` resumes them.
-        return len(saved)
+        return len(saved), visited
 
     @staticmethod
     def _has_evidence(connection: Connection, family: DeliveryFamily, row: UUID) -> bool:

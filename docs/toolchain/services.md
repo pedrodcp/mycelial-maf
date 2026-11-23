@@ -429,13 +429,49 @@ Dependent use is fail-closed and ordered:
   same publisher has an unpublished slot release. The publication poll clears
   this within seconds once custody is available.
 - A goal evaluation woken by an event is used only after that event's ingest
-  terminal is published.
+  terminal is published. The check and the use hold the storage lock and the
+  evaluation's row lock together, and event ingest never links an event to an
+  evaluation that has already left `pending`.
 
 The background poll publishes pending relays (16 per batch, up to 16 batches
 per poll) and adopts legacy inbox and outbox rows that predate capture (16
-rows per transaction, 16 transactions per poll). An unadopted legacy row is
-denied for dependent use until it is adopted. `MAX_PENDING_RELAYS` (4,096)
-bounds unpublished relays for ordinary changes only.
+rows per transaction, 16 transactions per poll, split evenly between the
+inbox and the outbox). Each family keeps its own scan position, which moves
+past every row the poll visited and starts again at the beginning after the
+last row. A legacy row whose facts don't fit the closed types is skipped and
+stays denied, but it never stops later rows from being adopted. An unadopted
+legacy row is denied for dependent use until it is adopted.
+`MAX_PENDING_RELAYS` (4,096) bounds unpublished relays for ordinary changes
+only.
+
+Each delivery capsule names the ticket 44 storage change that its transaction
+commits when accounting capture is enrolled. Every relay charges storage, so
+this includes the send claim (D2), the send record (D3) and the event expiry
+(P3).
+
+Delivery relays use control storage for the life of the agent. Each relay
+charges 32 KiB (`RELAY_BYTES`). Relays are immutable and can't be deleted,
+and nothing refunds their bytes. The ticket 44, 46 and 47 relay families
+work the same way, at 32 KiB each. Ordinary charges stop at 124 MiB
+(`CONTROL_LIMIT`), which is about 3,968 relays in all, shared with every
+other control record. With accounting enrolled, each delivery transaction
+also commits a 32 KiB ticket 44 relay. Rough lifetime budgets, if delivery
+used all of control storage:
+
+| Work | Relays per item | Items with accounting | Items without accounting |
+| --- | --- | --- | --- |
+| Owner or peer event (V1 receipt, P2 ingest) | 2 delivery + 2 accounting | about 990 | about 1,980 |
+| Outbox send (D1 enqueue, D2 claim, D3 record) | 3 delivery + up to 3 accounting | about 660 | about 1,320 |
+
+When control storage is full, ordinary delivery changes are refused with
+`rate_limited` (429) and nothing is written: new receipts, processing,
+event ingest, enqueue, send claims and send records. A send that was claimed
+and sent but can't be recorded stays `uncertain`; it is never treated as not
+delivered and never resent. Mandatory stop receipts (V3) and event expiries
+(P3) may use the last 4 MiB safety reserve (about 128 more relays). Past that
+they still commit, with a sticky gap. Monitor `control_bytes` in
+`control.storage_usage`. No release reclaims relay storage yet: issue 62
+tracks compaction and reclaim, and ticket 49 does not cover it.
 
 The coordinator's processing and dispatch seam (`process_one`,
 `dispatch_one`) is captured at its owner, but the production server loop

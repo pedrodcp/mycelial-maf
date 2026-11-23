@@ -346,21 +346,27 @@ direction. WP4 took no decision.
     savepoint and only the gap commits. Ticket 49 reconciles the counter when
     it closes the gap. Reason: releasing without a terminal lets queue reuse
     run ahead of the missing proof, and a held slot only costs capacity.
-26. Recommended (WP3): the P3 capsule names `quotaChangeId: null` (the expiry
-    charges no owner of its own; its relay's storage is a safety charge),
-    while P2 names the ticket 44 storage change of its ingest owner
-    `uuid5(receipt, "goal-event-ingest")`, to which the relay's own charge is
-    bound. Reason: a record never names a quota change that its transaction
-    did not own, and the P2 link is deterministic for restore.
+26. Recommended (WP3), corrected by decision 40: P2 names the ticket 44
+    storage change of its ingest owner `uuid5(receipt, "goal-event-ingest")`,
+    to which the relay's own charge is bound. P3 charges no owner of its own,
+    but its relay's safety charge is bound to the delivery intent
+    (`bind_delivery_quota`) and so commits a storage change whenever
+    accounting is enrolled; `save` names that change (decision 40), and P3
+    names `null` only without accounting or when no owner could be bound.
+    Reason: a record never names a quota change that its transaction did not
+    own, and the P2 link is deterministic for restore.
 27. Recommended (WP2): the P1 capsule lists only the outbox intents its own
     transaction created (and their bindings), never intents that already
     existed. Reason: a retry or concurrent winner cannot claim another
     transaction's enqueue, and D1 stays the single owner of each intent.
-28. Recommended (WP2): coordinator capsules (P1, D1) name as `quotaChangeId`
-    the storage change actually reserved by the owning transaction when the
-    state is built (`QuotaCaptureTransaction.storage_change_id`, first-wins);
-    D2 and D3 charge nothing and name none. Reason: the record names the real
-    change, never a derived identity that might not exist.
+28. Recommended (WP2), corrected by decision 40: coordinator capsules name
+    as `quotaChangeId` the storage change actually committed by the owning
+    transaction (`QuotaCaptureTransaction.storage_change_id`, first-wins).
+    P1 and D1 read it when the state is built; D2 and D3 charge nothing
+    before their relay, but the relay's own `RELAY_BYTES` charge is bound to
+    the delivery intent and commits a change, which `save` names
+    (decision 40). Reason: the record names the real change, never a derived
+    identity that might not exist.
 29. Recommended (WP2): D1 intents reserved by `prepare_outgoing` are held in
     memory on the coordinator instance until the P1 transaction saves them,
     and are dropped on every exit. Reason: no new table or custody round trip
@@ -432,6 +438,64 @@ direction. WP4 took no decision.
     names a change that commits (or, without custody, a visible accounting
     gap). Reason: undoing the Python state would orphan a reserved custody
     intent and hide real bytes.
+
+Decisions 39–42 resolve the independent code review
+([48-code-review.md](reviews/48-code-review.md), R-1 to R-4). Each is the
+safer option, under the same direction.
+
+39. Recommended (review R-1): the decision 36 check is atomic with its use.
+    `_require_woken_delivery` takes the storage lock and then the
+    evaluation's row lock (`FOR NO KEY UPDATE`, the lock the tick's
+    `SET holder` already takes) before its query, and holds both until the
+    caller's transaction ends. P2 links an event only while it holds the
+    storage lock (its charge precedes the `goal_events` insert), and it
+    re-reads the evaluation under that lock and refuses
+    (`journal_capture_pending`, the event stays pending and held) when the
+    evaluation is no longer `pending`. So a P2 that committed first is seen
+    by the check, a later P2 waits and never links an evaluation that a tick
+    claimed or finished, and an `evaluating` or `done` evaluation has a fixed
+    set of waking events for `_plan_evaluation` and `_retry_planning`. Both
+    sides take the storage lock before the evaluation, the global order, so
+    the new lock adds no deadlock cycle. The outcome path's own guard is
+    atomic in its transaction. The outcome check that follows reads goal
+    facts, not the woken events, and runs in `goal_outcomes`, so it is not
+    re-guarded. The evaluation it names is claimed only by `_tick`, which
+    re-checks atomically before any claim, outcome or plan. Inactive capture
+    keeps the legacy path. Reason: lock before check, never check then use,
+    and no edit outside ticket 48 files.
+40. Recommended (review R-2): `DeliveryCapture.save` names the ticket 44
+    storage change in every relay capsule when accounting is enrolled. After
+    the relay's `RELAY_BYTES` charge, it reads the transaction's first-wins
+    storage change. It fills `quotaChangeId` when the state names none (D2,
+    D3, P3, and P1 or X1 with no earlier charge), keeps an equal one, and
+    refuses (`journal_invalid_request`) a different one. The filled state is
+    validated again against the plan. Without accounting, or for a mandatory
+    change with no bindable owner, it stays `null`. This corrects decisions 26
+    and 28. Reason: every delivery transaction that writes a relay commits a
+    storage change, and the capsule must name the change its transaction
+    actually commits (accounting coordination rule).
+41. Recommended (review R-3): X1 adoption keeps an in-memory cursor per
+    family on the `DeliveryCapture` instance and gives each family half of
+    `MAX_ADOPTION_PAGES` per poll (8 pages of 16 rows). The cursor moves
+    past every visited row, including unfit rows that `_adopted_state`
+    skips, and wraps to the start when a family's scan ends. A custody
+    failure stops that family's sweep at the last visited row, so no row is
+    passed over. A restart starts again at the beginning and still
+    progresses. Reason: a bounded sweep must progress past rows it cannot
+    adopt, and the inbox must never starve the outbox. A persistent cursor
+    would add a table for no safety gain, because adoption is idempotent and
+    re-checked under the storage lock (decision 21).
+42. Recommended (review R-4, no code change): the relay charge stays 32 KiB
+    and permanent, as in the ticket 44, 46 and 47 families. `services.md`
+    documents the bound: about 3,968 relays under the 124 MiB `CONTROL_LIMIT`,
+    shared by all control records, which is about 990 events or 660 outbox
+    sends with accounting enrolled. Past it, ordinary changes are refused
+    with `rate_limited` (429), and mandatory V3/P3 use the 4 MiB safety
+    reserve and then commit with gaps. Ticket 49 does not reclaim relay
+    storage, so [issue 62](issues/62-capture-relay-storage-reclaim.md)
+    (needs-triage) owns compaction and reclaim. Reason: changing the charge
+    would weaken the storage bound on published relays, and reclaiming needs
+    a design that keeps restore fail-closed.
 
 ### Resolved decision for the user
 
