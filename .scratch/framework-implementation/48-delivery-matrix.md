@@ -293,6 +293,49 @@ Each is marked recommended with its reason.
     45 A8 and ticket 46 N1 stays; Q1/X4 test it. Any automatic resend needs a
     separate issue.
 
+Decisions 19 to 24 were taken while implementing WP0. Each is the safer
+option, recorded under the same direction.
+
+19. Recommended: relay and gap rows also store `row_id`, the SQL owning-row
+    key (`inbox.receipt_id` or `outbox.intent_id`), checked by the relay
+    trigger against the capsule. The journal subject is `row_id` when it is a
+    UUIDv4 (every receipt ID) and otherwise a deterministic UUIDv5 digest
+    re-shaped as v4 (`delivery_subject`), because installed handlers may
+    choose any UUID version for an outbox `intent_id` and journal entities
+    accept v4 only. Reason: guards and the adoption sweep join the inbox and
+    outbox by index without deriving keys, and no intent is refused.
+20. Recommended: the ordinary stop receipt recorded after a V3 gap
+    (decision 6) uses key `uuid5(receipt, "stop_received:after_gap")` and
+    names the gap's first change key as `afterGapChangeId`. It is accepted
+    only on a gapped row with no relay. `require_published` accepts a gap
+    only when the row's latest published relay names it. Reason: the gapped
+    change may already hold a reserved intent under the decision 17 key, so
+    reusing it would be a permanent custody conflict.
+21. Recommended: an X1 adoption plan binds only the row identity (no
+    proposal). Its intent is reserved in a short transaction without the
+    storage lock; the page's relays are then written in one transaction
+    under the storage lock, re-checking that the row still has no relay or
+    gap, so two sweepers record one adoption. A fact SQL no longer holds (a
+    removed body's message kind, ID or recipient, a legacy `collected_at`,
+    the claim holder) stays `null`, and a row whose facts do not fit the
+    closed types is skipped and stays denied. Reason: no custody round trip
+    under the global storage lock, and adoption never guesses a fact.
+22. Recommended: gaps and the enrollment are immutable by trigger, every new
+    table refuses `TRUNCATE`, and startup refuses a runtime role holding
+    `DELETE`, `UPDATE` (other than `terminal_receipt`) or `TRUNCATE` on them.
+    Reason: least privilege plus defence in depth against a mis-granted role.
+23. Recommended: an ordinary change with a `before` state must extend the
+    row's published head (`before` equal to its recorded `after`,
+    `parentHash` its terminal hash), or `prepare` refuses with
+    `journal_conflict`. The custodian and the restore reader check the same
+    link against the committed parent of the same producer and row.
+    Reason: a stale or forged chain never reaches custody or restore.
+24. Recommended: a mandatory change (V3 on an existing row, P3) whose row has
+    no published head (unadopted, pending or gapped) cannot name a parent,
+    so its owner records only the gap (`retain_gap`) and commits. The
+    adoption sweep skips gapped rows. Reason: the restriction always
+    commits, and the missing proof stays visible until ticket 49.
+
 ### Resolved decision for the user
 
 - **O-1 (resolved by decision 18).** Ticket 46 N1 hands
