@@ -29,8 +29,8 @@ The recipe is the same as in the [ticket 46 record](46-validation.md#environment
 
 | Item | Value |
 | --- | --- |
-| Branch head | `80ab334`, which merges the installed-run fixes (`claude/47-it`) into `23a9b50` |
-| Service image | `mycelial-s47:local`, `sha256:a13235eb764fcc846050d4720d35a275785222a8ac3b9026008564b1733d9b1d`, built from `src` at `82972f3`. No `src` file changed after that, so `src` at `80ab334` is identical |
+| Branch head | `2c74ba8` (decision 54) plus the installed-run cases of `fc69814` (tests and tools only) |
+| Service image | `mycelial-s47:local`, `sha256:ef3060c38cd07a17069c4cde0cc1ae314c939c1ec5aefe95b90e70d11420549a`, built from `src` at `2c74ba8`. No `src` file changed after that |
 | Test source | A snapshot equal to the worktree (`diff -rq -x __pycache__` over `src`, `tests`, `tools`, `integrations` is empty) |
 | Develop base | `5e591d8` (ticket 46). Develop has not moved since |
 
@@ -68,7 +68,83 @@ Notes on these numbers (S-4):
   859 skipped). The 50.81 s above is the run on `80ab334`. The counts match;
   only wall time differs between the two runs on the same host.
 
-## Installed results on the final image
+## Installed results on `2c74ba8`
+
+Image `sha256:ef3060c38cd07a17069c4cde0cc1ae314c939c1ec5aefe95b90e70d11420549a`,
+built from `src` at `2c74ba8` (decision 54). Each file runs as one pytest
+command:
+
+```bash
+MYCELIAL_RECOVERY_SESSION_INTEGRATION=1 .venv/bin/python -m pytest -vv --tb=short --no-showlocals -p no:cacheprovider <file>
+```
+
+Run 1 covers the files that decision 54 and the new accounting cases touch.
+Run 2 is the final clean pass of every session file, plus the legacy launch
+and finish cases. Seconds are wall time per pytest command.
+
+| File or case | Cases | Run 1 | Run 2 (final) |
+| --- | --- | --- | --- |
+| `test_recovery_session_schema_postgres.py` | 3 | — | 3 passed, 50 s |
+| `test_recovery_session_interruption_postgres.py` | 7 | 7 passed, 1025 s | 7 passed, 1058 s |
+| `test_recovery_session_decisions_postgres.py` | 2 | 2 passed, 65 s | 2 passed, 65 s |
+| `test_recovery_session_continuation_postgres.py` (with `-s`) | 8 | — | 8 passed, 1297 s |
+| `test_recovery_session_checkpoint_lifecycle_postgres.py` | 3 | — | 3 passed, 52 s |
+| Legacy worker launch | 1 | — | 1 passed, 153 s |
+| Legacy finish and stop | 1 | — | Failed, 102 s (`unauthenticated`, see below); rerun 1 passed, 148 s |
+
+The schema, continuation and lifecycle files passed on the `b62bbed` image
+(runs `c1` and `r1`, below). Decision 54 does not touch them; they ran again in
+run 2 on this image.
+
+The 23 session cases are:
+
+- schema: 3;
+- interruption: I2, I2 custody loss, I1, I5, I6, I2 with accounting, and I2
+  with custody lost at the quota charge;
+- decisions: D1–D3 and D5 reuse;
+- continuation: K1 chain, second continuation, W2 removal, K1 custody outage,
+  K1 source exit, K1 race, W5/I4, and W3 custody loss;
+- lifecycle: 3.
+
+The K1 diagnostics in run 2 matched the earlier runs. The outage was refused
+with `journal_unavailable`. The restart interruption bound the published K1
+root. The race loser met the bounded wait (`rate_limited`, HTTP 429).
+
+The legacy finish case failed with `unauthenticated` in 2 of its 6 runs on
+this host. Once the task outcome was `unauthenticated` (`b62bbed` image). Once
+the test client's own request was refused while it waited for the published
+decision (run 2). Both happened before any worker journal check, and the case
+passed on every rerun. The root cause, probably identity provider or token
+timing on this host, was not established.
+
+### Earlier results on `b62bbed` (superseded)
+
+Image `sha256:e9098b131abcd8c561ee93b2aa1ba46e68b7910b92e40f556911438ac0f19643`,
+built from `src` at `b62bbed`. These runs found the product defect fixed by
+decision 54 (defect 5) and fixtures 6–8. Superseded by the results above.
+
+| File or case | First run | Rerun after fixture fixes |
+| --- | --- | --- |
+| schema (3) | 3 passed, 47 s | — |
+| interruption (5) | 5 passed, 712 s | — |
+| decisions (2) | 1 failed (unsorted scopes, defect 6), 50 s | 1 failed (product defect 5), 55 s |
+| continuation (8) | 2 failed (fault replay, defect 7), 1199 s | 8 passed, 1273 s |
+| lifecycle (3) | 3 passed, 47 s | — |
+| Legacy replacement | 1 passed, 147 s | — |
+| Legacy return: `return_pending`, `return_conflicting_use` | 2 passed, 310 s | — |
+| Legacy checkpoint `checkpoint_created` | 1 passed, 159 s | — |
+| Legacy checkpoint state-expiry removal | 1 passed, 183 s | — |
+| Legacy launch | Failed (prefix race, defect 8), 158 s | 1 passed, 153 s |
+| Legacy finish and stop | Failed (prefix race, defect 8), 158 s | Failed (`unauthenticated`), 129 s; then 1 passed, 161 s |
+| Legacy stop with source loss | 2 passed, 314 s | — |
+| `test_restore_disk_loss.py -s` | 1 passed, 26 s | — |
+
+These replace the pre-`0f9fd9f` legacy results below: replacement, the two
+return variants, `checkpoint_created` and the state-expiry removal all passed
+after `0f9fd9f`.
+
+## Installed results on `a13235eb…` (superseded)
+
 
 Two clean passes of every new file, each file run as one pytest command:
 
@@ -178,6 +254,8 @@ Installed case names, shortened in the table:
 | II own | `II::test_own_job_interruption_after_a_lost_outcome_publishes_and_denies_dependents` |
 | II settle | `II::test_cancellation_of_a_lost_job_settles_only_after_its_interruption_is_published` |
 | II lease | `II::test_lease_denials_during_custody_loss_write_nothing_and_release_nothing` |
+| II acct | `II::test_restart_sweep_with_accounting_capture_publishes_without_a_quota_gap` |
+| II acct-outage | `II::test_custody_lost_at_an_interruption_quota_charge_commits_the_page_with_a_quota_gap` |
 | ID close | `ID::test_decision_jobs_publish_launch_and_close_and_degrade_without_custody` |
 | ID reuse | `ID::test_a_published_decision_close_is_reused_only_by_its_live_runtime` |
 | IS guard | `IS::test_upgrade_replaces_worker_job_foreign_keys_with_the_archive_guard` |
@@ -188,9 +266,10 @@ Installed case names, shortened in the table:
 | IL scan | `IL::test_removal_publication_queries_run_under_runtime_grants` |
 | T31R | `T31R::test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay` (`reconcile_stopped`, `reconcile_lost_reply`) |
 
-The cases added for S-3 (`II own`, `II settle`, `II lease`, `IC w5`,
-`IC w3-outage`, `ID reuse`) are written and type-checked, but have not run
-yet. They run in the next full installed run.
+Every installed case named here passed on the image built from `2c74ba8` (see
+"Installed results on `2c74ba8`"). `II acct` and `II acct-outage` run with
+accounting capture enrolled (decision 54). `ID reuse` runs with the accounting
+and session scopes.
 
 ### W rows (continued jobs)
 
@@ -218,7 +297,7 @@ yet. They run in the next full installed run.
 | Row | N | O | S | R | C | L |
 | --- | --- | --- | --- | --- | --- | --- |
 | I1 | `UI::test_own_job_interruption_is_mandatory_bound_and_published_after_commit`, `UI::test_post_dispatch_fault_interrupts_the_exact_running_row`, `UI::test_failed_return_interrupts_the_original_channel_and_reraises`; II own | `UI::test_custody_outage_commits_the_restriction_with_a_sticky_gap`; IC w3-outage (I1 fallback commits a gap) | `UI::test_interrupted_sql_rolls_back_and_an_exact_retry_reuses_the_key_and_ids`, `UI::test_publication_failure_leaves_the_relay_pending_until_publish_due`; II settle (terminal lost after commit, published by `publish_due`) | `UI::test_interrupted_sql_rolls_back_and_an_exact_retry_reuses_the_key_and_ids`; II own (exact retry is a no-op) | `UI::test_two_runtimes_sweeping_record_one_interruption_per_channel`; — | `UO::test_l_restore_replays_the_interruption_and_the_reconciled_stop_it_authorized` (restore reader over a seeded I1 record, not one written by `interrupted`); — |
-| I2 | `UI::test_restart_sweep_is_bounded_ordered_and_resumes_with_the_same_keys`, `UI::test_poll_sweeps_before_publishing_and_an_outage_does_not_stop_scheduling`; II sweep | `UI::test_custody_outage_commits_the_restriction_with_a_sticky_gap`; II sweep-outage | `UI::test_publication_failure_leaves_the_relay_pending_until_publish_due`; IC k1-exit (the restart sweep of an abandoned continued channel) | `UI::test_restart_sweep_is_bounded_ordered_and_resumes_with_the_same_keys`; — | `UI::test_two_runtimes_sweeping_record_one_interruption_per_channel`; — | `UI::test_an_expired_or_closed_task_keeps_its_original_clocks_when_swept`; II sweep (restore replay after a custodian restart) |
+| I2 | `UI::test_restart_sweep_is_bounded_ordered_and_resumes_with_the_same_keys`, `UI::test_poll_sweeps_before_publishing_and_an_outage_does_not_stop_scheduling`; II sweep, II acct (with accounting: no quota gap, relay charge owned by the interruption) | `UI::test_custody_outage_commits_the_restriction_with_a_sticky_gap`; II sweep-outage, II acct-outage (custody lost at the page's quota reservation: the page commits with a sticky quota gap and the service keeps polling; a second page is unit-only, since more than 16 abandoned channels are not cheap on this rig) | `UI::test_publication_failure_leaves_the_relay_pending_until_publish_due`; IC k1-exit (the restart sweep of an abandoned continued channel), II acct-outage (the relay is published after custody returns) | `UI::test_restart_sweep_is_bounded_ordered_and_resumes_with_the_same_keys`; — | `UI::test_two_runtimes_sweeping_record_one_interruption_per_channel`; — | `UI::test_an_expired_or_closed_task_keeps_its_original_clocks_when_swept`; II sweep (restore replay after a custodian restart) |
 | I3 | `UI::test_unpublished_or_legacy_root_is_marked_and_never_names_a_parent`, `UI::test_a_published_root_without_a_parent_is_refused_and_gaps`, `UI::test_unrepresentable_facts_or_an_unauthenticated_root_still_restrict`; IC k1-exit (accepts a `pending` or `published` K1 root) | `UI::test_custody_outage_commits_the_restriction_with_a_sticky_gap`; — | n/a | n/a | n/a | n/a |
 | I4 | `UC::test_first_job_reconciliation_binds_the_published_interrupt_record`, `UC::test_first_job_interrupt_must_match_generation_session_and_revocation`, `UC::test_interrupt_binding_is_omitted_from_legacy_reconciliation_bindings`, `UO::test_w5_owner_binds_the_published_interruption_and_publishes`; T31R (`reconcile_stopped`), IC w5 | `UC::test_reconciled_stop_is_refused_without_a_published_interruption`, `UO::test_i4_a_pending_interruption_denies_reconciliation_and_keeps_holds` (pending interrupt refused); IC w5 | `UO::test_w5_i4_interrupted_sql_rolls_back_and_the_retry_binds_the_same_interruption`, `UO::test_w5_i4_publication_interrupted_after_sql_is_retried_without_repeating_sql` (continued-job form; the first-job form is installed only, T31R); — | T31R (`reconcile_lost_reply`: the lost reply is retried with the same intent) | `UO::test_w5_i4_two_reconciliations_have_one_winner_and_a_different_observer_conflicts` (continued-job form); — | `UO::test_l_restore_replays_the_interruption_and_the_reconciled_stop_it_authorized`; — |
 | I5 | `UI::test_a_lost_job_settles_only_from_its_published_interruption`; II settle | `UI::test_a_pending_gapped_or_missing_interruption_blocks_settlement`; II settle (refused while the terminal is pending) | n/a (guard) | n/a | n/a | n/a |
@@ -276,7 +355,8 @@ Notes:
 
 ## Defects found by the installed runs
 
-All were in fixtures or the test harness. No product defect was found.
+One product defect was found (item 5), fixed by decision 54. All other defects
+were in fixtures or the test harness.
 
 1. Journal reads stopped at the first 64-record page. Retention records from
    ticket 41 push worker and session records past it, so a "nothing published"
@@ -293,6 +373,35 @@ All were in fixtures or the test harness. No product defect was found.
    or custody socket. A new driver,
    `tools/recovery_session_continuation_fixture.py`, runs every step inside the
    service container (decision 51).
+5. Product defect, found by `ID reuse` on the `b62bbed` image. With accounting
+   and session capture both active, `SessionCapture.save` charged its relay
+   bytes (`recovery_session_changes.py`, `store.charge`) with no quota owner
+   bound in the D2/D3/D4 close transactions. `QuotaCaptureTransaction.prepare`
+   refused the ordinary D2 charge with `journal_capture_pending`, so D2 always
+   degraded to D3. The D3 safety charge then recorded a quota gap, and
+   `RuntimePool.begin` raised after commit. Every captured check failed closed
+   and kept its slot occupied. Interruptions had the same gap by reading the
+   code. Fixed by decision 54 (`2c74ba8`): every session relay charge binds
+   the reserved session intent as its quota owner. `ID reuse` now passes and
+   asserts no accounting gap. `II acct` and `II acct-outage` cover the
+   interruption path with accounting enrolled.
+6. `ID reuse` registered unsorted scope lists, which the registry refuses
+   (`recovery_journal.py:256`), so its custodian would not start. The lists
+   are now sorted (`ec7a5e1`).
+7. The `session_reserve_exit` fault replaced `_session_chain`, which the
+   custodian also runs when it replays earlier session changes at start-up.
+   An armed custodian therefore died while starting after K1 (`IC w5`,
+   `IC w3-outage`). The fault now wraps `_execute` and exits only on a live
+   reservation (`a670397`). The new `interrupt_quota_exit` fault works the
+   same way, for the first quota reservation owned by an interruption.
+8. The ticket 31 launch and finish cases compared the full journal prefix
+   after a custodian restart, while the live service kept adding retention
+   records. The single-page read had hidden this. They now require the earlier
+   prefix unchanged and no new launch or stop record (`ddaf8bc`).
+9. Once on the `b62bbed` image, the legacy finish case ended with the task
+   `failed` (`outcomeReason: unauthenticated`), before any journal check. It
+   passed in every other run. This is a one-off identity flake on the rig;
+   no fix is claimed.
 
 ## Not done or uncertain
 
@@ -301,6 +410,13 @@ All were in fixtures or the test harness. No product defect was found.
   refused later (fail closed), but the row is written first. Only trusted
   internal callers reach it.
 - WP5's two cases ran twice, not three times.
+- On the decision 54 image, each session file ran once in the final pass.
+  Decisions and interruption also ran once before it. No second full pass of
+  all five files was run on that image.
+- The I2 page boundary under a quota gap is unit-only. An installed case would
+  need more than `INTERRUPT_BATCH` (16) abandoned captured launches.
+- The legacy finish case's intermittent `unauthenticated` failure (2 of 6 runs)
+  is not root-caused.
 - Checkpoint retention capture moved to [ticket 61](issues/61-checkpoint-retention-capture.md).
 - The `session` scope stays uncovered. Ticket 49 qualifies linkage and ticket
   50 owns re-enablement. Restored work stays quarantined.
