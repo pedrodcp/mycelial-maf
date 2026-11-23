@@ -30,9 +30,78 @@ and reconciles restored state. It doesn't compact or delete relays.
    Mandatory stops and expiries use the 4 MiB safety reserve and then commit
    with sticky gaps. `docs/toolchain/services.md` (delivery section) documents
    the bound.
+3. An authenticated peer can exhaust the budget for everyone. Relay bytes are
+   charged to the shared control budget (`charge`), never per publisher
+   (`charge_publisher` is unused by every relay family). A peer that stays
+   within its delivery limits (1,000 unprocessed inbox rows) can still send
+   about 990 events, or more `work.request` messages over time, and push the
+   agent to `CONTROL_LIMIT` permanently. Ordinary work is then refused for
+   every principal, the owner included, until relay storage is reclaimed.
+   The [Standards/Spec review](../reviews/48-standards-spec-review.md) found
+   this (S-2). Ticket 48 keeps the charge unchanged (matrix decision 43).
+
+## Blocks
+
+Recorded by the coordinator under the user's "go with your recommendation"
+rule (matrix decision 43). This issue, or a per-publisher bound on relay
+bytes that it designs, must be resolved before these qualification tickets
+can pass. Their own `Blocked by` lines are unchanged:
+
+- [37: Verify hostile-input and Linux isolation boundaries](37-hostile-input-and-isolation-qualification.md):
+  a hostile admitted peer must not deny ordinary work to other principals.
+- [38: Measure the three 50-agent workload runs](38-fifty-agent-measurements.md):
+  the lifetime bound caps the measured workload.
+- [39: Complete the two-hour soak](39-two-hour-soak.md): retained state must
+  not grow without bound.
+
+## Scope
+
+Proposed scope, to confirm at triage: every capture family below is in
+scope, because all of them charge the one shared control budget per relay.
+Reclaiming only the ticket 44–48 families would leave the others' charges
+growing. Each module charges a fixed relay size through `store.charge` in the
+owning transaction. A grep of `src/` at the ticket 48 head finds no
+`DELETE FROM control.recovery_*` statement, no runtime `DELETE` grant on a
+recovery table and no negative `charge` for relay bytes, so every charge
+below is permanent. (Retention refunds in `recovery_retention_quota.py`
+return payload and metadata bytes, not relay bytes; they charge one or two
+ticket 44 relays themselves.)
+
+| Module (`src/mycelial/services/`) | Relay charge per change | Permanent |
+| --- | --- | --- |
+| `recovery_accounting_changes.py` (ticket 44) | 32 KiB (`RELAY_BYTES`) | Yes |
+| `recovery_child_changes.py` (ticket 46) | 32 KiB | Yes |
+| `recovery_session_changes.py` (ticket 47) | 32 KiB | Yes |
+| `recovery_delivery_changes.py` (ticket 48) | 32 KiB | Yes |
+| `recovery_accounting.py` (allocation) | 16 KiB plus `ALLOCATION_BYTES` | Yes |
+| `recovery_action.py` | 16 KiB (ordinary and safety) | Yes |
+| `recovery_action_changes.py` | 16 KiB | Yes |
+| `recovery_allocation_claim.py` | 16 KiB (`CLAIM_RELAY_BYTES`) | Yes |
+| `recovery_allocation_task.py` | 16 KiB (safety) | Yes |
+| `recovery_authority.py` | 16 KiB | Yes |
+| `recovery_collection.py` | 16 KiB plus `ORIGIN_BYTES` | Yes |
+| `recovery_consent.py` | 12 KiB (safety) | Yes |
+| `recovery_derived_collection.py` | 96 KiB plus `ORIGIN_BYTES` | Yes |
+| `recovery_file_collection.py` | 32 KiB | Yes |
+| `recovery_file_staging.py` | 24 KiB | Yes |
+| `recovery_membership.py` | 16 KiB (safety) | Yes |
+| `recovery_received_collection.py` | 64 KiB, plus 4 KiB at first enrollment | Yes |
+| `recovery_task_derivation.py` | 96 KiB plus `ORIGIN_BYTES` | Yes |
+| `recovery_work.py` | 24 KiB | Yes |
+| `recovery_worker_checkpoint.py` | 24 KiB | Yes |
+| `recovery_worker_launch.py` | 32 KiB, or 96 KiB for a recoverable launch | Yes |
+| `recovery_worker_session.py` | 24 KiB | Yes |
+| `recovery_worker_stop.py` | 24 KiB (safety) | Yes |
+
+"Safety" charges may use the 4 MiB reserve above `CONTROL_LIMIT`. The list
+was built from the `*RELAY_BYTES` constants and their `charge` calls. A
+family added later that charges relay bytes is in scope too.
 
 ## Acceptance criteria
 
+- [ ] Decide, with the user, whether relay bytes also need a per-publisher
+  bound (or another fair-share rule), so one admitted peer can't exhaust the
+  shared control budget (item 3). Record the decision and its reason here.
 - [ ] Decide, with the user, how relay storage is reclaimed: compaction after
   a qualified baseline or epoch rollover (ticket 49), deletion of published
   relays whose terminals are covered by custody, or a smaller retained form.
@@ -58,3 +127,6 @@ and reconciles restored state. It doesn't compact or delete relays.
 
 - 2026-11-23: Split from the ticket 48 code review (R-4). The relay charge is
   unchanged in ticket 48. No implementation started.
+- 2026-11-23: The ticket 48 Standards/Spec review (S-2, S-8) added the peer
+  exhaustion risk (item 3), the "Blocks" note for tickets 37, 38 and 39
+  (matrix decision 43) and the scope table of every relay capture family.

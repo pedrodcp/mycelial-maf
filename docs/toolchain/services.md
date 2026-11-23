@@ -425,6 +425,8 @@ Dependent use is fail-closed and ordered:
   If one cannot be published, processing and dispatch stop until it can.
 - Processing never skips the oldest pending inbox row. If that row's receipt
   terminal is unpublished, or the row is gapped, the whole queue waits.
+  Event ingest also waits behind an oldest event that is an unadopted legacy
+  row whose facts don't fit the closed types.
 - A new inbox reservation is refused with `journal_capture_pending` while the
   same publisher has an unpublished slot release. The publication poll clears
   this within seconds once custody is available.
@@ -432,6 +434,46 @@ Dependent use is fail-closed and ordered:
   terminal is published. The check and the use hold the storage lock and the
   evaluation's row lock together, and event ingest never links an event to an
   evaluation that has already left `pending`.
+
+A blocked oldest event is not skipped, and it does not block forever. An
+unpublished terminal clears once custody publishes it, and a fit legacy row
+clears once adoption adopts it. A gapped row or an unfit legacy row never
+clears that way: the queue waits until that event's first bound elapses: its
+`history_delete_by`
+(the earliest of the receipt time plus `history_retention_seconds`, 30 days by
+default, the operator's history bound, the publisher's `expiresAt` and the
+ticket 41 first-bound deadline), or the removal of its payload by retention
+cleanup. Ingest then expires it (P3) and moves on to the next event. If its
+proof is still missing, the expiry commits with a sticky gap and its inbox
+slot stays held until ticket 49. In the worst case, one event the service
+can't route blocks event ingest for every publisher for the full history
+retention, and pending events behind it keep their inbox slots. As an
+operator, find the blocking row with:
+
+```sql
+SELECT i.receipt_id,
+       i.sequence,
+       i.receipt->>'receivedAt' AS received_at,
+       i.history_delete_by,
+       (SELECT count(*) FROM control.recovery_delivery_changes c
+         WHERE c.family = 'inbox' AND c.row_id = i.receipt_id) AS relays,
+       (SELECT count(*) FROM control.recovery_delivery_changes c
+         WHERE c.family = 'inbox' AND c.row_id = i.receipt_id
+           AND c.terminal_receipt IS NULL) AS unpublished_relays,
+       EXISTS (SELECT 1 FROM control.recovery_delivery_gaps g
+         WHERE g.family = 'inbox' AND g.row_id = i.receipt_id) AS gapped
+FROM control.inbox i
+WHERE i.channel = 'event' AND i.state = 'pending'
+ORDER BY i.sequence
+LIMIT 1;
+```
+
+`relays = 0` means a legacy row that adoption has not adopted (or skipped as
+unfit). `unpublished_relays > 0` means custody has not yet published its
+terminal. `gapped` means the proof is missing until ticket 49. A null
+`history_delete_by` (a row older than migration 0025) falls back to
+`received_at` plus `history_retention_seconds`. Do not edit or delete the row;
+wait for custody or for the bound, and record the row for ticket 49.
 
 The background poll publishes pending relays (16 per batch, up to 16 batches
 per poll) and adopts legacy inbox and outbox rows that predate capture (16
@@ -472,6 +514,18 @@ delivered and never resent. Mandatory stop receipts (V3) and event expiries
 they still commit, with a sticky gap. Monitor `control_bytes` in
 `control.storage_usage`. No release reclaims relay storage yet: issue 62
 tracks compaction and reclaim, and ticket 49 does not cover it.
+
+Known risk: relay bytes are charged to the one shared control budget, never
+per publisher. An authenticated peer that stays within its own delivery
+limits (1,000 unprocessed inbox rows) can still send about 990 events, or
+more `work.request` messages over time, and push the agent to
+`CONTROL_LIMIT` for good. After that, ordinary changes are refused with
+`rate_limited` (429) for every principal, the owner included, until relay
+storage is reclaimed. Ticket 48 keeps this behaviour (matrix decision 43).
+Issue 62, or a per-publisher bound on relay bytes that it designs, must be
+resolved before the hostile-input, 50-agent workload and two-hour soak
+qualifications (tickets 37, 38 and 39) can pass. Until then, admit only peers
+you trust not to exhaust control storage, and watch `control_bytes`.
 
 The coordinator's processing and dispatch seam (`process_one`,
 `dispatch_one`) is captured at its owner, but the production server loop
