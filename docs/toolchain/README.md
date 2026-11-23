@@ -19,6 +19,15 @@ python3.14 -m venv .runtime/bootstrap
 .venv/bin/mycelial --version
 ```
 
+In an existing clone, `python3 tools/setup_worktree.py` does the bootstrap and
+both syncs for the current checkout or worktree. It reuses the main checkout's
+bootstrap uv when present and reinstalls the package from this checkout's
+source, so rerun it after editing package source. It also sets
+`core.hooksPath` to `tools/hooks`, whose `pre-push` hook runs
+`tools/check.py` before any push that sends commits. Pushes that only delete
+branches skip it, and `git push --no-verify` bypasses it once; record why in
+the pull request.
+
 The project uses the single `mycelial-maf` distribution and `mycelial` package/CLI.
 Build information and the [human authentication commands](human-login.md) are enabled.
 The [private service foundation](services.md) enables service startup, explicit
