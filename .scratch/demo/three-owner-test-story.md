@@ -41,7 +41,7 @@ Who makes the attempt: Bravo's handler cannot forward anything. A handler has no
 5. **2a, default refusal.** Bravo's received copy carries no onward-disclosure consent (the default is false). The driver asks the broker to send it to Charlie.
 6. Pass: the broker refuses. Charlie receives no file bytes. The refusal code is `context_unavailable` (HTTP 403). That code is generic: the broker uses it for any mismatch, including the missing local consent, so the log alone does not name the cause. The demo must show the consent flag next to the refusal. The log holds no file content. Note: 2a proves Bravo's own default, not Alpha's rule.
 7. **2b, Alpha's rule on its own.** Bravo's owner now allows onward disclosure of the received copy. This is only possible if the code lets the owner do that (open question 8). The driver asks again.
-8. Pass: the broker still refuses, because every original authority must agree online, and Alpha's authority has not approved Charlie as a recipient. The reason shows Alpha's authority as the blocker. Charlie's policy accepts, so Charlie is not the cause.
+8. Pass: Alpha's authority answers with a decision record whose `state` is `denied` (observed; see open question 9). It is not an error code. Alpha's policy names only Bravo, and widening that rule makes the same request `approved`. Charlie's own policy was not involved in this test.
 9. Fail: Charlie gets any byte, or the refusal needs a human to notice it.
 
 **Scene 3: approved transfer**
@@ -105,6 +105,11 @@ New findings:
    - **Run result (2026-11-23, WSL Ubuntu x86_64, not the Lima VM, so not a qualification run):** two existing tests passed on `develop` `56c8639` (2 passed in 113.73 s, image `mycelial-disclosure-compat:local`):
      - `test_sender_cannot_supply_consent_or_change_original_authority_identity`: when the original owner's own consent is false, the request is refused with `forbidden`. This is Alpha's blocker in 2b, and the code differs from Bravo's `context_unavailable`.
      - `test_owner_approval_is_consumed_by_one_exact_origin_claim`: with approval required, the recipient's claim is `forbidden` before the grant. After one grant the claim works and the approval is `consumed`. A second action is pending again and its claim is `forbidden`. This is scene 3.
+   - **Three-owner run of 2b (2026-11-23, WSL x86_64, develop `56c8639`, not Lima):** `tests/integration/test_three_owner_disclosure.py` passed (1 passed in 113.46 s). Alpha's policy allowed `share.input` only to Bravo. Charlie was enrolled and approved under a third owner.
+     - Alpha to Bravo: `approved`.
+     - Bravo to Charlie, for Alpha's content: `denied` (`claimState` `unclaimed`). This is a stored decision record. It is not an HTTP error, so the demo must read the record's `state`, not wait for an exception.
+     - Same request after Alpha's rule was widened to include Charlie: `approved`. So Alpha's recipient rule is the only cause.
+     - Limit: the test sends the request through the SDK as Bravo. It does not use Bravo's received copy or Bravo's local consent flag, so 2a and open question 8 are still not covered.
    - These tests use the SDK between two disclosure parties. They do not use three owners, and they do not cover Bravo's received-copy consent (open question 8). The three-owner flow is still unrun.
    - Earlier unverified note: what Alpha's refusal looks like in 2b. `disclosures.py` has codes such as `forbidden`, `retention_not_authorised`, `approval_unavailable` and `disclosure_authority_unavailable`. The last one may mean "unreachable," not "denied." Run 2b by hand and record which code appears. Alpha's own registered content also has a separate consent flag (default false), which may be the real blocker. Trace this before writing 2b's pass line.
 10. **The production worker route for forwarding is still closed.** `approvals.md` and `disclosures.md` say the broker is an "explicit protected compatibility interface" until the worker adapters land. The demo therefore uses a test driver. Say so in the demo output. Do not present it as a finished product path.
