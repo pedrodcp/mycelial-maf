@@ -447,6 +447,8 @@ def test_interrupted_k1_publication_with_source_exit_never_relaunches(
         root = item["record"]["data"]["plan"]["root"]
         assert root["origin"] == "job_continued", root
         assert root["state"] in {"published", "pending"}, root
+        if root["state"] == "published":
+            assert root["recordHash"] == commits[0]["recordHash"], root
 
 
 @pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
