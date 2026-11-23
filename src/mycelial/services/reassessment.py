@@ -110,9 +110,35 @@ def _require_woken_delivery(
     relay or rolls back. A published terminal was authenticated by
     ``publish`` before it was recorded, and the relay trigger refuses any
     later change to it. Inactive capture keeps the legacy behaviour.
+
+    The check is atomic with the caller's use (decision 39): the storage lock
+    and the evaluation row lock are taken before the query and held until the
+    caller's transaction ends, so no P2 can link another event to this
+    evaluation between the check and the use in that transaction. Once the
+    evaluation leaves ``pending`` (claimed or done), P2 never links it again
+    (``_require_pending_link``), so a planning retry and the planning that
+    follows a tick see a frozen set of waking events.
     """
     if not capture.active(connection):
         return
+    # Decision 39: make the check and the use atomic. P2 links an event to an
+    # evaluation only while it holds the storage lock (it charges before the
+    # ``goal_events`` insert and re-checks the evaluation under that lock), so
+    # holding the same lock here, in the global order storage before
+    # evaluation, excludes every concurrent link until this transaction ends.
+    # A P2 that committed first is seen by the guard query below (a new
+    # statement snapshot under READ COMMITTED); a later P2 waits and then
+    # refuses to link an evaluation that is no longer pending. The row lock
+    # keeps the evaluation itself stable for the caller; it is the same lock
+    # the tick's ``SET holder`` takes, so it adds no new conflict.
+    _lock_storage(connection)
+    connection.execute(
+        text(
+            "SELECT 1 FROM control.goal_evaluations WHERE evaluation_id=:evaluation "
+            "FOR NO KEY UPDATE"
+        ),
+        {"evaluation": evaluation},
+    )
     blocked = connection.execute(
         text("""
             SELECT 1 FROM control.goal_events g
@@ -126,6 +152,28 @@ def _require_woken_delivery(
         {"evaluation": evaluation},
     ).scalar_one_or_none()
     if blocked is not None:
+        raise ServiceFault("journal_capture_pending")
+
+
+def _require_pending_link(connection: Connection, evaluation: UUID) -> None:
+    """Refuse to link an event to an evaluation that a tick already claimed (P2).
+
+    ``_wake`` reads the goal's pending evaluation without a lock, so a tick
+    can claim or finish it before this P2 links its event. The storage lock
+    is taken here (``charge`` already holds it; taking it again is a no-op),
+    after every tick that held it has committed, so this statement sees the
+    evaluation's current state. An evaluation that left ``pending`` (claimed
+    for planning or done) is never linked: the use that started without this
+    event is not extended by it after the fact (decision 39). The refusal rolls back
+    the routing; the event stays pending and held, and the next ingest wakes
+    a fresh evaluation. Only active capture uses this check.
+    """
+    _lock_storage(connection)
+    current = connection.execute(
+        text("SELECT state FROM control.goal_evaluations WHERE evaluation_id=:evaluation"),
+        {"evaluation": evaluation},
+    ).scalar_one_or_none()
+    if current != "pending":
         raise ServiceFault("journal_capture_pending")
 
 
@@ -508,6 +556,8 @@ class GoalController:
             evaluation = self._wake(connection, goal, operation=operation)
             woken.append((UUID(str(goal)), evaluation))
             charge(connection, 128, 0)
+            if prepared is not None:
+                _require_pending_link(connection, evaluation)
             connection.execute(
                 text("INSERT INTO control.goal_events VALUES (:receipt,:goal,:evaluation)"),
                 dict(receipt=receipt, goal=goal, evaluation=evaluation),

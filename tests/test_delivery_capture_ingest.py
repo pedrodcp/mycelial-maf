@@ -101,6 +101,8 @@ class _Connection:
     relays: set[UUID] = field(default_factory=set)
     fail: str | None = None
     info: dict[str, Any] = field(default_factory=dict)
+    # Evaluations a concurrent tick claimed before this P2 held the storage lock.
+    claimed: set[UUID] = field(default_factory=set)
 
     def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> _Rows:
         sql = " ".join(str(statement).split())
@@ -111,6 +113,9 @@ class _Connection:
             return _Rows(self.row)
         if "FROM control.goal_event_sources s" in sql:
             return _Rows(self.targets)
+        if sql.startswith("SELECT state FROM control.goal_evaluations"):
+            assert parameters is not None
+            return _Rows("evaluating" if parameters["evaluation"] in self.claimed else "pending")
         if "FROM control.delivery_usage WHERE singleton" in sql:
             return _Rows(4)
         if "FROM control.delivery_publishers" in sql:
@@ -323,6 +328,8 @@ class _Fixture:
                 names.append("claim")
             elif "storage_usage FOR UPDATE" in sql:
                 names.append("storage_lock")
+            elif sql.startswith("SELECT state FROM control.goal_evaluations"):
+                names.append("pending_check")
         return names
 
     def sql(self, fragment: str) -> list[tuple[Any, ...]]:
@@ -363,8 +370,12 @@ def test_live_event_requires_its_v1_terminal_reserves_before_sql_and_publishes_f
         "require_published",
         "prepare",
         "wake",
+        "storage_lock",
+        "pending_check",
         "goal_event",
         "wake",
+        "storage_lock",
+        "pending_check",
         "goal_event",
         "storage_lock",
         "mark_processed",
@@ -694,10 +705,16 @@ class _WakeConnection:
     blocked: bool
     statements: list[str] = field(default_factory=list)
     info: dict[str, Any] = field(default_factory=dict)
+    # Model a P2 that linked an event to this evaluation and is still in
+    # flight: it holds the storage lock, so the caller's lock request returns
+    # only after that P2 committed its link with an unpublished relay.
+    in_flight_link: bool = False
 
     def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> _Rows:
         sql = " ".join(str(statement).split())
         self.statements.append(sql)
+        if self.in_flight_link and "storage_usage FOR UPDATE" in sql:
+            self.blocked = True
         due = {
             "evaluation_id": self.evaluation,
             "goal_id": self.goal,
@@ -788,3 +805,78 @@ def test_inactive_capture_keeps_the_legacy_evaluation_path() -> None:
     assert not any(
         sql.startswith("SELECT 1 FROM control.goal_events") for sql in connection.statements
     )
+
+
+# -- Decision 39: the decision 36 check and the use are atomic -----------------------
+
+
+def _guard_order(statements: list[str]) -> list[str]:
+    """Return the order of the storage lock, the evaluation lock and the guard query."""
+    names = []
+    for sql in statements:
+        if "storage_usage FOR UPDATE" in sql:
+            names.append("storage_lock")
+        elif (
+            sql.startswith("SELECT 1 FROM control.goal_evaluations") and "FOR NO KEY UPDATE" in sql
+        ):
+            names.append("evaluation_lock")
+        elif sql.startswith("SELECT 1 FROM control.goal_events g"):
+            names.append("guard")
+    return names
+
+
+@pytest.mark.parametrize("caller", ["tick", "outcome", "retry"])
+def test_a_p2_link_committed_while_the_check_waits_for_its_lock_is_seen(caller: str) -> None:
+    """R-1: a P2 in flight when the guard starts can no longer slip in after the check.
+
+    The guard first takes the storage lock (which an in-flight P2 holds from
+    its charge until commit) and the evaluation lock, then runs its query. A
+    P2 that linked the evaluation before the lock is therefore committed and
+    visible to the query, and the evaluation is denied. Without the lock (the
+    reverted check-then-use) the query runs before that P2 commits, passes,
+    and the evaluation is claimed or used.
+    """
+    evaluation, goal = uuid4(), uuid4()
+    connection = _WakeConnection(evaluation, goal, blocked=False, in_flight_link=True)
+    if caller == "outcome":
+        outcomes = SimpleNamespace(evaluate=lambda *args, **kwargs: pytest.fail("evaluated"))
+        controller, _ = _wake_controller(connection, outcomes=outcomes)
+        run: Any = controller.tick
+    elif caller == "retry":
+        controller, planner = _wake_controller(connection)
+        planner.retryable_evaluations = lambda identity, goal: [evaluation]
+        run = lambda: controller._retry_planning(goal)  # noqa: E731
+    else:
+        controller, _ = _wake_controller(connection)
+        run = controller._tick
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        run()
+    assert not any("SET holder" in sql for sql in connection.statements)
+    assert _guard_order(connection.statements) == ["storage_lock", "evaluation_lock", "guard"]
+
+
+def test_p2_never_links_an_evaluation_that_a_tick_claimed_meanwhile() -> None:
+    """R-1: once the tick released the storage lock, P2 re-reads the evaluation.
+
+    ``_wake`` read the evaluation as pending without a lock; a tick then
+    claimed it under the storage lock and committed. When this P2 holds the
+    storage lock it sees the claim and refuses, so the claimed evaluation's
+    set of waking events stays the one the tick checked. Without the check
+    the event would be linked to an evaluation already in use.
+    """
+    f = _Fixture(goals=1)
+    claimed = UUID(bytes=uuid5(f.goal_ids[0], "evaluation").bytes, version=4)
+    f.connection.claimed.add(claimed)
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        f.controller.ingest()
+    kinds = f.kinds()
+    assert kinds[-3:] == ["storage_lock", "pending_check", "rollback"]
+    assert "goal_event" not in kinds and "save" not in kinds and "publish" not in kinds
+
+
+def test_inactive_ingest_links_without_the_pending_check() -> None:
+    f = _Fixture(goals=1)
+    f.capture.enabled = False
+    f.connection.claimed.add(UUID(bytes=uuid5(f.goal_ids[0], "evaluation").bytes, version=4))
+    assert f.controller.ingest() is True
+    assert "pending_check" not in f.kinds() and "goal_event" in f.kinds()
