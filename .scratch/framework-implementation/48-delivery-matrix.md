@@ -336,6 +336,103 @@ option, recorded under the same direction.
     adoption sweep skips gapped rows. Reason: the restriction always
     commits, and the missing proof stays visible until ticket 49.
 
+Decisions 25 to 38 were taken while implementing WP1 to WP3 and during
+their integration. Each is the safer option, recorded under the same
+direction. WP4 took no decision.
+
+25. Recommended (WP3): a P3 expiry that commits only a gap (custody
+    unavailable, no published head, or a relay that fell back to a gap)
+    keeps the inbox slot held: the release is rolled back with the relay's
+    savepoint and only the gap commits. Ticket 49 reconciles the counter when
+    it closes the gap. Reason: releasing without a terminal lets queue reuse
+    run ahead of the missing proof, and a held slot only costs capacity.
+26. Recommended (WP3): the P3 capsule names `quotaChangeId: null` (the expiry
+    charges no owner of its own; its relay's storage is a safety charge),
+    while P2 names the ticket 44 storage change of its ingest owner
+    `uuid5(receipt, "goal-event-ingest")`, to which the relay's own charge is
+    bound. Reason: a record never names a quota change that its transaction
+    did not own, and the P2 link is deterministic for restore.
+27. Recommended (WP2): the P1 capsule lists only the outbox intents its own
+    transaction created (and their bindings), never intents that already
+    existed. Reason: a retry or concurrent winner cannot claim another
+    transaction's enqueue, and D1 stays the single owner of each intent.
+28. Recommended (WP2): coordinator capsules (P1, D1) name as `quotaChangeId`
+    the storage change actually reserved by the owning transaction when the
+    state is built (`QuotaCaptureTransaction.storage_change_id`, first-wins);
+    D2 and D3 charge nothing and name none. Reason: the record names the real
+    change, never a derived identity that might not exist.
+29. Recommended (WP2): D1 intents reserved by `prepare_outgoing` are held in
+    memory on the coordinator instance until the P1 transaction saves them,
+    and are dropped on every exit. Reason: no new table or custody round trip
+    under the storage lock; an exact retry re-reserves the identical intent
+    (decision 17).
+30. Recommended (WP2): `process_one` and `dispatch_one` call
+    `resume_publication` first and refuse while one of the coordinator's own
+    relays cannot be published. Reason: a source exit between commit and
+    terminal never lets the next claim or send run ahead of the proof.
+31. Recommended (WP2): head-of-line blocking is fail-closed. An oldest inbox
+    row whose V1 (or X1) terminal is unpublished blocks `process_one` for the
+    queue, and a stuck own relay blocks the coordinator until it publishes.
+    Reason: skipping the row would reorder processing past missing proof;
+    the publication poll and the adoption sweep clear the block once custody
+    returns, and a gap stays visible until ticket 49.
+32. Recommended (WP1): the owning receive paths take the reserved intent as
+    a `delivery=` keyword plumbed from the pre-SQL reservation to the owning
+    transaction, and `WorkStore.receive` publishes and requires the receipt's
+    terminal before it returns the 202. Reason: the acknowledgement is never
+    sent before the proof, and no owner reserves inside its SQL transaction.
+33. Recommended (WP1): a stop received during a custody outage on a row that
+    has an inbox receipt commits with a gap, and a later redelivery of that
+    stop stays denied on dedup until ticket 49 closes the gap. The after-gap
+    receipt of decision 20 applies only to a gap whose stop left no inbox
+    row, because a redelivery of an existing row reserves nothing (V4).
+    Reason: a dedup return never reports a receipt whose proof is missing.
+34. Recommended (WP1): gaps of stops whose subject is unknown (no inbox row,
+    request or task) serialize on the principal's `delivery_publishers` row
+    before `admit_principal_gap` counts them, so one principal never exceeds
+    `MAX_PRINCIPAL_GAPS`. The global `MAX_GAPS` check is not serialized
+    across principals; its overshoot is bounded by the number of principals
+    admitting concurrently, each still capped. Reason: a global lock would
+    serialize every stop; the per-principal bound is exact.
+35. Recommended (WP1): a safety (stop) redelivery is not checked inside its
+    savepoint; it relies on the post-commit `require_published` before the
+    receipt is returned. Reason: an in-savepoint refusal would be mistaken
+    for a custody outage and record a spurious gap.
+36. Recommended (integration, WP3 follow-up): a tick, an outcome check or a
+    planning retry uses an evaluation only after every event that woke it has
+    its P2 terminal. `_require_woken_delivery` denies with
+    `journal_capture_pending` while any `goal_events` receipt of the
+    evaluation has an unpublished inbox relay or an inbox gap. It is one
+    indexed probe over the bounded unpublished relays and gaps, never a scan
+    or a truncated list of the evaluation's events. A receipt without any
+    relay was ingested while capture was inactive (an active P2 always
+    commits its relay or rolls back), and a published terminal was
+    authenticated by `publish` and cannot be changed afterwards. Reason: the
+    woken evaluation is dependent fresh use of the P2 change.
+37. Recommended (integration, WP3 follow-up): a new inbox reservation (V1,
+    V2) is refused with `journal_capture_pending` while the same publisher
+    has an unpublished slot release (an inbox relay with queue delta `-1`:
+    P1, P2 or P3). The check runs under the storage lock that every releasing
+    owner holds, and the exact retry reuses its intent. Gaps never release a
+    slot (decision 25), so only pending relays block, and only until the
+    publication poll runs. The coordinator's own outbox reuse is already
+    ordered by decision 30. Reason: a freed slot is never reused before the
+    release is proven, so queue facts never run ahead of the proof.
+38. Recommended (integration, WP0 check): no change to the mandatory `save`
+    fallback. When the relay insert or its safety charge fails inside the
+    savepoint, the Python `QuotaCaptureTransaction` keeps the storage change
+    `charge(safety=True)` prepared, but that change only holds the `before`
+    totals read before the rolled-back update and an independently reserved
+    intent. At commit `QuotaCaptureTransaction.save` computes the recorded
+    delta from the SQL counters, so it records exactly the transaction's
+    real net charge (including the relays it writes), never the rolled-back
+    bytes, and the reserved intent is committed rather than orphaned. If
+    nothing else changed, the totals equal `before` and no accounting gap is
+    invented. A capsule that names this change as `quotaChangeId` therefore
+    names a change that commits (or, without custody, a visible accounting
+    gap). Reason: undoing the Python state would orphan a reserved custody
+    intent and hide real bytes.
+
 ### Resolved decision for the user
 
 - **O-1 (resolved by decision 18).** Ticket 46 N1 hands
@@ -363,7 +460,7 @@ migration, record kinds or custodian rules.
 | --- | --- | --- | --- |
 | WP0 foundation | Types for every operation; `DeliveryCapture` (`active`, `prepare`, `save`, `publish`, `publish_scope`, `publish_due`, `require`, `require_change`, `latest_state`, `retain_gap`, queue-delta helper); X1 adoption sweep; X2 custodian and reader registration; migration v0081 and backup v81; operator grants; `store.delivery_changes` wiring; server loop hook for `publish_due` and adoption; unit tests | new `recovery_delivery_change_types.py`, new `recovery_delivery_changes.py`, new `migrations/versions/v0081_delivery_changes.py`, new `control_backup_v81.py`, `recovery_journal.py`, `recovery_journal_custodian.py`, `restore_journal.py`, `operator.py`, `store.py`, `server.py`, new `tests/test_delivery_capture.py` | All later packages depend on it. |
 | WP1 receive | V1–V5, X5 (receipt part) | `delivery.py`, `work.py` (only `_receipt`, `_stop_receipt`, `_known_receipt`, `_prepare_inbox`, the `_receive_withdrawal` recorded branch and the inbox check in `process`), new `tests/test_delivery_capture_receive.py`, new `tests/integration/test_recovery_delivery_receive_postgres.py` | None beyond WP0. |
-| WP2 coordinator | P1, D1–D5, X3 | `coordinator.py`, new `tools/recovery_delivery_fixture.py`, new `tests/test_delivery_capture_coordinator.py`, new `tests/integration/test_recovery_delivery_dispatch_postgres.py` | None beyond WP0. It calls the WP0 queue helper and does not edit `delivery.py`. |
+| WP2 coordinator | P1, D1–D5, X3 | `coordinator.py`, new `tools/recovery_delivery_fixture.py`, new `tests/test_delivery_capture_coordinator.py`, new `tests/integration/test_recovery_delivery_coordinator_postgres.py` | None beyond WP0. It calls the WP0 queue helper and does not edit `delivery.py`. |
 | WP3 event ingest | P2, P3, P4 | `reassessment.py` (`ingest` only), new `tests/test_delivery_capture_ingest.py`, new `tests/integration/test_recovery_delivery_ingest_postgres.py` | None beyond WP0. P4 is tests only. |
 | WP4 requester and disclosure | Q1–Q5, X4, X5 (send part) | Tests only: new `tests/test_delivery_capture_requester.py`, new `tests/integration/test_recovery_delivery_requester_postgres.py`. `requester.py`, `goal_work.py` and `delegation_tracker.py` change only if a test exposes a guard gap, and then only by WP4. `disclosure_broker.py` stays ticket 45's and is not edited. | None. |
 
@@ -372,6 +469,24 @@ migration, record kinds or custodian rules.
 Gated by `MYCELIAL_RECOVERY_DELIVERY_INTEGRATION=1`, run locally on the
 Linux compatibility VM as in tickets 46 and 47. Each case uses the public
 API, SDK or CLI, or the WP2 driver for the coordinator seam.
+
+The cases live in:
+
+- V1–V5, X5 (receipt part): `tests/integration/test_recovery_delivery_receive_postgres.py`
+- P1, D1–D5, X3: `tests/integration/test_recovery_delivery_coordinator_postgres.py`
+  (driver `tools/recovery_delivery_fixture.py`)
+- P2–P4: `tests/integration/test_recovery_delivery_ingest_postgres.py`
+- Q1–Q5, X4, X5 (send part): `tests/integration/test_recovery_delivery_requester_postgres.py`
+
+WP4 covers these Q rows with unit tests only (`tests/test_delivery_capture_requester.py`),
+because they need fixtures that do not exist yet: the installed stop-send
+lost reply (Q3/Q4) needs a server-side fault seam, and the installed Q2
+deletion report and the X4 restore case need their own fixtures. They are
+listed as not done in the validation record.
+
+Every existing installed harness whose journal-profile agent receives
+messages or events or runs the coordinator registers the `accounting` and
+`delivery` producer scopes, because ticket 48 captures those changes.
 
 | Row | Installed cases |
 | --- | --- |

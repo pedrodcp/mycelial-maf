@@ -23,6 +23,12 @@ Ticket 48 (WP2, matrix rows P1, D1-D5 and X3) captures this seam at its owner
   queue slot. A retry is a new D2 with the next attempt, which requires the
   previous D2 terminal (decision 10). No path refunds a slot.
 
+Decisions 27 to 31 record that P1 lists only the intents its transaction
+created, that capsules name the storage change actually reserved, that D1
+reservations are held in memory until P1 saves them, that own relays are
+published before each claim or send, and that head-of-line blocking is
+fail-closed.
+
 **A missing receipt never proves non-delivery.** Records hold typed IDs,
 digests, generations, closed states, queue deltas and clocks only; message
 bodies, ``statusPath`` and transport errors never enter them.
