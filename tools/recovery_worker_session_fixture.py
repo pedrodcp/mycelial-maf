@@ -43,6 +43,11 @@ WorkerSessionMode = Literal[
     "continuation_custody_outage",
     "continuation_before_terminal",
     "continuation_concurrent",
+    "continuation_reconcile",
+    "continuation_finish_outage",
+    "session_interrupt_own",
+    "session_interrupt_settle",
+    "session_fence_outage",
 ]
 
 _PRELUDE = """

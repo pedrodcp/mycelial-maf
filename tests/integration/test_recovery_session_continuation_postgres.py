@@ -475,3 +475,105 @@ def test_two_racing_continuations_of_one_checkpoint_have_one_winner(
     records = assert_restore_replays(e)
     assert len(session_items(records, "job_continued", "intent")) == 1
     assert len(session_items(records, "job_continued")) == 1
+
+
+def lose_custody_at_next_reservation(e: WorkEnvironment) -> None:
+    """Arm the custodian to exit on the next session-change reservation, then release."""
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    journal.stop_custodian()
+    journal.start_custodian(registry_fault="session_reserve_exit")
+    release_session_boundary(fixture, e.container)
+    deadline = time.monotonic() + 60
+    while not journal.custodian_has_exited():
+        assert time.monotonic() < deadline, "custody_loss_not_observed"
+        time.sleep(0.1)
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_a_continued_jobs_reconciled_stop_binds_its_interruption_and_waits_for_custody(
+    work_environment: WorkEnvironment,
+) -> None:
+    """W5 and I4 N/O/R: the stop is published before capacity moves."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    prepared_session_driver(e, "continuation_reconcile")
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert boundary["phase"] == "continued_interrupted", boundary
+    lose_custody_at_next_reservation(e)
+    journal.start_custodian()
+    result = driver_result(e)
+    interrupted = result["afterInterrupt"]
+    # K1 and I1 of the continued job, both published.
+    assert (interrupted["job_state"], interrupted["session_state"]) == ("lost", "revoked")
+    assert interrupted["relays"] == interrupted["published"] == 2 and interrupted["gaps"] == 0
+    # O: while custody is down W5 is refused and nothing moves.
+    outage = result["outage"]
+    assert outage["refusals"], outage
+    assert set(outage["refusals"]) <= {"journal_unavailable", "ConnectionRefusedError"}
+    assert outage["changedWhileRefused"] == [] and outage["refusedFacts"] == interrupted
+    reconciled = result["afterReconcile"]
+    assert reconciled["job_state"] == "stopped"
+    assert reconciled["relays"] == reconciled["published"] == 3 and reconciled["gaps"] == 0
+    # R: an exact retry changes nothing; the channel stays dead.
+    assert result["afterRetry"] == reconciled
+    assert result["continuedGuard"] == CHANNEL_DENIED
+    records = assert_restore_replays(e)
+    [interruption] = [
+        item
+        for item in session_items(records, "job_interrupted")
+        if item["record"]["data"]["plan"]["subjectId"] == result["secondJobId"]
+    ]
+    assert interruption["record"]["data"]["plan"]["changeId"] == result["interruptKey"]
+    stops = session_items(records, "job_stop_reconciled")
+    assert len(stops) == 1 and len(session_items(records, "job_stop_reconciled", "intent")) == 1
+    data = stops[0]["record"]["data"]
+    # Decision 26: a continued job's W5 names the published interruption as parent.
+    assert data["plan"]["parentHash"] == interruption["recordHash"]
+    assert data["plan"]["root"]["origin"] == "job_continued"
+    assert data["plan"]["root"]["state"] == "published"
+    assert data["plan"]["before"]["capacity"] == dict(
+        zip(("pending", "running", "returnReserved"), interrupted["capacity"], strict=True)
+    )
+    assert data["after"]["capacity"] == dict(
+        zip(("pending", "running", "returnReserved"), reconciled["capacity"], strict=True)
+    )
+    assert data["after"]["stopEvidence"]["state"] == "stopped"
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_custody_loss_at_a_continued_jobs_finish_falls_back_to_a_sticky_interruption(
+    work_environment: WorkEnvironment,
+) -> None:
+    """W3 O: the finish is refused after a real dispatch and I1 commits a gap."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    prepared_session_driver(e, "continuation_finish_outage")
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert boundary["phase"] == "continued", boundary
+    lose_custody_at_next_reservation(e)
+    result = driver_result(e)
+    continued, after = result["afterContinue"], result["afterFinishOutage"]
+    assert (continued["job_state"], continued["session_active"]) == ("starting", True)
+    assert continued["relays"] == continued["published"] == 1
+    # No W3 relay: the mandatory interruption committed with a gap instead.
+    assert (after["job_state"], after["session_state"]) == ("lost", "revoked")
+    assert after["relays"] == after["published"] == 1 and after["gaps"] == 1
+    assert result["gapKey"] == result["interruptKey"]
+    # Holds stay and the task is not completed: execution is unknown.
+    assert after["capacity"] == continued["capacity"]
+    assert (after["lifecycle"], after["observation"]) == ("open", "unknown")
+    assert result["continuedGuard"] == CHANNEL_DENIED
+    journal.start_custodian()
+    time.sleep(3)
+    records = assert_restore_replays(e)
+    # The gap is sticky until ticket 49: nothing is published after the fact.
+    assert session_items(records, "job_finished") == []
+    assert session_items(records, "job_finished", "intent") == []
+    assert [
+        item
+        for item in records
+        if item["record"]["data"].get("plan", {}).get("operation") == "job_interrupted"
+    ] == []
