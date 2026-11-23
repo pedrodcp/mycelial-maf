@@ -17,6 +17,7 @@ from sqlalchemy import text
 from mycelial.services.operator import configure_retention
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
 from tests.integration.test_recovery_worker_reconcile_postgres import RECONCILE_WORKER_SOURCE
 from tests.integration.test_recovery_worker_session_postgres import (
@@ -85,9 +86,7 @@ def test_checkpoint_acknowledgement_retains_control_after_real_stop_without_repl
     assert boundary["observedExecution"] == "completed"
     assert boundary["acknowledgements"] == (2 if mode == "checkpoint_concurrent" else 1)
     checkpoint = boundary["checkpoint"]
-    page = read_record_page(journal, after_sequence=0, limit=64)
-    assert "records" in page, page
-    records = page["records"]
+    records = all_records(journal)
     checkpoints = [
         item
         for item in records

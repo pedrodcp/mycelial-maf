@@ -32,6 +32,8 @@ from mycelial.services.recovery_journal import (
     worker_launch_entities,
     worker_launch_transaction_id,
 )
+from mycelial.services.recovery_session_change_types import JobRootLink
+from mycelial.services.recovery_session_changes import JobChain
 from mycelial.services.recovery_work import (
     WorkCaptureProfile,
     require_work_profile,
@@ -407,8 +409,51 @@ def _source(
         raise ServiceFault("worker_launch_evidence_conflict", 409)
 
 
+def _continued_source(
+    store: ControlStore, connection: Connection, relay: _Relay, task: UUID
+) -> bool:
+    """Authenticate a task whose current job is a K1 continuation of its first launch.
+
+    Returns ``False`` when the task's current job is still the first launch's
+    job (ticket 31 capture applies unchanged). Otherwise the current job must
+    be rooted by a published ``job_continued`` record of the same attempt,
+    every later link must be published, the current row must be the chain's
+    latest after-state, and the first job must be archived stopped.
+    """
+    row = (
+        connection.execute(
+            text(
+                "SELECT j.*,t.record AS task_record FROM control.worker_jobs j "
+                "JOIN control.work_tasks t USING(task_id) WHERE j.task_id=:task"
+            ),
+            {"task": task},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None or str(row["job_id"]) == relay.capsule.jobId:
+        return False
+    from mycelial.services.recovery_continued_jobs import require_continued_job
+
+    latest = require_continued_job(store, connection, row, row["task_record"])
+    if latest.attemptId != relay.capsule.attemptId:
+        raise ServiceFault("worker_launch_evidence_conflict", 409)
+    archived = connection.execute(
+        text("SELECT job FROM control.worker_history WHERE job_id=:job AND task_id=:task"),
+        {"job": UUID(relay.capsule.jobId), "task": task},
+    ).scalar_one_or_none()
+    if not isinstance(archived, dict) or archived.get("state") != "stopped":
+        raise ServiceFault("worker_launch_evidence_conflict", 409)
+    return True
+
+
 def require_launch_publication(store: ControlStore, connection: Connection, task: UUID) -> None:
-    """Deny dependent session/task use until the exact first launch has signed custody."""
+    """Deny dependent session/task use until the exact job root has signed custody.
+
+    A first job needs its exact first launch (ticket 31). A continued job
+    (ticket 47 K1) needs the first launch of its attempt plus its own published
+    K1 root and every later link (decision 3).
+    """
     if not require_work_profile(store, connection):
         return
     if (
@@ -423,7 +468,86 @@ def require_launch_publication(store: ControlStore, connection: Connection, task
         raise ServiceFault("worker_launch_capture_required", 409)
     profile = work_capture_profile(store, connection)
     _verify(profile, relay)
+    if _continued_source(store, connection, relay, task):
+        return
     _source(store, connection, relay, profile)
+
+
+def job_root(store: ControlStore, connection: Connection, job_id: UUID) -> JobChain:
+    """Resolve the one root and the published head of a stable capability job (decision 3).
+
+    A first job is rooted by ticket 31's ``worker_launch_claimed`` relay; its
+    head is the latest of that launch, its ticket 31 replacements and any later
+    session change (I1-I3). A continued job is rooted by its K1
+    ``job_continued`` session change and every later link is a session change.
+    A job with neither is ``uncaptured`` (legacy, I3). Both roots for one job
+    is a conflict. This only reads and authenticates retained receipts; it
+    never writes, re-issues a channel or authorizes use by itself: callers use
+    ``JobChain.require_published`` for ordinary dependents and ``link`` to
+    name the root and parent in a new plan.
+    """
+    continued = store.session.chain(connection, "worker_jobs", job_id)
+    row = (
+        connection.execute(
+            text("SELECT task_id FROM control.recovery_worker_launches WHERE job_id=:id"),
+            {"id": job_id},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if continued is not None:
+        if row is not None:
+            raise ServiceFault("worker_launch_evidence_conflict", 409)
+        return continued
+    later = store.session.relays(connection, "worker_jobs", job_id)
+    if row is None:
+        return JobChain(JobRootLink(origin="worker_launch", state="uncaptured"), None, None)
+    launch = _relay(connection, row["task_id"])
+    if launch is None or launch.capsule.jobId != str(job_id):
+        raise ServiceFault("worker_launch_evidence_conflict", 409)
+    profile = work_capture_profile(store, connection)
+    _verify(profile, launch, pending=True)
+    if launch.terminal is None:
+        root = JobRootLink(
+            origin="worker_launch", state="pending", recordHash=launch.intent.recordHash
+        )
+        return JobChain(root, None, None)
+    from mycelial.services.recovery_worker_session import _records
+    from mycelial.services.recovery_worker_session import _verify as _verify_replacement
+
+    replacements = _records(connection, job_id)
+    for replacement in replacements:
+        _verify_replacement(profile, replacement, pending=True)
+    head_hash: str | None = launch.terminal.recordHash
+    head_generation = 1
+    if replacements:
+        last = replacements[-1]
+        head_hash = last.terminal.recordHash if last.terminal is not None else None
+        head_generation = last.capsule.afterGeneration
+    complete = all(item.terminal is not None for item in replacements)
+    if later:
+        # Session changes of a first job (interruption) follow every ticket 31
+        # replacement: the revoked channel can never be replaced again.
+        if any(item.capsule.plan.root is None for item in later) or any(
+            item.capsule.after.generation < head_generation for item in later
+        ):
+            raise ServiceFault("worker_launch_evidence_conflict", 409)
+        tail = later[-1]
+        head_hash = tail.terminal.recordHash if tail.terminal is not None else None
+        head_generation = tail.capsule.after.generation
+    complete = (
+        complete
+        and head_hash is not None
+        and not store.session.pending(connection, "worker_jobs", job_id)
+    )
+    root = JobRootLink(
+        origin="worker_launch",
+        state="published" if complete else "pending",
+        recordHash=launch.terminal.recordHash,
+    )
+    if not complete:
+        return JobChain(root, None, None)
+    return JobChain(root, head_hash, head_generation)
 
 
 def publish_launch(store: ControlStore, task: UUID) -> None:
@@ -436,6 +560,9 @@ def publish_launch(store: ControlStore, task: UUID) -> None:
             return
         profile = work_capture_profile(store, connection)
         _verify(profile, relay, pending=True)
+        if relay.terminal is not None and _continued_source(store, connection, relay, task):
+            # The first launch is historical; its continued job publishes K1.
+            return
         _source(store, connection, relay, profile)
     if relay.terminal is not None:
         return

@@ -201,6 +201,158 @@ Each open removal-plan intent reserves about 1.06 MiB (`MAX_FRAME` + 64 KiB).
 Capture is producer evidence only. Restored work stays quarantined, and
 `coverageScopes` stays empty.
 
+### Session capture
+
+Session capture (ticket 47) uses `recovery_journal_profile` and the provider
+work enrollment. There is no separate setting or enrollment table. Capture is
+active when the profile is set, the work enrollment exists or a session gap
+exists. An installed agent with the profile enrolls at startup. In the
+custodian registry, give the producer of that profile the `session` scope, and
+also `accounting`, `child` and `deletion`. Without them, the session changes
+that need those scopes fail closed with `journal_forbidden`.
+
+Each session change has a fixed scope set:
+
+| Change | Scopes |
+| --- | --- |
+| Checkpoint continuation (K1) | `accounting`, `session` |
+| Channel replacement on a continued job (W1) | `session` |
+| Checkpoint creation on a continued job (W2) | `accounting`, `deletion`, `session` |
+| Finish, return or reconciled stop of a continued job (W3–W5) | `accounting`, `child`, `session` |
+| Interruption and session revocation (I1–I3) | `child`, `session` |
+| Decision jobs (D1–D4) | `session` |
+
+Each change reserves a signed intent before the owning SQL runs. The owning
+transaction commits the change and an immutable relay. The service publishes
+the signed terminal before it acknowledges the change, returns a channel or
+starts a process. Records hold only typed IDs, generations, revisions,
+digests, closed states and UTC clocks. Session tokens and their verifiers,
+task input, checkpoint bytes, worker output, worker instance strings (kept
+only as a digest), handler bodies, credentials and free-text reasons stay in
+their owners.
+
+Every change names the root of its stable job: the first launch, the
+checkpoint continuation or the decision-job preparation. It also names its
+parent, the latest published record of that job. The custodian checks that
+both are committed terminals of the same producer and the same job. A
+continuation must also name the previous job's committed stop and the
+checkpoint's committed creation.
+
+Interruption, session revocation and a decision close without stop evidence
+still commit during custody loss. Each one leaves a durable gap, and the job
+stays denied with `journal_capture_pending`. None of them releases running or
+return capacity, frees a decision slot or confirms cancellation. Only an
+installed supervisor stop observation does. Session expiry, a coordinator
+fence or a withdrawal is a denial and never proves that a worker stopped.
+
+Gaps are sticky until ticket 49. The runtime role has no `UPDATE` or `DELETE`
+on the gap table, so do not delete gaps by hand. Every mandatory session
+change applies to an existing job row, so gaps are bounded by those rows.
+`MAX_PENDING_RELAYS` (4,096) bounds unpublished relays for ordinary changes
+only. `MAX_HISTORY_SUBJECTS` (1,024) and `MAX_HISTORY_RELAYS` (4,096) bound a
+dependent history scan. A larger scan is denied, never truncated. Background
+publication handles 16 relays per batch and up to 16 batches per poll. Each
+batch starts after the last relay of the previous one, so relays that keep
+failing don't block later relays.
+
+A decision close without stop evidence (D3), including a D2 close that lost
+custody, keeps its decision slot occupied while its gap exists. Only a
+reconciled close with launcher evidence (D4) frees the slot, and D4 is refused
+while the gap exists, so the slot stays held until ticket 49 reconciles the
+gap. There are at most two decision slots, so two such gaps make every new
+decision fail with `busy` (429). Restoring custody doesn't clear the gaps. If
+decisions keep failing with `busy` after a custody outage, check
+`control.recovery_session_gaps` for `decision_jobs` rows.
+
+Migration `0080_session_changes` (after `0079_child_changes`) adds
+`control.recovery_session_changes` and `control.recovery_session_gaps`. A
+trigger pins each relay to the inserting transaction and to the work
+enrollment's profile. It allows one terminal update and forbids deletion. The
+runtime role gets `SELECT` and `INSERT` on both tables and
+`UPDATE(terminal_receipt)` on the relay table. Startup checks these grants.
+
+The migration also drops the three `worker_jobs(job_id)` foreign keys of the
+ticket 31 launch, session and stop relays. A checkpoint continuation replaces
+the task's job in place, and those keys refused that once a captured first job
+existed. Triggers keep the same guarantees:
+
+- A relay can name only the current job of its task.
+- A job row named by a relay or session change can't be deleted, and
+  `worker_jobs` can't be truncated.
+- A job ID changes only after the old row is archived, identical, in
+  `worker_history` with a `stopped` job and a `revoked` session.
+- `worker_history` is append-only. A row can't be updated or deleted, and the
+  table can't be truncated, because the old relays then name only the archive.
+
+Control archives use table set `control-v80`.
+
+Retained checkpoints follow these rules:
+
+- Expiry only denies. A continuation of a checkpoint past its `delete_by`,
+  including a bound that a shorter retention policy set, or past an inherited
+  source bound fails with `checkpoint_unavailable`. Expiry never consumes,
+  deletes or releases anything, and it needs no custody.
+- The removal record of a checkpoint that a continuation consumed names that
+  continuation's committed record. The custodian and restore reader refuse a
+  removal that hides a continuation, and a continuation committed after its
+  checkpoint's removal.
+- The removal of a checkpoint saved by a continued job is published like a
+  first checkpoint's removal. It must match that job's signed creation record
+  exactly: agent, checkpoint, job, state digest, original `delete_by` and the
+  reclaimed bytes. A saved state without those details never matches, so its
+  removal stays pending.
+- Until a removal is published, a restore keeps the captured `delete_by`, even
+  if a shorter retention policy set a nearer bound in the source. This is safe
+  only because restored work stays quarantined. Ticket 61 tracks the capture
+  of retention changes.
+- Checkpoint, job history, recovery decision and worker evidence metadata is
+  never deleted. The runtime role has no `DELETE` on those tables. Cleanup
+  removes only the saved checkpoint bytes.
+
+Session capture is producer evidence only. The `session` scope stays
+uncovered, restored work stays quarantined and `coverageScopes` stays empty.
+
+#### Custody outage during a restart sweep
+
+Each runtime poll first sweeps the active job sessions of other runtime
+holders, for example after a restart. Each revoked channel is a mandatory
+interruption (I2). The sweep handles at most 16 jobs per transaction and 16
+transactions per poll, so larger backlogs finish on later polls. Each custody
+call during the sweep has a 0.75-second deadline, which bounds how long a
+transaction holds the storage and coordinator locks.
+
+The sweep runs only while the runtime holds a live coordinator lease. With
+capture enrolled, a runtime gets that lease only by publishing it through
+custody. This stops two runtimes from writing at the same time. So the result
+of a custody outage depends on when it starts:
+
+- **Custody goes down after the runtime has its lease.** The sweep still runs.
+  The channels are revoked, the tasks show `recovering` with execution
+  `unknown`, and each job gets a gap. Running and return capacity stay held.
+  Reconciling the stopped worker, continuing a checkpoint and settling
+  cancellation of those jobs are denied with `journal_capture_pending`. This is
+  accepted until ticket 49 closes gaps.
+- **A runtime starts while custody is down.** It reports ready but cannot get
+  its lease, so it sweeps nothing. The stale channels stay active, and their
+  capacity stays held, until custody returns and a later poll sweeps them.
+  Every use of a stale channel is still checked by the session expiry and
+  coordinator fence guards.
+
+Neither case turns an unknown execution into a known stop.
+
+To limit the impact:
+
+1. Check the custodian before you restart an agent runtime. A runtime started
+   with custody down does not sweep, and a sweep that loses custody turns each
+   stale channel into a gap.
+2. List the affected jobs with
+   `SELECT subject, first_change_id FROM control.recovery_session_gaps WHERE family = 'worker_jobs';`.
+3. Don't delete gaps, edit `worker_jobs` or change `work_capacity` by hand.
+   The held capacity is the safe state.
+4. If held capacity blocks new work, record the job IDs and wait for the
+   ticket 49 reconciliation. Restoring custody publishes pending relays, but
+   it doesn't clear a gap.
+
 ## Provision, migrate and bootstrap
 
 Use a dedicated, separately controlled PostgreSQL cluster per owner, with a

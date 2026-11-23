@@ -36,6 +36,7 @@ from mycelial.services.recovery_journal import (
     worker_stop_transaction_id,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
+from mycelial.services.recovery_session_change_types import JobChannelState
 from mycelial.services.recovery_work import (
     WorkCaptureProfile,
     require_work_profile,
@@ -227,6 +228,8 @@ def propose_reconciled_stop(
         or request["requester_id"] != task["requester_id"]
     ):
         raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+    # Ticket 47 I4: bind the published interruption that revoked this channel.
+    interrupt = published_interrupt(store, connection, row)
     # The source really is revoked. Only this separate parent digest projects
     # the original active session; beforeSessionSha256 retains the actual source CAS.
     active = dict(row["session"])
@@ -276,6 +279,7 @@ def propose_reconciled_stop(
             recoveryDecisionId=old.recoveryDecisionId
             if isinstance(old, WorkerReconcileStopPlan)
             else str(uuid4()),
+            interruptRecordHash=interrupt,
         )
         validate_worker_stop_parent(plan, initial, previous, initial_hash, head)
     except ValueError, KeyError:
@@ -285,6 +289,75 @@ def propose_reconciled_stop(
     ):
         raise ServiceFault("worker_stop_plan_stale", 409)
     return StopProposal(profile, plan)
+
+
+def published_interrupt(store: ControlStore, connection: Connection, row: Any) -> str | None:
+    """Return the published I1/I2 record that revoked a lost first job's channel (I4).
+
+    A pending or gapped session change of the job denies with
+    ``journal_capture_pending`` and keeps every hold (decision 6). An
+    interruption whose job root was itself unpublished or uncaptured when it
+    committed (I3) never authorizes a reconciled stop. ``None`` means the job
+    was interrupted before session capture existed (ticket 31 behaviour).
+    """
+    from mycelial.services.recovery_worker_interruption import interrupt_key
+
+    job = UUID(str(row["job_id"]))
+    if store.session.pending(connection, "worker_jobs", job):
+        raise ServiceFault("journal_capture_pending")
+    key = interrupt_key(job, row["job"]["generation"], row["session"]["sessionId"])
+    relay = store.session.relay(connection, key)
+    relays = store.session.relays(connection, "worker_jobs", job)
+    if relay is None:
+        if any(item.capsule.plan.operation == "job_interrupted" for item in relays):
+            # An interruption of another channel generation never matches.
+            raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+        return None
+    after = relay.capsule.after
+    root = relay.capsule.plan.root
+    if (
+        relay.capsule.plan.operation != "job_interrupted"
+        or relay.capsule.plan.subjectId != str(job)
+        or not relays
+        or relays[-1].capsule.plan.changeId != str(key)
+    ):
+        # A lost channel is interrupted once and never changes before its stop.
+        raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+    if root is None or root.state != "published" or relay.terminal is None:
+        raise ServiceFault("journal_capture_pending")
+    if (
+        not isinstance(after, JobChannelState)
+        or after.jobId != str(job)
+        or after.jobState != "lost"
+        or after.sessionState != "revoked"
+        or after.generation != row["job"]["generation"]
+        or after.sessionId != row["session"]["sessionId"]
+        or after.revokedAt != row["session"].get("revokedAt")
+        or after.jobSha256 != _hash(row["job"])
+        or after.sessionRecordSha256 != _hash(row["session"])
+    ):
+        raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+    return relay.terminal.recordHash
+
+
+def _bound_interrupt(
+    store: ControlStore, connection: Connection, cap: WorkerStopReconciledCapsule
+) -> None:
+    """Authenticate the interruption a reconciled stop names, after the stop committed."""
+    if cap.interruptRecordHash is None:
+        return
+    relays = store.session.relays(connection, "worker_jobs", UUID(cap.jobId))
+    if not any(
+        item.capsule.plan.operation == "job_interrupted"
+        and item.terminal is not None
+        and item.terminal.recordHash == cap.interruptRecordHash
+        and isinstance(item.capsule.after, JobChannelState)
+        and item.capsule.after.generation == cap.generation
+        and item.capsule.after.sessionId == cap.sessionId
+        and item.capsule.after.revokedAt == cap.beforeSessionRevokedAt
+        for item in relays
+    ):
+        raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
 
 
 def reserve_stop(proposal: StopProposal) -> PreparedStop:
@@ -518,8 +591,15 @@ def _return_source(
     connection: Connection,
     cap: WorkerReturnedCapsule | WorkerStopReconciledCapsule,
     task: dict[str, Any],
+    *,
+    archived: bool = False,
 ) -> None:
-    """Verify the original request and one-way pending reservation through later expiry."""
+    """Verify the original request and one-way pending reservation through later expiry.
+
+    ``archived`` names a job that a checkpoint continuation (K1) replaced: the
+    continuation consumed the returned pending place, so an open task without a
+    reservation is then expected rather than a conflict.
+    """
     request = (
         connection.execute(
             text(
@@ -541,7 +621,12 @@ def _return_source(
             and request["reserved"] is not cap.returnPending
         )
         or (request["reserved"] and not cap.returnPending)
-        or (cap.returnPending and not request["reserved"] and task["lifecycle"] == "open")
+        or (
+            cap.returnPending
+            and not request["reserved"]
+            and task["lifecycle"] == "open"
+            and not archived
+        )
     ):
         raise ServiceFault("worker_return_evidence_conflict", 409)
 
@@ -570,11 +655,40 @@ def _reconciliation_source(
         raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
 
 
+def archived_job(connection: Connection, job: UUID) -> dict[str, Any] | None:
+    """Read a stopped job that a checkpoint continuation archived and replaced.
+
+    Schema 80 lets ``worker_jobs`` replace a job identity only after an
+    identical ``stopped``/``revoked`` archive in ``worker_history``. The archive
+    keeps the job and session records; the closed channel is inactive.
+    """
+    row = (
+        connection.execute(
+            text(
+                "SELECT h.job_id,h.task_id,h.job,h.session,t.record "
+                "FROM control.worker_history h JOIN control.work_tasks t USING(task_id) "
+                "WHERE h.job_id=:id AND NOT EXISTS("
+                "SELECT 1 FROM control.worker_jobs j WHERE j.job_id=h.job_id)"
+            ),
+            {"id": job},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        return None
+    archived = dict(row)
+    if archived["job"].get("state") != "stopped" or archived["session"].get("state") != "revoked":
+        raise ServiceFault("worker_stop_evidence_conflict", 409)
+    archived["session_active"] = False
+    return archived
+
+
 def _source(
     store: ControlStore, profile: WorkCaptureProfile, connection: Connection, relay: _Relay
 ) -> None:
     cap = relay.cap
-    row = (
+    row: Any = (
         connection.execute(
             text(
                 "SELECT j.*, t.record FROM control.worker_jobs j "
@@ -585,6 +699,9 @@ def _source(
         .mappings()
         .one_or_none()
     )
+    archived = row is None
+    if archived:
+        row = archived_job(connection, UUID(cap.jobId))
     if row is None:
         raise ServiceFault("worker_stop_evidence_conflict", 409)
     initial, initial_hash = launch_evidence(store, connection, row["task_id"])
@@ -596,11 +713,12 @@ def _source(
     except ValueError:
         raise ServiceFault("worker_stop_evidence_conflict", 409) from None
     if isinstance(cap, WorkerReturnedCapsule | WorkerStopReconciledCapsule):
-        _return_source(connection, cap, row["record"])
+        _return_source(connection, cap, row["record"], archived=archived)
     if isinstance(cap, WorkerStopReconciledCapsule):
         _reconciliation_source(connection, cap, row["record"])
         if row["session"].get("revokedAt") != cap.beforeSessionRevokedAt:
             raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+        _bound_interrupt(store, connection, cap)
     evidence = connection.execute(
         text("SELECT record FROM control.worker_evidence WHERE observation_id=:id"),
         {"id": UUID(cap.stopEvidenceId)},
@@ -664,8 +782,22 @@ def require_stop_publication(store: ControlStore, connection: Connection, job: U
     _source(store, profile, connection, relay)
 
 
+def stop_record_hash(store: ControlStore, connection: Connection, job: UUID) -> str:
+    """Return the published ticket 31 stop terminal of a first job (K2's previous stop)."""
+    require_stop_publication(store, connection, job)
+    relay = _relay(connection, job)
+    if relay is None or relay.terminal is None:
+        raise ServiceFault("journal_capture_pending")
+    return relay.terminal.recordHash
+
+
 def require_capacity_publication(store: ControlStore, connection: Connection) -> None:
-    """Authenticate every captured stopped job before aggregate free capacity is reused."""
+    """Authenticate every captured stopped job before aggregate free capacity is reused.
+
+    First jobs are joined to their own ticket 31 launch by ``job_id``: a task's
+    launch relay names its first job only, and a continued job (K1) of the same
+    task releases capacity through its own W3/W4/W5 session change instead.
+    """
     if not require_work_profile(store, connection):
         return
     jobs = (
@@ -673,7 +805,7 @@ def require_capacity_publication(store: ControlStore, connection: Connection) ->
             text(
                 "SELECT job_id FROM control.recovery_worker_stops UNION "
                 "SELECT j.job_id FROM control.worker_jobs j "
-                "JOIN control.recovery_worker_launches l USING(task_id) "
+                "JOIN control.recovery_worker_launches l ON l.job_id=j.job_id "
                 "WHERE j.job->>'state'='stopped' ORDER BY job_id LIMIT :limit"
             ),
             {"limit": MAX_STOPS + 1},
@@ -685,6 +817,9 @@ def require_capacity_publication(store: ControlStore, connection: Connection) ->
         raise ServiceFault("journal_capacity_exceeded", 429)
     for job in jobs:
         require_stop_publication(store, connection, job)
+    from mycelial.services.recovery_continued_jobs import require_continued_stops
+
+    require_continued_stops(store, connection, MAX_STOPS)
 
 
 def publish_stop(store: ControlStore, job: UUID) -> None:

@@ -26,6 +26,7 @@ from mycelial.services.recovery_journal import (
     IntentRequest,
     JournalClient,
     ReservedWorkerCheckpoint,
+    SessionChangeCapsule,
     TransactionState,
     WorkerCheckpointCreatedCapsule,
     WorkerCheckpointIntent,
@@ -39,6 +40,10 @@ from mycelial.services.recovery_journal import (
     worker_checkpoint_transaction_id,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
+from mycelial.services.recovery_session_change_types import (
+    CheckpointState,
+    continuation_change_key,
+)
 from mycelial.services.recovery_work import (
     WorkCaptureProfile,
     require_work_profile,
@@ -296,7 +301,7 @@ def _source(
         .mappings()
         .one_or_none()
     )
-    row = (
+    row: Any = (
         connection.execute(
             text(
                 "SELECT j.*,t.record AS task_record FROM control.worker_jobs j "
@@ -307,6 +312,13 @@ def _source(
         .mappings()
         .one_or_none()
     )
+    if row is None:
+        # A checkpoint continuation (ticket 47 K1) archived the creating job.
+        from mycelial.services.recovery_worker_stop import archived_job
+
+        archived = archived_job(connection, UUID(cap.jobId))
+        if archived is not None:
+            row = archived | {"task_record": archived["record"]}
     if checkpoint is None or row is None:
         raise ServiceFault("checkpoint_evidence_conflict", 409)
     initial, initial_hash = launch_evidence(store, connection, UUID(cap.taskRef.taskId))
@@ -435,31 +447,107 @@ def retain_checkpoint(
     )
 
 
+@dataclass(frozen=True)
+class CheckpointCreation:
+    """The published creation a continuation consumes (ticket 31 or ticket 47 W2)."""
+
+    record_hash: str
+    job_id: str
+    input_sha256: str
+    ledger_sha256: str
+    profile_sha256: str
+    state_sha256: str
+    action_receipt_refs_sha256: str
+    # Ticket 31 always binds the handler registration digest. A W2 creation
+    # binds it from decision 53; ``None`` (a W2 state without it) is refused.
+    handler_sha256: str | None
+
+
+def checkpoint_creation(
+    store: ControlStore, connection: Connection, checkpoint: UUID
+) -> CheckpointCreation:
+    """Authenticate and describe the published creation of one checkpoint.
+
+    A first job's checkpoint has ticket 31's ``worker_checkpoint_created``
+    relay. A continued job's checkpoint has one ticket 47 ``checkpoint_saved``
+    session change instead. A missing, pending or inconsistent creation denies.
+    """
+    relay = _relay(connection, checkpoint=checkpoint)
+    if relay is not None:
+        profile = work_capture_profile(store, connection)
+        _verify(profile, relay)
+        _source(store, profile, connection, relay.cap)
+        if relay.terminal is None:
+            raise ServiceFault("journal_capture_pending")
+        cap = relay.cap
+        return CheckpointCreation(
+            record_hash=relay.terminal.recordHash,
+            job_id=cap.jobId,
+            input_sha256=cap.inputSha256,
+            ledger_sha256=cap.ledgerSha256,
+            profile_sha256=cap.validatorRef.sha256,
+            state_sha256=cap.stateSha256,
+            action_receipt_refs_sha256=_hash(
+                [value.model_dump() for value in cap.actionReceiptRefs]
+            ),
+            handler_sha256=cap.handlerSha256,
+        )
+    row = (
+        connection.execute(
+            text(
+                "SELECT c.*,p.content FROM control.worker_checkpoints c "
+                "LEFT JOIN payload.worker_checkpoints p USING(checkpoint_id) "
+                "WHERE c.checkpoint_id=:id"
+            ),
+            {"id": checkpoint},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise ServiceFault("checkpoint_capture_required", 409)
+    from mycelial.services.recovery_continued_jobs import saved_checkpoint
+
+    record_hash, state = saved_checkpoint(store, connection, row)
+    return CheckpointCreation(
+        record_hash=record_hash,
+        job_id=state.jobId,
+        input_sha256=state.inputSha256,
+        ledger_sha256=state.ledgerSha256,
+        profile_sha256=state.profileSha256,
+        state_sha256=state.stateSha256,
+        action_receipt_refs_sha256=state.actionReceiptRefsSha256,
+        handler_sha256=state.handlerSha256,
+    )
+
+
 def require_checkpoint_publication(
     store: ControlStore, connection: Connection, checkpoint: UUID
 ) -> None:
     """Deny use of unsigned, pending, missing or inconsistent checkpoint creation history."""
     if not require_work_profile(store, connection):
         return
-    relay = _relay(connection, checkpoint=checkpoint)
-    if relay is None:
-        raise ServiceFault("checkpoint_capture_required", 409)
-    profile = work_capture_profile(store, connection)
-    _verify(profile, relay)
-    _source(store, profile, connection, relay.cap)
+    checkpoint_creation(store, connection, checkpoint)
 
 
 def publish_checkpoint(store: ControlStore, checkpoint: UUID) -> None:
-    """Publish only historical metadata; never recreate state bytes, authority or a job."""
+    """Publish only historical metadata; never recreate state bytes, authority or a job.
+
+    A first job's checkpoint publishes its ticket 31 relay. A continued job's
+    checkpoint has no such relay: its one W2 ``checkpoint_saved`` session
+    change is published instead (decision 40), from the retained relay only.
+    """
     with store.pools.ordinary.begin() as connection:
         if not require_work_profile(store, connection):
             return
         profile = work_capture_profile(store, connection)
         relay = _relay(connection, checkpoint=checkpoint)
-        if relay is None:
-            raise ServiceFault("checkpoint_capture_required", 409)
-        _verify(profile, relay, pending=True)
-        _source(store, profile, connection, relay.cap)
+        if relay is not None:
+            _verify(profile, relay, pending=True)
+            _source(store, profile, connection, relay.cap)
+    if relay is None:
+        _saved_creation(store, checkpoint)
+        return
     if relay.terminal is not None:
         return
     publish_storage_quota(store, UUID(relay.intent.transactionId))
@@ -498,7 +586,9 @@ MAX_REMOVAL_BATCH = 64
 def _removal_candidates(connection: Connection, after: UUID | None = None) -> list[dict[str, Any]]:
     """Select captured checkpoints whose state has a SQL removal proof but no publication.
 
-    ``after`` pages by checkpoint ID so a failing candidate cannot hide later ones.
+    A captured checkpoint has either ticket 31's creation relay or a W2
+    ``checkpoint_saved`` session change (decision 40). ``after`` pages by
+    checkpoint ID so a failing candidate cannot hide later ones.
     """
     return [
         dict(row)
@@ -506,7 +596,9 @@ def _removal_candidates(connection: Connection, after: UUID | None = None) -> li
             text(
                 "SELECT r.checkpoint_id,m.delete_by,m.removed_at,m.payload_bytes_reclaimed "
                 "FROM control.retention_removals m "
-                "JOIN control.recovery_worker_checkpoints r "
+                "JOIN (SELECT checkpoint_id FROM control.recovery_worker_checkpoints "
+                "UNION SELECT subject FROM control.recovery_session_changes "
+                "WHERE family='worker_checkpoints') r "
                 "ON r.checkpoint_id::text=m.record_key "
                 "WHERE m.kind='checkpoint' AND NOT EXISTS(SELECT 1 FROM "
                 "control.recovery_worker_checkpoint_removals p "
@@ -538,7 +630,9 @@ def publish_checkpoint_removals(store: ControlStore) -> None:
     cannot be recreated. Each candidate is published independently, so one with
     missing or inconsistent creation evidence stays pending and owner-visible
     without blocking the others. At most 16 pages of 64 run per call. Absence
-    never proves deletion or stopping.
+    never proves deletion or stopping. A continued job's checkpoint (W2) is
+    published the same way, joined to its ``checkpoint_saved`` creation
+    (decision 40).
     """
     with store.pools.ordinary.begin() as connection:
         if not require_work_profile(store, connection):
@@ -561,41 +655,206 @@ def publish_checkpoint_removals(store: ControlStore) -> None:
         raise ServiceFault("journal_capture_pending")
 
 
+def _consumption_hash(store: ControlStore, checkpoint: UUID) -> str | None:
+    """Return the committed K1 terminal hash when a continuation consumed the checkpoint.
+
+    Ticket 47 K4. K1 sets ``consumed=true`` and commits its relay under the
+    frozen key ``continuation_change_key(checkpointId)`` in one transaction, so
+    the flag and the relay must agree. A consumed checkpoint without a K1 relay,
+    or a K1 relay naming another checkpoint, is conflicting evidence. A pending
+    K1 is published first, from its retained relay only: it never reruns the
+    continuation, re-issues a channel or moves capacity.
+    """
+    key = continuation_change_key(checkpoint)
+    with store.pools.ordinary.begin() as connection:
+        consumed = connection.execute(
+            text("SELECT consumed FROM control.worker_checkpoints WHERE checkpoint_id=:id"),
+            {"id": checkpoint},
+        ).scalar_one_or_none()
+        relay = store.session.relay(connection, key)
+    if consumed is None:
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    if relay is None:
+        if consumed:
+            raise ServiceFault("checkpoint_evidence_conflict", 409)
+        return None
+    continuation = relay.capsule.plan.continuation
+    if (
+        not consumed
+        or relay.capsule.plan.operation != "job_continued"
+        or continuation is None
+        or continuation.checkpointId != str(checkpoint)
+    ):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    if relay.terminal is None:
+        store.session.publish(key)
+        with store.pools.ordinary.begin() as connection:
+            relay = store.session.relay(connection, key)
+        if relay is None or relay.terminal is None:
+            raise ServiceFault("journal_capture_pending")
+    return relay.terminal.recordHash
+
+
+def _removal_capsule(
+    cap: WorkerCheckpointCreatedCapsule,
+    creation_hash: str,
+    consumption_hash: str | None,
+    row: dict[str, Any],
+) -> WorkerCheckpointStateRemovedCapsule:
+    """Build the closed removal observation from retained facts only (no state bytes)."""
+    try:
+        removal = WorkerCheckpointStateRemovedCapsule(
+            kind="worker_checkpoint_state_removed",
+            intentHash="0" * 64,
+            providerAgentId=cap.providerAgentId,
+            checkpointId=cap.checkpointId,
+            jobId=cap.jobId,
+            creationRecordHash=creation_hash,
+            stateSha256=cap.stateSha256,
+            originalDeleteBy=cap.deleteBy,
+            deleteBy=timestamp(row["delete_by"]),
+            removedAt=timestamp(row["removed_at"]),
+            payloadBytesReclaimed=row["payload_bytes_reclaimed"],
+            consumptionRecordHash=consumption_hash,
+        )
+    except ValidationError:
+        raise ServiceFault("checkpoint_evidence_conflict", 409) from None
+    if not removal.matches_creation(cap):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    return removal
+
+
+def _saved_creation(store: ControlStore, checkpoint: UUID) -> tuple[str, SessionChangeCapsule]:
+    """Publish if pending, then authenticate, a continued job's W2 creation (decision 40).
+
+    The creation is the one ``checkpoint_saved`` change under its frozen key
+    ``uuid5(checkpointId, "checkpoint_saved")``. Publication only reports the
+    retained relay: it never re-saves state, charges again or renews a clock.
+    The published creation is then checked against the retained metadata row
+    (K5: that row outlives the payload). Returns its terminal hash and capsule.
+    """
+    from mycelial.services.recovery_continued_jobs import checkpoint_change_key, saved_checkpoint
+
+    key = checkpoint_change_key(checkpoint)
+    with store.pools.ordinary.begin() as connection:
+        relay = store.session.relay(connection, key)
+    if relay is None:
+        raise ServiceFault("checkpoint_capture_required", 409)
+    plan = relay.capsule.plan
+    if plan.operation != "checkpoint_saved" or plan.subjectId != str(checkpoint):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    if relay.terminal is None:
+        store.session.publish(key)
+    with store.pools.ordinary.begin() as connection:
+        row = (
+            connection.execute(
+                text(
+                    "SELECT c.*,p.content FROM control.worker_checkpoints c "
+                    "LEFT JOIN payload.worker_checkpoints p USING(checkpoint_id) "
+                    "WHERE c.checkpoint_id=:id"
+                ),
+                {"id": checkpoint},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ServiceFault("checkpoint_capture_required", 409)
+        # Requires exactly one published relay for the checkpoint, so it is the
+        # keyed relay above, and that its state matches the retained row.
+        record_hash, _ = saved_checkpoint(store, connection, row)
+    return record_hash, relay.capsule
+
+
+def _saved_removal_capsule(
+    profile: WorkCaptureProfile,
+    creation: SessionChangeCapsule,
+    creation_hash: str,
+    consumption_hash: str | None,
+    row: dict[str, Any],
+) -> WorkerCheckpointStateRemovedCapsule:
+    """Build a W2 checkpoint's removal observation from its signed creation facts only.
+
+    Decision 40: the provider agent, identity, state digest, original bound and
+    state byte count come from the published ``CheckpointState``, never from
+    the live row or caller input. A state without those facts cannot be joined,
+    so its removal stays pending (fail closed).
+    """
+    state = creation.after
+    if (
+        not isinstance(state, CheckpointState)
+        or state.providerAgentId is None
+        or state.stateBytes is None
+        or state.providerAgentId != profile.value.authorityRef.id
+    ):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    try:
+        removal = WorkerCheckpointStateRemovedCapsule(
+            kind="worker_checkpoint_state_removed",
+            intentHash="0" * 64,
+            providerAgentId=state.providerAgentId,
+            checkpointId=state.checkpointId,
+            jobId=state.jobId,
+            creationRecordHash=creation_hash,
+            stateSha256=state.stateSha256,
+            originalDeleteBy=state.deleteBy,
+            deleteBy=timestamp(row["delete_by"]),
+            removedAt=timestamp(row["removed_at"]),
+            payloadBytesReclaimed=row["payload_bytes_reclaimed"],
+            consumptionRecordHash=consumption_hash,
+        )
+    except ValidationError:
+        raise ServiceFault("checkpoint_evidence_conflict", 409) from None
+    if not removal.matches_saved(creation):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    return removal
+
+
 def _publish_removal(store: ControlStore, profile: WorkCaptureProfile, row: dict[str, Any]) -> None:
-    """Publish one removal bound to its committed creation; never recreate the state."""
+    """Publish one removal bound to its committed creation; never recreate the state.
+
+    The creation is ticket 31's relay or, for a continued job, its W2
+    ``checkpoint_saved`` change (decision 40); either is published first if
+    still pending. A checkpoint consumed by a K1 continuation also binds that
+    committed K1 terminal (ticket 47 K4), which is published first if pending.
+    """
     checkpoint = row["checkpoint_id"]
     publish_checkpoint(store, checkpoint)
     with store.pools.ordinary.begin() as connection:
         relay = _relay(connection, checkpoint=checkpoint)
-        if relay is None or relay.terminal is None:
+        if relay is not None:
+            _verify(profile, relay)
+    if relay is not None:
+        if relay.terminal is None:
             raise ServiceFault("journal_capture_pending")
-        _verify(profile, relay)
-    cap = relay.cap
-    removal = WorkerCheckpointStateRemovedCapsule(
-        kind="worker_checkpoint_state_removed",
-        intentHash="0" * 64,
-        providerAgentId=cap.providerAgentId,
-        checkpointId=cap.checkpointId,
-        jobId=cap.jobId,
-        creationRecordHash=relay.terminal.recordHash,
-        stateSha256=cap.stateSha256,
-        originalDeleteBy=cap.deleteBy,
-        deleteBy=timestamp(row["delete_by"]),
-        removedAt=timestamp(row["removed_at"]),
-        payloadBytesReclaimed=row["payload_bytes_reclaimed"],
-    )
-    if not removal.matches_creation(cap):
-        raise ServiceFault("checkpoint_evidence_conflict", 409)
+        removal = _removal_capsule(
+            relay.cap, relay.terminal.recordHash, _consumption_hash(store, checkpoint), row
+        )
+    else:
+        creation_hash, creation = _saved_creation(store, checkpoint)
+        removal = _saved_removal_capsule(
+            profile, creation, creation_hash, _consumption_hash(store, checkpoint), row
+        )
+    _commit_removal(store, profile, checkpoint, removal)
+
+
+def _commit_removal(
+    store: ControlStore,
+    profile: WorkCaptureProfile,
+    checkpoint: UUID,
+    removal: WorkerCheckpointStateRemovedCapsule,
+) -> None:
+    """Reserve and commit the generic deletion record, then retain its one marker row."""
     binding = removal.transition_binding()
     with JournalClient(profile.path) as client:
         intent = client.reserve_intent(
             IntentRequest(
                 transactionId=worker_checkpoint_removal_transaction_id(
-                    profile.value.authorityRef, cap.checkpointId
+                    profile.value.authorityRef, removal.checkpointId
                 ),
                 bindingSha256=binding,
                 scopes=["deletion"],
-                entities=[EntityRef(family="worker_checkpoints", id=cap.checkpointId)],
+                entities=[EntityRef(family="worker_checkpoints", id=removal.checkpointId)],
             )
         )
         verify_append_receipt(profile.value, intent)

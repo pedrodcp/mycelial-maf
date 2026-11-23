@@ -133,6 +133,36 @@ def require_work_profile(store: ControlStore, connection: Connection) -> bool:
     return False
 
 
+def ensure_work_enrollment(
+    store: ControlStore, connection: Connection, profile: WorkCaptureProfile
+) -> None:
+    """Durably pin the provider capture profile once, under the caller's storage lock.
+
+    Shared by provider acceptance and session capture (ticket 47 decision 2), so
+    both families are signed under one enrollment. The enrollment is its own
+    quota owner and charge; callers run it before any other charge of their
+    transaction (acceptance) or in a dedicated transaction (session startup).
+    """
+    enrolled = connection.execute(
+        text("SELECT 1 FROM control.recovery_work_enrollment WHERE singleton")
+    ).scalar_one_or_none()
+    if enrolled is not None:
+        return
+    bind_quota_owner(
+        connection,
+        uuid5(UUID(store.settings.instance_id), "work-capture-enrollment"),
+        profile.sha256,
+    )
+    charge(connection, 4096, 0)
+    connection.execute(
+        text(
+            "INSERT INTO control.recovery_work_enrollment(singleton,profile_sha256) "
+            "VALUES(true,:sha)"
+        ),
+        {"sha": profile.sha256},
+    )
+
+
 def propose_acceptance(
     store: ControlStore,
     connection: Connection,
@@ -154,23 +184,7 @@ def propose_acceptance(
         raise ServiceFault("work_acceptance_unavailable", 409)
     if not row["reserved"] or row["decision"]["decision"] != "pending":
         raise ServiceFault("work_acceptance_unavailable", 409)
-    enrolled = connection.execute(
-        text("SELECT 1 FROM control.recovery_work_enrollment WHERE singleton")
-    ).scalar_one_or_none()
-    if enrolled is None:
-        bind_quota_owner(
-            connection,
-            uuid5(UUID(store.settings.instance_id), "work-capture-enrollment"),
-            profile.sha256,
-        )
-        charge(connection, 4096, 0)
-        connection.execute(
-            text(
-                "INSERT INTO control.recovery_work_enrollment(singleton,profile_sha256) "
-                "VALUES(true,:sha)"
-            ),
-            {"sha": profile.sha256},
-        )
+    ensure_work_enrollment(store, connection, profile)
     terms = row["terms"]
     facts: dict[str, Any] = dict(
         providerAgentId=store.settings.instance_id,

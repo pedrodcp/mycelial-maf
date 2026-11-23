@@ -48,6 +48,16 @@ from mycelial.services.recovery_child_change_types import (
 )
 from mycelial.services.recovery_child_change_types import ChildChangePlan, ChildState
 from mycelial.services.recovery_disclosure_change_types import DisclosureActionChangePlan
+from mycelial.services.recovery_session_change_types import (
+    MAX_CAPSULE_BYTES as SESSION_CAPSULE_BYTES,
+)
+from mycelial.services.recovery_session_change_types import (
+    CheckpointState,
+    ContinuationFacts,
+    SessionChangePlan,
+    SessionScope,
+    SessionState,
+)
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.wire import decode_body
 from mycelial.services.worker_launch_controls import LaunchControlObservation, LaunchRecoveryFacts
@@ -453,6 +463,7 @@ class EntityRef(JournalModel):
         "retention_records",
         "work_attempts",
         "goal_work",
+        "decision_jobs",
     ]
     id: Uuid
 
@@ -877,7 +888,13 @@ def authority_completion_hash(data: JournalModel) -> str | None:
     """Bind actual completion metadata for signed typed receipts."""
     if isinstance(
         data,
-        (AuthorityChangeCapsule, AccountingChangeCapsule, ActionChangeCapsule, ChildChangeCapsule),
+        (
+            AuthorityChangeCapsule,
+            AccountingChangeCapsule,
+            ActionChangeCapsule,
+            ChildChangeCapsule,
+            SessionChangeCapsule,
+        ),
     ):
         return hashlib.sha256(canonical(data)).hexdigest()
     return None
@@ -3389,6 +3406,13 @@ class WorkerCheckpointStateRemovedCapsule(JournalModel):
     Binds the exact independently committed creation record. It attests only the
     source's logical SQL removal proof, never remote/physical erasure, stopping
     or permission to continue, and it never recreates the creation observation.
+
+    ``consumptionRecordHash`` (ticket 47 K4) names the committed K1
+    ``job_continued`` terminal when a continuation consumed the checkpoint
+    before its state was removed. It is omitted, and so absent from the
+    canonical record and binding, for an unconsumed checkpoint, which keeps
+    every ticket 31 removal record unchanged. Readers require it exactly when
+    a committed continuation of the checkpoint precedes the removal.
     """
 
     kind: Literal["worker_checkpoint_state_removed"]
@@ -3402,6 +3426,9 @@ class WorkerCheckpointStateRemovedCapsule(JournalModel):
     deleteBy: str = Field(min_length=20, max_length=40)
     removedAt: str = Field(min_length=20, max_length=40)
     payloadBytesReclaimed: PositiveInt
+    consumptionRecordHash: Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -3434,6 +3461,62 @@ class WorkerCheckpointStateRemovedCapsule(JournalModel):
             creation.deleteBy,
             creation.stateBytes,
         )
+
+    def matches_saved(self, creation: SessionChangeCapsule) -> bool:
+        """Join to a continued job's W2 ``checkpoint_saved`` creation (decision 40).
+
+        The same exactness as ``matches_creation``: identity, signing agent,
+        state digest, original bound and the reclaimed byte count. A W2 state
+        that lacks the removal facts never joins, so its removal stays refused.
+        """
+        state = creation.after
+        return (
+            creation.plan.operation == "checkpoint_saved"
+            and creation.plan.subjectId == self.checkpointId
+            and isinstance(state, CheckpointState)
+            and state.providerAgentId is not None
+            and state.stateBytes is not None
+            and (
+                self.providerAgentId,
+                self.checkpointId,
+                self.jobId,
+                self.stateSha256,
+                self.originalDeleteBy,
+                self.payloadBytesReclaimed,
+            )
+            == (
+                state.providerAgentId,
+                state.checkpointId,
+                state.jobId,
+                state.stateSha256,
+                state.deleteBy,
+                state.stateBytes,
+            )
+        )
+
+    def matches_consumption(self, continuation: ContinuationFacts) -> bool:
+        """Join to the K1 continuation that consumed this exact committed creation."""
+        return (
+            continuation.checkpointId,
+            continuation.previousJobId,
+            continuation.checkpointCreationRecordHash,
+            continuation.stateSha256,
+        ) == (self.checkpointId, self.jobId, self.creationRecordHash, self.stateSha256)
+
+
+def checkpoint_creation_id(data: object) -> str | None:
+    """Name the checkpoint a committed record creates, or ``None`` for any other record.
+
+    Decision 40: a checkpoint is created either by ticket 31's
+    ``worker_checkpoint_created`` (first job) or by a ticket 47 W2
+    ``checkpoint_saved`` session change (continued job). Removal joins count
+    both, so a checkpoint with two creations is always a conflict.
+    """
+    if isinstance(data, WorkerCheckpointCreatedCapsule):
+        return data.checkpointId
+    if isinstance(data, SessionChangeCapsule) and data.plan.operation == "checkpoint_saved":
+        return data.plan.subjectId
+    return None
 
 
 def worker_checkpoint_removal_transaction_id(authority: AuthorityRef, checkpoint_id: str) -> str:
@@ -3689,6 +3772,11 @@ class WorkerReconcileStopPlan(WorkerStopPlan):
     executionState: Literal["stopped", "not_started"]
     schemaState: Literal["absent"]
     outputSha256: None
+    # Ticket 47 I4: the signed terminal hash of the published ``job_interrupted``
+    # session change that revoked this channel, when one exists. Omitted (and
+    # so absent from the canonical binding) for a ticket 31 interruption that
+    # predates session capture, which keeps every earlier binding unchanged.
+    interruptRecordHash: Digest | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid_reconcile_plan(self) -> Self:
@@ -3977,6 +4065,80 @@ class ChildChangeCapsule(JournalModel):
         return child_change_binding(self.plan)
 
 
+def session_change_entities(plan: SessionChangePlan) -> list[EntityRef]:
+    """Name only the owning job, checkpoint or decision-job row."""
+    return [EntityRef(family=plan.family, id=plan.subjectId)]
+
+
+def session_change_binding(plan: SessionChangePlan) -> str:
+    """Bind the full closed session plan, including its job root, before owning SQL."""
+    return hashlib.sha256(canonical(plan)).hexdigest()
+
+
+def session_change_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, change: str
+) -> str:
+    """Keep exact session retries within the registered authority and producer epoch."""
+    value = canonical(
+        {
+            "authority": authority.model_dump(),
+            "stream": stream,
+            "epoch": epoch,
+            "service": service,
+            "key": key,
+            "change": change,
+        }
+    ).decode("utf-8")
+    return str(uuid5(NAMESPACE_URL, "mycelial:session-change:v1:" + value))
+
+
+class SessionChangeIntent(JournalModel):
+    """Retain independently authenticated session intent before owning SQL (ticket 47).
+
+    Session records are producer evidence only. They never grant coverage of
+    the ``session`` scope; restored work stays quarantined (tickets 49 and 50).
+    """
+
+    kind: Literal["session_change_planned"] = "session_change_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[SessionScope] = Field(min_length=1, max_length=3)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    plan: SessionChangePlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Enforce exact binding and restrict scopes and entities to the named owner."""
+        if (
+            self.bindingSha256 != session_change_binding(self.plan)
+            or self.entities != session_change_entities(self.plan)
+            or self.scopes != self.plan.scopes
+        ):
+            raise ValueError("journal_invalid_session_intent")
+        return self
+
+
+class SessionChangeCapsule(JournalModel):
+    """Retain the exact typed before and after session states committed by the owner."""
+
+    kind: Literal["session_changed"] = "session_changed"
+    intentHash: Digest
+    plan: SessionChangePlan
+    after: SessionState
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the result in the closed state family reserved by the intent."""
+        self.plan.validate_completion(self.after)
+        if len(canonical(self)) > SESSION_CAPSULE_BYTES:
+            raise ValueError("journal_session_capsule_too_large")
+        return self
+
+    def transition_binding(self) -> str:
+        """Return the binding shared with the retained intent."""
+        return session_change_binding(self.plan)
+
+
 ActionChangePlan = Annotated[
     ApprovalChangePlan
     | BrokerActionChangePlan
@@ -4097,12 +4259,15 @@ TransitionCapsule = (
     | OriginalRetentionFloorCapsule
     | AccountingChangeCapsule
     | ChildChangeCapsule
+    | SessionChangeCapsule
     | ActionChangeCapsule
 )
 CAPSULE_SCOPES = {
     "accounting_changed": ("accounting", "storage_usage"),
     # The family is the plan's own; ticket 45's action capsule owns approval use.
     "child_changed": ("child", "work_attempts"),
+    # The family and scope set are the plan's own (ticket 47).
+    "session_changed": ("session", "worker_jobs"),
     "first_retention_bound": ("deletion", "retention_records"),
     "record_local_removed": ("deletion", "retention_records"),
     "worker_checkpoint_created": ("session", "worker_checkpoints"),
@@ -4928,6 +5093,7 @@ class AllocationClaimIntent(JournalModel):
 CAPSULE_TYPES = (
     AccountingChangeCapsule,
     ChildChangeCapsule,
+    SessionChangeCapsule,
     ActionChangeCapsule,
     FenceCapsule,
     IdentityRevokedCapsule,
@@ -5205,6 +5371,7 @@ class JournalRecord(JournalModel):
         | IntentRequest
         | AccountingChangeIntent
         | ChildChangeIntent
+        | SessionChangeIntent
         | ActionChangeIntent
         | TransitionCapsule
         | CollectionPlanIntent
@@ -5259,6 +5426,7 @@ class JournalRecord(JournalModel):
                     IntentRequest,
                     AccountingChangeIntent,
                     ChildChangeIntent,
+                    SessionChangeIntent,
                     ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
@@ -5293,6 +5461,8 @@ class JournalRecord(JournalModel):
             self._require_accounting_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, ChildChangeIntent):
             self._require_child_owner(self.data.plan)
+        elif self.phase == "intent" and isinstance(self.data, SessionChangeIntent):
+            self._require_session_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, ActionChangeIntent):
             self._require_action_change_owner(self.data.plan)
         elif self.phase == "intent" and isinstance(self.data, CollectionPlanIntent):
@@ -5428,6 +5598,9 @@ class JournalRecord(JournalModel):
                 family = self.data.plan.family
             if isinstance(self.data, ChildChangeCapsule):
                 self._require_child_owner(self.data.plan)
+                family = self.data.plan.family
+            if isinstance(self.data, SessionChangeCapsule):
+                self._require_session_owner(self.data.plan)
                 family = self.data.plan.family
             if isinstance(self.data, ActionChangeCapsule):
                 self._require_action_change_owner(self.data.plan)
@@ -5608,7 +5781,7 @@ class JournalRecord(JournalModel):
                     else ["accounting", "child", "session"]
                     if isinstance(self.data, WorkerStoppedCapsules)
                     else self.data.plan.scopes
-                    if isinstance(self.data, ChildChangeCapsule)
+                    if isinstance(self.data, (ChildChangeCapsule, SessionChangeCapsule))
                     else [scope]
                 )
                 or not self.entities
@@ -5628,6 +5801,7 @@ class JournalRecord(JournalModel):
                             WorkerReturnedCapsule,
                             WorkerStopReconciledCapsule,
                             ChildChangeCapsule,
+                            SessionChangeCapsule,
                         ),
                     )
                     and any(entity.family != family for entity in self.entities)
@@ -5686,6 +5860,26 @@ class JournalRecord(JournalModel):
             )
         ):
             raise ValueError("journal_invalid_child_transaction")
+
+    def _require_session_owner(self, plan: SessionChangePlan) -> None:
+        """Pin session records to the agent producer, exact entity and stable transaction."""
+        if (
+            self.authorityRef.kind != "agent"
+            or self.entities != session_change_entities(plan)
+            or self.scopes != plan.scopes
+            or self.producerServiceId is None
+            or self.producerKeyId is None
+            or self.transactionId
+            != session_change_transaction_id(
+                self.authorityRef,
+                self.streamId,
+                self.epoch,
+                self.producerServiceId,
+                self.producerKeyId,
+                plan.changeId,
+            )
+        ):
+            raise ValueError("journal_invalid_session_transaction")
 
     def _require_action_change_owner(self, plan: ActionChangePlan) -> None:
         if (
@@ -6015,6 +6209,9 @@ class TransactionState(JournalModel):
         default=None, exclude_if=lambda value: value is None
     )
     childPlan: ChildChangePlan | None = Field(default=None, exclude_if=lambda value: value is None)
+    sessionPlan: SessionChangePlan | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     actionPlan: ActionChangePlan | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -6036,6 +6233,13 @@ class TransactionState(JournalModel):
             or child_change_binding(self.childPlan) != self.intentReceipt.bindingSha256
         ):
             raise ValueError("journal_invalid_child_intent")
+        if self.sessionPlan is not None and (
+            self.accountingPlan is not None
+            or self.actionPlan is not None
+            or self.childPlan is not None
+            or session_change_binding(self.sessionPlan) != self.intentReceipt.bindingSha256
+        ):
+            raise ValueError("journal_invalid_session_intent")
         if self.actionPlan is not None and (
             self.accountingPlan is not None
             or action_change_binding(self.actionPlan) != self.intentReceipt.bindingSha256
@@ -6735,6 +6939,7 @@ class RpcRequest(JournalModel):
         IntentRequest
         | AccountingChangeIntent
         | ChildChangeIntent
+        | SessionChangeIntent
         | ActionChangeIntent
         | FileStagingIntent
         | TaskDerivationPlanIntent
@@ -7260,9 +7465,15 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                 if entity.family == "memberships":
                     if profile.authorityRef.kind != "network":
                         raise ServiceFault("journal_identity_mismatch", 403)
-                elif entity.family in {"membership_observations", "work_attempts", "goal_work"}:
+                elif entity.family in {
+                    "membership_observations",
+                    "work_attempts",
+                    "goal_work",
+                    "decision_jobs",
+                }:
                     # Agent-owned rows named by their own IDs: membership
-                    # observations and the ticket 46 child families.
+                    # observations, the ticket 46 child families and the
+                    # ticket 47 decision jobs.
                     if profile.authorityRef.kind != "agent":
                         raise ServiceFault("journal_identity_mismatch", 403)
                 elif (
@@ -7632,6 +7843,19 @@ class JournalClient:
     def reserve_child_change(self, request: ChildChangeIntent) -> AppendReceipt:
         """Reserve an independently durable, typed child-task source mutation."""
         request = ChildChangeIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_session_change(self, request: SessionChangeIntent) -> AppendReceipt:
+        """Reserve an independently durable, typed session source mutation (ticket 47)."""
+        request = SessionChangeIntent.model_validate(request.model_dump())
         result = self._rpc("reserve", intent=request.model_dump())
         if (
             not isinstance(result, AppendReceipt)

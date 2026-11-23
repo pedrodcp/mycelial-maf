@@ -118,6 +118,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [58: Transfer disclosed artifacts between agent services](issues/58-peer-artifact-transfer.md) | M5 | [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | ready-for-agent |
 | [59: Return bounded task results with original-authority provenance](issues/59-peer-result-return.md) | M6 | [55](issues/55-worker-artifact-input.md), [58](issues/58-peer-artifact-transfer.md) | ready-for-agent |
 | [60: Bound children_state lock work during child confirmation](issues/60-bound-child-confirmation-lock-work.md) | M5 | None | ready-for-agent |
+| [61: Capture the retention changes to saved checkpoints](issues/61-checkpoint-retention-capture.md) | M5 | [47](issues/47-recovery-session-capture.md) | needs-triage |
 
 The recovery split adds no dependency edges to original32–40; the explicitly
 approved artifact/application blockers 54, 55, 58 and 59 are listed above.

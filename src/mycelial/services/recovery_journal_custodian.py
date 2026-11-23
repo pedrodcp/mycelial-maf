@@ -125,6 +125,8 @@ from mycelial.services.recovery_journal import (
     RpcRequest,
     RpcResponse,
     Scope,
+    SessionChangeCapsule,
+    SessionChangeIntent,
     SignedAllocationClaimRequest,
     SignedAllocationCloseRequest,
     SignedAllocationObservationRequest,
@@ -172,6 +174,7 @@ from mycelial.services.recovery_journal import (
     allocation_transaction_id,
     authority_completion_hash,
     canonical,
+    checkpoint_creation_id,
     collection_capsule,
     collection_transaction_id,
     derived_collection_capsule,
@@ -215,6 +218,12 @@ from mycelial.services.recovery_journal import (
     worker_launch_transaction_id,
     worker_session_transaction_id,
     worker_stop_transaction_id,
+)
+from mycelial.services.recovery_session_change_types import (
+    CheckpointState,
+    JobChannelState,
+    SessionChangePlan,
+    SessionState,
 )
 from mycelial.services.settings import ServiceFault
 
@@ -937,6 +946,7 @@ class JournalCustodian:
                         IntentRequest,
                         AccountingChangeIntent,
                         ChildChangeIntent,
+                        SessionChangeIntent,
                         ActionChangeIntent,
                         CollectionPlanIntent,
                         DerivedCollectionPlanIntent,
@@ -1070,6 +1080,10 @@ class JournalCustodian:
                 self._session_target(ledger, record.data)
             if isinstance(record.data, WorkerLaunchIntent):
                 self._launch_target(ledger, record.data)
+            if isinstance(record.data, SessionChangeIntent):
+                self._session_chain(
+                    ledger, record.data.plan, None, record.producerServiceId, record.producerKeyId
+                )
             if isinstance(record.data, TaskAcceptanceIntent):
                 self._acceptance_target(ledger, record.data)
             if isinstance(record.data, AllocationTaskIntent):
@@ -1099,6 +1113,18 @@ class JournalCustodian:
             record.data, ChildChangeCapsule
         ):
             raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, SessionChangeIntent) != isinstance(
+            record.data, SessionChangeCapsule
+        ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(record.data, SessionChangeCapsule):
+            self._session_chain(
+                ledger,
+                record.data.plan,
+                record.data.after,
+                record.producerServiceId,
+                record.producerKeyId,
+            )
         if isinstance(intent.record.data, ActionChangeIntent) != isinstance(
             record.data, ActionChangeCapsule
         ):
@@ -1910,6 +1936,7 @@ class JournalCustodian:
         data: IntentRequest
         | AccountingChangeIntent
         | ChildChangeIntent
+        | SessionChangeIntent
         | ActionChangeIntent
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
@@ -1945,6 +1972,7 @@ class JournalCustodian:
                     IntentRequest,
                     AccountingChangeIntent,
                     ChildChangeIntent,
+                    SessionChangeIntent,
                     ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
@@ -1985,6 +2013,7 @@ class JournalCustodian:
                     IntentRequest,
                     AccountingChangeIntent,
                     ChildChangeIntent,
+                    SessionChangeIntent,
                     ActionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
@@ -2031,6 +2060,7 @@ class JournalCustodian:
                     AccountingChangeIntent,
                     ActionChangeIntent,
                     ChildChangeIntent,
+                    SessionChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -2338,6 +2368,7 @@ class JournalCustodian:
                 else None,
                 actionPlan=retained.plan if isinstance(retained, ActionChangeIntent) else None,
                 childPlan=retained.plan if isinstance(retained, ChildChangeIntent) else None,
+                sessionPlan=retained.plan if isinstance(retained, SessionChangeIntent) else None,
             )
         if source.role != "producer":
             raise ServiceFault("journal_forbidden", 403)
@@ -2364,6 +2395,11 @@ class JournalCustodian:
                     ledger, intent.stagingPlan, source.serviceId, source.keyId
                 )
             if (
+                isinstance(intent, SessionChangeIntent)
+                and intent.transactionId not in ledger.transactions
+            ):
+                self._session_chain(ledger, intent.plan, None, source.serviceId, source.keyId)
+            if (
                 isinstance(intent, ReceivedCollectionIntent)
                 and intent.transactionId not in ledger.transactions
             ):
@@ -2381,6 +2417,10 @@ class JournalCustodian:
                     if request.authorityRef.kind != "agent" or entity.id != request.authorityRef.id:
                         raise ServiceFault("journal_identity_mismatch", 403)
                 elif entity.family == "worker_checkpoints":
+                    # A continued job's checkpoint creation (W2) is a typed
+                    # session change; every other use is the removal intent.
+                    if isinstance(intent, SessionChangeIntent):
+                        continue
                     if not isinstance(intent, IntentRequest):
                         raise ServiceFault("journal_invalid_request", 400)
                     self._require_checkpoint_removal_intent(request, intent)
@@ -2389,7 +2429,13 @@ class JournalCustodian:
                         raise ServiceFault("journal_invalid_request", 400)
                 elif (
                     not isinstance(
-                        intent, (AccountingChangeIntent, ActionChangeIntent, ChildChangeIntent)
+                        intent,
+                        (
+                            AccountingChangeIntent,
+                            ActionChangeIntent,
+                            ChildChangeIntent,
+                            SessionChangeIntent,
+                        ),
                     )
                     and (entity.family not in {"registered_content", "broker_actions"})
                     and (entity.id != request.authorityRef.id)
@@ -2454,6 +2500,14 @@ class JournalCustodian:
                 capsule, ChildChangeCapsule
             ):
                 raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, SessionChangeIntent) != isinstance(
+                capsule, SessionChangeCapsule
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(capsule, SessionChangeCapsule):
+                self._session_chain(
+                    ledger, capsule.plan, capsule.after, source.serviceId, source.keyId
+                )
             if isinstance(planned_commit, ActionChangeIntent) != isinstance(
                 capsule, ActionChangeCapsule
             ):
@@ -2699,24 +2753,86 @@ class JournalCustodian:
         service_id: str | None,
         key_id: str | None,
     ) -> None:
-        """Require the exact committed creation from the same producer before its removal."""
+        """Require the exact committed creation from the same producer before its removal.
+
+        Ticket 47 K4: when a committed K1 continuation already consumed the
+        checkpoint, the removal must name that exact terminal; when none did,
+        it must name none. A removal can therefore never hide a consumption,
+        and ``_checkpoint_not_removed`` refuses a continuation after removal.
+
+        Decision 40: the creation is either ticket 31's
+        ``worker_checkpoint_created`` or a continued job's W2
+        ``checkpoint_saved`` session change, never both, and exactly one of
+        them. A W2 creation joins with the same exactness through
+        ``matches_saved`` and must also be signed for the removal's agent.
+        """
         creations = [
             t.terminal.signed
             for t in ledger.transactions.values()
             if t.terminal is not None
-            and isinstance(t.terminal.signed.record.data, WorkerCheckpointCreatedCapsule)
-            and t.terminal.signed.record.data.checkpointId == removal.checkpointId
+            and checkpoint_creation_id(t.terminal.signed.record.data) == removal.checkpointId
         ]
         if len(creations) != 1:
             raise ServiceFault("journal_conflict", 409)
         creation = creations[0]
         data = creation.record.data
+        if isinstance(data, WorkerCheckpointCreatedCapsule):
+            joined = removal.matches_creation(data)
+        else:
+            joined = (
+                isinstance(data, SessionChangeCapsule)
+                and creation.record.authorityRef.kind == "agent"
+                and creation.record.authorityRef.id == removal.providerAgentId
+                and removal.matches_saved(data)
+            )
         if (
-            not isinstance(data, WorkerCheckpointCreatedCapsule)
+            not joined
             or creation.recordHash != removal.creationRecordHash
             or (creation.record.producerServiceId, creation.record.producerKeyId)
             != (service_id, key_id)
-            or not removal.matches_creation(data)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        consumptions = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, SessionChangeCapsule)
+            and t.terminal.signed.record.data.plan.continuation is not None
+            and t.terminal.signed.record.data.plan.continuation.checkpointId == removal.checkpointId
+        ]
+        if len(consumptions) > 1:
+            raise ServiceFault("journal_conflict", 409)
+        if not consumptions:
+            if removal.consumptionRecordHash is not None:
+                raise ServiceFault("journal_conflict", 409)
+            return
+        consumption = consumptions[0]
+        plan = cast(SessionChangeCapsule, consumption.record.data).plan
+        if (
+            plan.continuation is None
+            or consumption.recordHash != removal.consumptionRecordHash
+            or (consumption.record.producerServiceId, consumption.record.producerKeyId)
+            != (service_id, key_id)
+            or not removal.matches_consumption(plan.continuation)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _checkpoint_not_removed(ledger: _Ledger, plan: SessionChangePlan) -> None:
+        """Refuse a K1 continuation of a checkpoint whose state removal is committed.
+
+        The source orders K1 before payload removal under the storage lock and
+        publishes K1 before the removal, so a removal committed first proves the
+        state was gone when the continuation would have read it (ticket 47 K4).
+        """
+        if plan.continuation is None:
+            return
+        checkpoint = plan.continuation.checkpointId
+        if any(
+            t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerCheckpointStateRemovedCapsule)
+            and t.terminal.signed.record.data.checkpointId == checkpoint
+            for t in ledger.transactions.values()
         ):
             raise ServiceFault("journal_conflict", 409)
 
@@ -2814,6 +2930,109 @@ class JournalCustodian:
         if entry.receipt is None:
             raise ServiceFault("journal_unavailable")
         return ReservedWorkerCheckpoint(intentReceipt=entry.receipt, checkpoint=intent.checkpoint)
+
+    @staticmethod
+    def _terminal_by_hash(ledger: _Ledger, record_hash: str) -> SignedRecord | None:
+        """Return the committed terminal record with this exact record hash, if any."""
+        for transaction in ledger.transactions.values():
+            terminal = transaction.terminal
+            if terminal is not None and terminal.signed.recordHash == record_hash:
+                return terminal.signed
+        return None
+
+    @staticmethod
+    def _session_job(data: Any) -> str | None:
+        """Name the stable job a committed worker or session terminal belongs to."""
+        if isinstance(
+            data, (WorkerLaunchClaimedCapsule, WorkerSessionReplacedCapsule, WorkerStoppedCapsules)
+        ):
+            return str(data.jobId)
+        if isinstance(data, SessionChangeCapsule):
+            after = data.after
+            return str(after.jobId)
+        return None
+
+    @classmethod
+    def _session_chain(
+        cls,
+        ledger: _Ledger,
+        plan: SessionChangePlan,
+        after: SessionState | None,
+        service_id: str | None,
+        key_id: str | None,
+    ) -> None:
+        """Authenticate a session change's job root and parent link (ticket 47 decision 13).
+
+        A published root must be a committed terminal of the same producer that
+        roots this stable job: ticket 31's first launch, a K1 continuation or a
+        D1 decision preparation. The parent must be a committed terminal of the
+        same producer and the same job. K1 must bind the previous job's committed
+        stop and its checkpoint's committed creation. An unpublished or
+        uncaptured root (mandatory I3 only) carries no proof to check and never
+        authorizes a dependent use. Latest-head and fork detection across the
+        chain belong to ticket 49's joins; they are not decided here.
+        """
+        producer = (service_id, key_id)
+        cls._checkpoint_not_removed(ledger, plan)
+
+        def committed(record_hash: str) -> SignedRecord:
+            signed = cls._terminal_by_hash(ledger, record_hash)
+            if (
+                signed is None
+                or (
+                    signed.record.producerServiceId,
+                    signed.record.producerKeyId,
+                )
+                != producer
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            return signed
+
+        if plan.continuation is not None:
+            facts = plan.continuation
+            stop = committed(facts.previousStopRecordHash).record.data
+            stopped = isinstance(stop, WorkerStoppedCapsules) or (
+                isinstance(stop, SessionChangeCapsule)
+                and isinstance(stop.after, JobChannelState)
+                and stop.after.jobState == "stopped"
+            )
+            creation = committed(facts.checkpointCreationRecordHash).record.data
+            created = (
+                isinstance(creation, WorkerCheckpointCreatedCapsule)
+                and creation.checkpointId == facts.checkpointId
+                and creation.jobId == facts.previousJobId
+            ) or (
+                isinstance(creation, SessionChangeCapsule)
+                and isinstance(creation.after, CheckpointState)
+                and creation.after.checkpointId == facts.checkpointId
+                and creation.after.jobId == facts.previousJobId
+            )
+            if not stopped or cls._session_job(stop) != facts.previousJobId or not created:
+                raise ServiceFault("journal_conflict", 409)
+        root = plan.root
+        if root is None or root.state != "published" or root.recordHash is None:
+            return
+        job = (
+            after.jobId
+            if isinstance(after, CheckpointState)
+            else None
+            if plan.family == "worker_checkpoints"
+            else plan.subjectId
+        )
+        anchor = committed(root.recordHash).record.data
+        if root.origin == "worker_launch":
+            rooted = isinstance(anchor, WorkerLaunchClaimedCapsule)
+        else:
+            rooted = isinstance(anchor, SessionChangeCapsule) and (
+                anchor.plan.operation == root.origin
+            )
+        if not rooted or (job is not None and cls._session_job(anchor) != job):
+            raise ServiceFault("journal_conflict", 409)
+        if plan.parentHash is None:
+            raise ServiceFault("journal_conflict", 409)
+        parent_job = cls._session_job(committed(plan.parentHash).record.data)
+        if parent_job is None or parent_job != cls._session_job(anchor):
+            raise ServiceFault("journal_conflict", 409)
 
     @staticmethod
     def _stop_parent(

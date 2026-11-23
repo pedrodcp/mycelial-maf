@@ -37,9 +37,20 @@ WorkerSessionMode = Literal[
     "return_pause_before_terminal",
     "return_before_terminal",
     "return_after_terminal",
+    "continuation_chain",
+    "continuation_again",
+    "continuation_removal",
+    "continuation_custody_outage",
+    "continuation_before_terminal",
+    "continuation_concurrent",
+    "continuation_reconcile",
+    "continuation_finish_outage",
+    "session_interrupt_own",
+    "session_interrupt_settle",
+    "session_fence_outage",
 ]
 
-_DRIVER = """
+_PRELUDE = """
 import json,os,ssl,sys,threading,time
 from datetime import UTC,datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -86,6 +97,10 @@ stopped=threading.Event()
 def renew():
     while not stopped.wait(2):
         coordinator.renew()
+"""
+
+# The ticket 31 session, return, reconciliation and checkpoint modes.
+_SESSION_BODY = """
 mode=sys.argv[2]
 barrier=threading.Barrier(2,timeout=20)
 reserve=JournalClient.reserve_worker_session_replacement
@@ -511,11 +526,27 @@ finally:
     pools.close()
 """
 
+_DRIVER = _PRELUDE + _SESSION_BODY
+
 
 def session_driver_command(
     task: UUID, mode: WorkerSessionMode = "normal"
 ) -> tuple[list[str], list[str]]:
     """Select only the fixed installed supervisor driver and a validated UUIDv4 task."""
+    from tools.recovery_session_continuation_fixture import (
+        CONTINUATION_MODES,
+        continuation_driver_source,
+    )
+
+    if task.version == 4 and mode in CONTINUATION_MODES:
+        # Ticket 47: captured continuations run in the same installed source.
+        return ["--entrypoint", "python"], [
+            "-I",
+            "-c",
+            continuation_driver_source(),
+            str(task),
+            mode,
+        ]
     if task.version != 4 or mode not in {
         "launch_only",
         "normal",

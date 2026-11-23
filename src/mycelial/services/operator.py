@@ -332,6 +332,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT SELECT,INSERT ON control.recovery_child_changes_enrollment,"
         f"control.recovery_child_changes,control.recovery_child_gaps TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_child_changes TO {role}",
+        # Session capture (ticket 47): append-only relays and sticky gaps.
+        "GRANT SELECT,INSERT ON control.recovery_session_changes,"
+        f"control.recovery_session_gaps TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_session_changes TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_allocation_closures TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_closures TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_allocation_claims TO {role}",

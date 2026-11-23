@@ -67,6 +67,8 @@ from mycelial.services.recovery_journal import (
     RecoverableAllocationIssuePlan,
     RemovedRecordPart,
     RetentionRecordRef,
+    SessionChangeCapsule,
+    SessionChangeIntent,
     SignedRecord,
     TaskAcceptanceIntent,
     TaskAcceptedCapsules,
@@ -92,6 +94,7 @@ from mycelial.services.recovery_journal import (
     allocation_observation_transaction_id,
     allocation_transaction_id,
     canonical,
+    checkpoint_creation_id,
     collection_capsule,
     collection_transaction_id,
     derived_collection_capsule,
@@ -183,6 +186,8 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     elif isinstance(capsule, ActionChangeCapsule):
         raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, ChildChangeIntent) != isinstance(capsule, ChildChangeCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, SessionChangeIntent) != isinstance(capsule, SessionChangeCapsule):
         raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, FileStagingIntent):
         if not isinstance(capsule, FileStagingCompletionCapsule) or (
@@ -339,12 +344,18 @@ def _checkpoint_removal_parent(
     intent: SignedRecord,
     record: JournalRecord,
     creations: dict[str, list[SignedRecord]],
+    consumptions: dict[str, list[SignedRecord]],
 ) -> None:
     """Join a state-removal observation to its one earlier committed creation.
 
     The removal comes from the generic deletion intent, never a typed plan, and must
     name the exact creation record, producer and original state facts. A removal is
     deletion evidence only; it never recreates or reauthorizes the checkpoint.
+    Ticket 47 K4: it names the earlier committed K1 continuation that consumed
+    the checkpoint exactly when one exists, and no continuation otherwise.
+    Decision 40: the one creation is ticket 31's ``worker_checkpoint_created``
+    or a continued job's W2 ``checkpoint_saved`` session change, joined with
+    the same exactness (``matches_saved``) and signed for the removal's agent.
     """
     removal = record.data
     if (
@@ -358,14 +369,53 @@ def _checkpoint_removal_parent(
     if len(matching) != 1:
         raise ServiceFault("restore_journal_unavailable")
     creation = matching[0]
+    data = creation.record.data
+    if isinstance(data, WorkerCheckpointCreatedCapsule):
+        joined = removal.matches_creation(data)
+    else:
+        joined = (
+            isinstance(data, SessionChangeCapsule)
+            and creation.record.authorityRef == authority
+            and authority.id == removal.providerAgentId
+            and removal.matches_saved(data)
+        )
     if (
-        not isinstance(creation.record.data, WorkerCheckpointCreatedCapsule)
+        not joined
         or creation.recordHash != removal.creationRecordHash
         or (creation.record.producerServiceId, creation.record.producerKeyId)
         != (record.producerServiceId, record.producerKeyId)
-        or not removal.matches_creation(creation.record.data)
     ):
         raise ServiceFault("restore_journal_unavailable")
+    consumed = consumptions.get(removal.checkpointId, [])
+    if len(consumed) > 1 or (not consumed and removal.consumptionRecordHash is not None):
+        raise ServiceFault("restore_journal_unavailable")
+    if consumed:
+        consumption = consumed[0]
+        data = consumption.record.data
+        if (
+            not isinstance(data, SessionChangeCapsule)
+            or data.plan.continuation is None
+            or consumption.recordHash != removal.consumptionRecordHash
+            or (consumption.record.producerServiceId, consumption.record.producerKeyId)
+            != (record.producerServiceId, record.producerKeyId)
+            or not removal.matches_consumption(data.plan.continuation)
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+
+
+def _continued_checkpoint(record: JournalRecord, removed: set[str]) -> str | None:
+    """Name the checkpoint a committed K1 consumed; refuse one whose state was removed.
+
+    A continuation committed after its checkpoint's state removal never read
+    that state, so the stream is inconsistent and restore fails closed.
+    """
+    data = record.data
+    if not isinstance(data, SessionChangeCapsule) or data.plan.continuation is None:
+        return None
+    checkpoint = data.plan.continuation.checkpointId
+    if checkpoint in removed:
+        raise ServiceFault("restore_journal_unavailable")
+    return checkpoint
 
 
 def _stop_parent(
@@ -582,6 +632,10 @@ def _read(
     terminals: dict[str, SignedRecord] = {}
     # Committed checkpoint creations by checkpoint ID, so a removal joins in O(1).
     creations: dict[str, list[SignedRecord]] = {}
+    # Committed K1 continuations by consumed checkpoint ID, and checkpoints whose
+    # state removal is committed (ticket 47 K4).
+    consumptions: dict[str, list[SignedRecord]] = {}
+    removed: set[str] = set()
     size, previous = 0, ZERO_HASH
     with JournalClient(profile_path) as client:
         challenge = secrets.token_hex(32)
@@ -644,6 +698,7 @@ def _read(
                             IntentRequest,
                             AccountingChangeIntent,
                             ChildChangeIntent,
+                            SessionChangeIntent,
                             ActionChangeIntent,
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,
@@ -942,12 +997,19 @@ def _read(
                     if isinstance(record.data, WorkerStoppedCapsules):
                         _stop_parent(record, record.data.plan(), terminals)
                     if isinstance(record.data, WorkerCheckpointStateRemovedCapsule):
-                        _checkpoint_removal_parent(authority, intent, record, creations)
+                        _checkpoint_removal_parent(
+                            authority, intent, record, creations, consumptions
+                        )
+                        removed.add(record.data.checkpointId)
+                    continued = _continued_checkpoint(record, removed)
+                    if continued is not None:
+                        consumptions.setdefault(continued, []).append(signed)
                     if isinstance(record.data, AllocationTaskReconciledCapsule):
                         _task_parent(record, record.data, terminals)
                     terminals[record.transactionId] = signed
-                    if isinstance(record.data, WorkerCheckpointCreatedCapsule):
-                        creations.setdefault(record.data.checkpointId, []).append(signed)
+                    created = checkpoint_creation_id(record.data)
+                    if created is not None:
+                        creations.setdefault(created, []).append(signed)
                 previous = signed.recordHash
                 records.append(signed)
         if previous != checkpoint.headHash:

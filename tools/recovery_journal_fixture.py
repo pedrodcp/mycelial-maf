@@ -60,6 +60,44 @@ if fault == 'terminal_rename':
         return replace(source, target, **kwargs)
 
     os.replace = interrupt_terminal
+elif fault == 'session_reserve_exit':
+    from mycelial.services.recovery_journal import SessionChangeIntent
+    from mycelial.services.recovery_journal_custodian import JournalCustodian
+
+    execute = JournalCustodian._execute
+
+    def lose_custody(self, request, source, ledger):
+        # A genuine custody outage at an exact point: the daemon dies on the
+        # first live session-change reservation, before anything is durable.
+        # Startup ledger replay of earlier session changes is unaffected.
+        if getattr(request, 'operation', None) == 'reserve' and isinstance(
+            getattr(request, 'intent', None), SessionChangeIntent
+        ):
+            os._exit(9)
+        return execute(self, request, source, ledger)
+
+    JournalCustodian._execute = lose_custody
+elif fault == 'interrupt_quota_exit':
+    from mycelial.services.recovery_journal import AccountingChangeIntent, SessionChangeIntent
+    from mycelial.services.recovery_journal_custodian import JournalCustodian
+
+    execute = JournalCustodian._execute
+
+    def lose_custody_at_quota(self, request, source, ledger):
+        # The daemon dies on the first live quota reservation whose owner is a
+        # reserved interruption (decision 54), so the interruption's own
+        # session intent is durable while its storage charge is not.
+        intent = getattr(request, 'intent', None)
+        if getattr(request, 'operation', None) == 'reserve' and isinstance(
+            intent, AccountingChangeIntent
+        ):
+            owner = ledger.transactions.get(str(intent.plan.ownerOperationId))
+            data = owner.intent.signed.record.data if owner is not None else None
+            if isinstance(data, SessionChangeIntent) and data.plan.operation == 'job_interrupted':
+                os._exit(9)
+        return execute(self, request, source, ledger)
+
+    JournalCustodian._execute = lose_custody_at_quota
 elif fault:
     from mycelial.services.recovery_journal_custodian import JournalCustodian
     from mycelial.services.settings import ServiceFault
@@ -382,10 +420,21 @@ class RecoveryJournalFixture:
     def start_custodian(
         self,
         *,
-        registry_fault: Literal["floor", "terminal", "terminal_rename"] | None = None,
+        registry_fault: Literal[
+            "floor", "terminal", "terminal_rename", "session_reserve_exit", "interrupt_quota_exit"
+        ]
+        | None = None,
         max_files: int | None = None,
     ) -> None:
-        """Launch the real installed server as the separate custodian UID."""
+        """Launch the real installed server as the separate custodian UID.
+
+        ``session_reserve_exit`` makes the daemon exit on its first
+        session-change reservation: a real custody loss after the runtime has
+        already acquired its captured coordinator lease.
+        ``interrupt_quota_exit`` makes it exit on the first quota reservation
+        owned by an interruption: custody is lost in the middle of a sweep
+        page, after that page's session intents are durable.
+        """
         self._run(
             "exec",
             "--detach",
@@ -464,6 +513,28 @@ pid=int(open('/custodian/server.pid',encoding='ascii').read())
 assert b'mycelial.services.recovery_journal_operator' in open(f'/proc/{pid}/cmdline','rb').read()
 state=next(line for line in open(f'/proc/{pid}/status') if line.startswith('State:')).split()[1]
 raise SystemExit(0 if state in ('T','t') else 7)
+"""
+        result = self._run(
+            "exec",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            observe,
+            check=False,
+        )
+        if result.returncode not in {0, 7}:
+            raise RuntimeError("journal_fixture_state_unavailable")
+        return result.returncode == 0
+
+    def custodian_has_exited(self) -> bool:
+        """Observe that this exact fixture daemon PID is gone, without starting it."""
+        observe = """
+import os
+pid=int(open('/custodian/server.pid',encoding='ascii').read())
+raise SystemExit(0 if not os.path.exists(f'/proc/{pid}') else 7)
 """
         result = self._run(
             "exec",
