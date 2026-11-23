@@ -1283,7 +1283,7 @@ def _sweeper(evidence: set[UUID], fail_after: int | None = None) -> tuple[Delive
 def test_adoption_writes_each_row_once_under_the_storage_lock() -> None:
     rows = [uuid4() for _ in range(3)]
     capture, record = _sweeper({rows[1]})
-    assert capture._adopt_page("inbox", rows) == 2
+    assert capture._adopt_page("inbox", rows) == (2, rows[2])
     # A concurrent sweeper or captured owner recorded rows[1] first: one winner.
     assert record["saved"] == [rows[0], rows[2]]
     assert record["published"] == [
@@ -1294,11 +1294,12 @@ def test_adoption_writes_each_row_once_under_the_storage_lock() -> None:
     statements = [sql for sql, _ in pools.ordinary.connection.statements]
     assert statements == ["SELECT singleton FROM control.storage_usage FOR UPDATE"]
     # Custody loss mid-page keeps what was reserved and leaves the rest for later.
+    # The last visited row tells the sweep where to resume (decision 41).
     capture, record = _sweeper(set(), fail_after=1)
-    assert capture._adopt_page("inbox", rows) == 1
+    assert capture._adopt_page("inbox", rows) == (1, rows[0])
     assert record["reserved"] == [rows[0]] and record["saved"] == [rows[0]]
     capture, record = _sweeper(set(), fail_after=0)
-    assert capture._adopt_page("inbox", rows) == 0 and record["saved"] == []
+    assert capture._adopt_page("inbox", rows) == (0, None) and record["saved"] == []
 
 
 def test_adoption_sweep_is_bounded_in_rows_and_pages() -> None:
@@ -1311,15 +1312,100 @@ def test_adoption_sweep_is_bounded_in_rows_and_pages() -> None:
         pages.append((family, cursor))
         return sorted(uuid4() for _ in range(module.MAX_ADOPTION_BATCH))
 
-    vars(capture).update(_adoption_page=page, _adopt_page=lambda family, rows: len(rows))
+    vars(capture).update(
+        _adoption_page=page, _adopt_page=lambda family, rows: (len(rows), rows[-1])
+    )
     adopted = capture.adopt_due()
     assert len(pages) == module.MAX_ADOPTION_PAGES
     assert adopted == module.MAX_ADOPTION_PAGES * module.MAX_ADOPTION_BATCH
+    # Each family gets half of the page budget, from its own cursor.
+    half = module.MAX_ADOPTION_PAGES // 2
+    assert [family for family, _ in pages] == ["inbox"] * half + ["outbox"] * half
     assert pages[0] == ("inbox", "00000000-0000-0000-0000-000000000000")
+    assert pages[half] == ("outbox", "00000000-0000-0000-0000-000000000000")
     # An inactive capture stops the sweep without adopting anything.
     idle = _capture("/profile.json")
     vars(idle).update(_adoption_page=lambda family, cursor: None)
     assert idle.adopt_due() == 0
+
+
+def _table_sweeper(
+    tables: dict[str, list[UUID]], unfit: set[UUID], *, down: set[UUID] | None = None
+) -> tuple[DeliveryCapture, set[UUID]]:
+    """Run the real cursor and page logic over in-memory tables, like the SQL.
+
+    ``_adoption_page`` returns rows above the cursor without evidence, in
+    order, at most one batch. Unfit rows never get evidence; a row in
+    ``down`` fails its reservation like a custody outage.
+    """
+    from mycelial.services import recovery_delivery_changes as module
+
+    capture, record = _sweeper(set())
+    evidence: set[UUID] = set()
+    failing = down if down is not None else set()
+
+    def page(family: Any, cursor: str) -> list[UUID]:
+        rows = [row for row in tables[family] if str(row) > cursor and row not in evidence]
+        return rows[: module.MAX_ADOPTION_BATCH]
+
+    def adopted_state(connection: Any, family: Any, row: UUID, lock: bool = False) -> Any:
+        if row in failing:
+            raise ServiceFault("journal_unavailable")
+        return None if row in unfit else SimpleNamespace(row=row)
+
+    def save(connection: Any, prepared: Any, after: Any) -> None:
+        evidence.add(prepared.row_id)
+
+    vars(capture).update(
+        _adoption_page=page,
+        _adopted_state=adopted_state,
+        _has_evidence=lambda connection, family, row: row in evidence,
+        save=save,
+    )
+    del record
+    return capture, evidence
+
+
+def test_adoption_progresses_past_many_unfit_rows_and_serves_both_families() -> None:
+    """R-3 (decision 41): unfit rows cannot starve later inbox rows or the outbox.
+
+    300 unfit inbox rows sort before the adoptable ones, more than the 256
+    rows of one poll's page budget. Restarting every poll at the nil cursor
+    with one shared budget (the reverted sweep) would spend every page on
+    them forever: no later inbox row and no outbox row would be adopted.
+    """
+    from mycelial.services import recovery_delivery_changes as module
+
+    ordered = sorted((uuid4() for _ in range(310)), key=str)
+    unfit, fit = set(ordered[:300]), ordered[300:]
+    outbox = sorted((uuid4() for _ in range(5)), key=str)
+    capture, evidence = _table_sweeper({"inbox": ordered, "outbox": outbox}, unfit)
+    # The first poll already adopts the whole outbox: it has its own pages.
+    assert capture.adopt_due() == len(outbox)
+    assert evidence == set(outbox)
+    budget = (module.MAX_ADOPTION_PAGES // 2) * module.MAX_ADOPTION_BATCH
+    polls = 1
+    while not set(fit) <= evidence:
+        polls += 1
+        assert polls <= -(-len(ordered) // budget) + 1, "the inbox cursor did not progress"
+        capture.adopt_due()
+    assert evidence == set(fit) | set(outbox)
+    # The cursor wrapped at the end, so a new cycle revisits only the unfit rows.
+    assert capture._adoption_cursors["inbox"] == "00000000-0000-0000-0000-000000000000"
+    assert capture.adopt_due() == 0
+
+
+def test_adoption_resumes_at_the_row_where_custody_failed() -> None:
+    ordered = sorted((uuid4() for _ in range(40)), key=str)
+    down = {ordered[20]}
+    capture, evidence = _table_sweeper({"inbox": ordered, "outbox": []}, set(), down=down)
+    capture.adopt_due()
+    # The page stopped at the failing row; nothing after it was passed over.
+    assert evidence == set(ordered[:20])
+    assert capture._adoption_cursors["inbox"] == str(ordered[19])
+    down.clear()
+    capture.adopt_due()
+    assert evidence == set(ordered)
 
 
 # -- Schema, grants and backup classification (X2) ------------------------------------
