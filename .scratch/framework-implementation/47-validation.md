@@ -77,7 +77,7 @@ The continuation file holds the chain, the second continuation, the W2
 removal, the custody outage during K1, the interrupted K1 publication with
 source exit, and two racing continuations. Pass 1 of the continuation file ran
 before `e494ee7`, a two-line test addition to the restart case. That case was
-rerun alone on the final snapshot; the result is pending.
+rerun alone on the final snapshot: 1 passed, 161 s.
 
 What the K1 cases showed in both passes:
 
