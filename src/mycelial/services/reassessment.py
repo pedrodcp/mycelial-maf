@@ -12,14 +12,26 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4, uuid5
 
+from pydantic import ValidationError
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.planning import PlanningStore
+from mycelial.services.recovery_delivery_change_types import (
+    InboxReceiptState,
+    ProcessingFacts,
+    delivery_change_key,
+)
+from mycelial.services.recovery_delivery_changes import (
+    DeliveryHead,
+    observe_queue,
+    storage_quota_change,
+)
 from mycelial.services.recovery_quota_accounting import (
     bind_quota_owner,
     publish_storage_quota_after_commit,
@@ -33,6 +45,81 @@ from mycelial.services.work import digest
 
 if TYPE_CHECKING:
     from mycelial.services.goal_outcomes import GoalOutcomeStore
+    from mycelial.services.recovery_delivery_change_types import DeliveryState
+    from mycelial.services.recovery_delivery_changes import DeliveryCapture
+
+# The closed names of the bound that expired an event (P3), as recorded.
+ExpiredBound = Literal["content_removed", "history_bound", "expires_at"]
+
+
+class _KeepSlotHeld(Exception):
+    """Roll back an expiry's slot release when its relay fell back to a gap."""
+
+
+def _lock_storage(connection: Connection) -> None:
+    """Take the global storage lock before the delivery counters (the receive order)."""
+    connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+
+
+def _relay_written(connection: Connection, key: UUID) -> bool:
+    """Report whether ``save`` wrote the relay of ``key`` rather than a gap."""
+    return (
+        connection.execute(
+            text("SELECT 1 FROM control.recovery_delivery_changes WHERE change_id=:change"),
+            {"change": key},
+        ).scalar_one_or_none()
+        is not None
+    )
+
+
+def _expiry_head(
+    connection: Connection, capture: DeliveryCapture, receipt: UUID
+) -> DeliveryHead | None:
+    """Read the receipt's published head for P3, or ``None`` when it has none.
+
+    An unadopted, pending or gapped receipt, an unreadable profile or a
+    failed read all mean the expiry cannot name a parent (decision 24). The
+    read runs in a savepoint, so a database error never aborts the mandatory
+    transaction.
+    """
+    try:
+        with connection.begin_nested():
+            return capture.require_published(connection, "inbox", receipt)
+    except ServiceFault, OSError, SQLAlchemyError:
+        return None
+
+
+def _processed_state(
+    before: DeliveryState,
+    connection: Connection,
+    principal: UUID,
+    processing: dict[str, Any],
+    quota: str | None,
+) -> InboxReceiptState:
+    """Build the processed receipt state committed by P2 or P3 from its published head.
+
+    The identity facts (digests, sequence, original ``receivedAt`` and
+    ``historyDeleteBy``, origin) are copied unchanged from the head. The
+    queue facts are observed after this transaction's own release (delta
+    ``-1``) under the storage lock. An inconsistent head is refused.
+    """
+    if not isinstance(before, InboxReceiptState):
+        raise ServiceFault("journal_invalid_request", 400)
+    queue = observe_queue(connection, principal, "inbox", -1)
+    expired = processing["route"] == "expiry"
+    try:
+        return InboxReceiptState.model_validate(
+            before.model_dump()
+            | {
+                "state": "processed",
+                "disposition": "expired_content" if expired else before.disposition,
+                "processing": ProcessingFacts.model_validate(processing),
+                "queue": queue,
+                "quotaChangeId": quota,
+            }
+        )
+    except ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
 
 
 class GoalController:
@@ -227,7 +314,32 @@ class GoalController:
             return self._wake(connection, goal, publish_existing=True)
 
     def ingest(self) -> bool:
-        """Route one retained event in receipt order and commit its processing marker."""
+        """Route or expire one retained event in receipt order (ticket 48 P2 and P3).
+
+        One ordinary transaction selects the oldest pending event receipt under
+        ``SKIP LOCKED`` (decision 9: that in-transaction claim gets no record),
+        decides whether it expired, and commits either its routing (P2) or its
+        expiry (P3) together with the delivery capture evidence. While
+        delivery capture is inactive the legacy behaviour is unchanged.
+
+        - P2 (ordinary, ``event_ingested``): the V1 (or X1) terminal of the
+          receipt is required before any goal is woken, the intent is reserved
+          before the first SQL mutation, and the relay commits with the owning
+          SQL. Without custody the transaction is refused and the event stays
+          ``pending`` and keeps its slot.
+        - P3 (mandatory, ``event_expired``): the expiry always commits. When
+          custody or the receipt's published head is unavailable it commits
+          with a sticky gap (decision 24) and the inbox slot stays held, so
+          queue reuse never runs ahead of the missing proof (proposed
+          decision 25; ticket 49 reconciles the counter when it closes gaps).
+
+        The terminal is published after commit and before this returns, i.e.
+        before the woken goals or the released slot are used. Records keep only
+        UUIDs, digests, closed states, queue deltas and the original clocks of
+        the receipt; event bodies and publisher strings never enter them.
+        Authorization (``_manage``) runs first, as before.
+        """
+        capture = self.store.delivery_changes
         with self.store.pools.ordinary.begin() as connection:
             self.planner._manage(connection, self.identity)
             row = (
@@ -245,87 +357,219 @@ class GoalController:
             )
             if row is None:
                 return False
-            body = row["body"]
-            from mycelial.services.history_retention import history_available
+            bound = self._expired_bound(connection, row)
+            if bound is None:
+                key = self._route_event(connection, capture, row)
+            else:
+                key = self._expire_event(connection, capture, row, bound)
+        if key is not None:
+            try:
+                capture.publish(key)
+            except OSError:
+                raise ServiceFault("journal_unavailable") from None
+        return True
 
-            expired = (
-                body is None
-                or not history_available(
-                    connection,
-                    datetime.fromisoformat(row["receipt"]["receivedAt"]),
-                    pinned=row["history_delete_by"],
-                    local_seconds=self.store.settings.history_retention_seconds,
-                )
-                or (
-                    "expiresAt" in body
-                    and datetime.fromisoformat(body["expiresAt"]) <= datetime.now(UTC)
-                )
-            )
-            first_until = local_record_deadline(
-                self.store, connection, "inbox", str(row["receipt_id"])
-            )
-            expired = expired or (first_until is not None and datetime.now(UTC) >= first_until)
-            if not expired:
-                require_record(self.store, connection, "inbox", str(row["receipt_id"]))
-                operation = uuid5(row["receipt_id"], "goal-event-ingest")
-                targets = list(
-                    connection.execute(
-                        text(
-                            "SELECT s.goal_id,e.evaluation_id FROM control.goal_event_sources s "
-                            "LEFT JOIN control.goal_evaluations e ON e.goal_id=s.goal_id "
-                            "AND e.state='pending' WHERE "
-                            "principal_id=:principal AND source_id=:source AND type_name=:name "
-                            "AND type_version=:version ORDER BY s.goal_id LIMIT 65"
-                        ),
-                        dict(
-                            principal=row["principal_id"],
-                            source=row["source_id"],
-                            name=body["typeRef"]["name"],
-                            version=body["typeRef"]["version"],
-                        ),
-                    )
-                )
-                if len(targets) > 64:
-                    raise ServiceFault("subscription_limit", 429)
-                # A new target or a consumed pending evaluation changes the
-                # eligible charge. Never attach that shape to an earlier intent.
-                binding = digest(
-                    [
-                        digest(body),
-                        [
-                            [str(goal), None if pending is None else str(pending)]
-                            for goal, pending in targets
-                        ],
-                    ]
-                )
-                bind_quota_owner(connection, operation, binding)
-                captured = self.store.accounting.active(connection)
-                for goal, _ in targets:
-                    evaluation = self._wake(connection, goal, operation=operation)
-                    charge(connection, 128, 0)
-                    connection.execute(
-                        text("INSERT INTO control.goal_events VALUES (:receipt,:goal,:evaluation)"),
-                        dict(receipt=row["receipt_id"], goal=goal, evaluation=evaluation),
-                    )
-                    if captured:
-                        connection.execute(
-                            text(
-                                "UPDATE control.goal_evaluations "
-                                "SET quota_event_operation_id=:owner "
-                                "WHERE evaluation_id=:id"
-                            ),
-                            {"owner": operation, "id": evaluation},
-                        )
+    def _expired_bound(self, connection: Connection, row: Any) -> ExpiredBound | None:
+        """Name the elapsed bound of a pending event, or ``None`` if it is still live.
+
+        The expiry decision is the legacy rule unchanged: a removed body, the
+        history bound (including the ticket 41 first-bound local deadline) or
+        the publisher's ``expiresAt``. When several hold, the most specific
+        cause is named: ``content_removed``, then ``expires_at`` (which also
+        caps the pinned history bound), then ``history_bound``. The name is
+        recorded in the P3 capsule so a restore uses the captured bound, never
+        a later clock.
+        """
+        from mycelial.services.history_retention import history_available
+
+        body = row["body"]
+        now = datetime.now(UTC)
+        history_elapsed = body is not None and not history_available(
+            connection,
+            datetime.fromisoformat(row["receipt"]["receivedAt"]),
+            pinned=row["history_delete_by"],
+            local_seconds=self.store.settings.history_retention_seconds,
+        )
+        first_until = local_record_deadline(self.store, connection, "inbox", str(row["receipt_id"]))
+        history_elapsed = history_elapsed or (first_until is not None and now >= first_until)
+        if body is None:
+            return "content_removed"
+        if "expiresAt" in body and datetime.fromisoformat(body["expiresAt"]) <= now:
+            return "expires_at"
+        return "history_bound" if history_elapsed else None
+
+    def _route_event(
+        self, connection: Connection, capture: DeliveryCapture, row: Any
+    ) -> UUID | None:
+        """Wake subscribed goals for one live event and release its slot (P2, ordinary).
+
+        Returns the change key to publish after commit, or ``None`` while
+        delivery capture is inactive. Every refusal propagates, so the owning
+        transaction rolls back and the event stays pending and held.
+        """
+        receipt = UUID(str(row["receipt_id"]))
+        principal = UUID(str(row["principal_id"]))
+        body = row["body"]
+        # Dependent fresh use of the receipt needs its published V1 (or X1)
+        # terminal; ``None`` means capture is inactive.
+        head = capture.require_published(connection, "inbox", receipt)
+        require_record(self.store, connection, "inbox", str(receipt))
+        operation = uuid5(receipt, "goal-event-ingest")
+        targets = list(
             connection.execute(
                 text(
-                    "UPDATE control.inbox SET state='processed',disposition="
-                    "CASE WHEN :expired THEN 'expired_content' ELSE disposition END "
-                    "WHERE receipt_id=:id AND state='pending'"
+                    "SELECT s.goal_id,e.evaluation_id FROM control.goal_event_sources s "
+                    "LEFT JOIN control.goal_evaluations e ON e.goal_id=s.goal_id "
+                    "AND e.state='pending' WHERE "
+                    "principal_id=:principal AND source_id=:source AND type_name=:name "
+                    "AND type_version=:version ORDER BY s.goal_id LIMIT 65"
                 ),
-                {"id": row["receipt_id"], "expired": expired},
+                dict(
+                    principal=principal,
+                    source=row["source_id"],
+                    name=body["typeRef"]["name"],
+                    version=body["typeRef"]["version"],
+                ),
             )
-            DeliveryCoordinator._release(connection, row["principal_id"], "inbox")
-            return True
+        )
+        if len(targets) > 64:
+            raise ServiceFault("subscription_limit", 429)
+        # The intent is reserved before the first owning mutation and before
+        # the storage lock, so no custody round trip runs under that lock.
+        prepared = None
+        if head is not None:
+            try:
+                prepared = capture.prepare(
+                    connection,
+                    "event_ingested",
+                    receipt,
+                    delivery_change_key(receipt, "event_ingested"),
+                    head.state,
+                    parent_hash=head.record_hash,
+                )
+            except OSError:
+                # Ordinary: no custody, no routing. The event stays pending.
+                raise ServiceFault("journal_unavailable") from None
+        # A new target or a consumed pending evaluation changes the
+        # eligible charge. Never attach that shape to an earlier intent.
+        binding = digest(
+            [
+                digest(body),
+                [
+                    [str(goal), None if pending is None else str(pending)]
+                    for goal, pending in targets
+                ],
+            ]
+        )
+        bind_quota_owner(connection, operation, binding)
+        captured = self.store.accounting.active(connection)
+        woken: list[tuple[UUID, UUID]] = []
+        for goal, _ in targets:
+            evaluation = self._wake(connection, goal, operation=operation)
+            woken.append((UUID(str(goal)), evaluation))
+            charge(connection, 128, 0)
+            connection.execute(
+                text("INSERT INTO control.goal_events VALUES (:receipt,:goal,:evaluation)"),
+                dict(receipt=receipt, goal=goal, evaluation=evaluation),
+            )
+            if captured:
+                connection.execute(
+                    text(
+                        "UPDATE control.goal_evaluations "
+                        "SET quota_event_operation_id=:owner "
+                        "WHERE evaluation_id=:id"
+                    ),
+                    {"owner": operation, "id": evaluation},
+                )
+        if prepared is not None:
+            # Keep the global lock order (storage before delivery counters).
+            _lock_storage(connection)
+        self._mark_processed(connection, receipt, expired=False)
+        DeliveryCoordinator._release(connection, principal, "inbox")
+        if prepared is None or head is None:
+            return None
+        processing = {
+            "route": "ingest",
+            "goalIds": sorted({str(goal) for goal, _ in woken}),
+            "evaluationIds": sorted({str(evaluation) for _, evaluation in woken}),
+        }
+        # The relay's own storage charge is bound to this owner too, so the
+        # ticket 44 change exists whenever accounting capture is active.
+        quota = storage_quota_change(self.store, operation) if captured else None
+        after = _processed_state(head.state, connection, principal, processing, quota)
+        capture.save(connection, prepared, after)
+        return prepared.key
+
+    def _expire_event(
+        self,
+        connection: Connection,
+        capture: DeliveryCapture,
+        row: Any,
+        bound: ExpiredBound,
+    ) -> UUID | None:
+        """Expire one pending event; the restriction always commits (P3, mandatory).
+
+        With custody and a published head, the intent is reserved before SQL
+        and the slot release commits with the relay. Otherwise only the sticky
+        gap is kept (decision 24) and the slot stays held until ticket 49:
+        releasing it without a terminal would let queue reuse run ahead of the
+        proof. Every read and write of the capture path runs in a savepoint,
+        so a read error, a refused relay or an inconsistent head still commits
+        the expiry with its gap. Returns the change key to publish, or
+        ``None`` for the legacy and gap paths.
+        """
+        receipt = UUID(str(row["receipt_id"]))
+        principal = UUID(str(row["principal_id"]))
+        if not capture.active(connection):
+            self._mark_processed(connection, receipt, expired=True)
+            DeliveryCoordinator._release(connection, principal, "inbox")
+            return None
+        key = delivery_change_key(receipt, "event_expired")
+        head = _expiry_head(connection, capture, receipt)
+        prepared = None
+        if head is not None:
+            try:
+                prepared = capture.prepare(
+                    connection,
+                    "event_expired",
+                    receipt,
+                    key,
+                    head.state,
+                    parent_hash=head.record_hash,
+                )
+            except ServiceFault:
+                # Only a malformed plan reaches here (custody faults already
+                # return an unresolved preparation); keep the restriction.
+                prepared = None
+        self._mark_processed(connection, receipt, expired=True)
+        if head is not None and prepared is not None and prepared.receipt is not None:
+            processing = {"route": "expiry", "expiredBound": bound}
+            try:
+                with connection.begin_nested():
+                    _lock_storage(connection)
+                    DeliveryCoordinator._release(connection, principal, "inbox")
+                    after = _processed_state(head.state, connection, principal, processing, None)
+                    capture.save(connection, prepared, after)
+                    if _relay_written(connection, prepared.key):
+                        return prepared.key
+                    # ``save`` fell back to a gap: undo the release below.
+                    raise _KeepSlotHeld
+            except _KeepSlotHeld, ServiceFault, SQLAlchemyError:
+                pass
+        capture.retain_gap(connection, "inbox", receipt, key)
+        return None
+
+    @staticmethod
+    def _mark_processed(connection: Connection, receipt: UUID, *, expired: bool) -> None:
+        """Apply the legacy processed marker; an expired event gets ``expired_content``."""
+        connection.execute(
+            text(
+                "UPDATE control.inbox SET state='processed',disposition="
+                "CASE WHEN :expired THEN 'expired_content' ELSE disposition END "
+                "WHERE receipt_id=:id AND state='pending'"
+            ),
+            {"id": receipt, "expired": expired},
+        )
 
     def _schedule(self) -> None:
         """Coalesce missed periodic wakeups without fabricating repeated intervals."""
