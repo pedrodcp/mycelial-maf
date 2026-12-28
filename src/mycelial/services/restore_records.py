@@ -80,6 +80,7 @@ SUPPORTED_CATALOGS = {
     "0079_child_changes": "control-v79",
     "0080_session_changes": "control-v80",
     "0081_delivery_changes": "control-v81",
+    "0082_relay_reclaim": "control-v82",
 }
 _METADATA_COLUMNS = (
     "body_id",

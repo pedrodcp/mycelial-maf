@@ -1,0 +1,265 @@
+"""Check the relay reclaim rules that need neither PostgreSQL nor a custodian (ticket 62)."""
+
+from __future__ import annotations
+
+from contextlib import nullcontext
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID, uuid4
+
+import pytest
+
+from mycelial.services import recovery_relay_reclaim as reclaim
+from mycelial.services import store as store_module
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate,
+    RelayKind,
+    RelayPage,
+    RelayReclaimer,
+)
+from mycelial.services.settings import ServiceFault
+
+INSTANCE = UUID(int=402)
+RELAY = 32_768
+
+
+@dataclass
+class Rows:
+    """Answer the ledger query with fixed rows."""
+
+    rows: list[tuple[UUID, int, UUID | None]]
+
+    def execute(self, *_: Any) -> Rows:
+        """Return this result for every statement."""
+        return self
+
+    def all(self) -> list[tuple[UUID, int, UUID | None]]:
+        """Return the fixed rows."""
+        return self.rows
+
+
+@dataclass
+class Family:
+    """Serve prepared pages in order."""
+
+    kind: RelayKind
+    pages: list[RelayPage]
+    calls: list[int] = field(default_factory=list)
+
+    def page(self, connection: Any, after: int, limit: int) -> RelayPage:
+        """Return the next page and remember the requested position."""
+        assert limit == reclaim.MAX_BATCH_RELAYS
+        self.calls.append(after)
+        return self.pages.pop(0) if self.pages else RelayPage(Path("/profile"), (), None)
+
+
+def _candidate(ordinal: int, *, seals: bool = False) -> RelayCandidate:
+    receipt = SimpleNamespace(recordHash=f"{ordinal:064x}")
+    return RelayCandidate(uuid4(), ordinal, f"{ordinal:064x}", cast(Any, receipt), RELAY, seals)
+
+
+def _reclaimer(
+    *families: Family, ledger: list[Any] | None = None, accounting: bool = True
+) -> RelayReclaimer:
+    connection = Rows(ledger or [])
+    store = SimpleNamespace(
+        settings=SimpleNamespace(instance_id=str(INSTANCE)),
+        pools=SimpleNamespace(ordinary=SimpleNamespace(begin=lambda: nullcontext(connection))),
+        accounting=SimpleNamespace(active=lambda _: accounting),
+    )
+    return RelayReclaimer(cast(Any, store), cast(Any, families))
+
+
+def test_schema_82_is_the_single_head_and_exports_no_reclaim_table() -> None:
+    """The reclaim tables are known to the exporter and never exported."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from mycelial.services import control_backup_v81, control_backup_v82, database
+    from mycelial.services.control_exports import TABLE_SET_VERSION
+    from mycelial.services.migrations.versions import v0082_relay_reclaim as migration
+    from mycelial.services.restore_records import SUPPORTED_CATALOGS
+
+    config = Config()
+    config.set_main_option("script_location", str(Path(database.__file__).with_name("migrations")))
+    script = ScriptDirectory.from_config(config)
+    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0082_relay_reclaim"]
+    revision = script.get_revision("0082_relay_reclaim")
+    assert revision is not None and revision.down_revision == "0081_delivery_changes"
+    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS["0082_relay_reclaim"] == "control-v82"
+    added = set(control_backup_v82.SOURCE_COLUMNS) - set(control_backup_v81.SOURCE_COLUMNS)
+    assert added == {
+        "recovery_relay_charges",
+        "recovery_relay_reclaim_batch",
+        "recovery_relay_reclaim_role",
+        "recovery_relay_tombstones",
+    }
+    assert control_backup_v82.TABLES == control_backup_v81.TABLES
+    with pytest.raises(RuntimeError):
+        migration.downgrade()
+
+
+def test_kinds_match_the_database_and_leave_out_the_four_rare_families() -> None:
+    """Revocations, retention floors, deletion proofs and first bounds have no kind."""
+    import re
+    from typing import get_args
+
+    from mycelial.services.migrations.versions import v0082_relay_reclaim as migration
+
+    source = Path(migration.__file__).read_text()
+    enum = source.split("CREATE TYPE control.relay_kind AS ENUM (")[1].split(");")[0]
+    kinds = get_args(RelayKind.__value__ if hasattr(RelayKind, "__value__") else RelayKind)
+    assert tuple(re.findall(r"'([a-z_]+)'", enum)) == kinds
+    assert not {"revocation", "retention_floor", "deletion_publication", "first_bound"} & set(kinds)
+
+
+def test_role_name_always_fits_postgresql() -> None:
+    """PostgreSQL would silently cut a longer name, and two databases could collide."""
+    from mycelial.services.database import relay_reclaim_role
+
+    assert relay_reclaim_role("service_agent") == "service_agent_relay_reclaim"
+    long = [relay_reclaim_role("a" * 62 + last) for last in "bc"]
+    assert len(set(long)) == 2 and all(len(name) <= 63 for name in long)
+
+
+@pytest.mark.parametrize("safety", [False, True])
+def test_mandatory_relay_never_charges_the_peer(
+    monkeypatch: pytest.MonkeyPatch, safety: bool
+) -> None:
+    """A stop must commit although its peer has no quota left."""
+    charged: list[Any] = []
+    peer, key = uuid4(), uuid4()
+    monkeypatch.setattr(
+        store_module, "charge", lambda _, amount, payload, **options: charged.append(options)
+    )
+    monkeypatch.setattr(
+        store_module, "charge_publisher", lambda _, publisher, *rest: charged.append(publisher)
+    )
+    recorded: list[Any] = []
+    connection = SimpleNamespace(execute=lambda _, values: recorded.append(values))
+    store_module.charge_relay(
+        cast(Any, connection), "delivery_change", key, RELAY, publisher=peer, safety=safety
+    )
+    assert charged == [{"safety": safety, "admission": False}, *([] if safety else [peer])]
+    expected = {"kind": "delivery_change", "key": key, "amount": RELAY}
+    assert recorded == [expected | {"publisher": None if safety else peer}]
+
+
+def test_batch_stops_before_a_ninth_publisher() -> None:
+    """The next scan starts at the first relay that did not fit."""
+    items = tuple(_candidate(ordinal) for ordinal in range(1, 21))
+    ledger = [(item.key, RELAY, UUID(int=item.ordinal)) for item in items]
+    reclaimer = _reclaimer(ledger=ledger)
+    chosen, cursor, net = reclaimer._choose(
+        cast(Any, Rows(cast(Any, ledger))),
+        "delivery_change",
+        RelayPage(Path("/profile"), items, None),
+    )
+    assert [item.ordinal for item in chosen] == list(range(1, 9))
+    assert cursor == 8
+    # Eight relays are freed, and nine accounting relays record it: a net loss.
+    assert net == 8 * RELAY - 9 * RELAY
+
+
+def test_batch_that_frees_nothing_is_never_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One relay pays only for its own accounting relay, so it waits for more."""
+    family = Family("delivery_change", [RelayPage(Path("/profile"), (_candidate(1),), None)])
+    reclaimer = _reclaimer(family)
+    monkeypatch.setattr(reclaimer, "_saved", lambda: None)
+    monkeypatch.setattr(reclaimer, "_save", lambda _: pytest.fail("saved"))
+    monkeypatch.setattr(reclaimer, "_held", lambda *_: pytest.fail("asked custody"))
+    reclaimer.reclaim_due()
+    assert family.calls == [0]
+
+
+def test_relays_that_custody_does_not_hold_are_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scan passes them and comes back, without deleting any part of the batch."""
+    items = tuple(_candidate(ordinal) for ordinal in range(1, 5))
+    family = Family("delivery_change", [RelayPage(Path("/profile"), items, 4)])
+    reclaimer = _reclaimer(family)
+    monkeypatch.setattr(reclaimer, "_saved", lambda: None)
+    monkeypatch.setattr(reclaimer, "_held", lambda _, chosen: list(chosen[1:]))
+    monkeypatch.setattr(reclaimer, "_save", lambda _: pytest.fail("saved"))
+    reclaimer.reclaim_due()
+    assert family.calls == [0, 4]
+
+
+@pytest.mark.parametrize("change", ["pending", "other_terminal", "missing", "outage"])
+def test_custody_must_return_the_same_terminal_now(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """A signed local receipt alone never allows a delete."""
+    item = _candidate(1)
+
+    class Client:
+        """Answer as one custodian state."""
+
+        def __init__(self, *_: Any, **__: Any) -> None:
+            """Accept the profile and deadline."""
+
+        def __enter__(self) -> Client:
+            """Open nothing."""
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            """Close nothing."""
+
+        def read_transaction(self, _: str) -> Any:
+            """Return or refuse the transaction."""
+            if change == "missing":
+                raise ServiceFault("journal_not_found", 404)
+            if change == "outage":
+                raise ServiceFault("journal_unavailable")
+            if change == "pending":
+                return SimpleNamespace(state="pending", terminalReceipt=None)
+            return SimpleNamespace(state="committed", terminalReceipt=object())
+
+    monkeypatch.setattr(reclaim, "JournalClient", Client)
+    if change == "outage":
+        with pytest.raises(ServiceFault, match="journal_unavailable"):
+            RelayReclaimer._held(Path("/profile"), [item])
+    else:
+        assert RelayReclaimer._held(Path("/profile"), [item]) == []
+
+
+def test_saved_batch_finishes_before_any_new_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """While it can't finish, no other batch may start: custody has one open slot."""
+    family = Family("delivery_change", [])
+    reclaimer = _reclaimer(family)
+    saved = reclaim._Batch(uuid4(), "delivery_change", (uuid4(),), ("0" * 64,))
+    monkeypatch.setattr(reclaimer, "_saved", lambda: saved)
+
+    def unavailable(batch: Any) -> None:
+        assert batch is saved
+        raise ServiceFault("journal_unavailable")
+
+    monkeypatch.setattr(reclaimer, "_reclaim", unavailable)
+    monkeypatch.setattr(reclaimer, "_abandon", lambda _: pytest.fail("abandoned in an outage"))
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        reclaimer.reclaim_due()
+    assert family.calls == []
+
+
+def test_each_poll_is_bounded_and_starts_at_another_family(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A family with endless pages can't starve the next one for ever."""
+    pages = [RelayPage(Path("/profile"), (), ordinal) for ordinal in range(1, 100)]
+    busy, quiet = Family("delivery_change", pages), Family("child_change", [])
+    reclaimer = _reclaimer(busy, quiet)
+    monkeypatch.setattr(reclaimer, "_saved", lambda: None)
+    reclaimer.reclaim_due()
+    assert (len(busy.calls), len(quiet.calls)) == (reclaim.MAX_BATCHES, 0)
+    reclaimer.reclaim_due()
+    assert len(quiet.calls) == 1
+
+
+def test_no_family_is_registered_by_the_shared_base() -> None:
+    """The server starts no reclaim loop until a family's delete code lands."""
+    from mycelial.services.store import ControlStore
+
+    pools = SimpleNamespace(control=SimpleNamespace(), ordinary=SimpleNamespace())
+    settings = SimpleNamespace(instance_id=str(INSTANCE))
+    assert ControlStore(cast(Any, pools), cast(Any, settings)).relays.families == ()

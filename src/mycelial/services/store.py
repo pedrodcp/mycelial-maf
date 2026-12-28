@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import rfc8785
@@ -16,6 +16,9 @@ from mycelial.identity.models import AuthenticatedIdentity, IdentityUnavailable,
 from mycelial.services.database import DatabasePools, require_schema
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault, ServiceSettings
+
+if TYPE_CHECKING:
+    from mycelial.services.recovery_relay_reclaim import RelayKind
 
 CONTROL_LIMIT = 124 * 1048576
 PAYLOAD_LIMIT = 256 * 1048576
@@ -57,6 +60,44 @@ DELIVERY_EVIDENCE_PRIVILEGE_PROBE = """
                 a.attrelid = 'control.recovery_delivery_changes'::regclass
                 AND a.attname = 'terminal_receipt')
             AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE'))
+"""
+
+# Startup probe for ticket 62. The runtime role may only call the outer reclaim
+# function. Nobody else but its NOLOGIN owner may, and the runtime role may not
+# write a tombstone, change a recorded charge or reach the per-kind delete step.
+RELAY_RECLAIM_PRIVILEGE_PROBE = """
+    SELECT has_function_privilege(current_user,
+        'control.reclaim_relays(control.relay_kind,uuid[],text[],uuid)','EXECUTE')
+    AND NOT has_function_privilege(current_user,
+        'control.reclaim_relay_rows(control.relay_kind,uuid[])','EXECUTE')
+    AND (
+        SELECT count(*)=2 AND bool_and(p.prosecdef=(p.proname='reclaim_relays')
+            AND NOT o.rolcanlogin AND NOT o.rolsuper
+            AND o.rolname=(SELECT database_role FROM control.recovery_relay_reclaim_role)
+            AND NOT EXISTS (
+                SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) AS a
+                WHERE a.grantee<>p.proowner AND NOT (p.proname='reclaim_relays'
+                    AND a.grantee=(SELECT oid FROM pg_roles WHERE rolname=current_user))))
+        FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_roles AS o ON o.oid=p.proowner
+        WHERE p.pronamespace='control'::regnamespace
+            AND p.proname IN ('reclaim_relays','reclaim_relay_rows'))
+    AND has_table_privilege(current_user,'control.recovery_relay_tombstones','SELECT')
+    AND has_table_privilege(current_user,'control.recovery_relay_charges','SELECT')
+    AND has_table_privilege(current_user,'control.recovery_relay_charges','INSERT')
+    AND has_table_privilege(current_user,'control.recovery_relay_reclaim_batch','SELECT')
+    AND has_table_privilege(current_user,'control.recovery_relay_reclaim_batch','INSERT')
+    AND has_table_privilege(current_user,'control.recovery_relay_reclaim_batch','DELETE')
+    AND NOT has_any_column_privilege(current_user,'control.recovery_relay_tombstones',
+        'INSERT,UPDATE')
+    AND NOT has_any_column_privilege(current_user,'control.recovery_relay_reclaim_role',
+        'INSERT,UPDATE')
+    AND NOT has_any_column_privilege(current_user,'control.recovery_relay_charges','UPDATE')
+    AND NOT has_any_column_privilege(current_user,'control.recovery_relay_reclaim_batch','UPDATE')
+    AND NOT has_table_privilege(current_user,'control.recovery_relay_tombstones','DELETE,TRUNCATE')
+    AND NOT has_table_privilege(current_user,'control.recovery_relay_charges','DELETE,TRUNCATE')
+    AND NOT has_table_privilege(current_user,
+        'control.recovery_relay_reclaim_role','DELETE,TRUNCATE')
+    AND NOT has_table_privilege(current_user,'control.recovery_relay_reclaim_batch','TRUNCATE')
 """
 
 
@@ -173,6 +214,36 @@ def charge_publisher(
         raise ServiceFault("rate_limited", 429)
 
 
+def charge_relay(
+    connection: Connection,
+    kind: RelayKind,
+    key: UUID,
+    amount: int,
+    *,
+    publisher: UUID | None = None,
+    safety: bool = False,
+) -> None:
+    """Charge one capture relay and record what a later reclaim must refund.
+
+    ``publisher`` is the authenticated peer whose request caused the relay, and
+    None for an owner or local change (ticket 62, Q1). A mandatory relay never
+    charges the peer: that quota has no reserve, and a stop must not be refused.
+    """
+    if safety:
+        publisher = None
+    charge(connection, amount, 0, safety=safety, admission=False)
+    if publisher is not None:
+        charge_publisher(connection, publisher, amount, 0)
+    connection.execute(
+        text(
+            "INSERT INTO control.recovery_relay_charges"
+            "(relay_kind,relay_key,control_bytes,publisher_id) "
+            "VALUES(CAST(:kind AS control.relay_kind),:key,:amount,:publisher)"
+        ),
+        {"kind": kind, "key": key, "amount": amount, "publisher": publisher},
+    )
+
+
 class ControlStore:
     """Read only operator-provisioned identity; no body claim can create a principal."""
 
@@ -204,6 +275,10 @@ class ControlStore:
         # Delivery capture (ticket 48) is wired here; owners call it explicitly.
         # ``delivery`` already names ``DeliveryStore`` in callers (decision 1).
         self.delivery_changes = DeliveryCapture(self)
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+
+        # Relay reclaim (ticket 62). A family registers with its own delete code.
+        self.relays = RelayReclaimer(self)
 
     def require_quota_publication(
         self, connection: Connection, publisher: UUID | None = None
@@ -544,6 +619,8 @@ class ControlStore:
                         """)
                     ).scalar_one()
                     or connection.execute(text(DELIVERY_EVIDENCE_PRIVILEGE_PROBE)).scalar_one()
+                    is not True
+                    or connection.execute(text(RELAY_RECLAIM_PRIVILEGE_PROBE)).scalar_one()
                     is not True
                     or grants is not True
                     or connection.execute(

@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 
 RELAY_BYTES = 32_768
 MAX_RELAYS = 4096
+# A reclaim must still record its release when the table is at its row cap.
+RELEASE_RELAYS = 16
 MAX_PUBLICATION_BATCH = 16
 AuthenticatedRelay = tuple[RowMapping, AccountingChangeCapsule]
 _RELAY_FINGERPRINT = "encode(sha256(convert_to(to_jsonb(retained)::text,'UTF8')),'hex')"
@@ -281,6 +283,7 @@ class AccountingCapture:
         owner_operation: UUID | None = None,
         proposal: AccountingState | None = None,
         deadline: float | None = None,
+        release: bool = False,
     ) -> PreparedAccounting | None:
         """Reserve under the caller's owner lock with a short custody deadline."""
         if not self.active(connection):
@@ -312,12 +315,9 @@ class AccountingCapture:
                 raise ServiceFault("journal_unavailable")
             if not mandatory:
                 self.require(connection, plan.family, subject)
-            if (
-                connection.execute(
-                    text("SELECT count(*) FROM control.recovery_accounting_changes")
-                ).scalar_one()
-                >= MAX_RELAYS
-            ):
+            if connection.execute(
+                text("SELECT count(*) FROM control.recovery_accounting_changes")
+            ).scalar_one() >= MAX_RELAYS + (RELEASE_RELAYS if release else 0):
                 raise ServiceFault("journal_capacity_exceeded", 429)
             profile = self._profile(connection, enroll=True)
             intent = AccountingChangeIntent(
@@ -360,6 +360,24 @@ class AccountingCapture:
         ):
             raise ServiceFault("journal_conflict", 409)
         return retained.accountingPlan, retained.intentReceipt
+
+    def reserved(self, connection: Connection, key: UUID, *, deadline: float) -> bool:
+        """Ask custody whether this change still has an open reservation."""
+        profile = self._profile(connection)
+        value = profile.value
+        transaction = accounting_change_transaction_id(
+            value.authorityRef, value.streamId, value.epoch, value.serviceId, value.keyId, str(key)
+        )
+        try:
+            with JournalClient(profile.path, deadline=deadline) as client:
+                retained = client.read_transaction(transaction)
+        except ServiceFault as error:
+            if error.code == "journal_not_found":
+                return False
+            raise
+        if retained.terminalReceipt is not None:
+            raise ServiceFault("journal_conflict", 409)
+        return True
 
     def retain_gap(
         self, connection: Connection, family: AccountingFamily, subject: UUID, key: UUID
