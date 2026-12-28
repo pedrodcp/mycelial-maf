@@ -98,6 +98,7 @@ SUPPORTED_CATALOGS = {
     "0098_finished_job_reclaim": "control-v98",
     "0099_acceptance_reclaim": "control-v99",
     "0100_closed_item_markers": "control-v100",
+    "0101_session_markers": "control-v101",
 }
 _METADATA_COLUMNS = (
     "body_id",

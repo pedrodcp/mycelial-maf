@@ -300,6 +300,17 @@ kinds seal. Points that differ from the design:
 - Goals keep their last relay: a guard adds up every goal, so a marker there
   needs its own design.
 
+## Decision job markers as built (2026-12-28)
+
+Migration `0101_session_markers` lets the `session_change` kind seal a decision job
+that stopped and freed its slot. Points that differ from the design:
+
+- **The marker holds one hash of the whole recorded state**, which PostgreSQL makes
+  from its own text form. A reuse of the result compares the current row with it.
+- **A lost decision keeps its relays** until it is reconciled, because its slot is
+  still held.
+- A continued worker job keeps its root and its head.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

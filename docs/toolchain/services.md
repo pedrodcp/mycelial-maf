@@ -603,8 +603,11 @@ its own migration and tests.
   one for the same subject may go, unless its owning row names it. The latest
   relay stays while the item is open. Broker action relays are never deleted.
 - **Session relays** (migration `0090_session_reclaim`): worker jobs and decision
-  jobs. The first relay (the root) and the latest one always stay. A published
-  relay between them may go.
+  jobs. The first relay (the root) and the latest one stay. A published relay
+  between them may go. When a decision job stopped and freed its slot, one signed
+  2 KiB tombstone replaces all its relays (migration `0101_session_markers`). It
+  keeps the close and the hash of the job state, and the database then refuses
+  each change of that job row.
 - **Worker channel generations** (migration `0091_worker_session_reclaim`): the
   oldest published generations of a job may go. The latest one stays, and so does
   each one from the first that a checkpoint names, until the job is finished.
@@ -695,8 +698,9 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0096_consent_reclaim`) uses `control-v96`, schema 97
 (`0097_content_reclaim`) uses `control-v97`, schema 98
 (`0098_finished_job_reclaim`) uses `control-v98`, schema 99
-(`0099_acceptance_reclaim`) uses `control-v99`, and schema 100
-(`0100_closed_item_markers`) uses `control-v100`, all also with the same tables.
+(`0099_acceptance_reclaim`) uses `control-v99`, schema 100
+(`0100_closed_item_markers`) uses `control-v100`, and schema 101
+(`0101_session_markers`) uses `control-v101`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 

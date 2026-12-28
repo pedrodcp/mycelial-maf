@@ -205,3 +205,5 @@ confirms each family's custody publication path in its matrix.
 - 2026-12-28: The last relay of a closed action or child item is replaced by one
   marker (schema 100). Denials and revocations keep their relay. Goals keep their
   last relay.
+- 2026-12-28: One marker replaces the relays of a finished decision job (schema
+  101). A continued worker job keeps its root and its head.
