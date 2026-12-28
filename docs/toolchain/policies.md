@@ -28,13 +28,14 @@ Rule literals, schemas and arbitrary configuration can contain private values.
 Their complete registered bodies reside only in `payload.definition_bodies`.
 Control records retain safe kind/name/version/digest references, ownership and
 activation lifecycle. A control-only restore with a missing body cannot evaluate
-or use that definition. Re-register its exact reviewed body with a **new** command
-ID to restore the missing body; the stored kind/name/version/digest and owner/agent
-must still match. Every restored read/use verifies the complete payload body digest
-against that safe reference and requires its kind to match control metadata. A
-mismatched restored body is unavailable authority. This neither activates it nor
-clears revocation. Repeating an
-old command returns its old result and does not perform restoration.
+or use that definition. Registering the same name and version again does not bring
+the body back: the original collection clock and deletion bound survive removal, so
+the request fails with `404`. Register the reviewed content under a **new version**
+and activate that version explicitly. Every read/use verifies the complete payload
+body digest against the safe reference and requires its kind to match control
+metadata. A mismatched restored body is unavailable authority. Registration neither
+activates a definition nor clears revocation. Repeating an old command returns its
+old result and does not perform restoration.
 
 Ordinary registration/activation uses existing ordinary 252 MiB payload admission
 and 124 MiB control limits. Revocation uses the reserved control lane and the
@@ -178,7 +179,7 @@ precedence and unavailable checks, UTC instant membership, field-specific limits
 and fresh-proof/exact-receipt SDK behavior. The explicit real Linux suite
 `tests/integration/test_policy_postgres.py` covers public owner flows, actual
 PostgreSQL activation races, immutable retry/conflict, exact pinned revocation,
-scope/role denial, restart, missing-body restore, storage rollback/safety reserve,
+scope/role denial, restart, missing-body denial and replacement, storage rollback/safety reserve,
 and the real MFA/native-session CLI path. It requires the pinned service image,
 Keycloak provider and PostgreSQL fixture plus Secret Service as existing suites do.
 
