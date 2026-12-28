@@ -397,6 +397,110 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
         assert h.call(newcomer)["lifecycle"] == "active"
 
 
+def test_reclaim_leaves_each_goal_guard_working() -> None:
+    """Only a goal's latest relay stays, and slots, retries and admission still answer."""
+    with _harness("goal_relay_reclaim", custody_bytes=67108864, capture_accounting=True) as h:
+
+        def reclaimed() -> dict[str, list[str]]:
+            assert h.call({"operation": "reclaim_accounting"}) == {"reclaimed": True}
+            with h.operator.begin() as connection:
+                rows = connection.execute(
+                    text("""
+                        SELECT subject::text,capsule#>>'{plan,operation}'
+                        FROM control.recovery_accounting_changes WHERE family='goals'
+                        ORDER BY ordinal
+                    """)
+                ).all()
+            kept: dict[str, list[str]] = {}
+            for subject, operation in rows:
+                kept.setdefault(subject, []).append(operation)
+            return kept
+
+        limits = reference_limits()
+        limits.update(
+            name="recovery-goal-reclaim",
+            plannerSeconds=20,
+            pursuedGoalLimit=2,
+            runningTaskLimit=1,
+        )
+        registration = {"commandId": str(uuid4()), "kind": "limits", "body": limits}
+        activation = {
+            "commandId": str(uuid4()),
+            "expectedRevision": 0,
+            "kind": "limits",
+            "definitionRef": definition_reference(limits),
+            "command": "activate",
+        }
+        for request in (
+            {"operation": "register_configuration", "registration": registration},
+            {"operation": "activate_definition", "command": activation},
+        ):
+            assert "error" not in h.call(request)
+        goal, other, newcomer = _setup(h, requestLimit=2), str(uuid4()), str(uuid4())
+        goal_type = h.call({"operation": "goal_read", "goalId": goal})["goalTypeRef"]
+
+        def submit(identifier: str) -> dict[str, Any]:
+            body = {
+                "commandId": str(uuid4()),
+                "goalId": identifier,
+                "goalTypeRef": goal_type,
+            }
+            return h.call({"operation": "goal_submit", "body": body})
+
+        assert submit(other)["lifecycle"] == "active"
+        artifact = str(uuid4())
+        value = {
+            "decisionMetadata": {},
+            "inputDelivery": {"mode": "inline", "input": {}},
+            "constraints": {},
+        }
+        registered = h.call(
+            {
+                "operation": "register",
+                "contentId": artifact,
+                "privateValue": json.dumps(value),
+                "classification": "internal",
+                "contentClass": "input",
+                "allowControl": True,
+                "deleteBy": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+            }
+        )
+        assert registered.get("readable") is True, registered
+        for identifier in (goal, other):
+            request = {"operation": "plan", "goalId": identifier}
+            planned = h.call(request)
+            assert "planId" in planned, planned
+        prepare = {"operation": "prepare_step", "stepId": "only", "artifactId": artifact}
+        session = h.call(prepare | {"goalId": goal})
+        assert session.get("stepId") == "only", session
+        kept = reclaimed()
+        assert kept[goal] == ["plan_step_prepare"] and len(kept[other]) == 1
+        # The held step still counts, and its exact retry still finds it.
+        assert h.call(prepare | {"goalId": goal}) == session
+        assert "error" in h.call(prepare | {"goalId": other})
+
+        release = {"operation": "abandon_step", **session}
+        assert h.call(release) == {"released": True}
+        assert reclaimed()[goal] == ["plan_step_abandon"]
+        assert h.call(release) == {"released": True}
+        held = h.call(prepare | {"goalId": other})
+        assert held.get("stepId") == "only", held
+
+        assert submit(newcomer) == {"error": "rate_limited", "status": 429}
+        revision = h.call({"operation": "goal_read", "goalId": goal})["revision"]
+        suspend = {
+            "commandId": str(uuid4()),
+            "goalId": goal,
+            "expectedRevision": revision,
+            "command": "suspend",
+        }
+        changed = {"operation": "goal_change", "goalId": goal, "body": suspend}
+        assert h.call(changed)["lifecycle"] == "suspended"
+        assert reclaimed()[goal] == ["goal_change"]
+        assert h.call(changed)["lifecycle"] == "suspended"
+        assert submit(newcomer)["lifecycle"] == "active"
+
+
 def test_standing_renewal_reuses_the_original_interval_after_publication() -> None:
     with _harness(
         "standing_renewal_accounting", custody_bytes=67108864, capture_accounting=True
@@ -474,7 +578,8 @@ def test_standing_renewal_reuses_the_original_interval_after_publication() -> No
 
 def test_mandatory_goal_expiry_commits_when_the_relay_cannot_fit() -> None:
     with _harness("accounting_full_relay", custody_bytes=67108864, capture_accounting=True) as h:
-        deadline = datetime.now(UTC) + timedelta(seconds=20)
+        # Setup alone can take 19 s, and submission refuses a deadline in the past.
+        deadline = datetime.now(UTC) + timedelta(seconds=40)
         first_goal = _setup(h, deadline=deadline.isoformat().replace("+00:00", "Z"))
         with h.operator.begin() as connection:
             connection.execute(

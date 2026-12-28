@@ -176,3 +176,6 @@ confirms each family's custody publication path in its matrix.
 - 2026-12-28: WP2a enables reclaim for the storage and publisher totals (schema
   85). Goal, capacity and allocation relays still refuse. The matrix section
   "WP2a storage totals as built" lists the differences from the design.
+- 2026-12-28: WP2b enables reclaim for goal, capacity and allocation limit relays
+  (schema 87). The latest relay of a finished goal stays, so criterion "one small
+  marker per closed item" is still open for goals.

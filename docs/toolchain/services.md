@@ -582,16 +582,17 @@ its own migration and tests.
   one tombstone replaces all its relays. A row with a gap or an unpublished
   relay keeps every relay. A repeated message still gets its first receipt, and
   no change can follow a tombstone.
-- **Accounting relays** (migration `0085_accounting_reclaim`): only the shared
-  storage total and the total of each publisher. A published relay with a later
-  published one may go; the latest one always stays, and no tombstone exists.
+- **Accounting relays** (migrations `0085_accounting_reclaim` and
+  `0087_goal_reclaim`): storage and publisher totals, work capacity, goals and
+  allocation limits. A published relay with a later published one for the same
+  subject may go; the latest one always stays, and no tombstone exists. A goal
+  goes from its oldest relay up, so a guard never sees half of a pair.
   A relay stays while an action change or an open retention refund names it, or
   while its total has a gap or an earlier unpublished relay. Fewer than 32
   such relays (1 MiB) wait, because each reclaim adds one relay of its own and
   can make a concurrent request try again. A reader that
   needs a deleted relay reads the exact committed change from the custodian, and
-  is refused when the custodian doesn't answer. Goal, capacity and allocation
-  relays are never deleted.
+  is refused when the custodian doesn't answer.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -617,6 +618,7 @@ schema 85 uses `control-v85`, both with the same tables.
 
 Schema 86 (`0086_checkpoint_limits`) needs no new role. Call `grant_runtime` after
 the migration. Control archives then use table set `control-v86`.
+Schema 87 (`0087_goal_reclaim`) uses `control-v87` with the same tables.
 
 ## Provision, migrate and bootstrap
 

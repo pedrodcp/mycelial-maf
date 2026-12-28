@@ -115,8 +115,9 @@ def test_accounting_reclaim_keeps_heads_and_exact_proof(source: Source) -> None:
         WHERE change_id=CAST(:key AS uuid)
         """,
         """
-        UPDATE control.recovery_accounting_changes SET family='goals'
-        WHERE change_id=CAST(:key AS uuid)
+        UPDATE control.recovery_accounting_changes c SET family='goals'
+        FROM control.recovery_accounting_changes k WHERE k.change_id=CAST(:key AS uuid)
+            AND c.family=k.family AND c.subject=k.subject
         """,
         """
         UPDATE control.recovery_accounting_changes c SET terminal_receipt=NULL
@@ -129,7 +130,7 @@ def test_accounting_reclaim_keeps_heads_and_exact_proof(source: Source) -> None:
             AND c.family=k.family AND c.subject=k.subject AND c.ordinal<k.ordinal
         """,
     ],
-    ids=["retention", "action", "gap", "goal", "later-unpublished", "earlier-unpublished"],
+    ids=["retention", "action", "gap", "goal-order", "later-unpublished", "earlier-unpublished"],
 )
 def test_the_database_keeps_a_named_accounting_relay(source: Source, pin: str) -> None:
     """The delete step checks each pin itself; the same relay may go without the pin."""
