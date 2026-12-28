@@ -62,6 +62,7 @@ from mycelial.services.recovery_delivery_changes import (
     PreparedDelivery,
 )
 from mycelial.services.settings import ServiceFault
+from mycelial.services.store import PUBLISHER_CONTROL_LIMIT
 from mycelial.services.work import WorkStore
 
 INSTANCE = str(uuid4())
@@ -253,6 +254,7 @@ class _Database:
     bodies: dict[UUID, dict[str, Any]] = field(default_factory=dict)
     usage: int = 0
     publishers: dict[UUID, int] = field(default_factory=dict)
+    publisher_bytes: dict[UUID, int] = field(default_factory=dict)
     sequence: int = 0
     requests: set[tuple[UUID, UUID]] = field(default_factory=set)
     tasks: set[tuple[UUID, UUID]] = field(default_factory=set)
@@ -349,6 +351,9 @@ class _Database:
                 ):
                     return _Result(1)
             return _Result()
+        if sql.startswith("SELECT 1 FROM control.publication_usage"):
+            used = self.publisher_bytes.get(values["principal"], 0)
+            return _Result(1 if used + values["relay"] > values["limit"] else None)
         if sql.startswith("SELECT EXISTS(SELECT FROM control.recovery_delivery_changes"):
             return _Result(any(r.row == values["id"] for r in self.capture.relays.values()))
         if sql.startswith("UPDATE control.delivery_usage SET receipt_sequence"):
@@ -646,6 +651,27 @@ def _pending_release(events: _Harness, receipt_id: UUID) -> None:
     )
     release = _Relay(head.plan, receipt_id, after, published=False)
     events.capture.relays[delivery_change_key(receipt_id, "event_ingested")] = release
+
+
+@pytest.mark.parametrize("cause", ["queue", "budget", "release"])
+def test_v1_refused_receipt_never_charges(
+    events: _Harness, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    """A charge reserves in custody and a rollback keeps it, so a refusal comes first."""
+    identity = _identity()
+    first = UUID(events.delivery.receive_event(identity, _event())["receiptId"])
+    if cause == "queue":
+        events.database.publishers[identity.principal_id] = 1000
+    elif cause == "budget":
+        events.database.publisher_bytes[identity.principal_id] = PUBLISHER_CONTROL_LIMIT
+    else:
+        _pending_release(events, first)
+    charges: list[Any] = []
+    monkeypatch.setattr(delivery_module, "charge", lambda *args, **kwargs: charges.append(args))
+    code = "journal_capture_pending" if cause == "release" else "rate_limited"
+    with pytest.raises(ServiceFault, match=f"^{code}$"):
+        events.delivery.receive_event(identity, _event("another-event"))
+    assert charges == []
 
 
 def test_v1_new_slot_waits_for_the_publishers_release_terminal(events: _Harness) -> None:
