@@ -258,6 +258,9 @@ Issues.
 Use only synthetic data in examples and tests, and keep secrets out of commits,
 command arguments and logs.
 
+To report a security problem, follow the [security page](SECURITY.md). Do not post it
+in public.
+
 ## Background
 
 The concept builds on *Multi-agent Systems Approach to Industry 4.0: Enabling
