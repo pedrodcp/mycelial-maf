@@ -74,6 +74,9 @@ the approved design stricter or safer; none changes an approved point.
   `storage_usage`, which PostgreSQL needs for the storage lock.
 - **An existing database needs the role first**, because the migrator can't
   create roles: `operator.provision_relay_reclaim_role`.
+- **The migrator is a member of the reclaim role**, so that family migrations can
+  replace its functions. The restore role check (`restore_quarantine._role`)
+  accepts exactly this membership for the database owner and refuses any other.
 
 For the family packages: a peer publisher must exist in `control.principals`
 (`publication_usage` has a foreign key). Use `store.charge_relay` in place of

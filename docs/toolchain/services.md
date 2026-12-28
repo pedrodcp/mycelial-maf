@@ -588,7 +588,9 @@ schema 82**, call `mycelial.services.operator.provision_relay_reclaim_role(opera
 migrator)` once with the cluster operator's settings. Without the role the
 migration stops with `relay_reclaim_role_required` and changes nothing. After the
 migration, call `grant_runtime` as usual. `provision_database` creates the role
-for a new database. Control archives use table set `control-v82`.
+for a new database. The migrator is a member of this one role. The restore check
+accepts exactly that membership for the database owner and refuses any other.
+Control archives use table set `control-v82`.
 
 ## Provision, migrate and bootstrap
 

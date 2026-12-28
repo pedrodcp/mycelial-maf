@@ -16,6 +16,7 @@ from sqlalchemy.exc import DBAPIError
 
 from mycelial.services.database import create_pool, migrate
 from mycelial.services.operator import provision_database, provision_relay_reclaim_role
+from mycelial.services.restore_quarantine import _role
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import RELAY_RECLAIM_PRIVILEGE_PROBE
 from tools.identity_fixture import write_private
@@ -499,6 +500,56 @@ def test_reclaim_runs_when_storage_or_the_row_cap_is_full(stand_in: Source) -> N
             ).scalar_one()
             added = limit + RELAY - prior + (2 * 1048576 if total > limit else 0)
             connection.execute(adjust, {"amount": -added})
+
+
+def test_restore_accepts_only_the_owners_exact_reclaim_membership(source: Source) -> None:
+    """The restore role check admits this one NOLOGIN role and still refuses the rest."""
+    owner = f"{source.settings.database.name}_relay_reclaim"
+    migrator = source.settings.database.role.replace("runtime_", "migrator_")
+    expected = source.settings.database.model_copy(update={"role": migrator})
+
+    def accepted() -> bool:
+        try:
+            with source.operator.begin() as connection:
+                _role(connection, expected, owner=True)
+        except ServiceFault as error:
+            assert error.code == "unsafe_restore_database_role"
+            return False
+        return True
+
+    assert accepted()
+    with source.runtime.begin() as connection:
+        _role(connection, source.settings.database, owner=False)
+    for change, undo in (
+        (f"GRANT pg_write_all_data TO {migrator}", f"REVOKE pg_write_all_data FROM {migrator}"),
+        (f"GRANT pg_write_all_data TO {owner}", f"REVOKE pg_write_all_data FROM {owner}"),
+        (f"ALTER ROLE {owner} LOGIN", f"ALTER ROLE {owner} NOLOGIN"),
+        (
+            f"GRANT {owner} TO {migrator} WITH ADMIN TRUE",
+            f"REVOKE ADMIN OPTION FOR {owner} FROM {migrator}",
+        ),
+    ):
+        with source.database.connect() as administrator:
+            administrator.execute(change)
+        try:
+            assert not accepted(), change
+        finally:
+            with source.database.connect() as administrator:
+                administrator.execute(undo)
+        assert accepted(), undo
+    # The reader and runtime side gets no exception at all.
+    runtime = source.settings.database.role
+    with source.database.connect() as administrator:
+        administrator.execute(f"GRANT {owner} TO {runtime}")
+    try:
+        with (
+            pytest.raises(ServiceFault, match="unsafe_restore_database_role"),
+            source.runtime.begin() as connection,
+        ):
+            _role(connection, source.settings.database, owner=False)
+    finally:
+        with source.database.connect() as administrator:
+            administrator.execute(f"REVOKE {owner} FROM {runtime}")
 
 
 def test_existing_database_needs_the_operator_role_first(source: Source) -> None:
