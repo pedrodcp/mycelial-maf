@@ -10,6 +10,7 @@ import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -156,6 +157,15 @@ def test_membership_suspension_has_independent_evidence_before_acknowledgement()
         journal.close()
 
 
+def _membership_commits(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Leave out the first retention bounds, which have the deletion scope."""
+    return [
+        entry["record"]
+        for entry in records
+        if entry["record"]["phase"] == "commit" and entry["record"]["scopes"] == ["revocation"]
+    ]
+
+
 @pytest.mark.parametrize(
     "fault",
     [
@@ -183,7 +193,7 @@ def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["fencing", "revocation"]
+            producer["scopes"] = ["deletion", "fencing", "revocation"]
         journal.replace_registry(registry)
         journal.start_custodian()
         source = RecoveryNetworkDatabase.start()
@@ -235,7 +245,7 @@ def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
                             before = read_record_page(journal, after_sequence=0, limit=64)[
                                 "records"
                             ]
-                            assert not any(r["record"]["phase"] == "commit" for r in before)
+                            assert not _membership_commits(before)
                             journal.stop_custodian()
                         finally:
                             (gate / "commit-release").touch()
@@ -248,7 +258,7 @@ def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
                     journal, source_volume, {**request, "interruptAfterTerminal": True}
                 ) == {"interruptedAfterTerminal": True}
                 before = read_record_page(journal, after_sequence=0, limit=64)["records"]
-                assert len([r for r in before if r["record"]["phase"] == "commit"]) == 1
+                assert len(_membership_commits(before)) == 1
 
             query = {
                 "operation": "status",
@@ -290,7 +300,7 @@ def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
                         assert changed.get("state") == state, changed
                         assert changed["revision"] == revision + 1
                     retained = read_record_page(journal, after_sequence=0, limit=64)["records"]
-                    terminals = [r["record"] for r in retained if r["record"]["phase"] == "commit"]
+                    terminals = _membership_commits(retained)
                     assert [r["data"]["afterRevision"] for r in terminals] == [3, 4]
                     checkpoint = journal.sdk(
                         "checkpoint", role="reader", challenge=secrets.token_hex(32)
@@ -344,7 +354,7 @@ def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
                 {"agentId": source.agent_id, "state": "approved", "revision": 2}
             ]
             records = read_record_page(journal, after_sequence=0, limit=64)["records"]
-            assert len([r for r in records if r["record"]["phase"] == "commit"]) == 1
+            assert len(_membership_commits(records)) == 1
             if fault == "lost-marker":
                 assert records == before
             suspended = membership_call(
@@ -391,7 +401,7 @@ def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
             assert removed["state"] == "removed" and removed["revision"] == 4
             assert membership_call(journal, source_volume, request) == approved
             final = read_record_page(journal, after_sequence=0, limit=64)["records"]
-            assert len([r for r in final if r["record"]["phase"] == "commit"]) == 3
+            assert len(_membership_commits(final)) == 3
             assert read_restore_prefix(journal)["records"] == final
     finally:
         if source is not None:

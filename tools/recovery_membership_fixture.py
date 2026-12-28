@@ -36,6 +36,9 @@ if (value.get('gateCommit') or value.get('interruptAfterTerminal')
     from mycelial.services.recovery_journal import JournalClient
     actual_commit=JournalClient.commit_intent
     def controlled_commit(client,receipt,capsule):
+        # Commit the first bounds of private values, unless the test selects them.
+        if capsule.kind=='first_retention_bound' and value.get('terminalKind')!=capsule.kind:
+            return actual_commit(client,receipt,capsule)
         if value.get('interruptBeforeTerminal'):
             print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
             os._exit(8)
@@ -64,6 +67,12 @@ try:
     elif operation=='publishMembershipOnly':
         from mycelial.services.recovery_membership import MembershipCapture
         result={'published':MembershipCapture(network.store).publish_one_pending()}
+    elif operation=='reclaimMembership':
+        from mycelial.services import recovery_membership as membership
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        membership.MIN_RECLAIM_RELAYS=1
+        RelayReclaimer(network.store,[membership.MembershipRelays(network.store)]).reclaim_due()
+        result={'reclaimed':True}
     elif operation=='verifyMembership':
         from mycelial.services.recovery_membership import require_membership_publication
         with pools.ordinary.begin() as connection:

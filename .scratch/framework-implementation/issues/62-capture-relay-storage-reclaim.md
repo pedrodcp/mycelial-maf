@@ -188,3 +188,7 @@ confirms each family's custody publication path in its matrix.
   head of a job (schema 90).
 - 2026-12-28: WP4b enables reclaim for old channel generations of a worker job
   (schema 91). Launch, checkpoint and stop relays stay.
+- 2026-12-28: WP5a enables reclaim for authority and coordinator fence relays
+  (schema 92). A relay that blocks or revokes stays, and so does the latest one.
+- 2026-12-28: WP5b enables reclaim for old membership approvals of a network
+  (schema 93). A suspension, a removal and the latest relay stay.

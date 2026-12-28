@@ -38,11 +38,15 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
 MAX_CHANGES = 4096
 RELAY_BYTES = 16384
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 512 KiB is held.
+MIN_RECLAIM_RELAYS = 32
 MANAGEMENT_SCOPE = "network:membership:admin"
 
 
@@ -196,6 +200,36 @@ def _load(connection: Connection, profile: _Profile, actor: UUID, command: UUID)
     return _saved(profile, row)
 
 
+def _transaction(profile: _Profile, actor: str, command: str) -> str:
+    value = profile.value
+    return membership_change_transaction_id(
+        value.authorityRef,
+        value.streamId,
+        value.epoch,
+        value.serviceId,
+        value.keyId,
+        actor,
+        command,
+    )
+
+
+def _require_reclaimed(profile: _Profile, actor: UUID, command: UUID) -> None:
+    """Accept a committed command without its relay only if custody published it.
+
+    A reclaim deletes only a published relay. A command from before enrollment
+    never had one, so custody doesn't know its transaction.
+    """
+    try:
+        with JournalClient(profile.path) as client:
+            retained = client.read_transaction(_transaction(profile, str(actor), str(command)))
+    except ServiceFault as error:
+        if error.code == "journal_not_found":
+            raise ServiceFault("membership_capture_unavailable", 409) from None
+        raise
+    if retained.state != "committed" or retained.terminalReceipt is None:
+        raise ServiceFault("membership_capture_unavailable", 409)
+
+
 def _saved(profile: _Profile, row: Row[Any]) -> _Saved:
     """Authenticate one bounded relay selected by a fixed source-owned query."""
     try:
@@ -221,16 +255,7 @@ def _saved(profile: _Profile, row: Row[Any]) -> _Saved:
         or intent.streamId != value.streamId
         or intent.epoch != value.epoch
         or intent.bindingSha256 != cap.transition_binding()
-        or intent.transactionId
-        != membership_change_transaction_id(
-            value.authorityRef,
-            value.streamId,
-            value.epoch,
-            value.serviceId,
-            value.keyId,
-            cap.actorPrincipalId,
-            cap.commandId,
-        )
+        or intent.transactionId != _transaction(profile, cap.actorPrincipalId, cap.commandId)
     ):
         raise ServiceFault("journal_capture_pending")
     if terminal is not None and (
@@ -417,7 +442,9 @@ class MembershipCapture:
             elif command is not None:
                 if command.body_sha256 != _ledger_binding(self.store, body):
                     raise ServiceFault("conflict", 409)
-                raise ServiceFault("membership_capture_unavailable", 409)
+                if body["state"] != "approved":
+                    # A reclaim never deletes a relay that restricts a member.
+                    raise ServiceFault("membership_capture_unavailable", 409)
             else:
                 plan = self._plan(connection, identity, body, profile)
                 if (
@@ -448,17 +475,14 @@ class MembershipCapture:
                 self._publish(existing)
             # CommandLedger will reauthenticate and recheck private-history age.
             return None
+        if command is not None:
+            _require_reclaimed(profile, identity.principal_id, UUID(body["commandId"]))
+            return None
         with JournalClient(profile.path) as client:
             intent = client.reserve_intent(
                 IntentRequest(
-                    transactionId=membership_change_transaction_id(
-                        profile.value.authorityRef,
-                        profile.value.streamId,
-                        profile.value.epoch,
-                        profile.value.serviceId,
-                        profile.value.keyId,
-                        str(identity.principal_id),
-                        body["commandId"],
+                    transactionId=_transaction(
+                        profile, str(identity.principal_id), body["commandId"]
                     ),
                     bindingSha256=plan.transition_binding(),
                     scopes=["revocation"],
@@ -598,7 +622,11 @@ class MembershipCapture:
                 UUID(cap.actorPrincipalId),
                 UUID(cap.commandId),
             )
-            if current is None or current.capsule != cap or current.intent != saved.intent:
+            if current is None:
+                # Another publisher stored this terminal first, a later change
+                # replaced it, and a reclaim deleted it. Custody just confirmed it.
+                return
+            if current.capsule != cap or current.intent != saved.intent:
                 raise ServiceFault("journal_capture_pending")
             self._assert_committed(connection, current)
             if current.terminal is not None:
@@ -625,16 +653,15 @@ class MembershipCapture:
             self._authorize(connection, identity)
             if not require_membership_profile(self.store, connection):
                 return
-            saved = _load(
-                connection,
-                _profile(self.store, connection),
-                identity.principal_id,
-                UUID(body["commandId"]),
-            )
-            if saved is None or saved.capsule.commandBodySha256 != _hash(body):
-                raise ServiceFault("journal_capture_pending")
-            self._assert_committed(connection, saved)
-        if saved.terminal is None:
+            profile = _profile(self.store, connection)
+            saved = _load(connection, profile, identity.principal_id, UUID(body["commandId"]))
+            if saved is not None:
+                if saved.capsule.commandBodySha256 != _hash(body):
+                    raise ServiceFault("journal_capture_pending")
+                self._assert_committed(connection, saved)
+        if saved is None:
+            _require_reclaimed(profile, identity.principal_id, UUID(body["commandId"]))
+        elif saved.terminal is None:
             self._publish(saved)
 
     def publish_one_pending(self) -> bool:
@@ -659,3 +686,61 @@ class MembershipCapture:
             self._assert_committed(connection, saved)
         self._publish(saved)
         return True
+
+
+class MembershipRelays:
+    """Offer superseded approval relays to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "membership"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published approvals that a later published change replaced.
+
+        A relay that suspends or removes a member always stays, and so does the
+        latest relay of each member. A revision belongs to one member, so
+        ``after`` is a position in a fixed order. A page below
+        ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if self._store.settings.kind != "network" or not require_membership_profile(
+            self._store, connection
+        ):
+            return RelayPage(Path(), (), None)
+        profile = _profile(self._store, connection)
+        rows = connection.execute(
+            text("""
+                SELECT agent_id,after_revision,actor_id,command_id,event_id,capsule,
+                    intent_receipt,terminal_receipt
+                FROM control.recovery_membership_changes c
+                WHERE c.terminal_receipt IS NOT NULL
+                    AND c.capsule->>'afterState'='approved'
+                    AND EXISTS(SELECT FROM control.recovery_membership_changes n
+                        WHERE n.agent_id=c.agent_id AND n.after_revision>c.after_revision
+                            AND n.terminal_receipt IS NOT NULL)
+                    AND NOT EXISTS(SELECT FROM control.recovery_membership_changes p
+                        WHERE p.agent_id=c.agent_id AND p.after_revision<c.after_revision
+                            AND p.terminal_receipt IS NULL)
+                    AND EXISTS(SELECT FROM control.memberships o
+                        WHERE o.agent_id=c.agent_id AND o.revision>c.after_revision)
+                ORDER BY c.agent_id,c.after_revision OFFSET :after LIMIT :limit
+            """),
+            {"after": after, "limit": limit},
+        ).all()
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for place, row in enumerate(rows, start=after + 1):
+            saved = _saved(profile, row)
+            if saved.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            candidates.append(
+                RelayCandidate(
+                    row.event_id, place, saved.intent.transactionId, saved.terminal, RELAY_BYTES
+                )
+            )
+        return RelayPage(
+            profile.path, tuple(candidates), after + limit if len(rows) == limit else None
+        )

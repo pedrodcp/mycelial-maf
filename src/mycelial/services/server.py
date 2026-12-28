@@ -693,7 +693,8 @@ def serve(settings: ServiceSettings) -> None:
                 store.relays
                 if settings.recovery_accounting_journal_profile
                 or settings.recovery_action_journal_profile
-                or (settings.kind == "agent" and settings.recovery_journal_profile)
+                or settings.recovery_authority_journal_profile
+                or settings.recovery_journal_profile
                 else None,
             )
         )
