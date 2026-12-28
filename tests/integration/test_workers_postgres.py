@@ -377,9 +377,18 @@ def worker_destination(tmp_path: Path) -> Iterator[EffectLedger]:
         yield destination
 
 
+# Each case needs its own source database. A source that turns custody on after use has
+# older records without a first proof. When one of them expires, it keeps a permanent
+# capture gap and correctly refuses all new work.
 @pytest.mark.parametrize(
-    "work_environment",
-    [60, {"acceptance": 60, "candidates": 3, "outstanding": 1, "capture_root": True}],
+    "authority_environment,work_environment",
+    [
+        ("worker-action", 60),
+        (
+            "worker-action-captured",
+            {"acceptance": 60, "candidates": 3, "outstanding": 1, "capture_root": True},
+        ),
+    ],
     indirect=True,
 )
 def test_worker_action_uses_durable_broker_with_current_session(
@@ -464,7 +473,7 @@ def test_worker_action_uses_durable_broker_with_current_session(
     allocation = UUID(message["payload"]["requestUnitRef"]["allocationId"])
     if e.recovery_journal is not None:
         assert "error" not in reconcile_root_allocation(e, allocation)
-    input_message, input_permission = input_with_disclosure(e, e.client.task(task_id), patient=True)
+    input_message, input_permission = input_with_disclosure(e, e.client.task(task_id))
     e.client.deliver(input_message, disclosure_receipt=input_permission)
     fixture.docker("stop", "--time", "1", e.container)
     with worker_harness(

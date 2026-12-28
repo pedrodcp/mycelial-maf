@@ -230,11 +230,18 @@ def test_received_relays_go_only_after_their_content_is_removed(
         wait = (due - datetime.now(UTC)).total_seconds() + 1
         assert wait < 240
         time.sleep(max(0.0, wait))
+        # A poll deletes the expired content first. It then refuses to report success
+        # while the proof of any removal is open, also one of the running service. Only
+        # the separate publication closes that proof.
+        polled = received_call(journal, e.container, files, {"operation": "poll"})
+        assert polled.get("error") in {None, "journal_capture_pending"}, polled
+        until = time.monotonic() + 30
+        while (
+            published := received_call(journal, e.container, files, {"operation": "publish"})
+        ) != {"pending": False}:
+            assert time.monotonic() < until, published
         polled = received_call(journal, e.container, files, {"operation": "poll"})
         assert "error" not in polled, polled
-        assert received_call(journal, e.container, files, {"operation": "publish"}) == {
-            "pending": False
-        }
         assert received_call(journal, e.container, files, reclaim) == {"reclaimed": True}
         assert relays() == (0, 0)
         assert "error" in received_call(journal, e.container, files, request)

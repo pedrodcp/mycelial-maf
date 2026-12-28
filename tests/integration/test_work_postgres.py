@@ -1214,11 +1214,7 @@ def test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input
 
 
 def input_with_disclosure(
-    e: WorkEnvironment,
-    task: dict[str, Any],
-    *,
-    value: dict[str, Any] | None = None,
-    patient: bool = False,
+    e: WorkEnvironment, task: dict[str, Any], *, value: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], UUID]:
     base = e.disclosure.case[0]
     delivery: dict[str, Any] = {
@@ -1254,10 +1250,7 @@ def input_with_disclosure(
         "deleteBy": delete_by,
         "completeBy": terms["inputDueBy"],
     }
-    if patient:
-        record = wait_available(lambda: e.source.request(request))
-    else:
-        record = e.source.request(request)
+    record = e.source.request(request)
     binding = {key: value for key, value in request.items() if key != "originRef"}
     binding["originRefs"] = [origin]
     receipt = e.preflight.offer(
