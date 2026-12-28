@@ -125,7 +125,7 @@ def test_observed_receipt_retry_preserves_effect_and_clock_after_real_fault(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         request, ca_pem = _action_request(e, lifetime_seconds=30)
@@ -351,7 +351,7 @@ def test_legacy_receipt_cannot_commit_after_concurrent_source_enrollment(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         journal.stop_custodian()

@@ -161,6 +161,24 @@ from the design:
   attempt doesn't repeat it.
 - **Fewer than 32 such relays wait**, as for accounting.
 
+## WP3b actions as built (2026-12-28)
+
+Migration `0089_action_reclaim` enables the `action_change` kind: approvals,
+configuration claims, disclosure decisions, disclosure sends and work attempts.
+A published relay goes when a later published relay for the same subject exists.
+Points that differ from the design:
+
+- **A relay that its owning row names stays.** Claims and attempts read their
+  relay by the key in the row, so the latest relay is not enough. The database
+  checks the key in each owning table.
+- **Broker action relays all stay.** The broker reads each one by a fixed key. A
+  relay without its marker in the row must refuse the action, and an absent relay
+  would look like an action from before capture.
+- **The latest relay stays after the owner ends (3.3).** There is no tombstone.
+- **One overflowed gap list stops this kind**, because nobody can then say which
+  subject has the gap.
+- Each deleted relay also frees the accounting relay that it named (32 KiB).
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

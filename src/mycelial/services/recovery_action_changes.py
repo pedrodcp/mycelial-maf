@@ -39,6 +39,7 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE, bind_quota_owner
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -47,6 +48,35 @@ if TYPE_CHECKING:
 ACTION_PUBLICATIONS = "mycelial_action_publications"
 MAX_ACTION_RELAYS = 4096
 RELAY_BYTES = 16384
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 512 KiB is held, plus the accounting relays it names.
+MIN_RECLAIM_RELAYS = 32
+# The rule of ``control.reclaim_relay_rows``: a relay goes only when a later
+# published one replaced it and no owning row still asks for it by its key.
+_SUPERSEDED = """
+    c.family<>'broker_actions' AND c.terminal_receipt IS NOT NULL
+    AND NOT (SELECT gap_overflow FROM control.recovery_action_change_health)
+    AND EXISTS(SELECT FROM control.recovery_action_changes n
+        WHERE n.family=c.family AND n.subject=c.subject
+            AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL)
+    AND NOT EXISTS(SELECT FROM control.recovery_action_changes p
+        WHERE p.family=c.family AND p.subject=c.subject
+            AND p.ordinal<c.ordinal AND p.terminal_receipt IS NULL)
+    AND NOT EXISTS(SELECT FROM control.recovery_action_change_gaps g
+        WHERE g.family=c.family AND g.subject=c.subject)
+    AND NOT (c.family='approvals' AND EXISTS(SELECT FROM control.approvals o
+        WHERE o.approval_id=c.subject AND o.recovery_change_id=c.change_id))
+    AND NOT (c.family='configuration_claims' AND EXISTS(
+        SELECT FROM control.configuration_claims o
+        WHERE o.claim_id=c.subject AND o.recovery_action_change_id=c.change_id))
+    AND NOT (c.family='disclosure_decisions' AND EXISTS(
+        SELECT FROM control.disclosure_decisions o
+        WHERE o.disclosure_id=c.subject AND o.recovery_action_change_id=c.change_id))
+    AND NOT (c.family='disclosure_sends' AND EXISTS(SELECT FROM control.disclosure_sends o
+        WHERE o.action_id=c.subject AND o.recovery_action_change_id=c.change_id))
+    AND NOT (c.family='work_attempts' AND EXISTS(SELECT FROM control.work_attempts o
+        WHERE o.action_id=c.subject AND o.recovery_action_change_id=c.change_id))
+"""
 
 
 @dataclass
@@ -485,13 +515,19 @@ class ActionChanges:
                 {"key": change_id, "receipt": receipt.model_dump_json()},
             )
             stored = self._exact(connection, change_id)
-            if stored is None or stored[0] != profile or stored[1].terminal != receipt:
+            # Another publisher may have stored this terminal first, and a reclaim
+            # may then have deleted the relay. Only a published relay can go.
+            if stored is not None and (stored[0] != profile or stored[1].terminal != receipt):
                 raise ServiceFault("journal_capture_pending")
 
     def require_result(
         self, connection: Connection, change_id: UUID, after_sha256: str, *, expected: bool
     ) -> None:
-        """Verify a historical command result without renewing current authority."""
+        """Verify a historical command result without renewing current authority.
+
+        A result that its owner no longer names may have lost its relay to a
+        reclaim (ticket 62). That relay was published, and a later one replaced it.
+        """
         captured = self._exact(connection, change_id)
         if captured is None:
             if expected:
@@ -501,3 +537,58 @@ class ActionChanges:
         if relay.terminal is None or relay.capsule.afterSha256 != after_sha256:
             raise ServiceFault("journal_capture_pending")
         self._require_quota(connection, relay)
+
+
+class ActionRelays:
+    """Offer superseded action relays to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "action_change"
+
+    def __init__(self, changes: ActionChanges) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._changes = changes
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published relays that a later published relay replaced.
+
+        The latest relay of each owner stays, also after the owner ends, so
+        nothing seals. A relay that its owning row names stays, and so does each
+        broker action relay: its readers ask for a fixed key and refuse the
+        action when a relay exists without its marker. A page below
+        ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if not self._changes.active(connection):
+            return RelayPage(Path(), (), None)
+        profile = self._changes._profile(connection)
+        rows = (
+            connection.execute(
+                text(f"""
+                    SELECT change_id,ordinal,family,subject,profile_sha256,capsule,
+                        intent_receipt,terminal_receipt
+                    FROM control.recovery_action_changes c
+                    WHERE c.ordinal>:after AND {_SUPERSEDED}
+                    ORDER BY c.ordinal LIMIT :limit
+                """),  # noqa: S608 -- fixed module predicate only.
+                {"after": after, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for row in rows:
+            relay = self._changes._relay(profile, row)
+            if relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            candidates.append(
+                RelayCandidate(
+                    row["change_id"],
+                    row["ordinal"],
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES,
+                )
+            )
+        cursor = int(rows[-1]["ordinal"]) if len(rows) == limit else None
+        return RelayPage(profile.path, tuple(candidates), cursor)

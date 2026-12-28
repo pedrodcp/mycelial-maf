@@ -218,7 +218,7 @@ def test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         request, ca_pem = _action_request(e, lifetime_seconds=20)
@@ -385,7 +385,7 @@ def test_legacy_broker_cannot_claim_after_concurrent_source_enrollment(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         request, ca_pem = _action_request(e)
@@ -502,7 +502,7 @@ def test_action_publication_retry_preserves_uncertain_claim_without_sending(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         request, ca_pem = _action_request(e)

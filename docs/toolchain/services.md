@@ -598,6 +598,10 @@ its own migration and tests.
   same row may go. The latest relay of a row always stays, and so does the latest
   delegation relay of an attempt, which holds the provider revision. A row with a
   gap keeps every relay, and fewer than 32 such relays wait.
+- **Action relays** (migration `0089_action_reclaim`): approvals, configuration
+  claims, disclosures and work attempts. A published relay with a later published
+  one for the same subject may go, unless its owning row names it. The latest
+  relay always stays. Broker action relays are never deleted.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -624,7 +628,8 @@ schema 85 uses `control-v85`, both with the same tables.
 Schema 86 (`0086_checkpoint_limits`) needs no new role. Call `grant_runtime` after
 the migration. Control archives then use table set `control-v86`.
 Schema 87 (`0087_goal_reclaim`) uses `control-v87` with the same tables.
-Schema 88 (`0088_child_reclaim`) uses `control-v88`, also with the same tables.
+Schema 88 (`0088_child_reclaim`) uses `control-v88`, and schema 89
+(`0089_action_reclaim`) uses `control-v89`, both also with the same tables.
 
 ## Provision, migrate and bootstrap
 
