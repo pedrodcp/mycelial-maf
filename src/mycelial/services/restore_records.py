@@ -82,6 +82,7 @@ SUPPORTED_CATALOGS = {
     "0081_delivery_changes": "control-v81",
     "0082_relay_reclaim": "control-v82",
     "0083_delivery_reclaim": "control-v83",
+    "0085_accounting_reclaim": "control-v85",
 }
 _METADATA_COLUMNS = (
     "body_id",

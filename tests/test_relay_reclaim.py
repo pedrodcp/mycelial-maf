@@ -72,7 +72,7 @@ def _reclaimer(
     return RelayReclaimer(cast(Any, store), cast(Any, families))
 
 
-def test_schema_83_is_the_single_head_and_exports_no_reclaim_table() -> None:
+def test_schema_85_is_the_single_head_and_exports_no_reclaim_table() -> None:
     """The reclaim tables are known to the exporter and never exported."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
@@ -81,24 +81,31 @@ def test_schema_83_is_the_single_head_and_exports_no_reclaim_table() -> None:
         control_backup_v81,
         control_backup_v82,
         control_backup_v83,
+        control_backup_v85,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
-    from mycelial.services.migrations.versions import v0082_relay_reclaim, v0083_delivery_reclaim
+    from mycelial.services.migrations.versions import (
+        v0082_relay_reclaim,
+        v0083_delivery_reclaim,
+        v0085_accounting_reclaim,
+    )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
     config = Config()
     config.set_main_option("script_location", str(Path(database.__file__).with_name("migrations")))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0083_delivery_reclaim"]
+    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0085_accounting_reclaim"]
     for name, parent in (
+        ("0085_accounting_reclaim", "0083_delivery_reclaim"),
         ("0083_delivery_reclaim", "0082_relay_reclaim"),
         ("0082_relay_reclaim", "0081_delivery_changes"),
     ):
         revision = script.get_revision(name)
         assert revision is not None and revision.down_revision == parent
     assert SUPPORTED_CATALOGS["0082_relay_reclaim"] == "control-v82"
-    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS["0083_delivery_reclaim"] == "control-v83"
+    assert SUPPORTED_CATALOGS["0083_delivery_reclaim"] == "control-v83"
+    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS["0085_accounting_reclaim"] == "control-v85"
     added = set(control_backup_v82.SOURCE_COLUMNS) - set(control_backup_v81.SOURCE_COLUMNS)
     assert added == {
         "recovery_relay_charges",
@@ -109,7 +116,9 @@ def test_schema_83_is_the_single_head_and_exports_no_reclaim_table() -> None:
     assert control_backup_v82.TABLES == control_backup_v81.TABLES
     assert control_backup_v83.TABLES == control_backup_v82.TABLES
     assert control_backup_v83.SOURCE_COLUMNS == control_backup_v82.SOURCE_COLUMNS
-    for migration in (v0082_relay_reclaim, v0083_delivery_reclaim):
+    assert control_backup_v85.TABLES == control_backup_v83.TABLES
+    assert control_backup_v85.SOURCE_COLUMNS == control_backup_v83.SOURCE_COLUMNS
+    for migration in (v0082_relay_reclaim, v0083_delivery_reclaim, v0085_accounting_reclaim):
         with pytest.raises(RuntimeError):
             migration.downgrade()
 
@@ -276,4 +285,59 @@ def test_only_families_with_their_own_delete_code_are_registered() -> None:
     pools = SimpleNamespace(control=SimpleNamespace(), ordinary=SimpleNamespace())
     settings = SimpleNamespace(instance_id=str(INSTANCE))
     families = ControlStore(cast(Any, pools), cast(Any, settings)).relays.families
-    assert [family.kind for family in families] == ["delivery_change"]
+    assert [family.kind for family in families] == ["delivery_change", "accounting_change"]
+
+
+def test_a_few_superseded_accounting_relays_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each reclaim adds its own relay, so a short page offers nothing."""
+    from mycelial.services import recovery_accounting_changes as accounting
+
+    receipt = SimpleNamespace(transactionId="0" * 64)
+    relay = SimpleNamespace(terminal=receipt, intent=receipt)
+    capture = SimpleNamespace(
+        active=lambda _: True,
+        _profile=lambda _: SimpleNamespace(path=Path("/profile")),
+        _validate_relay=lambda *_: relay,
+    )
+    family = accounting.AccountingRelays(cast(Any, capture))
+
+    def page(count: int) -> RelayPage:
+        rows = [{"change_id": uuid4(), "ordinal": index + 1} for index in range(count)]
+        result = SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: rows))
+        connection = SimpleNamespace(execute=lambda *_: result)
+        return family.page(cast(Any, connection), 0, 64)
+
+    assert page(accounting.MIN_RECLAIM_RELAYS - 1).candidates == ()
+    enough = page(accounting.MIN_RECLAIM_RELAYS)
+    assert len(enough.candidates) == accounting.MIN_RECLAIM_RELAYS and enough.cursor is None
+    assert not any(item.seals for item in enough.candidates)
+    assert page(64).cursor == 64
+    monkeypatch.setattr(capture, "active", lambda _: False)
+    assert page(64).candidates == ()
+
+
+@pytest.mark.parametrize("family", ["accounting", "delivery"])
+def test_publish_accepts_a_reclaimed_relay_and_refuses_another_terminal(
+    monkeypatch: pytest.MonkeyPatch, family: str
+) -> None:
+    """Custody confirmed the change, so only a different stored terminal is a fault."""
+    from importlib import import_module
+
+    module = import_module(f"mycelial.services.recovery_{family}_changes")
+    capture_type = {"accounting": "AccountingCapture", "delivery": "DeliveryCapture"}[family]
+    receipt = SimpleNamespace(model_dump_json=lambda: "{}")
+    profile = SimpleNamespace(path=Path("/profile"))
+    client = SimpleNamespace(commit_intent=lambda *_: receipt)
+    monkeypatch.setattr(module, "JournalClient", lambda *_, **__: nullcontext(client))
+    connection = SimpleNamespace(execute=lambda *_: None)
+    pool = SimpleNamespace(begin=lambda: nullcontext(connection))
+    store = SimpleNamespace(pools=SimpleNamespace(control=pool))
+    capture = getattr(module, capture_type)(store)
+    pending = SimpleNamespace(terminal=None, intent=None, capsule=None)
+    stored: list[Any] = [None]
+    monkeypatch.setattr(capture, "_load_exact", lambda *_: (profile, pending))
+    monkeypatch.setattr(capture, "_load", lambda *_: stored[0])
+    capture.publish(uuid4())
+    stored[0] = (profile, SimpleNamespace(terminal=object()))
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        capture.publish(uuid4())

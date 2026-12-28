@@ -701,7 +701,8 @@ def serve(settings: ServiceSettings) -> None:
                 if settings.kind == "agent" and settings.recovery_journal_profile
                 else None,
                 store.relays
-                if settings.kind == "agent" and settings.recovery_journal_profile
+                if settings.recovery_accounting_journal_profile
+                or (settings.kind == "agent" and settings.recovery_journal_profile)
                 else None,
             )
         )

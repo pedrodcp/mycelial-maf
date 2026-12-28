@@ -162,7 +162,8 @@ def test_closed_rows_leave_one_tombstone_and_open_rows_keep_their_head() -> None
         assert _operations(h, waiting["receiptId"]) == ["receipt_recorded"]
         assert _operations(h, unsent) == ["send_claimed"]
         assert h.value("SELECT count(*) FROM control.recovery_relay_tombstones") == 2
-        # Six relays go; two tombstones and one accounting relay are added.
+        # Six relays go; two tombstones and one accounting relay are added. The
+        # few superseded accounting relays wait for a full batch.
         after = h.value("SELECT control_bytes FROM control.storage_usage")
         assert after == before - 6 * RELAY + 2 * TOMBSTONE + RELAY
 

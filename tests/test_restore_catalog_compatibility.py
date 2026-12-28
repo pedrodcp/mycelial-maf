@@ -210,6 +210,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0081_delivery_changes", "agent-control-v81"),
         ("0082_relay_reclaim", "agent-control-v82"),
         ("0083_delivery_reclaim", "agent-control-v83"),
+        ("0085_accounting_reclaim", "agent-control-v85"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)
@@ -228,6 +229,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0081_delivery_changes", "agent-control-v80"),
         ("0082_relay_reclaim", "agent-control-v81"),
         ("0083_delivery_reclaim", "agent-control-v82"),
+        ("0085_accounting_reclaim", "agent-control-v83"),
         ("9999_unknown_archive", "agent-control-v9999"),
     ):
         metadata, stream, _ = archive(schema, table_set)

@@ -1,9 +1,10 @@
-"""Drive the installed relay reclaimer with a stand-in family over real custody.
+"""Drive the installed relay reclaimer over real custody.
 
-No production family can reclaim yet. The stand-in deletes superseded ticket 44
-relays, so these cases prove the shared mechanism against PostgreSQL and the
-custodian. Its SQL is installed only in disposable fixture databases, by the
-migrator, in the way that a family's own migration does it.
+A stand-in family deletes superseded ticket 44 relays and also seals a
+publisher, which the real accounting family never does. So these cases prove the
+shared mechanism, tombstones included. Its SQL is installed only in disposable
+fixture databases, by the migrator, in the way that a family's own migration
+does it. ``reclaim_accounting`` runs the real accounting family instead.
 """
 
 from __future__ import annotations
@@ -23,10 +24,7 @@ BEGIN
     IF NOT control.is_relay_reclaim() THEN RAISE EXCEPTION 'immutable_accounting_relay'; END IF;
     RETURN OLD;
 END $$;
-DROP TRIGGER immutable_accounting_relay ON control.recovery_accounting_changes;
-CREATE TRIGGER immutable_accounting_relay BEFORE INSERT OR UPDATE
-    ON control.recovery_accounting_changes FOR EACH ROW
-    EXECUTE FUNCTION control.pin_accounting_change();
+DROP TRIGGER guard_accounting_reclaim ON control.recovery_accounting_changes;
 CREATE TRIGGER fixture_accounting_relay BEFORE DELETE
     ON control.recovery_accounting_changes FOR EACH ROW
     EXECUTE FUNCTION control.fixture_accounting_relay();
@@ -98,22 +96,26 @@ class StandIn:
         more = len(chosen) == limit
         return RelayPage(profile.path, tuple(chosen), chosen[-1].ordinal if more else None)
 
+def grow(count, publisher=None):
+    # One owner or peer change per transaction, each with one ledger row.
+    keys = []
+    for _ in range(count):
+        operation = uuid4()
+        keys.append(quota_change_id(operation, instance, 'storage', instance))
+        with pools.ordinary.begin() as connection:
+            connection.execute(text('SELECT 1 FROM control.storage_usage FOR UPDATE'))
+            bind_quota_owner(connection, operation)
+            charge_relay(connection, 'accounting_change', keys[-1], 32768,
+                publisher=UUID(publisher) if publisher else None)
+    return keys
+
 def interrupted(*_, **__):
     print(json.dumps({'interrupted': True}), flush=True)
     os._exit(8)
 
 try:
     if request['operation'] == 'grow':
-        # One owner or peer change per transaction, each with one ledger row.
-        for _ in range(request['count']):
-            operation = uuid4()
-            with pools.ordinary.begin() as connection:
-                connection.execute(text('SELECT 1 FROM control.storage_usage FOR UPDATE'))
-                bind_quota_owner(connection, operation)
-                publisher = request.get('publisher')
-                charge_relay(connection, 'accounting_change',
-                    quota_change_id(operation, instance, 'storage', instance), 32768,
-                    publisher=UUID(publisher) if publisher else None)
+        grow(request['count'], request.get('publisher'))
         result = {'grown': request['count']}
     elif request['operation'] == 'publish':
         store.accounting.publish_due()
@@ -128,6 +130,31 @@ try:
                 else accounting.accounting_change_transaction_id(value.authorityRef,
                     value.streamId, value.epoch, value.serviceId, value.keyId, str(key)))
         result = {'found': head is not None, 'facts': head.facts if head else None}
+    elif request['operation'] == 'reclaim_accounting':
+        RelayReclaimer(store, [accounting.AccountingRelays(store.accounting)]).reclaim_due()
+        result = {'reclaimed': True}
+    elif request['operation'] == 'late_publisher':
+        # Custody confirms a change, but its own publisher stops before SQL. Another
+        # publisher stores the terminal, and a reclaim then deletes the relay.
+        accounting.MIN_RECLAIM_RELAYS = 2
+        commit, seen = JournalClient.commit_intent, []
+        def slow(client, intent, capsule):
+            receipt = commit(client, intent, capsule)
+            if not seen:
+                seen.append(UUID(capsule.plan.changeId))
+                store.accounting.publish(seen[0])
+                grow(3)
+                RelayReclaimer(store, [accounting.AccountingRelays(store.accounting)]).reclaim_due()
+                with pools.ordinary.begin() as connection:
+                    seen.append(store.accounting.absent(connection, seen[0]))
+            return receipt
+        JournalClient.commit_intent = slow
+        grown = grow(1)
+        result = {'deleted': seen[1], 'same': grown[0] == seen[0]}
+    elif request['operation'] == 'require':
+        with pools.ordinary.begin() as connection:
+            store.accounting.require_change(connection, UUID(request['key']), required=True)
+        result = {'proven': True}
     else:
         fault = request.get('fault')
         if fault == 'after_reservation':
