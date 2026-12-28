@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 48
 Milestone: M5
-Updated: 2026-11-23
+Updated: 2026-12-28
 
 **What to build:** Capture relays hold control storage for the life of the
 agent, and no ticket reclaims it. The ticket 48 code review found this as a
@@ -125,7 +125,7 @@ confirms each family's custody publication path in its matrix.
 
 ## Acceptance criteria
 
-- [ ] Before any deletion code, show for every family in the Scope table that
+- [x] Before any deletion code, show for every family in the Scope table that
   restore and the control backups (ticket 30 `control-vNN`) never treat a
   local relay as the only proof of a change once custody holds its terminal.
   Record it in a matrix. If any family's restore or backup depends on its
@@ -164,3 +164,6 @@ confirms each family's custody publication path in its matrix.
 - 2026-11-23: Triaged with the user: publisher charge, deletion once custody
   holds the terminal, and formal blocker of 37, 38 and 39 (see Triage
   decisions). Status `ready-for-agent`; blocked by 48 only.
+- 2026-12-28: Phase A is done. The [reclaim matrix](../62-reclaim-matrix.md)
+  answers criterion 1, and the user approved its full design. Next: work package
+  WP0, then the family packages. No code exists yet.
