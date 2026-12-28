@@ -95,6 +95,18 @@ try:
                 {'id':UUID(value['allocationId'])}).rowcount
         print(json.dumps({'corrupted':changed==1}))
         raise SystemExit(0)
+    if value.get('operation')=='activate_limits':
+        from uuid import uuid4
+        from mycelial.policy import definition_reference
+        from mycelial.services.policy import PolicyStore
+        policies=PolicyStore(store)
+        policies.register(owner,rfc8785.dumps({'commandId':str(uuid4()),
+            'kind':'limits','body':value['limits']}))
+        policies.change(owner,rfc8785.dumps({'commandId':str(uuid4()),'kind':'limits',
+            'definitionRef':definition_reference(value['limits']),
+            'expectedRevision':value['expectedRevision'],'command':'activate'}))
+        print(json.dumps({'activated':True}))
+        raise SystemExit(0)
     if value.get('gated'):
         # Bound genuine fixture SQL gate waits, without mocking membership or custody.
         for pool in (pools.ordinary,pools.control):

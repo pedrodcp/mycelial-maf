@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import copy
-import inspect
 import os
 import platform
 import secrets
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -28,7 +27,11 @@ from mycelial.services.policy import PolicyStore
 from mycelial.services.recovery_baseline import capture_fenced_baseline
 from mycelial.services.recovery_journal import AuthorityRef, JournalCheckpoint
 from mycelial.services.settings import DatabaseSettings
-from tests.integration.test_goals_postgres import AllocationCase, allocation_case, request_binding
+from tests.integration.test_goals_postgres import (
+    AllocationCase,
+    prepare_allocation_case,
+    request_binding,
+)
 from tests.integration.test_live_authority import Environment
 from tests.integration.test_live_authority import environment as authority_environment
 from tools.identity_fixture import write_private
@@ -38,7 +41,7 @@ from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.restore_drill_fixture import RestoreDrillDatabase
-from tools.restore_overlay_fixture import overlay_client
+from tools.restore_overlay_fixture import RestoreOverlayClient, overlay_client
 from tools.restore_snapshot_fixture import (
     SnapshotArchive,
     create_snapshot_archive,
@@ -74,13 +77,27 @@ def recovery_case(
         e.fixture.operator_settings().model_copy(update={"name": exporter.name}), exporter
     )
     archive = create_snapshot_archive(e.agent_settings, exporter, tmp_path / "archive")
-    # Reuse the existing approved owner/peer SDK seam and its actual cleanup.
+    # Reuse the existing approved owner/peer SDK setup. Its host-side cancellation
+    # cannot publish for a source that these cases enroll in custody, so each case
+    # relies on its own disposable authority environment for cleanup.
     # The genuine network/token transport remains owned by the outer fixture.
-    factory = cast(
-        Callable[[Environment], Iterator[AllocationCase]], inspect.unwrap(allocation_case)
-    )
-    for case in factory(e):
-        yield case, archive, exporter
+    yield prepare_allocation_case(e), archive, exporter
+
+
+def _uncertainty(reader: RestoreOverlayClient) -> tuple[list[dict[str, Any]], int]:
+    """Return every unfinished accounting intent and the count of prepaid removals."""
+    items: list[dict[str, Any]] = []
+    page = reader.inspect_uncertainty()
+    items.extend(page["items"])
+    while page.get("nextCursor") is not None:
+        page = reader.inspect_uncertainty(cursor=page["nextCursor"])
+        items.extend(page["items"])
+    accounting = [
+        item
+        for item in items
+        if item["intent"]["record"]["data"].get("kind") != "record_removal_planned"
+    ]
+    return accounting, len(items) - len(accounting)
 
 
 def _safe_allocation(record: dict[str, Any]) -> dict[str, Any]:
@@ -310,34 +327,31 @@ def test_allocation_replay_preserves_spent_units_and_pending_reservations(
                         "name": "changed-accounting-restore-limits",
                         "transportRetries": 1,
                     }
-                    policies.register(
-                        owner,
-                        rfc8785.dumps(
-                            {
-                                "commandId": str(uuid4()),
-                                "kind": "limits",
-                                "body": changed_limits,
-                            }
-                        ),
-                    )
                     with e.operator.begin() as connection:
                         active_revision = connection.execute(
                             text(
                                 "SELECT revision FROM control.activation_slots WHERE slot='limits'"
                             )
                         ).scalar_one()
-                    policies.change(
-                        owner,
-                        rfc8785.dumps(
-                            {
-                                "commandId": str(uuid4()),
-                                "kind": "limits",
-                                "definitionRef": definition_reference(changed_limits),
-                                "expectedRevision": active_revision,
-                                "command": "activate",
-                            }
-                        ),
-                    )
+                    # Retained configuration needs the enrolled source's journal profile
+                    # and its deletion scope.
+                    registry = journal.read_registry()
+                    registry["registryRevision"] += 1
+                    for registration in registry["authorities"][0]["sources"]:
+                        if registration["serviceId"] == journal.producer_service_id:
+                            registration["scopes"] = ["accounting", "deletion", "fencing"]
+                    journal.replace_registry(registry)
+                    assert allocate_as_producer(
+                        journal,
+                        source_volume,
+                        network_volume,
+                        {
+                            **original_request,
+                            "operation": "activate_limits",
+                            "limits": changed_limits,
+                            "expectedRevision": active_revision,
+                        },
+                    ) == {"activated": True}
                 claim_request = {
                     **declined_request,
                     "operation": "claim",
@@ -362,9 +376,9 @@ def test_allocation_replay_preserves_spent_units_and_pending_reservations(
                         awaiting_claim["projectedAllocations"] == confirmed["projectedAllocations"]
                     )
                     with overlay_client(journal, restore, root, reader_only=True) as reader:
-                        claim_intents = reader.inspect_uncertainty()
-                    assert len(claim_intents["items"]) == 1
-                    first_claim = claim_intents["items"][0]["intent"]["record"]["data"]["claim"]
+                        claim_intents, _ = _uncertainty(reader)
+                    assert len(claim_intents) == 1
+                    first_claim = claim_intents[0]["intent"]["record"]["data"]["claim"]
                     assert first_claim["numericLimits"]["transportRetries"] == 1
                     assert set(first_claim["numericLimits"]) == set(LIMITS)
                     journal.restart_custodian()
@@ -462,9 +476,12 @@ def test_allocation_replay_preserves_spent_units_and_pending_reservations(
                             reader.inspect_snapshot()["projectedAllocations"]
                             == last_published["projectedAllocations"]
                         )
-                        pending = reader.inspect_uncertainty()
-                        assert len(pending["items"]) == 1
-                        assert pending["items"][0]["sourceOutcome"] == "unknown"
+                        pending, removals = _uncertainty(reader)
+                        assert len(pending) == 1
+                        assert pending[0]["sourceOutcome"] == "unknown"
+                        # Only the changed limits body and its two command results
+                        # are retained under the deletion scope.
+                        assert removals == (3 if changed_claim_limits else 0)
                         assert (
                             reader.inspect_uncertainty(cursor=old_cursor)["error"]
                             == "invalid_restore_cursor"
@@ -472,7 +489,10 @@ def test_allocation_replay_preserves_spent_units_and_pending_reservations(
                 projected = client.snapshot()
                 assert "error" not in projected, projected
                 report = projected["projectionStatus"]
-                assert report["deferredTransitions"] == 0 and report["unresolvedCount"] == 1
+                # Records created after the baseline have no body to restore, so their
+                # first bounds stay deferred.
+                assert report["deferredTransitions"] == removals
+                assert report["unresolvedCount"] == 1 + removals
                 assert (
                     report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
                 )
@@ -510,9 +530,9 @@ def test_allocation_replay_preserves_spent_units_and_pending_reservations(
                     reader.inspect_snapshot()["projectedAllocations"]
                     == projected["projectedAllocations"]
                 )
-                retained = reader.inspect_uncertainty()
-                assert retained["items"] == pending["items"]
-                intent = retained["items"][0]["intent"]["record"]
+                offline, _ = _uncertainty(reader)
+                assert offline == pending
+                intent = offline[0]["intent"]["record"]
                 assert intent["data"]["allocationPlan"]["allocationId"] == uncertain["allocationId"]
                 assert intent["data"]["allocationPlan"]["beforeRequestsUsed"] == 3
                 assert intent["data"]["allocationPlan"]["afterRequestsUsed"] == 4

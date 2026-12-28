@@ -9,6 +9,7 @@ import secrets
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -45,6 +46,28 @@ pytestmark = [
         reason="requires real TLS PostgreSQL source fencing and independent custody",
     ),
 ]
+
+
+def prepaid_removals(journal: RecoveryJournalFixture) -> set[str]:
+    """Identify the open removal intents that every retained record holds until deletion."""
+    records: list[dict[str, Any]] = []
+    while True:
+        page = read_record_page(
+            journal,
+            after_sequence=records[-1]["sequence"] if records else 0,
+            limit=64,
+        )["records"]
+        records.extend(item["record"] for item in page)
+        if len(page) < 64:
+            break
+    closed = {record["transactionId"] for record in records if record["phase"] != "intent"}
+    return {
+        record["transactionId"]
+        for record in records
+        if record["phase"] == "intent"
+        and record["data"].get("kind") == "record_removal_planned"
+        and record["transactionId"] not in closed
+    }
 
 
 def test_operator_fence_keeps_independent_baseline_after_source_loss(tmp_path: Path) -> None:
@@ -256,7 +279,10 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         checkpoint = JournalCheckpoint.model_validate(
             journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         )
-        assert checkpoint.unresolvedCount == 3
+        # The policy body and its two command results each hold a prepaid removal.
+        prepaid = prepaid_removals(journal)
+        assert len(prepaid) == 3
+        assert checkpoint.unresolvedCount == 3 + len(prepaid)
         journal.stop_custodian()
         runtime_pool = create_pool(settings.database, 1, control=False)
         with runtime_pool.connect() as original_writer:
@@ -480,13 +506,16 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         }
         latest = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert latest["headSequence"] > enrolled["headSequence"]
-        assert latest["unresolvedCount"] == 2
+        latest_prepaid = prepaid_removals(journal)
+        assert prepaid <= latest_prepaid
+        latest_unresolved = 2 + len(latest_prepaid)
+        assert latest["unresolvedCount"] == latest_unresolved
         source.destroy_database_volume()
         journal.restart_custodian()
         after_loss = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert after_loss["baselineHash"] == captured.file_sha256
         assert after_loss["headHash"] == latest["headHash"]
-        assert after_loss["unresolvedCount"] == 2
+        assert after_loss["unresolvedCount"] == latest_unresolved
         assert captured.path.stat().st_size > 1024
         captured.path.unlink()
         # Neither the source DB nor its operator staging copy is available.
@@ -521,19 +550,24 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert fetched["fileSha256"] == captured.file_sha256
         assert fetched["rows"] == captured.manifest.rows
         assert fetched["instances"] == instances
-        assert fetched["coverageScopes"] == [] and fetched["unresolvedCount"] == 2
+        assert fetched["coverageScopes"] == []
+        assert fetched["unresolvedCount"] == latest_unresolved
         joined = fetch_baseline_as(journal, replay=True)
         assert joined.get("baselineHash") == captured.file_sha256, joined
         assert joined["acceptedHeadHash"] == latest["headHash"]
         pending = joined["pendingNow"]
-        assert isinstance(pending, list) and len(pending) == 2
+        assert isinstance(pending, list) and latest_prepaid <= set(pending)
+        pending = [item for item in pending if item not in latest_prepaid]
+        assert len(pending) == 2
         at_baseline = joined["pendingAtBaseline"]
-        assert isinstance(at_baseline, list) and len(at_baseline) == 3
+        assert isinstance(at_baseline, list) and prepaid <= set(at_baseline)
+        at_baseline = [item for item in at_baseline if item not in prepaid]
+        assert len(at_baseline) == 3
         assert straddled["transactionId"] in at_baseline
         assert straddled["transactionId"] not in pending
         assert straddled_revocation["transactionId"] in at_baseline
         assert straddled_revocation["transactionId"] not in pending
-        assert pending[0] in at_baseline
+        assert len(set(pending) & set(at_baseline)) == 1
         suffix = joined["suffix"]
         assert isinstance(suffix, list)
         collection_plans = {
@@ -617,7 +651,7 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             assert report["matchesAcceptedJournalHead"] is True
             assert report["baselineHash"] == captured.file_sha256
             assert report["acceptedHeadHash"] == latest["headHash"]
-            assert report["unresolvedCount"] == 2
+            assert report["unresolvedCount"] == latest_unresolved
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
             assert report["missingEvidenceScopes"]
             # Exactly the uncaptured task derivation's obligation: restore did not
