@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 13 items
@@ -20,5 +20,5 @@ tests/integration/test_knowledge_postgres.py::test_schema_and_owner_denials_prev
 tests/integration/test_knowledge_postgres.py::test_http_agent_denial_and_cursor_binding PASSED [ 92%]
 tests/integration/test_knowledge_postgres.py::test_storage_failure_does_not_acknowledge_observation PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/25-knowledge.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/25-knowledge.xml -
 ======================== 13 passed in 65.29s (0:01:05) =========================

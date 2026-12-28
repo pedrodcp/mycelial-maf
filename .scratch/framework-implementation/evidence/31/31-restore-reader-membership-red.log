@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 1 item
@@ -13,7 +13,7 @@ tests/integration/test_quarantine_restore_postgres.py:743: in test_lost_restore_
 E   AssertionError: {"authorityRef": {"id": "9a482b35-0240-40d1-8558-b490b1501fd9", "kind": "agent"}, "backupId": "f5659626-a67f-4d01-986d-838ae61d6ea3", "configurationBodiesUnavailable": 0, "dispatchAllowed": false, "egressAllowed": false, "importedRecords": 11, "missingEvidenceScopes": ["deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"], "payloadsUnavailable": true, "ready": false, "restoreId": "c2bcea33-e9c0-48bf-9262-918afa346ede", "state": "quarantined"}
 E     
 E   assert 0 == 3
-E    +  where 0 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore-status', '--config', '/tmp/pytest-of-pepinhei/pytest-180/test_lost_restore_reply_is_rec0/lost-restore.toml'], returncode=0, stdout='{"authorityRef": {"id": "9a482b35-0240-40d1-8558-b490b1501fd9", "kind": "agent"}, "backupId": "f5659626-a67f-4d01-986d-838ae61d6ea3", "configurationBodiesUnavailable": 0, "dispatchAllowed": false, "egressAllowed": false, "importedRecords": 11, "missingEvidenceScopes": ["deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"], "payloadsUnavailable": true, "ready": false, "restoreId": "c2bcea33-e9c0-48bf-9262-918afa346ede", "state": "quarantined"}\n', stderr='').returncode
+E    +  where 0 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore-status', '--config', '/tmp/pytest-of-user/pytest-180/test_lost_restore_reply_is_rec0/lost-restore.toml'], returncode=0, stdout='{"authorityRef": {"id": "9a482b35-0240-40d1-8558-b490b1501fd9", "kind": "agent"}, "backupId": "f5659626-a67f-4d01-986d-838ae61d6ea3", "configurationBodiesUnavailable": 0, "dispatchAllowed": false, "egressAllowed": false, "importedRecords": 11, "missingEvidenceScopes": ["deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"], "payloadsUnavailable": true, "ready": false, "restoreId": "c2bcea33-e9c0-48bf-9262-918afa346ede", "state": "quarantined"}\n', stderr='').returncode
 
 
 =================================== FAILURES ===================================
@@ -23,7 +23,7 @@ tests/integration/test_quarantine_restore_postgres.py:743: in test_lost_restore_
 E   AssertionError: {"authorityRef": {"id": "9a482b35-0240-40d1-8558-b490b1501fd9", "kind": "agent"}, "backupId": "f5659626-a67f-4d01-986d-838ae61d6ea3", "configurationBodiesUnavailable": 0, "dispatchAllowed": false, "egressAllowed": false, "importedRecords": 11, "missingEvidenceScopes": ["deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"], "payloadsUnavailable": true, "ready": false, "restoreId": "c2bcea33-e9c0-48bf-9262-918afa346ede", "state": "quarantined"}
 E     
 E   assert 0 == 3
-E    +  where 0 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore-status', '--config', '/tmp/pytest-of-pepinhei/pytest-180/test_lost_restore_reply_is_rec0/lost-restore.toml'], returncode=0, stdout='{"authorityRef": {"id": "9a482b35-0240-40d1-8558-b490b1501fd9", "kind": "agent"}, "backupId": "f5659626-a67f-4d01-986d-838ae61d6ea3", "configurationBodiesUnavailable": 0, "dispatchAllowed": false, "egressAllowed": false, "importedRecords": 11, "missingEvidenceScopes": ["deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"], "payloadsUnavailable": true, "ready": false, "restoreId": "c2bcea33-e9c0-48bf-9262-918afa346ede", "state": "quarantined"}\n', stderr='').returncode
+E    +  where 0 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore-status', '--config', '/tmp/pytest-of-user/pytest-180/test_lost_restore_reply_is_rec0/lost-restore.toml'], returncode=0, stdout='{"authorityRef": {"id": "9a482b35-0240-40d1-8558-b490b1501fd9", "kind": "agent"}, "backupId": "f5659626-a67f-4d01-986d-838ae61d6ea3", "configurationBodiesUnavailable": 0, "dispatchAllowed": false, "egressAllowed": false, "importedRecords": 11, "missingEvidenceScopes": ["deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"], "payloadsUnavailable": true, "ready": false, "restoreId": "c2bcea33-e9c0-48bf-9262-918afa346ede", "state": "quarantined"}\n', stderr='').returncode
 -------- generated xml file: /tmp/31-restore-reader-membership-red.xml ---------
 =========================== short test summary info ============================
 FAILED tests/integration/test_quarantine_restore_postgres.py::test_lost_restore_reply_is_recovered_by_reader_only_status

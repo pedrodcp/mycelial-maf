@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/reassessment/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+rootdir: /home/user.guest/mycelial-qualification/src/reassessment
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 11 items
@@ -18,12 +18,12 @@ tests/integration/test_reassessment_postgres.py::test_crash_after_spending_canno
 tests/integration/test_reassessment_postgres.py::test_expired_and_unsubscribed_events_cannot_trigger_work PASSED [ 90%]
 tests/integration/test_reassessment_postgres.py::test_reassessment_cannot_exceed_the_owner_revision_allowance PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/reassessment/build/22-reassessment.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/reassessment/build/22-reassessment.xml -
 ======================== 11 passed in 87.94s (0:01:27) =========================
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/reassessment/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+rootdir: /home/user.guest/mycelial-qualification/src/reassessment
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 38 items
@@ -83,14 +83,14 @@ E    +  where -9 = <SpawnProcess name='SpawnProcess-1' pid=926515 parent=915313 
 ----------------------------- Captured stdout call -----------------------------
 ============================= test session starts ==============================
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/reassessment/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+rootdir: /home/user.guest/mycelial-qualification/src/reassessment
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
-collecting ... platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+collecting ... platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/reassessment/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+rootdir: /home/user.guest/mycelial-qualification/src/reassessment
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 38 items
@@ -98,7 +98,7 @@ collected 38 items
 
 tests/integration/test_reassessment_peer.py::test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals
 tests/integration/test_reassessment_peer.py::test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/reassessment/build/22-regression.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/reassessment/build/22-regression.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_delivery_postgres.py::test_simultaneous_receipt_and_last_publisher_slot_are_atomic
 !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!

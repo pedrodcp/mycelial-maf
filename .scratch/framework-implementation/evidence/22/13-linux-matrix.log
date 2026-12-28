@@ -1,14 +1,14 @@
 warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
-   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/reassessment
-      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/reassessment
+   Building mycelial-maf @ file:///home/user.guest/mycelial-qualification/src/reassessment
+      Built mycelial-maf @ file:///home/user.guest/mycelial-qualification/src/reassessment
 Prepared 1 package in 145ms
 Uninstalled 1 package in 5ms
 Installed 1 package in 5ms
- ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/reassessment)
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/user.guest/mycelial-qualification/src/reassessment)
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/reassessment/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+rootdir: /home/user.guest/mycelial-qualification/src/reassessment
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 10 items
@@ -24,12 +24,12 @@ tests/integration/test_reassessment_postgres.py::test_periodic_check_recovers_a_
 tests/integration/test_reassessment_postgres.py::test_crash_after_spending_cannot_charge_the_event_again PASSED [ 90%]
 tests/integration/test_reassessment_postgres.py::test_expired_and_unsubscribed_events_cannot_trigger_work PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/reassessment/build/22-reassessment.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/reassessment/build/22-reassessment.xml -
 ======================== 10 passed in 84.91s (0:01:24) =========================
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/reassessment/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+rootdir: /home/user.guest/mycelial-qualification/src/reassessment
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 38 items
@@ -66,7 +66,7 @@ tests/integration/test_reassessment_peer.py:62: in test_peer_event_uses_exact_re
 .venv/lib/python3.14/site-packages/mycelial/identity/client.py:203: in fetch_token
     raise IdentityDenied(
 E   mycelial.identity.models.IdentityDenied: service_token_exchange_denied_400_invalid_scope_unspecified
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/reassessment/build/22-regression.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/reassessment/build/22-regression.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_reassessment_peer.py::test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals
 !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!

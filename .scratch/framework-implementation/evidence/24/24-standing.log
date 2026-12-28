@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/outcomes/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+rootdir: /home/user.guest/mycelial-qualification/src/outcomes
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 13 items
@@ -48,7 +48,7 @@ tests/integration/test_standing_allocations.py:99: in spend
 .venv/lib/python3.14/site-packages/mycelial/services/goals.py:100: in require_standing_work
     raise ServiceFault("standing_work_not_required", 409)
 E   mycelial.services.settings.ServiceFault: standing_work_not_required
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_standing_allocations.py::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
 !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!

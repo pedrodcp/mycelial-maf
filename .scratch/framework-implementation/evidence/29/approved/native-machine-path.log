@@ -22,13 +22,13 @@ Q5 design verified: 15 valid records, 23 invalid records, 2 lineage, 9 declared 
 Q6/Q7 design verified: OpenAPI 3.1, 63 API operations, 11 valid and 13 invalid API records; two reference capability contracts and deterministic fixtures. No runtime tests run.
 Handoff verified: 107 requirements, 85 acceptance checks, 9 planned test families, seven unstarted milestones; no open design decisions.
 Traceback (most recent call last):
-  File "/Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework/docs/contracts/v1/verify_spec.py", line 173, in <module>
+  File "/Users/user/.codex/worktrees/retention-cleanup/multi-agent-framework/docs/contracts/v1/verify_spec.py", line 173, in <module>
     main()
     ~~~~^^
-  File "/Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework/docs/contracts/v1/verify_spec.py", line 166, in main
+  File "/Users/user/.codex/worktrees/retention-cleanup/multi-agent-framework/docs/contracts/v1/verify_spec.py", line 166, in main
     check()
     ~~~~~^^
-  File "/Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework/docs/contracts/v1/verify_spec.py", line 136, in verify_documents
+  File "/Users/user/.codex/worktrees/retention-cleanup/multi-agent-framework/docs/contracts/v1/verify_spec.py", line 136, in verify_documents
     raise ValueError(
         f"Credential/machine-path pattern: {path.relative_to(ROOT)}"
     )

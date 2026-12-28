@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 9 items
@@ -32,7 +32,7 @@ tests/integration/test_artifacts_postgres.py:115: in test_explicit_owner_cli_com
 .venv/lib/python3.14/site-packages/mycelial/services/artifacts.py:149: in reconcile
     raise ServiceFault("artifact_storage_unavailable") from None
 E   mycelial.services.settings.ServiceFault: artifact_storage_unavailable
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/26-components.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/26-components.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_artifacts_postgres.py::test_explicit_owner_cli_commit_and_restart
 !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!

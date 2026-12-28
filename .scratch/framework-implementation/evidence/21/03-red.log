@@ -25,7 +25,7 @@ src/mycelial/services/contracts.py:20: in _bundle
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
-self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+self = PosixPath('/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
 
     def open(self, mode='r', buffering=-1, encoding=None,
@@ -38,14 +38,14 @@ mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
             encoding = io.text_encoding(encoding)
 >       return io.open(self, mode, buffering, encoding, errors, newline)
                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
 
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
 ______ test_hierarchy_keeps_scoped_inputs_and_requires_subgoal_validation ______
 
     def test_hierarchy_keeps_scoped_inputs_and_requires_subgoal_validation() -> None:
 >       from mycelial.planning import HierarchicalPlanner, bind_inputs
-E       ImportError: cannot import name 'bind_inputs' from 'mycelial.planning' (/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/planning.py)
+E       ImportError: cannot import name 'bind_inputs' from 'mycelial.planning' (/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/planning.py)
 
 tests/test_planning.py:60: ImportError
 _ test_invalid_dataflow_is_rejected_before_any_condition_execution[duplicate] __
@@ -88,7 +88,7 @@ src/mycelial/services/contracts.py:20: in _bundle
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
-self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+self = PosixPath('/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
 
     def open(self, mode='r', buffering=-1, encoding=None,
@@ -101,7 +101,7 @@ mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
             encoding = io.text_encoding(encoding)
 >       return io.open(self, mode, buffering, encoding, errors, newline)
                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
 
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
 ___ test_invalid_dataflow_is_rejected_before_any_condition_execution[cycle] ____
@@ -144,7 +144,7 @@ src/mycelial/services/contracts.py:20: in _bundle
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
-self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+self = PosixPath('/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
 
     def open(self, mode='r', buffering=-1, encoding=None,
@@ -157,7 +157,7 @@ mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
             encoding = io.text_encoding(encoding)
 >       return io.open(self, mode, buffering, encoding, errors, newline)
                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
 
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
 __ test_invalid_dataflow_is_rejected_before_any_condition_execution[overlap] ___
@@ -200,7 +200,7 @@ src/mycelial/services/contracts.py:20: in _bundle
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
-self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+self = PosixPath('/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
 
     def open(self, mode='r', buffering=-1, encoding=None,
@@ -213,7 +213,7 @@ mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
             encoding = io.text_encoding(encoding)
 >       return io.open(self, mode, buffering, encoding, errors, newline)
                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
 
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
 _ test_invalid_dataflow_is_rejected_before_any_condition_execution[missing_edge] _
@@ -256,7 +256,7 @@ src/mycelial/services/contracts.py:20: in _bundle
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
-self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+self = PosixPath('/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
 
     def open(self, mode='r', buffering=-1, encoding=None,
@@ -269,7 +269,7 @@ mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
             encoding = io.text_encoding(encoding)
 >       return io.open(self, mode, buffering, encoding, errors, newline)
                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
 
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
 ___ test_invalid_dataflow_is_rejected_before_any_condition_execution[escape] ___
@@ -312,7 +312,7 @@ src/mycelial/services/contracts.py:20: in _bundle
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
-self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+self = PosixPath('/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
 
     def open(self, mode='r', buffering=-1, encoding=None,
@@ -325,7 +325,7 @@ mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
             encoding = io.text_encoding(encoding)
 >       return io.open(self, mode, buffering, encoding, errors, newline)
                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/user/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
 
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
 =========================== short test summary info ============================

@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 11 items
@@ -18,5 +18,5 @@ tests/integration/test_performance_postgres.py::test_local_checks_remain_separat
 tests/integration/test_performance_postgres.py::test_policy_decline_and_network_uncertainty_are_not_provider_failures PASSED [ 90%]
 tests/integration/test_performance_postgres.py::test_validation_retries_keep_distinct_attempts_without_recounting_transport PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/28-components.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/28-components.xml -
 ======================== 11 passed in 78.47s (0:01:18) =========================

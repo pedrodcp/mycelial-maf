@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 6 items
@@ -19,7 +19,7 @@ tests/integration/test_network_directory.py:610: in test_native_cli_admission_pa
 tests/integration/test_network_directory.py:483: in cli
     assert result.returncode == 0
 E   AssertionError: assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-6otv1pip/cli/agent.json', '--url', 'https://localhost:52805/', '--ca-file', '/tmp/mycelial-identity-6otv1pip/tls.crt', '--json', '--body', '/tmp/mycelial-identity-6otv1pip/cli/definition.json'], returncode=2, stdout='', stderr='usage: mycelial capability publish [-h] --agent-profile AGENT_PROFILE\n                                   --url URL [--ca-file CA_FILE] [--json]\n                                   --body BODY --command-id COMMAND_ID\nmycelial capability publish: error: the following arguments are required: --command-id\n').returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-6otv1pip/cli/agent.json', '--url', 'https://localhost:52805/', '--ca-file', '/tmp/mycelial-identity-6otv1pip/tls.crt', '--json', '--body', '/tmp/mycelial-identity-6otv1pip/cli/definition.json'], returncode=2, stdout='', stderr='usage: mycelial capability publish [-h] --agent-profile AGENT_PROFILE\n                                   --url URL [--ca-file CA_FILE] [--json]\n                                   --body BODY --command-id COMMAND_ID\nmycelial capability publish: error: the following arguments are required: --command-id\n').returncode
 
 tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher FAILED
 QUALIFICATION FAILURE: tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher
@@ -38,7 +38,7 @@ tests/integration/test_network_directory.py:610: in test_native_cli_admission_pa
 tests/integration/test_network_directory.py:483: in cli
     assert result.returncode == 0
 E   AssertionError: assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-6otv1pip/cli/agent.json', '--url', 'https://localhost:52805/', '--ca-file', '/tmp/mycelial-identity-6otv1pip/tls.crt', '--json', '--body', '/tmp/mycelial-identity-6otv1pip/cli/definition.json'], returncode=2, stdout='', stderr='usage: mycelial capability publish [-h] --agent-profile AGENT_PROFILE\n                                   --url URL [--ca-file CA_FILE] [--json]\n                                   --body BODY --command-id COMMAND_ID\nmycelial capability publish: error: the following arguments are required: --command-id\n').returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-6otv1pip/cli/agent.json', '--url', 'https://localhost:52805/', '--ca-file', '/tmp/mycelial-identity-6otv1pip/tls.crt', '--json', '--body', '/tmp/mycelial-identity-6otv1pip/cli/definition.json'], returncode=2, stdout='', stderr='usage: mycelial capability publish [-h] --agent-profile AGENT_PROFILE\n                                   --url URL [--ca-file CA_FILE] [--json]\n                                   --body BODY --command-id COMMAND_ID\nmycelial capability publish: error: the following arguments are required: --command-id\n').returncode
 ____________ test_publication_quota_is_per_authenticated_publisher _____________
 tests/integration/test_network_directory.py:763: in test_publication_quota_is_per_authenticated_publisher
     assert result.status_code == 200, f"publication {version}: {result.status_code}"

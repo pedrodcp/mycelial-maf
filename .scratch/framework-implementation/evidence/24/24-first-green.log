@@ -1,12 +1,12 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/outcomes/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+rootdir: /home/user.guest/mycelial-qualification/src/outcomes
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 1 item
 
 tests/integration/test_standing_goals_postgres.py::test_disabled_by_default_and_concurrent_latest_interval_is_durable PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
 ============================== 1 passed in 53.70s ==============================

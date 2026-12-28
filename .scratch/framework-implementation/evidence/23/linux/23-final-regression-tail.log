@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/outcomes/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+rootdir: /home/user.guest/mycelial-qualification/src/outcomes
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 41 items
@@ -48,5 +48,5 @@ tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_e
 tests/integration/test_delegation_postgres.py::test_withdrawal_fences_a_delayed_original_request_across_restart[work_environment0] PASSED [ 97%]
 tests/integration/test_delegation_postgres.py::test_withdrawal_preserves_accepted_work_until_explicit_task_cancellation[work_environment0] PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/23-regression-tail.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/outcomes/build/23-regression-tail.xml -
 ======================= 41 passed in 1180.50s (0:19:40) ========================

@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 1 item
@@ -14,7 +14,7 @@ E   AssertionError: usage: mycelial backup [-h] {run,create,status,abandon,verif
 E     mycelial backup: error: argument operation: invalid choice: 'restore' (choose from 'run', 'create', 'status', 'abandon', 'verify')
 E     
 E   assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore', '--quarantine', '--config', '/tmp/pytest-of-pepinhei/pytest-166/test_operator_restores_only_sa0/restore.toml', '--backup-id', '1cc24412-13fe-4273-98db-6002b3a2f8ca'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {run,create,status,abandon,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'restore' (choose from 'run', 'create', 'status', 'abandon', 'verify')\n").returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore', '--quarantine', '--config', '/tmp/pytest-of-user/pytest-166/test_operator_restores_only_sa0/restore.toml', '--backup-id', '1cc24412-13fe-4273-98db-6002b3a2f8ca'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {run,create,status,abandon,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'restore' (choose from 'run', 'create', 'status', 'abandon', 'verify')\n").returncode
 
 
 =================================== FAILURES ===================================
@@ -25,7 +25,7 @@ E   AssertionError: usage: mycelial backup [-h] {run,create,status,abandon,verif
 E     mycelial backup: error: argument operation: invalid choice: 'restore' (choose from 'run', 'create', 'status', 'abandon', 'verify')
 E     
 E   assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore', '--quarantine', '--config', '/tmp/pytest-of-pepinhei/pytest-166/test_operator_restores_only_sa0/restore.toml', '--backup-id', '1cc24412-13fe-4273-98db-6002b3a2f8ca'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {run,create,status,abandon,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'restore' (choose from 'run', 'create', 'status', 'abandon', 'verify')\n").returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore', '--quarantine', '--config', '/tmp/pytest-of-user/pytest-166/test_operator_restores_only_sa0/restore.toml', '--backup-id', '1cc24412-13fe-4273-98db-6002b3a2f8ca'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {run,create,status,abandon,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'restore' (choose from 'run', 'create', 'status', 'abandon', 'verify')\n").returncode
 ------------- generated xml file: /tmp/31-first-quarantine-red.xml -------------
 =========================== short test summary info ============================
 FAILED tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine

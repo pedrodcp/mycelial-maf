@@ -26,7 +26,7 @@ Specification ready. Application implementation and all runtime/release gates re
 Checking: python -m pytest
 ============================= test session starts ==============================
 platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+rootdir: /Users/user/.codex/worktrees/retention-cleanup/multi-agent-framework
 configfile: pyproject.toml
 testpaths: tests
 plugins: platformdirs-4.14.5, anyio-4.16.0
@@ -99,7 +99,7 @@ tests/test_workers.py ........................                           [100%]
 =================================== FAILURES ===================================
 _____ test_installed_roles_return_only_typed_proposals[goal_check-output2] _____
 
-tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-pepinhei/pytest-85/test_installed_roles_return_on2')
+tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-user/pytest-85/test_installed_roles_return_on2')
 role = 'goal_check'
 output = {'outcome': 'not_matched', 'reasonCode': 'checked'}
 

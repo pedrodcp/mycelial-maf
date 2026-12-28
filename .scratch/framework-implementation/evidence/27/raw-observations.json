@@ -1,10 +1,10 @@
 {
   "pre-rootless-linux.log": {
-    "rawSha256": "acd899940018c45e2c4efbaebe718bf006ad6672a1e698560e9348f0a377c959",
+    "rawSha256": "0268f1cde7ee4e958b94bc959580f50cf57db5a30f861ae7c69174b91fbea64d",
     "rawFile": "pre-rootless-linux.raw.log.gz"
   },
   "rootless-cold-readiness.log": {
-    "rawSha256": "eddda79ee32ffa564548652458b66bd19cddecc6d2e1d6b29daf10fedf59262b",
+    "rawSha256": "c5a79634ba9445eb823f6fef095bef526806a8c27d6e2caba35709cbf7c27e9b",
     "rawFile": "rootless-cold-readiness.raw.log.gz"
   }
 }

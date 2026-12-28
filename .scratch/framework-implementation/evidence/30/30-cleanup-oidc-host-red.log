@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 8 items
@@ -54,7 +54,7 @@ E   AssertionError: usage: mycelial backup [-h] {create,status,verify} ...
 E     mycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')
 E     
 E   assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'run', '--profiles-dir', '/tmp/pytest-of-pepinhei/pytest-142/test_host_backup_round_runs_re0/profiles'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,status,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')\n").returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'run', '--profiles-dir', '/tmp/pytest-of-user/pytest-142/test_host_backup_round_runs_re0/profiles'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,status,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')\n").returncode
 
 
 =================================== FAILURES ===================================
@@ -92,7 +92,7 @@ E   AssertionError: usage: mycelial backup [-h] {create,status,verify} ...
 E     mycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')
 E     
 E   assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'run', '--profiles-dir', '/tmp/pytest-of-pepinhei/pytest-142/test_host_backup_round_runs_re0/profiles'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,status,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')\n").returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'run', '--profiles-dir', '/tmp/pytest-of-user/pytest-142/test_host_backup_round_runs_re0/profiles'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,status,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')\n").returncode
 ------------ generated xml file: /tmp/30-cleanup-oidc-host-red.xml -------------
 =========================== short test summary info ============================
 FAILED tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[null]

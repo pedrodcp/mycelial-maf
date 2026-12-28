@@ -1,6 +1,6 @@
 ============================= test session starts ==============================
 platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+rootdir: /Users/user/.codex/worktrees/retention-cleanup/multi-agent-framework
 configfile: pyproject.toml
 plugins: platformdirs-4.14.5, anyio-4.16.0
 collected 1 item
@@ -12,7 +12,7 @@ _ test_capability_publish_cli_requires_caller_command_before_loading_credentials
 tests/test_directory.py:426: in test_capability_publish_cli_requires_caller_command_before_loading_credentials
     assert "--command-id" in missing.stderr
 E   AssertionError: assert '--command-id' in 'Network operation failed: invalid_agent_configuration.\n'
-E    +  where 'Network operation failed: invalid_agent_configuration.\n' = CompletedProcess(args=['/Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework/.venv/bin/python', '-...0/absent-definition.json'], returncode=2, stdout='', stderr='Network operation failed: invalid_agent_configuration.\n').stderr
+E    +  where 'Network operation failed: invalid_agent_configuration.\n' = CompletedProcess(args=['/Users/user/.codex/worktrees/retention-cleanup/multi-agent-framework/.venv/bin/python', '-...0/absent-definition.json'], returncode=2, stdout='', stderr='Network operation failed: invalid_agent_configuration.\n').stderr
 ------ generated xml file: /private/tmp/30-capability-cli-command-red.xml ------
 =========================== short test summary info ============================
 FAILED tests/test_directory.py::test_capability_publish_cli_requires_caller_command_before_loading_credentials

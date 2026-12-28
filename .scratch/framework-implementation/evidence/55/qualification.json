@@ -47,7 +47,7 @@
       "distinctCaseIdentities": 1054,
       "junitDurationSeconds": 124.928,
       "pytestSummary": "391 passed, 663 skipped in 124.95s (0:02:04)",
-      "stdoutSha256": "f7eaf11cd0f4d4a3ba9d92045124e5aa35dc8e895b2f6d241b94b561dbefbe0f"
+      "stdoutSha256": "993880353bf077999d6ecc6233f33e9b3afe313578ab4fda9ea0e44b9b847928"
     },
     {
       "name": "linux_artifact",
@@ -65,7 +65,7 @@
       "distinctCaseIdentities": 8,
       "junitDurationSeconds": 566.079,
       "pytestSummary": "8 passed in 566.08s (0:09:26)",
-      "stdoutSha256": "a3fdb5f7abc59dac93e914d9dce45e26bfa6e3aa172c5f0c9215b11761da87ff"
+      "stdoutSha256": "23427891f1310813c2b2e9e3f04d5f09b1b8900814079c1527f8ab0aec9ad0f9"
     },
     {
       "name": "linux_received",
@@ -83,7 +83,7 @@
       "distinctCaseIdentities": 33,
       "junitDurationSeconds": 16.049,
       "pytestSummary": "33 passed in 16.05s",
-      "stdoutSha256": "12a7578a3480dc96dc15c577af49570f37e5ba4ed63ac7093b72fe3fd8660324"
+      "stdoutSha256": "985453a768f624ca9bfcc60203caf00ec9838518986415824be78e00fc46ebca"
     },
     {
       "name": "linux_workers",
@@ -101,7 +101,7 @@
       "distinctCaseIdentities": 8,
       "junitDurationSeconds": 402.526,
       "pytestSummary": "8 passed in 402.53s (0:06:42)",
-      "stdoutSha256": "3e71f654a865630f40a8c564c206c43c828745fe7dbbbcb5d2b7ba8e6d00f9a8"
+      "stdoutSha256": "a8cc4c0af5af28f9771fc7f3ed9f676e12f371f565ded508519b11607d747be3"
     },
     {
       "name": "linux_unit",
@@ -119,7 +119,7 @@
       "distinctCaseIdentities": 43,
       "junitDurationSeconds": 27.63,
       "pytestSummary": "43 passed in 27.63s",
-      "stdoutSha256": "3b734eedd33458beab42c25935ab0b3a8bfce8aee891002e3b990772a666e85f"
+      "stdoutSha256": "4a16df84dfb26c69e2362df2fba903e2ea726a95a3b853f10906bdff81b3a9c2"
     },
     {
       "name": "linux_quality",
@@ -137,7 +137,7 @@
       "distinctCaseIdentities": 1054,
       "junitDurationSeconds": 88.009,
       "pytestSummary": "391 passed, 663 skipped in 88.03s (0:01:28)",
-      "stdoutSha256": "df08fc4762bb3e9b7163484e6fd3c8ca0f72f98e1287deac8377eccf8aef1c22"
+      "stdoutSha256": "cade43629b13257fd3e57daced0bfa542c26d990533aafb79b83eaa58310c9d4"
     }
   ],
   "distinctPassingLinuxIntegrationCases": 49,
@@ -158,7 +158,7 @@
       "distinctCaseIdentities": 1,
       "junitDurationSeconds": 6.814,
       "pytestSummary": "1 error in 6.81s",
-      "stdoutSha256": "a0982a806065738a1dbd91a56e044c14754aca66dff2b9c43f4f13c93aa8f8d7"
+      "stdoutSha256": "8a0dbb8f6ee9f5cfe1c47b7367dc33e1121d50e3b3903d571db8444466f1a143"
     },
     {
       "name": "worker_archive_metadata",
@@ -176,7 +176,7 @@
       "distinctCaseIdentities": 1,
       "junitDurationSeconds": 51.841,
       "pytestSummary": "1 error in 51.84s",
-      "stdoutSha256": "d25dc389738be8a3c840ea30b321f763c3a244ad977654a6e09371d2dbf9f801"
+      "stdoutSha256": "910407a7018b9467787a77845fe0b8feda8ad54c13d7978e1493a96a42a168f4"
     },
     {
       "name": "dispatch_interrupted",
@@ -194,7 +194,7 @@
       "distinctCaseIdentities": 0,
       "junitDurationSeconds": 60.586,
       "pytestSummary": "no tests ran in 61.25s (0:01:01)",
-      "stdoutSha256": "41fb8fb195d6e6fe50071e4e47e15a5d0c55b685027c993ef84471983909b8f7"
+      "stdoutSha256": "5ab15750f8796ce08488e5db3f00fe2a534b27cd28d964b9dd2199dd87b6fac2"
     },
     {
       "name": "dispatch_fixture_key",
@@ -212,7 +212,7 @@
       "distinctCaseIdentities": 1,
       "junitDurationSeconds": 76.187,
       "pytestSummary": "1 error in 76.18s (0:01:16)",
-      "stdoutSha256": "af4409f5c2d825eb5f1956dc01032fbb2b958fcf0fef9bf0dc5847eb4f4d596d"
+      "stdoutSha256": "7da6cdd7bbf7b2068be956e6de6bf8ef55d4288a677a2a5f6273d304913c5a15"
     },
     {
       "name": "dispatch_tracer",
@@ -230,7 +230,7 @@
       "distinctCaseIdentities": 1,
       "junitDurationSeconds": 107.723,
       "pytestSummary": "1 passed in 107.72s (0:01:47)",
-      "stdoutSha256": "755e5782ef2f3395eabf8c5cc5c81cd7eabc5a3589eee6ea99e8f90401daaeea"
+      "stdoutSha256": "b48a4cc52560e714d8b6a7bb2b2401f657127a1f4f0a6de9bca715c1d71910ad"
     },
     {
       "name": "checkpoint_tracer",
@@ -248,7 +248,7 @@
       "distinctCaseIdentities": 1,
       "junitDurationSeconds": 109.56,
       "pytestSummary": "1 passed in 109.56s (0:01:49)",
-      "stdoutSha256": "d2bf55c2c994b160574aef7dc33164b337c5bfe1a74d47275d574781b687ef9d"
+      "stdoutSha256": "ef9c87e5a1faeeeb4b3f9ac4cc5c6e0d5a9daf09d1a7bb2d83a9fdf41f0a8873"
     },
     {
       "name": "short_input_fixture",
@@ -266,7 +266,7 @@
       "distinctCaseIdentities": 5,
       "junitDurationSeconds": 295.054,
       "pytestSummary": "3 failed, 2 passed in 295.05s (0:04:55)",
-      "stdoutSha256": "d376ec65b08703ed019575e91a7e58e04ba48bbc8d39e1f4dba94fc1428a5952"
+      "stdoutSha256": "d12b5695fd293af258aac654c9ba66a6070a0b14f5a130530bf4770d213f6e48"
     },
     {
       "name": "database_256_mib",
@@ -284,7 +284,7 @@
       "distinctCaseIdentities": 8,
       "junitDurationSeconds": 332.097,
       "pytestSummary": "1 failed, 5 passed, 3 errors in 332.10s (0:05:32)",
-      "stdoutSha256": "de6cd160fd9f8af9cebd239a016fe5ef2fbbbc1a222133351e4b9b1c94498cf5"
+      "stdoutSha256": "cd6ebf64382fef0db07c42fc0ffb941a0b9f202ce59a76c7e28c581a0beb4a90"
     },
     {
       "name": "unit_umask",
@@ -302,7 +302,7 @@
       "distinctCaseIdentities": 43,
       "junitDurationSeconds": 27.874,
       "pytestSummary": "1 failed, 42 passed in 27.87s",
-      "stdoutSha256": "2d1a8a649762138aaf5d2e72c68ea384b16309edbbcf695349fc3626e84ede76"
+      "stdoutSha256": "8867340d10d8f2f75f204f98d4a3a8d273f8ef28cc9d00fcaaf44876b674f632"
     },
     {
       "name": "native_before_memory",
@@ -320,7 +320,7 @@
       "distinctCaseIdentities": 1045,
       "junitDurationSeconds": 130.049,
       "pytestSummary": "382 passed, 663 skipped in 130.10s (0:02:10)",
-      "stdoutSha256": "4b837bff0ad7af395ffb13ccd6572b36475d408b78535cc91126359abb20bd7e"
+      "stdoutSha256": "8bacafb69a08399823df388d505be6fdd2412a2b9fa7ee3e8a0b8ec20933aac4"
     },
     {
       "name": "native_before_umask",
@@ -338,7 +338,7 @@
       "distinctCaseIdentities": 1054,
       "junitDurationSeconds": 141.895,
       "pytestSummary": "391 passed, 663 skipped in 141.92s (0:02:21)",
-      "stdoutSha256": "92285c65e6517d668280e99aebe4f7f221f1116d8086b52ec1c1983976661047"
+      "stdoutSha256": "2f20c67a2eb3e01114f473a1d1277ce2d30e2e9093a1b89a6a07b8b8c808dd61"
     }
   ],
   "additionalFailureEvidence": [
@@ -379,47 +379,47 @@
     {
       "path": "linux/55-baseline-workers-ready.log.raw.gz",
       "uncompressedBytes": 4441,
-      "uncompressedSha256": "d25dc389738be8a3c840ea30b321f763c3a244ad977654a6e09371d2dbf9f801"
+      "uncompressedSha256": "910407a7018b9467787a77845fe0b8feda8ad54c13d7978e1493a96a42a168f4"
     },
     {
       "path": "linux/55-baseline-workers.log.raw.gz",
       "uncompressedBytes": 1291,
-      "uncompressedSha256": "a0982a806065738a1dbd91a56e044c14754aca66dff2b9c43f4f13c93aa8f8d7"
+      "uncompressedSha256": "8a0dbb8f6ee9f5cfe1c47b7367dc33e1121d50e3b3903d571db8444466f1a143"
     },
     {
       "path": "linux/55-checkpoint-initial.log.raw.gz",
       "uncompressedBytes": 538,
-      "uncompressedSha256": "d2bf55c2c994b160574aef7dc33164b337c5bfe1a74d47275d574781b687ef9d"
+      "uncompressedSha256": "ef9c87e5a1faeeeb4b3f9ac4cc5c6e0d5a9daf09d1a7bb2d83a9fdf41f0a8873"
     },
     {
       "path": "linux/55-dispatch-clean.log.raw.gz",
       "uncompressedBytes": 1194,
-      "uncompressedSha256": "af4409f5c2d825eb5f1956dc01032fbb2b958fcf0fef9bf0dc5847eb4f4d596d"
+      "uncompressedSha256": "7da6cdd7bbf7b2068be956e6de6bf8ef55d4288a677a2a5f6273d304913c5a15"
     },
     {
       "path": "linux/55-dispatch-initial.log.raw.gz",
       "uncompressedBytes": 808,
-      "uncompressedSha256": "41fb8fb195d6e6fe50071e4e47e15a5d0c55b685027c993ef84471983909b8f7"
+      "uncompressedSha256": "5ab15750f8796ce08488e5db3f00fe2a534b27cd28d964b9dd2199dd87b6fac2"
     },
     {
       "path": "linux/55-dispatch-tracer.log.raw.gz",
       "uncompressedBytes": 538,
-      "uncompressedSha256": "755e5782ef2f3395eabf8c5cc5c81cd7eabc5a3589eee6ea99e8f90401daaeea"
+      "uncompressedSha256": "b48a4cc52560e714d8b6a7bb2b2401f657127a1f4f0a6de9bca715c1d71910ad"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/artifact-256m.log.raw.gz",
       "uncompressedBytes": 29519,
-      "uncompressedSha256": "de6cd160fd9f8af9cebd239a016fe5ef2fbbbc1a222133351e4b9b1c94498cf5"
+      "uncompressedSha256": "cd6ebf64382fef0db07c42fc0ffb941a0b9f202ce59a76c7e28c581a0beb4a90"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/artifact-short-fixture.log.raw.gz",
       "uncompressedBytes": 4309,
-      "uncompressedSha256": "d376ec65b08703ed019575e91a7e58e04ba48bbc8d39e1f4dba94fc1428a5952"
+      "uncompressedSha256": "d12b5695fd293af258aac654c9ba66a6070a0b14f5a130530bf4770d213f6e48"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/artifact.log.raw.gz",
       "uncompressedBytes": 539,
-      "uncompressedSha256": "a3fdb5f7abc59dac93e914d9dce45e26bfa6e3aa172c5f0c9215b11761da87ff"
+      "uncompressedSha256": "23427891f1310813c2b2e9e3f04d5f09b1b8900814079c1527f8ab0aec9ad0f9"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/build.log.raw.gz",
@@ -434,37 +434,37 @@
     {
       "path": "linux/mycelial-ticket55-evidence/quality-missing-docs.log.raw.gz",
       "uncompressedBytes": 2811,
-      "uncompressedSha256": "a5016afdab84da487a8f9b2f8653733540b0860e91904f5fefb78fe0fbae95d8"
+      "uncompressedSha256": "db4dde2a4347271782002a8c70f73929a846e9691cdf8a9f2f16d4fc73c1ef49"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/quality-missing-metadata.log.raw.gz",
       "uncompressedBytes": 2320,
-      "uncompressedSha256": "87e11c59f6103e8025abf928489d850a32eb9b28eec8012d904468e672a906c5"
+      "uncompressedSha256": "6901892e6f0ece93046be52400ef6fdc650297878b7df6067e5bd6ab6eb60763"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/quality.log.raw.gz",
       "uncompressedBytes": 79268,
-      "uncompressedSha256": "df08fc4762bb3e9b7163484e6fd3c8ca0f72f98e1287deac8377eccf8aef1c22"
+      "uncompressedSha256": "cade43629b13257fd3e57daced0bfa542c26d990533aafb79b83eaa58310c9d4"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/received.log.raw.gz",
       "uncompressedBytes": 620,
-      "uncompressedSha256": "12a7578a3480dc96dc15c577af49570f37e5ba4ed63ac7093b72fe3fd8660324"
+      "uncompressedSha256": "985453a768f624ca9bfcc60203caf00ec9838518986415824be78e00fc46ebca"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/unit-umask.log.raw.gz",
       "uncompressedBytes": 1683,
-      "uncompressedSha256": "2d1a8a649762138aaf5d2e72c68ea384b16309edbbcf695349fc3626e84ede76"
+      "uncompressedSha256": "8867340d10d8f2f75f204f98d4a3a8d273f8ef28cc9d00fcaaf44876b674f632"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/unit.log.raw.gz",
       "uncompressedBytes": 620,
-      "uncompressedSha256": "3b734eedd33458beab42c25935ab0b3a8bfce8aee891002e3b990772a666e85f"
+      "uncompressedSha256": "4a16df84dfb26c69e2362df2fba903e2ea726a95a3b853f10906bdff81b3a9c2"
     },
     {
       "path": "linux/mycelial-ticket55-evidence/workers.log.raw.gz",
       "uncompressedBytes": 539,
-      "uncompressedSha256": "3e71f654a865630f40a8c564c206c43c828745fe7dbbbcb5d2b7ba8e6d00f9a8"
+      "uncompressedSha256": "a8cc4c0af5af28f9771fc7f3ed9f676e12f371f565ded508519b11607d747be3"
     },
     {
       "path": "native-authority-green.log.raw.gz",
@@ -489,7 +489,7 @@
     {
       "path": "native-fixture-memory-red.log.raw.gz",
       "uncompressedBytes": 1181,
-      "uncompressedSha256": "c5c80f9851426899cea2a5bc7e401e50d6746425165916bdbba913ef441fbe8e"
+      "uncompressedSha256": "933e300bffd44546cdd6b9d1f4ecb0c6b7b79cd51bfa8e82c41f983d99d87141"
     },
     {
       "path": "native-prelaunch-green.log.raw.gz",
@@ -499,17 +499,17 @@
     {
       "path": "native-quality-before-memory.log.raw.gz",
       "uncompressedBytes": 79252,
-      "uncompressedSha256": "4b837bff0ad7af395ffb13ccd6572b36475d408b78535cc91126359abb20bd7e"
+      "uncompressedSha256": "8bacafb69a08399823df388d505be6fdd2412a2b9fa7ee3e8a0b8ec20933aac4"
     },
     {
       "path": "native-quality-before-umask.log.raw.gz",
       "uncompressedBytes": 79333,
-      "uncompressedSha256": "92285c65e6517d668280e99aebe4f7f221f1116d8086b52ec1c1983976661047"
+      "uncompressedSha256": "2f20c67a2eb3e01114f473a1d1277ce2d30e2e9093a1b89a6a07b8b8c808dd61"
     },
     {
       "path": "native-quality.log.raw.gz",
       "uncompressedBytes": 79333,
-      "uncompressedSha256": "f7eaf11cd0f4d4a3ba9d92045124e5aa35dc8e895b2f6d241b94b561dbefbe0f"
+      "uncompressedSha256": "993880353bf077999d6ecc6233f33e9b3afe313578ab4fda9ea0e44b9b847928"
     },
     {
       "path": "native-umask-green.log.raw.gz",
@@ -519,7 +519,7 @@
     {
       "path": "native-umask-red.log.raw.gz",
       "uncompressedBytes": 1215,
-      "uncompressedSha256": "9a853fe7a7cc2454e402bfb551bf291f36fd9e51b27796694fa424e80fd8f2ea"
+      "uncompressedSha256": "4e1b4d290cf40e33b4e32f490c7249c0e563de4ce7c3068835f3086f9b5ea5a5"
     }
   ]
 }

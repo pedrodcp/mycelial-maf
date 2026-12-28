@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 1 item
@@ -11,7 +11,7 @@ QUALIFICATION FAILURE: tests/integration/test_quarantine_restore_postgres.py::te
 tests/integration/test_quarantine_restore_postgres.py:470: in test_wrong_signed_plaintext_digest_cannot_commit_quarantine
     assert result.stderr in {
 E   AssertionError: assert 'Backup operation failed: restore_plaintext_mismatch.\n' in {'Service operation failed: invalid_restore_records.\n', 'Service operation failed: restore_plaintext_mismatch.\n'}
-E    +  where 'Backup operation failed: restore_plaintext_mismatch.\n' = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore', '--quarantine', '--config', '/tmp/pytest-of-pepinhei/pytest-170/test_wrong_signed_plaintext_di0/failed-restore.toml', '--backup-id', '41c9ab7b-a964-49c8-b573-735a44d0fffe'], returncode=3, stdout='', stderr='Backup operation failed: restore_plaintext_mismatch.\n').stderr
+E    +  where 'Backup operation failed: restore_plaintext_mismatch.\n' = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore', '--quarantine', '--config', '/tmp/pytest-of-user/pytest-170/test_wrong_signed_plaintext_di0/failed-restore.toml', '--backup-id', '41c9ab7b-a964-49c8-b573-735a44d0fffe'], returncode=3, stdout='', stderr='Backup operation failed: restore_plaintext_mismatch.\n').stderr
 
 
 =================================== FAILURES ===================================
@@ -19,7 +19,7 @@ _________ test_wrong_signed_plaintext_digest_cannot_commit_quarantine __________
 tests/integration/test_quarantine_restore_postgres.py:470: in test_wrong_signed_plaintext_digest_cannot_commit_quarantine
     assert result.stderr in {
 E   AssertionError: assert 'Backup operation failed: restore_plaintext_mismatch.\n' in {'Service operation failed: invalid_restore_records.\n', 'Service operation failed: restore_plaintext_mismatch.\n'}
-E    +  where 'Backup operation failed: restore_plaintext_mismatch.\n' = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore', '--quarantine', '--config', '/tmp/pytest-of-pepinhei/pytest-170/test_wrong_signed_plaintext_di0/failed-restore.toml', '--backup-id', '41c9ab7b-a964-49c8-b573-735a44d0fffe'], returncode=3, stdout='', stderr='Backup operation failed: restore_plaintext_mismatch.\n').stderr
+E    +  where 'Backup operation failed: restore_plaintext_mismatch.\n' = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'restore', '--quarantine', '--config', '/tmp/pytest-of-user/pytest-170/test_wrong_signed_plaintext_di0/failed-restore.toml', '--backup-id', '41c9ab7b-a964-49c8-b573-735a44d0fffe'], returncode=3, stdout='', stderr='Backup operation failed: restore_plaintext_mismatch.\n').stderr
 --------- generated xml file: /tmp/31-plaintext-mismatch-complete.xml ----------
 =========================== short test summary info ============================
 FAILED tests/integration/test_quarantine_restore_postgres.py::test_wrong_signed_plaintext_digest_cannot_commit_quarantine

@@ -57,5 +57,5 @@ GitHub documents private branch-protection availability in its
 
 The initial commit contains planning documents, contribution guidance, and
 repository hygiene files. No application implementation, CI workflow, or release
-exists yet. No software licence has been selected. Paid security features have
-not been enabled as part of this setup.
+exists yet. The project now uses the [Apache License 2.0](../LICENSE). Paid
+security features have not been enabled as part of this setup.

@@ -51,7 +51,7 @@ single final source fingerprint or final matching-source full cohort in this dra
   `run-network-owner-expiry-red-linux.sh`; for local dynamic expiry/collaboration use
   `run-dynamic-expiry-work-green-linux.sh`.
 - The inspected Linux green log records Python 3.14.7 / pytest 9.2.0 and an installed
-  `.venv` under `/home/pepinhei.guest/mycelial-qualification/src/retention`.
+  `.venv` under `/home/user.guest/mycelial-qualification/src/retention`.
   Runners enable the explicit integration flags and provisioned
   `MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2`; real synthetic keys, databases and
   OIDC participants are created by the established compatibility fixtures.

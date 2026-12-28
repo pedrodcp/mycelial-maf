@@ -1,6 +1,6 @@
 ============================= test session starts ==============================
 platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/recovery
+rootdir: /home/user.guest/mycelial-qualification/src/recovery
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collected 6 items
@@ -16,7 +16,7 @@ E   assert 'uncertain' == 'accepted'
 E
 E     - accepted
 E     + uncertain
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/recovery/build/recovery-results.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/recovery/build/recovery-results.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[60]
 =================== 1 failed, 5 passed in 359.83s (0:05:59) ====================

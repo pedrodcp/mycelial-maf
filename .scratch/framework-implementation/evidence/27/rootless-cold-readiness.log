@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 18 items / 17 deselected / 1 selected
@@ -26,7 +26,7 @@ E   assert 'unverified' == 'passed'
 E
 E     - passed
 E     + unverified
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/27-components.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/27-components.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_validation_postgres.py::test_pinned_check_runs_in_real_restricted_launcher
 !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!

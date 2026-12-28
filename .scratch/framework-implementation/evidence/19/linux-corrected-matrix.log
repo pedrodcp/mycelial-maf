@@ -1,13 +1,13 @@
 warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
-   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
-      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+   Building mycelial-maf @ file:///home/user.guest/mycelial-qualification/src/delegation
+      Built mycelial-maf @ file:///home/user.guest/mycelial-qualification/src/delegation
 Prepared 1 package in 152ms
 Uninstalled 1 package in 6ms
 Installed 1 package in 5ms
- ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/delegation)
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/user.guest/mycelial-qualification/src/delegation)
 ============================= test session starts ==============================
 platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/delegation
+rootdir: /home/user.guest/mycelial-qualification/src/delegation
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collected 8 items
@@ -15,102 +15,102 @@ collected 8 items
 tests/integration/test_delegation_postgres.py .FTraceback (most recent call last):
   File "<frozen runpy>", line 203, in _run_module_as_main
   File "<frozen runpy>", line 88, in _run_code
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pytest/__main__.py", line 9, in <module>
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pytest/__main__.py", line 9, in <module>
     raise SystemExit(_console_main())
                      ~~~~~~~~~~~~~^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/config/__init__.py", line 286, in _console_main
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/config/__init__.py", line 286, in _console_main
     code = _main(prog=_get_prog_name(sys.argv))
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/config/__init__.py", line 262, in _main
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/config/__init__.py", line 262, in _main
     ret: ExitCode | int = config.hook.pytest_cmdline_main(config=config)
                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_caller.py", line 197, in __call__
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_caller.py", line 197, in __call__
     return self._hookexec(
            ~~~~~~~~~~~~~~^
         self.name, self._hookimpls.copy(), call_kwargs, firstresult
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_manager.py", line 183, in _hookexec
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_manager.py", line 183, in _hookexec
     return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
            ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 195, in _multicall
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 195, in _multicall
     raise exception
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 147, in _multicall
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 147, in _multicall
     res = hook_impl.function(*args)
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/main.py", line 380, in pytest_cmdline_main
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/main.py", line 380, in pytest_cmdline_main
     return wrap_session(config, _main)
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/main.py", line 368, in wrap_session
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/main.py", line 368, in wrap_session
     config.hook.pytest_sessionfinish(
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         session=session, exitstatus=session.exitstatus
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_caller.py", line 197, in __call__
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_caller.py", line 197, in __call__
     return self._hookexec(
            ~~~~~~~~~~~~~~^
         self.name, self._hookimpls.copy(), call_kwargs, firstresult
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_manager.py", line 183, in _hookexec
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_manager.py", line 183, in _hookexec
     return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
            ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 195, in _multicall
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 195, in _multicall
     raise exception
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 167, in _multicall
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 167, in _multicall
     teardown.throw(exception)
     ~~~~~~~~~~~~~~^^^^^^^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/logging.py", line 901, in pytest_sessionfinish
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/logging.py", line 901, in pytest_sessionfinish
     return (yield)
             ^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 167, in _multicall
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 167, in _multicall
     teardown.throw(exception)
     ~~~~~~~~~~~~~~^^^^^^^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/terminal.py", line 992, in pytest_sessionfinish
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/terminal.py", line 992, in pytest_sessionfinish
     result = yield
              ^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 167, in _multicall
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 167, in _multicall
     teardown.throw(exception)
     ~~~~~~~~~~~~~~^^^^^^^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/warnings.py", line 104, in pytest_sessionfinish
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/warnings.py", line 104, in pytest_sessionfinish
     return (yield)
             ^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 147, in _multicall
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/pluggy/_execution.py", line 147, in _multicall
     res = hook_impl.function(*args)
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 112, in pytest_sessionfinish
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 112, in pytest_sessionfinish
     session._setupstate.teardown_exact(None)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 579, in teardown_exact
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 579, in teardown_exact
     raise exceptions[0]
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 568, in teardown_exact
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 568, in teardown_exact
     fin()
     ~~~^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/fixtures.py", line 1235, in finish
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/fixtures.py", line 1235, in finish
     raise exceptions[0]
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/fixtures.py", line 1225, in finish
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/fixtures.py", line 1225, in finish
     fin()
     ~~~^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/fixtures.py", line 1083, in _teardown_yield_fixture
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/_pytest/fixtures.py", line 1083, in _teardown_yield_fixture
     next(it)
     ~~~~^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/tests/integration/test_work_postgres.py", line 539, in work_environment
+  File "/home/user.guest/mycelial-qualification/src/delegation/tests/integration/test_work_postgres.py", line 539, in work_environment
     e.policies.change("limits", restore_limits, long_limit_revision, command_id=uuid4())
     ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py", line 123, in change
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py", line 123, in change
     result = self._request(
         "POST", "activations", "DefinitionActivation", 200, rfc8785.dumps(body)
     )
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py", line 61, in _request
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py", line 61, in _request
     return authenticated_request(
         self._http,
     ...<6 lines>...
         content,
     )
-  File "/home/pepinhei.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/mycelial/services/transport.py", line 66, in authenticated_request
+  File "/home/user.guest/mycelial-qualification/src/delegation/.venv/lib/python3.14/site-packages/mycelial/services/transport.py", line 66, in authenticated_request
     raise ServiceFault("temporarily_unavailable") from None
 mycelial.services.settings.ServiceFault: temporarily_unavailable
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-/home/pepinhei.guest/mycelial-qualification/src/delegation/tools/service_fixture.py:564: KeyboardInterrupt
+/home/user.guest/mycelial-qualification/src/delegation/tools/service_fixture.py:564: KeyboardInterrupt
 (to show a full traceback on KeyboardInterrupt use --full-trace)

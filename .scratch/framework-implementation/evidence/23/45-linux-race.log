@@ -1,14 +1,14 @@
 warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
-   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/outcomes
-      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/outcomes
+   Building mycelial-maf @ file:///home/user.guest/mycelial-qualification/src/outcomes
+      Built mycelial-maf @ file:///home/user.guest/mycelial-qualification/src/outcomes
 Prepared 1 package in 150ms
 Uninstalled 1 package in 7ms
 Installed 1 package in 3ms
- ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/outcomes)
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/user.guest/mycelial-qualification/src/outcomes)
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/outcomes/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+rootdir: /home/user.guest/mycelial-qualification/src/outcomes
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 10 items / 8 deselected / 2 selected
@@ -16,5 +16,5 @@ collecting ... collected 10 items / 8 deselected / 2 selected
 tests/integration/test_goal_controls_work.py::test_suspension_with_lost_acceptance_reply_preserves_the_actual_task[suspend-work_environment0] PASSED [ 50%]
 tests/integration/test_goal_controls_work.py::test_suspension_with_lost_acceptance_reply_preserves_the_actual_task[cancel-work_environment0] PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/23-race.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/outcomes/build/23-race.xml -
 ================= 2 passed, 8 deselected in 222.04s (0:03:42) ==================

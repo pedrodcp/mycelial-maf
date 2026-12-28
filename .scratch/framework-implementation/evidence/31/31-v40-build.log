@@ -1,7 +1,7 @@
 warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
-   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/retention
-      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/retention
+   Building mycelial-maf @ file:///home/user.guest/mycelial-qualification/src/retention
+      Built mycelial-maf @ file:///home/user.guest/mycelial-qualification/src/retention
 Prepared 1 package in 202ms
 Uninstalled 1 package in 16ms
 Installed 1 package in 16ms
- ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/retention)
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/user.guest/mycelial-qualification/src/retention)

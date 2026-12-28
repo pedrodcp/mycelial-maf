@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 15 items
@@ -22,5 +22,5 @@ tests/integration/test_knowledge_postgres.py::test_storage_failure_does_not_ackn
 tests/integration/test_knowledge_postgres.py::test_missing_correction_does_not_resurrect_superseded_evidence PASSED [ 93%]
 tests/integration/test_knowledge_postgres.py::test_missing_and_ambiguous_knowledge_block_real_planning PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/25-knowledge-final.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/25-knowledge-final.xml -
 ======================== 15 passed in 73.59s (0:01:13) =========================

@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework/.venv/bin/python
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /Users/user/.codex/worktrees/retention-cleanup/multi-agent-framework/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+rootdir: /Users/user/.codex/worktrees/retention-cleanup/multi-agent-framework
 configfile: pyproject.toml
 plugins: platformdirs-4.14.5, anyio-4.16.0
 collecting ... collected 1 item
@@ -17,7 +17,7 @@ E                     {auth,serve,database,diagnostics,event,receipt,network,mem
 E     mycelial: error: argument command: invalid choice: 'backup' (choose from 'auth', 'serve', 'database', 'diagnostics', 'event', 'receipt', 'network', 'membership', 'capability', 'definition', 'approval', 'goal', 'knowledge', 'performance', 'validation', 'retention', 'task')
 E     
 E   assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework/.venv/bin/python', '-m', 'mycelial', 'backup', 'verify', '--config', '/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-pepinhei/pytest-95/test_operator_verifies_owner_a0/backup.toml', '--backup-id', '261188a0-3074-4aa0-82ec-df129974299b'], returncode=2, stdout='', stderr="usage: mycelial [-h] [--version]\n                {auth,serve,database,diagnostics,event,receipt,network,membership,capability,definition,approval,goal,knowledge,performance,validation,retention,task} ...\nmycelial: error: argument command: invalid choice: 'backup' (choose from 'auth', 'serve', 'database', 'diagnostics', 'event', 'receipt', 'network', 'membership', 'capability', 'definition', 'approval', 'goal', 'knowledge', 'performance', 'validation', 'retention', 'task')\n").returncode
+E    +  where 2 = CompletedProcess(args=['/Users/user/.codex/worktrees/retention-cleanup/multi-agent-framework/.venv/bin/python', '-m', 'mycelial', 'backup', 'verify', '--config', '/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-user/pytest-95/test_operator_verifies_owner_a0/backup.toml', '--backup-id', '261188a0-3074-4aa0-82ec-df129974299b'], returncode=2, stdout='', stderr="usage: mycelial [-h] [--version]\n                {auth,serve,database,diagnostics,event,receipt,network,membership,capability,definition,approval,goal,knowledge,performance,validation,retention,task} ...\nmycelial: error: argument command: invalid choice: 'backup' (choose from 'auth', 'serve', 'database', 'diagnostics', 'event', 'receipt', 'network', 'membership', 'capability', 'definition', 'approval', 'goal', 'knowledge', 'performance', 'validation', 'retention', 'task')\n").returncode
 -------------- generated xml file: /private/tmp/30-crypto-red.xml --------------
 =========================== short test summary info ============================
 FAILED tests/integration/test_backup_crypto_cli.py::test_operator_verifies_owner_authenticated_ciphertext

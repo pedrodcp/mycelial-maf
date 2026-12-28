@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/outcomes/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+rootdir: /home/user.guest/mycelial-qualification/src/outcomes
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 9 items / 8 deselected / 1 selected
@@ -24,7 +24,7 @@ tests/integration/test_goal_controls_work.py:537: in test_suspension_with_lost_a
 ../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/_base.py:456: in result
     raise TimeoutError()
 E   TimeoutError
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/23-race.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/outcomes/build/23-race.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_goal_controls_work.py::test_suspension_with_lost_acceptance_reply_preserves_the_actual_task[work_environment0]
 !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!

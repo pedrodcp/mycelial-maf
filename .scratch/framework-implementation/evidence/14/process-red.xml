@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="0.108" timestamp="2026-11-09T08:36:10.111954+00:00"><testcase classname="" name="tests.test_workers" time="0.000"><error message="collection failure">ImportError while importing test module '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/tests/test_workers.py'.
+<testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="0.108" timestamp="2026-11-09T08:36:10.111954+00:00"><testcase classname="" name="tests.test_workers" time="0.000"><error message="collection failure">ImportError while importing test module '/Users/user/Documents/ChatGPT/multi-agent-framework/tests/test_workers.py'.
 Hint: make sure your test modules/packages have valid Python names.
 Traceback:
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/importlib/__init__.py:88: in import_module
