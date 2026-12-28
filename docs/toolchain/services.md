@@ -524,15 +524,12 @@ delivered and never resent. Mandatory stop receipts (V3) and event expiries
 they still commit, with a sticky gap. Monitor `control_bytes` in
 `control.storage_usage`.
 
-Known risk: with accounting enrolled, each delivery change also leaves a ticket
-44 relay in the shared control budget, and reclaim does not delete those yet. So
-an authenticated peer that stays within its own delivery limits can still push
-the agent to `CONTROL_LIMIT` over time. After that, ordinary changes are refused
-with `rate_limited` (429) for every principal, the owner included, until relay
-storage is reclaimed. Issue 62 must enable the other relay families before the
-hostile-input, 50-agent workload and two-hour soak qualifications (tickets 37,
-38 and 39) can pass. Until then, admit only peers
-you trust not to exhaust control storage, and watch `control_bytes`.
+Relay reclaim (below) frees the storage of these relays after the custodian
+confirms them. Without a custodian nothing is freed: past `CONTROL_LIMIT`,
+ordinary changes are refused with `rate_limited` (429) for every principal, the
+owner included. So watch `control_bytes`, and repair a custody outage soon. The
+hostile-input, 50-agent and two-hour qualifications (tickets 37, 38 and 39) have
+not run yet.
 
 The coordinator's processing and dispatch seam (`process_one`,
 `dispatch_one`) is captured at its owner, but the production server loop
@@ -563,10 +560,9 @@ stays quarantined and `coverageScopes` stays empty.
 
 Relay reclaim (issue 62) deletes a published capture relay after the custodian
 returns its exact terminal, and refunds only the bytes that the relay charged.
-Only the `delivery_change` and `accounting_change` kinds are enabled. A service
-with `recovery_accounting_journal_profile`, or an agent with
-`recovery_journal_profile`, polls once per second. Every other kind waits for
-its own migration and tests.
+A service with `recovery_accounting_journal_profile`, or an agent with
+`recovery_journal_profile`, polls once per second. A kind without its own rule
+below is refused.
 
 - One `SECURITY DEFINER` function, `control.reclaim_relays`, is the only delete
   path. Its owner is the `NOLOGIN` role `<database>_relay_reclaim`. For a
@@ -673,6 +669,11 @@ its own migration and tests.
   deletes nothing and its reservation is completed as a change that freed
   nothing.
 - During a custody outage nothing is deleted or refunded.
+- These relays are never deleted: sender revocations, retention limits, removal
+  and quarantine proofs, and first retention dates.
+- Known limits: the last relay (32 KiB) of each finished goal stays, because a
+  goal can still change after its end. A continued worker job keeps its first and
+  its last session relay.
 
 The migrator can't create roles. **Before you migrate an existing database to
 schema 82**, call `mycelial.services.operator.provision_relay_reclaim_role(operator,
