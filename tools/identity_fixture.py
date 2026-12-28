@@ -42,6 +42,7 @@ CLIENT_ID = "agent-a"
 SUBJECT = "00000000-0000-4000-8000-000000000201"
 CLIENT_UUID = "00000000-0000-4000-8000-000000000202"
 SCOPE = "peer:work:request"
+ADMIN_API_SCOPE = "kc-admin-api"
 AUDIENCE = "mycelial:peers:compat"
 DATABASE_MEMORY_VARIABLE = "MYCELIAL_FIXTURE_DATABASE_MIB"
 
@@ -183,7 +184,8 @@ def client_config(client_id: str, key: RSAKey, *, framework: bool) -> dict[str, 
         "directAccessGrantsEnabled": False,
         "serviceAccountsEnabled": True,
         "fullScopeAllowed": not framework,
-        "defaultClientScopes": [SCOPE] if framework else [],
+        # Keycloak's admin API accepts only tokens issued for it through this scope.
+        "defaultClientScopes": [SCOPE] if framework else [ADMIN_API_SCOPE],
         "optionalClientScopes": [],
         "attributes": attributes,
         "protocolMappers": mappers,
@@ -425,7 +427,22 @@ class IdentityFixture:
                     "name": SCOPE,
                     "protocol": "openid-connect",
                     "attributes": {"include.in.token.scope": "true"},
-                }
+                },
+                # An import with explicit scopes creates no built-in ones. Only the
+                # fixture operator gets this scope; framework clients never do.
+                {
+                    "name": ADMIN_API_SCOPE,
+                    "protocol": "openid-connect",
+                    "attributes": {"include.in.token.scope": "true"},
+                    "protocolMappers": [
+                        {
+                            "name": "admin-api-audience",
+                            "protocol": "openid-connect",
+                            "protocolMapper": "oidc-admin-api-audience-mapper",
+                            "config": {"access.token.claim": "true"},
+                        }
+                    ],
+                },
             ],
             "clients": [
                 client_config(CLIENT_ID, self.service_key, framework=True),
