@@ -24,6 +24,7 @@ from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.broker import BrokerContext, BrokerRecord, ProtectedBroker
 from mycelial.services.origins import OriginStore
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_records import complete_record
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
@@ -430,6 +431,42 @@ def make_broker(
     return broker
 
 
+def capture_gap(store: ControlStore) -> bool:
+    """Read the permanent mark that refuses all later dependent use."""
+    with store.pools.ordinary.begin() as connection:
+        return bool(
+            connection.execute(
+                text("SELECT capture_gap FROM control.retention_health WHERE singleton")
+            ).scalar_one()
+        )
+
+
+def test_result_that_expires_while_it_is_saved_leaves_no_capture_gap(
+    environment: Environment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    e = environment
+    store = e.authority.authority.store
+    broker = make_broker(e, BrokerHttp(tls=e.destination.tls))
+    ref = definition_reference(e.manifest.model_dump(mode="json"))
+
+    def expired(store: Any, connection: Any, kind: Any, *args: Any, **kwargs: Any) -> Any:
+        if kind == "broker_result":
+            raise ServiceFault("content_expired", 410)
+        return complete_record(store, connection, kind, *args, **kwargs)
+
+    with monkeypatch.context() as late:
+        late.setattr("mycelial.services.broker.complete_record", expired)
+        record = broker.execute(
+            e.session, "expires-" + uuid4().hex, ref, "/effects/role", {"amount": 831}
+        )
+    assert record.receipt is not None and record.receipt["outcome"] == "succeeded"
+    assert not record.result_available
+    assert not capture_gap(store)
+    assert broker.execute(
+        e.session, "next-" + uuid4().hex, ref, "/effects/role", {"amount": 832}
+    ).result_available
+
+
 @pytest.mark.parametrize("delay_retention", [False, True])
 def test_result_journal_role_expires_even_when_retainer_registers_knowledge(
     environment: Environment,
@@ -485,6 +522,12 @@ def test_result_journal_role_expires_even_when_retainer_registers_knowledge(
         assert expired.receipt == record.receipt
         assert len(e.destination.effects) == before + 1
         if delay_retention:
+            # The late optional result is dropped, so the next action stays available.
+            assert not capture_gap(original)
+            following = "after-late-" + uuid4().hex
+            assert restored.execute(
+                e.session, following, ref, "/effects/role", {"amount": 830}
+            ).result_available
             return
         with original.pools.ordinary.begin() as connection:
             candidate = (
