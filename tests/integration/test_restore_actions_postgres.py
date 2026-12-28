@@ -131,7 +131,7 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
-            registration["scopes"] = ["action", "fencing"]
+            registration["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         first_request, ca_pem = _action_request(b, lifetime_seconds=600)

@@ -86,6 +86,7 @@ SUPPORTED_CATALOGS = {
     "0086_checkpoint_limits": "control-v86",
     "0087_goal_reclaim": "control-v87",
     "0088_child_reclaim": "control-v88",
+    "0089_action_reclaim": "control-v89",
 }
 _METADATA_COLUMNS = (
     "body_id",

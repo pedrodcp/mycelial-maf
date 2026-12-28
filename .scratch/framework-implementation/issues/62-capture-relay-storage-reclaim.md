@@ -181,3 +181,6 @@ confirms each family's custody publication path in its matrix.
   marker per closed item" is still open for goals.
 - 2026-12-28: WP3a enables reclaim for child-task relays (schema 88). The latest
   relay of a row, and the latest delegation relay of an attempt, stay.
+- 2026-12-28: WP3b enables reclaim for approval, claim, disclosure and work
+  attempt relays (schema 89). A relay that its owner names stays, and so does each
+  broker action relay.
