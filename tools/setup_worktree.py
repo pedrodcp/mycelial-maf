@@ -18,6 +18,7 @@ describes. Nothing is fetched outside the locked package indexes.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BOOTSTRAP_UV = Path(".runtime/bootstrap/bin/uv")
 BOOTSTRAP_PYTHON = "python3.14"
+INSTALL_GUIDE = "docs/toolchain/README.md, section 'Install Python'"
 
 
 def run(*command: str | Path) -> str:
@@ -51,8 +53,34 @@ def find_bootstrap_uv(root: Path, main: Path) -> Path | None:
     return None
 
 
+def python_version(root: Path) -> str:
+    """Return the exact Python version that this project pins."""
+    return (root / ".python-version").read_text(encoding="utf-8").strip()
+
+
+def require_bootstrap_python(root: Path) -> None:
+    """Stop with the next step when the bootstrap interpreter is not on PATH."""
+    if shutil.which(BOOTSTRAP_PYTHON) is None:
+        raise SystemExit(
+            f"{BOOTSTRAP_PYTHON} was not found on PATH. "
+            f"Install Python {python_version(root)} first: see {INSTALL_GUIDE}."
+        )
+
+
+def require_pinned_python(uv: Path, root: Path) -> None:
+    """Stop with the next step when uv cannot find the exact pinned interpreter."""
+    version = python_version(root)
+    try:
+        run(uv, "python", "find", "--no-python-downloads", version)
+    except subprocess.CalledProcessError:
+        raise SystemExit(
+            f"Python {version} was not found. Install it first: see {INSTALL_GUIDE}."
+        ) from None
+
+
 def bootstrap_uv(root: Path) -> Path:
     """Install uv into this checkout from its hash-pinned bootstrap requirements."""
+    require_bootstrap_python(root)
     bootstrap = root / ".runtime" / "bootstrap"
     run(BOOTSTRAP_PYTHON, "-m", "venv", bootstrap)
     run(
@@ -72,6 +100,7 @@ def bootstrap_uv(root: Path) -> Path:
 def main() -> int:
     """Sync the frozen environment, reinstall this source and enable the hook."""
     uv = find_bootstrap_uv(ROOT, main_checkout(ROOT)) or bootstrap_uv(ROOT)
+    require_pinned_python(uv, ROOT)
     run(uv, "sync", "--frozen", "--all-groups", "--no-install-project", "--no-build")
     run(
         uv,
