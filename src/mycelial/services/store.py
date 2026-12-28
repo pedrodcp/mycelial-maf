@@ -287,6 +287,7 @@ class ControlStore:
         from mycelial.services.recovery_capture import FencingRelays
         from mycelial.services.recovery_child_changes import ChildRelays
         from mycelial.services.recovery_delivery_changes import DeliveryRelays
+        from mycelial.services.recovery_membership import MembershipRelays
         from mycelial.services.recovery_relay_reclaim import RelayReclaimer
         from mycelial.services.recovery_session_changes import SessionRelays
         from mycelial.services.recovery_worker_session import WorkerSessionRelays
@@ -303,6 +304,7 @@ class ControlStore:
                 WorkerSessionRelays(self),
                 AuthorityRelays(self),
                 FencingRelays(self),
+                MembershipRelays(self),
             ),
         )
 

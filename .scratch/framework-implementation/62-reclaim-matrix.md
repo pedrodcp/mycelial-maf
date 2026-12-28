@@ -213,6 +213,13 @@ Points that differ from the design:
 - **The fence table had no delete trigger.** Only the missing grant refused a
   delete. It now has the same guard as the other tables.
 
+Migration `0093_membership_reclaim` enables the `membership` kind. Points that
+differ from the design:
+
+- **A suspension and a removal always stay.** Only an approval may go.
+- **A late retry of a deleted approval** passes when the custodian returns its
+  committed transaction. Without the custodian it is refused.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

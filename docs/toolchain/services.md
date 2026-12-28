@@ -616,6 +616,10 @@ its own migration and tests.
   relay always stays.
 - **Coordinator fence relays** (migration `0092_authority_reclaim`): a published
   generation below the current one may go when a later published one exists.
+- **Membership relays of a network** (migration `0093_membership_reclaim`): a
+  published approval may go when a later published change of that member exists.
+  A suspension, a removal and the latest relay always stay. A late retry of an
+  old approval asks the custodian for its proof.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -645,8 +649,9 @@ Schema 87 (`0087_goal_reclaim`) uses `control-v87` with the same tables.
 Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0089_action_reclaim`) uses `control-v89`, schema 90
 (`0090_session_reclaim`) uses `control-v90`, schema 91
-(`0091_worker_session_reclaim`) uses `control-v91`, and schema 92
-(`0092_authority_reclaim`) uses `control-v92`, all also with the same tables.
+(`0091_worker_session_reclaim`) uses `control-v91`, schema 92
+(`0092_authority_reclaim`) uses `control-v92`, and schema 93
+(`0093_membership_reclaim`) uses `control-v93`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 
