@@ -6,6 +6,7 @@ import asyncio
 import threading
 import time
 from contextlib import nullcontext
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import uuid4
@@ -13,6 +14,7 @@ from uuid import uuid4
 import httpx2
 import pytest
 
+from mycelial.identity import _http
 from mycelial.identity._http import IdentityHttp
 from mycelial.identity.models import IdentityUnavailable
 from mycelial.services import http as service_http
@@ -86,6 +88,54 @@ def test_expired_sources_keep_bounded_capacity_and_cannot_send_late() -> None:
         client.close()
     assert finished.wait(1)
     assert delivered == []
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_upload_tries_another_address_only_before_the_first_byte(
+    monkeypatch: pytest.MonkeyPatch, answer: bool
+) -> None:
+    connections = 0
+
+    class Receiver(BaseHTTPRequestHandler):
+        def do_PUT(self) -> None:
+            nonlocal connections
+            connections += 1
+            assert self.rfile.read(1) == b"x"
+            if answer:
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            self.close_connection = True
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Receiver)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    async def resolved(hostname: str, port: int) -> list[str]:
+        # Nothing listens on the first address, as on a host that has IPv6 and
+        # a service that listens on IPv4 only.
+        return ["::1", "127.0.0.1", "127.0.0.1"]
+
+    monkeypatch.setattr(_http, "_resolve_addresses", resolved)
+    client = IdentityHttp()
+    parts = [b"x", b""]
+    uri = f"http://receiver.test:{server.server_port}/data"
+    try:
+        if answer:
+            assert client.upload(uri, lambda: parts.pop(0), 1, headers={}).status == 200
+        else:
+            with pytest.raises(IdentityUnavailable):
+                client.upload(uri, lambda: parts.pop(0), 1, headers={})
+        assert connections == 1 and parts == []
+    finally:
+        client.close()
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 @pytest.mark.parametrize(("saturate", "trickle"), [(False, False), (True, False), (False, True)])

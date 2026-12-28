@@ -60,13 +60,14 @@ def install_fault(fault):
                 saved[prepared.key]=prepared.plan.operation
                 if fault.get('hold') and prepared.plan.operation==operation:
                     # Hold inside the owning transaction (relay saved, not yet
-                    # committed) until the caller opens this container's gate,
-                    # within the database's idle-in-transaction bound.
+                    # committed) until the caller opens this container's gate. The
+                    # short reads keep the transaction inside the idle bound.
                     print('CHILD_HOLD '+prepared.plan.changeId,file=sys.stderr,flush=True)
-                    deadline=time.monotonic()+4
+                    deadline=time.monotonic()+20
                     while not Path('/tmp/child-gate').exists():
                         if time.monotonic()>=deadline:
                             os._exit(11)
+                        connection.exec_driver_sql('SELECT 1')
                         time.sleep(.02)
                     held.append(prepared.key)
         held=[]

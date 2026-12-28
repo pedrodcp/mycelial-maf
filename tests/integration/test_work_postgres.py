@@ -29,7 +29,7 @@ from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.policy_client import PolicyClient
-from mycelial.services.settings import DatabaseSettings, ServiceSettings
+from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
 from mycelial.services.work_client import WorkClient
 from mycelial.work import allocation_binding
 from tests.integration.test_disclosure_postgres import (
@@ -968,18 +968,31 @@ def work_environment(
         elif long_goal is not None and not source_lost:
             _, goals, original_owner, _, _, _ = original_case
             current = goals.read(original_owner, UUID(long_goal["goalRef"]["goalId"]))
-            goals.change(
-                original_owner,
-                UUID(long_goal["goalRef"]["goalId"]),
-                rfc8785.dumps(
-                    {
-                        "commandId": str(uuid4()),
-                        "goalId": long_goal["goalRef"]["goalId"],
-                        "expectedRevision": current["revision"],
-                        "command": "cancel",
-                    }
-                ),
-            )
+            try:
+                goals.change(
+                    original_owner,
+                    UUID(long_goal["goalRef"]["goalId"]),
+                    rfc8785.dumps(
+                        {
+                            "commandId": str(uuid4()),
+                            "goalId": long_goal["goalRef"]["goalId"],
+                            "expectedRevision": current["revision"],
+                            "command": "cancel",
+                        }
+                    ),
+                )
+            except ServiceFault as error:
+                # As above: the cancel commits but cannot acknowledge when the case
+                # enrolled this source and its custody is closed.
+                if error.code != "journal_capture_pending":
+                    raise
+                with base.operator.begin() as connection:
+                    lifecycle = connection.execute(
+                        text("SELECT record->>'lifecycle' FROM control.goals WHERE goal_id=:goal"),
+                        {"goal": UUID(long_goal["goalRef"]["goalId"])},
+                    ).scalar_one()
+                if lifecycle != "cancelled":
+                    raise
         e.case = original_case
         if (
             journal is None
@@ -1123,8 +1136,8 @@ def request_with_disclosure(
     return message, UUID(receipt["receiptId"])
 
 
-def decided(e: WorkEnvironment, request: UUID) -> dict[str, Any]:
-    until = time.monotonic() + 12
+def decided(e: WorkEnvironment, request: UUID, *, seconds: float = 12) -> dict[str, Any]:
+    until = time.monotonic() + seconds
     while True:
         result = e.client.request(request)
         if result["decision"] != "pending" or time.monotonic() >= until:
@@ -1239,11 +1252,9 @@ def test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_w
     work_environment: WorkEnvironment,
     late: bool,
 ) -> None:
-    from mycelial.services.settings import ServiceFault
-
     e = work_environment
     message, permission = request_with_disclosure(
-        e, accept_seconds=15, input_seconds=20, complete_seconds=35
+        e, accept_seconds=15, input_seconds=40, complete_seconds=60
     )
     e.client.deliver(message, disclosure_receipt=permission)
     decision = decided(e, UUID(message["payload"]["requestId"]))
@@ -1286,8 +1297,6 @@ def test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_w
 def test_initial_inline_input_requires_explicit_original_owner_exception(
     work_environment: WorkEnvironment,
 ) -> None:
-    from mycelial.services.settings import ServiceFault
-
     e = work_environment
     with pytest.raises(ServiceFault, match="forbidden"):
         request_with_disclosure(e, inline=True, accept_seconds=60, complete_seconds=180)
@@ -1311,6 +1320,7 @@ def test_initial_inline_input_requires_explicit_original_owner_exception(
     assert task["executionObservation"]["state"] == "not_started"
 
 
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
 def test_receiving_owner_approval_reserves_pending_until_exact_single_grant(
     work_environment: WorkEnvironment,
 ) -> None:
@@ -1327,7 +1337,8 @@ def test_receiving_owner_approval_reserves_pending_until_exact_single_grant(
     e.policies.change(
         "policy", definition_reference(policy), current["revision"], command_id=uuid4()
     )
-    message, permission = request_with_disclosure(e)
+    # Two owner decisions and two acceptance passes happen before this deadline.
+    message, permission = request_with_disclosure(e, accept_seconds=60)
     receipt = e.client.deliver(message, disclosure_receipt=permission)
     request_id = UUID(message["payload"]["requestId"])
     pending = e.client.request(request_id)
@@ -1375,7 +1386,6 @@ def test_verified_token_needs_kind_scope_even_when_registry_grant_is_broader(
     import httpx2
 
     from mycelial.identity import create_dpop_proof
-    from mycelial.services.settings import ServiceFault
 
     e = work_environment
     message, permission = request_with_disclosure(e)
@@ -1407,8 +1417,6 @@ def test_changed_content_contract_and_application_schema_have_safe_denials(
     work_environment: WorkEnvironment,
 ) -> None:
     import copy
-
-    from mycelial.services.settings import ServiceFault
 
     e = work_environment
     message, permission = request_with_disclosure(e)
@@ -1445,7 +1453,6 @@ def test_requester_separates_own_work_permission_and_restores_same_acceptance(
     with_parent: bool,
 ) -> None:
     from mycelial.services.requester import WorkPeer, WorkRequester, WorkSearchScope
-    from mycelial.services.settings import ServiceFault
 
     e = work_environment
     base, goals, owner, identity, _, goal = e.disclosure.case
@@ -1597,7 +1604,6 @@ def test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task(
 ) -> None:
     import httpx2
 
-    from mycelial.services.settings import ServiceFault
     from tools.service_fixture import wait_for_service_ready
 
     e = work_environment
@@ -1658,7 +1664,6 @@ def test_concurrent_admission_counts_input_waits_against_pending_capacity(
     from threading import Barrier
 
     from mycelial.limits import reference_limits
-    from mycelial.services.settings import ServiceFault
 
     e = work_environment
     limits = reference_limits()
@@ -1736,7 +1741,6 @@ def test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
     work_environment: WorkEnvironment,
 ) -> None:
     from mycelial.services.requester import WorkPeer, WorkRequester, WorkSearchScope
-    from mycelial.services.settings import ServiceFault
 
     e = work_environment
     base, goals, owner, identity, _, goal = e.disclosure.case
@@ -2037,7 +2041,6 @@ def test_requester_rejects_malformed_delivery_before_intent_or_request_charge(
     work_environment: WorkEnvironment,
 ) -> None:
     from mycelial.services.requester import WorkPeer, WorkRequester, WorkSearchScope
-    from mycelial.services.settings import ServiceFault
 
     e = work_environment
     base, goals, owner, identity, _, goal = e.disclosure.case

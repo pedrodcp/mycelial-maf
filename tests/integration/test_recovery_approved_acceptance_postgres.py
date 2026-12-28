@@ -18,12 +18,13 @@ from sqlalchemy import text
 
 from mycelial.policy import definition_reference
 from mycelial.services.settings import ServiceFault
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
 from tests.integration.test_work_postgres import authority_environment as _authority_environment
 from tests.integration.test_work_postgres import disclosure_environment as _disclosure_environment
 from tests.integration.test_work_postgres import work_environment as _work_environment
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_work_fixture import release_acceptance_boundary, wait_acceptance_boundary
 from tools.service_fixture import start_service
 
@@ -136,7 +137,7 @@ def test_owner_approval_consumption_and_task_acceptance_share_independent_custod
     assert observed["revision"] == granted["revision"] + 1
     view = e.client.task(UUID(decision["taskRef"]["taskId"]))
     assert view["executionObservation"]["state"] == "not_started"
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     commits = [
         item
         for item in records
@@ -163,7 +164,7 @@ def test_owner_approval_consumption_and_task_acceptance_share_independent_custod
     journal.restart_custodian()
     assert e.client.request(request) == decision
     assert e.approvals.read(approval) == observed
-    assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+    assert all_records(journal) == records
     replay = read_restore_prefix(journal)
     assert replay["records"] == records
     assert replay["checkpoint"]["coverageScopes"] == []
@@ -264,7 +265,7 @@ def test_grant_revocation_or_source_exit_preserves_exact_single_consumption(
         assert e.approvals.read(approval) == source[1]
         assert e.client.task(UUID(boundary["taskRef"]["taskId"]))["taskRef"] == boundary["taskRef"]
         assert e.client.request(request) == decision
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     intents = [r for r in records if r["record"]["data"].get("kind") == "task_acceptance_planned"]
     commits = [r for r in records if r["record"]["data"].get("kind") == "approved_task_accepted"]
     assert len(intents) == 1

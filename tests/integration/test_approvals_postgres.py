@@ -594,8 +594,10 @@ def test_queued_grant_rechecks_stored_owner_scope_after_lock(environment: Enviro
             waiting.set()
 
     scopes: list[str] | None = None
-    engine = b.authority.pools.control._engine
-    event.listen(engine, "before_cursor_execute", observe_lock)
+    # Retention planning takes the storage lock first, on the ordinary pool.
+    engines = [pool._engine for pool in (b.authority.pools.control, b.authority.pools.ordinary)]
+    for engine in engines:
+        event.listen(engine, "before_cursor_execute", observe_lock)
     try:
         identity = runtime.authenticate(
             f"DPoP {token.value}",
@@ -639,7 +641,8 @@ def test_queued_grant_rechecks_stored_owner_scope_after_lock(environment: Enviro
                 future.result(timeout=15)
         assert e.client.read(identifier)["state"] == "pending"
     finally:
-        event.remove(engine, "before_cursor_execute", observe_lock)
+        for engine in engines:
+            event.remove(engine, "before_cursor_execute", observe_lock)
         if scopes is not None:
             with b.authority.operator.begin() as connection:
                 connection.execute(

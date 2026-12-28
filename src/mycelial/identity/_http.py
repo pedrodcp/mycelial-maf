@@ -156,10 +156,11 @@ class IdentityHttp:
         headers: dict[str, str],
         deadline: float,
     ) -> IdentityResponse:
-        sent = 0
+        sent, requested = 0, False
 
         async def body() -> AsyncIterator[bytes]:
-            nonlocal sent
+            nonlocal sent, requested
+            requested = True
             while True:
                 chunk = await asyncio.wrap_future(self._start_chunk(next_chunk))
                 if type(chunk) is not bytes or len(chunk) > 65536:
@@ -189,21 +190,28 @@ class IdentityHttp:
                     timeout=httpx2.Timeout(10, pool=1, read=30, write=30),
                     limits=httpx2.Limits(max_connections=1, max_keepalive_connections=0),
                 ) as client:
-                    # One address only: a body stream cannot be replayed safely.
-                    async with client.stream(
-                        "PUT",
-                        original.copy_with(host=addresses[0]),
-                        content=body(),
-                        headers={
-                            "Accept-Encoding": "identity",
-                            **headers,
-                            "Content-Length": str(length),
-                            "Content-Type": "application/octet-stream",
-                            "Host": original.netloc.decode("ascii"),
-                        },
-                        extensions={"sni_hostname": original.host},
-                    ) as response:
-                        return await _read_response(response, self._response_limit)
+                    for address in addresses:
+                        try:
+                            async with client.stream(
+                                "PUT",
+                                original.copy_with(host=address),
+                                content=body(),
+                                headers={
+                                    "Accept-Encoding": "identity",
+                                    **headers,
+                                    "Content-Length": str(length),
+                                    "Content-Type": "application/octet-stream",
+                                    "Host": original.netloc.decode("ascii"),
+                                },
+                                extensions={"sni_hostname": original.host},
+                            ) as response:
+                                return await _read_response(response, self._response_limit)
+                        except httpx2.ConnectError, httpx2.ConnectTimeout:
+                            # A body stream cannot be replayed. Another address is
+                            # safe only while the source was never asked for a byte.
+                            if requested:
+                                raise
+                    raise IdentityUnavailable("identity_endpoint_unavailable")
         except TimeoutError, OSError, httpx2.HTTPError, ValueError, UnicodeError, RecursionError:
             raise IdentityUnavailable("identity_endpoint_unavailable") from None
 
