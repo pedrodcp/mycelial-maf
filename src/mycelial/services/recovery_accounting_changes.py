@@ -521,7 +521,9 @@ class AccountingCapture:
                 {"change": key, "receipt": receipt.model_dump_json()},
             )
             stored = self._load(connection, key)
-            if stored is None or stored[0] != profile or stored[1].terminal != receipt:
+            # Another publisher may have stored this terminal first, and a reclaim
+            # may then have deleted the relay. Only a published relay can go.
+            if stored is not None and (stored[0] != profile or stored[1].terminal != receipt):
                 raise ServiceFault("journal_capture_pending")
 
     def _load_exact(self, connection: Connection, key: UUID) -> tuple[_Profile, _Relay] | None:

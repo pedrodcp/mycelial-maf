@@ -162,3 +162,10 @@ def test_the_latest_accounting_relay_is_never_deleted(source: Source) -> None:
             connection.execute(SAVE, batch)
             _refused(connection, RECLAIM, batch, "premature_relay_reclaim")
             connection.execute(text("DELETE FROM control.recovery_relay_reclaim_batch"))
+
+
+def test_a_late_publisher_accepts_that_its_relay_is_gone(source: Source) -> None:
+    """A committed change never fails because a reclaim was faster than its publisher."""
+    assert source.call("late_publisher") == {"deleted": True, "same": True}
+    state = source.state()
+    assert (state["pending"], state["gaps"], state["batch"]) == (0, 0, None)

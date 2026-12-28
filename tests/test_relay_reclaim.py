@@ -314,3 +314,30 @@ def test_a_few_superseded_accounting_relays_wait(monkeypatch: pytest.MonkeyPatch
     assert page(64).cursor == 64
     monkeypatch.setattr(capture, "active", lambda _: False)
     assert page(64).candidates == ()
+
+
+@pytest.mark.parametrize("family", ["accounting", "delivery"])
+def test_publish_accepts_a_reclaimed_relay_and_refuses_another_terminal(
+    monkeypatch: pytest.MonkeyPatch, family: str
+) -> None:
+    """Custody confirmed the change, so only a different stored terminal is a fault."""
+    from importlib import import_module
+
+    module = import_module(f"mycelial.services.recovery_{family}_changes")
+    capture_type = {"accounting": "AccountingCapture", "delivery": "DeliveryCapture"}[family]
+    receipt = SimpleNamespace(model_dump_json=lambda: "{}")
+    profile = SimpleNamespace(path=Path("/profile"))
+    client = SimpleNamespace(commit_intent=lambda *_: receipt)
+    monkeypatch.setattr(module, "JournalClient", lambda *_, **__: nullcontext(client))
+    connection = SimpleNamespace(execute=lambda *_: None)
+    pool = SimpleNamespace(begin=lambda: nullcontext(connection))
+    store = SimpleNamespace(pools=SimpleNamespace(control=pool))
+    capture = getattr(module, capture_type)(store)
+    pending = SimpleNamespace(terminal=None, intent=None, capsule=None)
+    stored: list[Any] = [None]
+    monkeypatch.setattr(capture, "_load_exact", lambda *_: (profile, pending))
+    monkeypatch.setattr(capture, "_load", lambda *_: stored[0])
+    capture.publish(uuid4())
+    stored[0] = (profile, SimpleNamespace(terminal=object()))
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        capture.publish(uuid4())

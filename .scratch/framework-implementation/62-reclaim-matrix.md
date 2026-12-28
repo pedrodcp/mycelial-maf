@@ -124,6 +124,12 @@ Differences from the design:
 - **Fewer than 32 superseded relays (1 MiB) wait.** Each reclaim adds one relay,
   and a request that arrives before that relay is published gets a retryable 503.
   A smaller batch would do both more often.
+  That gap between a commit and its proof exists for every storage change. A
+  traced run got the same 503 from an ordinary change with reclaim switched off.
+- **A publisher accepts that its relay is gone.** Another publisher can store the
+  terminal first, and a reclaim can then delete the relay. The slower publisher
+  holds the custodian's receipt, so it no longer reports the change as pending.
+  The delivery publisher (WP1) has the same correction.
 
 ## Legend
 

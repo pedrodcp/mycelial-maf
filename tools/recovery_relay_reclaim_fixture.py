@@ -96,22 +96,26 @@ class StandIn:
         more = len(chosen) == limit
         return RelayPage(profile.path, tuple(chosen), chosen[-1].ordinal if more else None)
 
+def grow(count, publisher=None):
+    # One owner or peer change per transaction, each with one ledger row.
+    keys = []
+    for _ in range(count):
+        operation = uuid4()
+        keys.append(quota_change_id(operation, instance, 'storage', instance))
+        with pools.ordinary.begin() as connection:
+            connection.execute(text('SELECT 1 FROM control.storage_usage FOR UPDATE'))
+            bind_quota_owner(connection, operation)
+            charge_relay(connection, 'accounting_change', keys[-1], 32768,
+                publisher=UUID(publisher) if publisher else None)
+    return keys
+
 def interrupted(*_, **__):
     print(json.dumps({'interrupted': True}), flush=True)
     os._exit(8)
 
 try:
     if request['operation'] == 'grow':
-        # One owner or peer change per transaction, each with one ledger row.
-        for _ in range(request['count']):
-            operation = uuid4()
-            with pools.ordinary.begin() as connection:
-                connection.execute(text('SELECT 1 FROM control.storage_usage FOR UPDATE'))
-                bind_quota_owner(connection, operation)
-                publisher = request.get('publisher')
-                charge_relay(connection, 'accounting_change',
-                    quota_change_id(operation, instance, 'storage', instance), 32768,
-                    publisher=UUID(publisher) if publisher else None)
+        grow(request['count'], request.get('publisher'))
         result = {'grown': request['count']}
     elif request['operation'] == 'publish':
         store.accounting.publish_due()
@@ -129,6 +133,24 @@ try:
     elif request['operation'] == 'reclaim_accounting':
         RelayReclaimer(store, [accounting.AccountingRelays(store.accounting)]).reclaim_due()
         result = {'reclaimed': True}
+    elif request['operation'] == 'late_publisher':
+        # Custody confirms a change, but its own publisher stops before SQL. Another
+        # publisher stores the terminal, and a reclaim then deletes the relay.
+        accounting.MIN_RECLAIM_RELAYS = 2
+        commit, seen = JournalClient.commit_intent, []
+        def slow(client, intent, capsule):
+            receipt = commit(client, intent, capsule)
+            if not seen:
+                seen.append(UUID(capsule.plan.changeId))
+                store.accounting.publish(seen[0])
+                grow(3)
+                RelayReclaimer(store, [accounting.AccountingRelays(store.accounting)]).reclaim_due()
+                with pools.ordinary.begin() as connection:
+                    seen.append(store.accounting.absent(connection, seen[0]))
+            return receipt
+        JournalClient.commit_intent = slow
+        grown = grow(1)
+        result = {'deleted': seen[1], 'same': grown[0] == seen[0]}
     elif request['operation'] == 'require':
         with pools.ordinary.begin() as connection:
             store.accounting.require_change(connection, UUID(request['key']), required=True)
