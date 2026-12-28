@@ -28,3 +28,8 @@ for an exact retry. Reserve an ordinary change after all these checks.
 - A process that stops between the reservation and the SQL commit, or a SQL commit
   that fails, still leaves the reservation open until the exact retry.
 - A refusal after a charge in a savepoint does the same.
+- A mandatory change is reserved at once. If a later step of the same operation then
+  refuses it, for example at the gap limit during a custody outage, its reservation
+  stays open until the exact retry.
+- Custody is asked last, so the last permission check of an operation can be up to
+  1.5 seconds older at the SQL commit than before.
