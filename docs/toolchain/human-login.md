@@ -2,8 +2,8 @@
 
 Ticket [03](../../.scratch/framework-implementation/issues/03-human-management-login.md)
 adds human authentication through the public SDK and `mycelial auth` CLI. The
-[service guide](service-identity.md) supplies the pinned Keycloak 26.8.1,
-PostgreSQL 17.11, strict assertion provider, Java and Python reproduction baseline.
+[service guide](service-identity.md) supplies the pinned Keycloak 26.8.4,
+PostgreSQL 17.12, strict assertion provider, Java and Python reproduction baseline.
 Application routes and live role/membership registries belong to later tickets.
 
 ## Operator profile

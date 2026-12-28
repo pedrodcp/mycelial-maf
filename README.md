@@ -142,7 +142,7 @@ and the policy still requires the owner's approval for it.
 ### Go further
 
 - **Run agents that work together.** This needs Linux, containers, PostgreSQL 17
-  and Keycloak 26.8.1. The
+  and Keycloak 26.8.4. The
   [reference applications guide](docs/toolchain/reference-applications.md#running-the-cross-owner-example)
   runs one requester and two providers in a test setup.
 - **Configure a service.** The [service guide](docs/toolchain/services.md) has a
