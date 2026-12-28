@@ -108,4 +108,4 @@ Local component results and exact commands live in the ticket Answer and
 [PR evidence](../../.scratch/framework-implementation/18-pr.md). These do not
 establish distributed recovery, full rootless deployment, workload, soak or
 release qualification. Delegation, planning, artifact transport and retention
-cleanup retain their owning tickets. No GitHub Actions or paid hosts are used.
+cleanup retain their owning tickets.

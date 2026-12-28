@@ -18,6 +18,15 @@ Follow `CONTRIBUTING.md`: create `<agent>/<topic>` branches (`codex/` or `claude
 - Do not use `[skip ci]` in pull requests that change code or tests.
 - Record exact commands, configuration, results and skipped checks in the PR. Local component validation does not establish Linux sandbox, workload or release qualification.
 
+## Public repository
+
+Everyone can read this repository, its history and its workflow logs.
+
+- Never commit secrets, private data, real user names, computer names or home-directory paths. Check logs and evidence files for them before each commit.
+- Print no secrets or private data in GitHub workflows. Give pull-request workflows no secrets and only read permissions.
+- Do not describe an unfixed security problem in a commit, a pull request or a file. Follow `SECURITY.md`.
+- The licence is Apache 2.0 (`LICENSE`). Add only code and files whose licence permits this use, and keep their notices.
+
 ## Agent skills
 
 ### Issue tracker
