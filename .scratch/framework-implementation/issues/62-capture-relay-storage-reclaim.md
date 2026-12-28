@@ -194,3 +194,5 @@ confirms each family's custody publication path in its matrix.
   (schema 93). A suspension, a removal and the latest relay stay.
 - 2026-12-28: WP6a replaces the relays of an ended allocation with one signed
   2 KiB marker (schema 94). An allocation that can still change keeps each relay.
+- 2026-12-28: WP6b replaces the claim and observation relays of an observed action
+  with one marker (schema 95). An action without a published result keeps both.

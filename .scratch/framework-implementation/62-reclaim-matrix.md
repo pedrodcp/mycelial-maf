@@ -232,6 +232,19 @@ differ from the design:
 - **The task relays of one allocation go together**, before its observation,
   because each one names the relay before it.
 
+## WP6b broker actions as built (2026-12-28)
+
+Migration `0095_action_claim_reclaim` enables the `action_claim` and
+`action_observation` kinds. Points that differ from the design:
+
+- **One marker per action.** It holds the signed terminal of the observation and
+  the claim facts that a guard still compares.
+- **An unknown effect does not block the reclaim.** Almost every HTTP answer
+  leaves the effect unknown. The receipt never changes, and a later
+  reconciliation needs only the facts in the marker.
+- **An action without a published observation keeps both relays.** Its send may
+  still be in progress, and absence without a marker still denies.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

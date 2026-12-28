@@ -12,6 +12,8 @@ import hashlib
 import json
 import os
 import platform
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -36,6 +38,8 @@ from tools.recovery_action_fixture import (
     action_actor,
     action_as_producer,
     action_gate,
+    action_records,
+    inspect_as_producer,
     source_action_transport,
     wait_action_gate,
 )
@@ -87,6 +91,29 @@ def _separate_owner_api(e: Environment) -> tuple[ApprovalClient, ServiceTokenCli
     return owner_api, owner_tokens
 
 
+@contextmanager
+def _captured_owner_service(base: Any, journal: RecoveryJournalFixture) -> Iterator[None]:
+    """Serve the same public owner endpoint from an independently captured service.
+
+    A grant has its own first retention bound after the broker is enrolled, so a
+    service without a custody profile refuses it.
+    """
+    original = base.service_container
+    base.fixture.docker("stop", "--time", "1", original)
+    captured = base.service_container = start_service(
+        base.fixture,
+        base.agent_settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=journal,
+    )
+    try:
+        yield
+    finally:
+        base.fixture.docker("rm", "--force", "--volumes", captured)
+        base.fixture.containers.remove(captured)
+        base.service_container = original
+
+
 @pytest.mark.parametrize("authority_environment", ["legacy-owner-grant"], indirect=True)
 def test_owner_grant_consumption_and_claim_have_custody_before_effect(
     approval_environment: Environment,
@@ -99,8 +126,6 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
     )
     observed: list[dict[str, Any]] = []
     owner_tokens = owner_api = None
-    captured_owner_service = None
-    original_owner_service = base.service_container
     try:
         owner_api, owner_tokens = _separate_owner_api(approval_environment)
         registry = journal.read_registry()
@@ -114,16 +139,8 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
         journal.start_custodian()
         activate_policy(b, "require_approval")
         request, ca_pem = _action_request(b)
-        # The grant has its own first-bound command result after broker enrollment.
-        # Keep the same public owner endpoint on an independently captured service.
-        base.fixture.docker("stop", "--time", "1", original_owner_service)
-        captured_owner_service = base.service_container = start_service(
-            base.fixture,
-            base.agent_settings,
-            os.environ["MYCELIAL_SERVICE_IMAGE"],
-            recovery_journal=journal,
-        )
         with (
+            _captured_owner_service(base, journal),
             source_profile(journal, base.agent_settings) as source_volume,
             source_network_profile(
                 journal,
@@ -235,13 +252,7 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
             owner_api.close()
         if owner_tokens is not None:
             owner_tokens.close()
-        try:
-            if captured_owner_service is not None:
-                base.fixture.docker("rm", "--force", "--volumes", captured_owner_service)
-                base.fixture.containers.remove(captured_owner_service)
-                base.service_container = original_owner_service
-        finally:
-            journal.close()
+        journal.close()
 
 
 @pytest.mark.parametrize(
@@ -261,14 +272,14 @@ def test_approved_resume_publishes_committed_consumption_without_repeating_effec
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
             # Ticket 48: the journal-profile service also captures its inbox and
-            # outbox as ``delivery`` records with ``accounting`` queue facts. No
-            # ``deletion`` scope: these cases read the broker body from the host.
+            # outbox as ``delivery`` records with ``accounting`` queue facts.
             producer["scopes"] = ["accounting", "action", "deletion", "delivery", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         activate_policy(b, "require_approval")
         request, ca_pem = _action_request(b)
         with (
+            _captured_owner_service(base, journal),
             source_profile(journal, base.agent_settings) as source_volume,
             source_network_profile(
                 journal,
@@ -288,7 +299,10 @@ def test_approved_resume_publishes_committed_consumption_without_repeating_effec
             )
             assert "error" not in proposed
             action = UUID(proposed["actionId"])
-            approval = UUID(b.broker.inspect(b.session, action).intent["approvalRef"])
+            inspected = inspect_as_producer(
+                journal, source_volume, network_volume, transport, request, action
+            )
+            approval = UUID(inspected["approvalRef"])
             pending = owner_api.read(approval)
             granted = owner_api.change(
                 approval, pending["revision"], command="grant", command_id=uuid4()
@@ -305,7 +319,7 @@ def test_approved_resume_publishes_committed_consumption_without_repeating_effec
                 wait_action_gate(gate, "old-ready", actor)
                 (gate / "old-start").touch()
                 wait_action_gate(gate, "old-intent", actor)
-                before = read_record_page(journal, after_sequence=0, limit=64)["records"]
+                before = action_records(read_restore_prefix(journal)["records"], str(action))
                 intents = [entry for entry in before if entry["record"]["phase"] == "intent"]
                 assert len(intents) == 1 and intents[0]["record"]["scopes"] == ["action"]
                 with base.operator.begin() as connection:
@@ -351,7 +365,10 @@ def test_approved_resume_publishes_committed_consumption_without_repeating_effec
                 )
             assert committed.claim_id == action and committed.terminal_receipt is None
             assert committed.capsule["approval"]["consumedAt"] == consumed["consumedAt"]
-            assert b.broker.inspect(b.session, action).intent["state"] == "uncertain"
+            inspected = inspect_as_producer(
+                journal, source_volume, network_volume, transport, request, action
+            )
+            assert inspected["state"] == "uncertain"
             journal.start_custodian()
             stopped = False
             with action_gate(journal, tmp_path / "retry-events") as retry_gate:
@@ -390,13 +407,12 @@ def test_approved_resume_publishes_committed_consumption_without_repeating_effec
                         == {"actionId": str(action), "state": "uncertain", "receipt": None}
                     )
             assert owner_api.read(approval) == consumed and b.destination.effects == []
-            after = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            after = action_records(read_restore_prefix(journal)["records"], str(action))
             assert len(after) == len(before) + 1
             assert after[-1]["record"]["data"] == {
                 **committed.capsule,
                 "intentHash": intents[0]["recordHash"],
             }
-            assert read_restore_prefix(journal)["records"] == after
             with base.operator.begin() as connection:
                 current = connection.execute(
                     text(
@@ -435,7 +451,7 @@ def test_approved_resume_publishes_committed_consumption_without_repeating_effec
                 == retried
             )
             assert owner_api.read(approval) == consumed and b.destination.effects == []
-            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == after
+            assert action_records(read_restore_prefix(journal)["records"], str(action)) == after
     finally:
         # start_custodian is intentionally separate from a logical retry. Closing
         # the fixture also handles a daemon stopped at an earlier failed assertion.
@@ -470,8 +486,7 @@ def test_withdrawn_grant_between_intent_and_claim_cannot_be_consumed(
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
             # Ticket 48: the journal-profile service also captures its inbox and
-            # outbox as ``delivery`` records with ``accounting`` queue facts. No
-            # ``deletion`` scope: these cases read the broker body from the host.
+            # outbox as ``delivery`` records with ``accounting`` queue facts.
             producer["scopes"] = ["accounting", "action", "deletion", "delivery", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
@@ -479,6 +494,7 @@ def test_withdrawn_grant_between_intent_and_claim_cannot_be_consumed(
         request, ca_pem = _action_request(b)
         effects = list(b.destination.effects)
         with (
+            _captured_owner_service(base, journal),
             source_profile(journal, base.agent_settings) as source_volume,
             source_network_profile(
                 journal,
@@ -498,7 +514,10 @@ def test_withdrawn_grant_between_intent_and_claim_cannot_be_consumed(
             )
             assert "error" not in proposed
             action = UUID(proposed["actionId"])
-            approval = UUID(b.broker.inspect(b.session, action).intent["approvalRef"])
+            inspected = inspect_as_producer(
+                journal, source_volume, network_volume, transport, request, action
+            )
+            approval = UUID(inspected["approvalRef"])
             pending = owner_api.read(approval)
             expires = datetime.now(UTC) + timedelta(seconds=14)
             granted = owner_api.change(
@@ -522,7 +541,7 @@ def test_withdrawn_grant_between_intent_and_claim_cannot_be_consumed(
                 wait_action_gate(gate, "old-ready", actor)
                 (gate / "old-start").touch()
                 wait_action_gate(gate, "old-intent", actor)
-                reserved = read_record_page(journal, after_sequence=0, limit=64)["records"]
+                reserved = action_records(read_restore_prefix(journal)["records"], str(action))
                 intents = [entry for entry in reserved if entry["record"]["phase"] == "intent"]
                 assert len(intents) == 1
                 assert not any(entry["record"]["phase"] == "commit" for entry in reserved)
@@ -565,7 +584,7 @@ def test_withdrawn_grant_between_intent_and_claim_cannot_be_consumed(
             # No invented abort or terminal frees the independently reserved
             # transaction. The unresolved intent continues to require quarantine.
             journal.restart_custodian()
-            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == reserved
+            assert action_records(read_restore_prefix(journal)["records"], str(action)) == reserved
     finally:
         if owner_api is not None:
             owner_api.close()

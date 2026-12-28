@@ -282,6 +282,7 @@ class ControlStore:
         # ``delivery`` already names ``DeliveryStore`` in callers (decision 1).
         self.delivery_changes = DeliveryCapture(self)
         from mycelial.services.recovery_accounting_changes import AccountingRelays
+        from mycelial.services.recovery_action import BrokerClaimRelays, BrokerObservationRelays
         from mycelial.services.recovery_action_changes import ActionRelays
         from mycelial.services.recovery_allocation_reclaim import allocation_relays
         from mycelial.services.recovery_authority import AuthorityRelays
@@ -307,6 +308,8 @@ class ControlStore:
                 FencingRelays(self),
                 MembershipRelays(self),
                 *allocation_relays(self),
+                BrokerObservationRelays(self),
+                BrokerClaimRelays(self),
             ),
         )
 

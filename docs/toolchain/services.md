@@ -625,6 +625,11 @@ its own migration and tests.
   is published. Then one signed 2 KiB tombstone replaces its issuance relay, and
   its claim, closure, task and observation relays go after that. An exact retry
   still gets its first answer from the retained record.
+- **Broker action relays** (migration `0095_action_claim_reclaim`): when the claim
+  and the observation of an action are both published, one signed 2 KiB tombstone
+  replaces the observation, and the claim goes after that. The tombstone keeps
+  the adapter, parameter and receipt hashes, so later evidence for an unknown
+  effect still binds to the first send. The claim itself stays spent.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -656,8 +661,9 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0090_session_reclaim`) uses `control-v90`, schema 91
 (`0091_worker_session_reclaim`) uses `control-v91`, schema 92
 (`0092_authority_reclaim`) uses `control-v92`, schema 93
-(`0093_membership_reclaim`) uses `control-v93`, and schema 94
-(`0094_allocation_reclaim`) uses `control-v94`, all also with the same tables.
+(`0093_membership_reclaim`) uses `control-v93`, schema 94
+(`0094_allocation_reclaim`) uses `control-v94`, and schema 95
+(`0095_action_claim_reclaim`) uses `control-v95`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 
