@@ -62,8 +62,11 @@ def environment(request: pytest.FixtureRequest) -> Iterator[Environment]:
         "receiver_expiry_unconfigured",
         "receiver_expiry_unsynchronised",
     }
-    factory = cast(Callable[[], Iterator[Environment]], inspect.unwrap(authority_environment))
-    yield from factory()
+    factory = cast(
+        Callable[[pytest.FixtureRequest], Iterator[Environment]],
+        inspect.unwrap(authority_environment),
+    )
+    yield from factory(request)
 
 
 def _require_backup_approval(backup: BackupOidcCase) -> None:

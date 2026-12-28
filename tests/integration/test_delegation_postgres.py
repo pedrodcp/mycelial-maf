@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import platform
 from concurrent.futures import ThreadPoolExecutor
@@ -200,9 +201,10 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
         )
         e.client.deliver(request, disclosure_receipt=permission)
         parent_id = UUID(decided(e, UUID(request["payload"]["requestId"]))["taskRef"]["taskId"])
-        if not expiring:
-            delivery, permission = input_with_disclosure(e, e.client.task(parent_id))
-            e.client.deliver(delivery, disclosure_receipt=permission)
+        # Content derived from a task inherits the clock of its received input, so
+        # the expiring parent also receives input and then passes its deadline.
+        delivery, permission = input_with_disclosure(e, e.client.task(parent_id))
+        e.client.deliver(delivery, disclosure_receipt=permission)
     except ServiceFault as error:
         from pathlib import Path
 
@@ -449,6 +451,12 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
         goal_id = UUID(goal["goalRef"]["goalId"])
         assert goals.read(root_owner, goal_id)["workBudget"]["requestsUsed"] == 1
         policy(e.disclosure.policies, base.operator, ["work.accept"])
+        # A replay keeps its request identity, so the retained denial stays final
+        # after the policy changes. Only a new operation asks the owner again.
+        with pytest.raises(ServiceFault, match="disclosure_unavailable"):
+            restore().start(opaque, content.artifact_id, "echo")
+        assert goals.read(root_owner, goal_id)["workBudget"]["requestsUsed"] == 1
+        scope = dataclasses.replace(scope, scope_id=uuid4(), operation_id=uuid4())
         restore().start(opaque, content.artifact_id, "echo")
         # The broker absorbs transport failures as uncertainty. This assertion
         # proves the addressed service received the request before its reply was lost.

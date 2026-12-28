@@ -34,7 +34,11 @@ from tools.recovery_file_collection_fixture import (
     file_collection_volume,
 )
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import (
+    prepaid_removals,
+    read_record_page,
+    read_restore_prefix,
+)
 from tools.restore_drill_fixture import RestoreDrillDatabase
 
 pytestmark = [
@@ -327,9 +331,13 @@ def test_file_first_plan_survives_kill_before_staging_sql_commit_and_copy() -> N
             replay = read_restore_prefix(journal)
             assert replay["records"] == final_records
             checkpoint = replay["checkpoint"]
-            assert checkpoint["headSequence"] == checkpoint["completeThrough"] == len(final_records)
+            assert checkpoint["headSequence"] == len(final_records)
             assert checkpoint["headHash"] == final_records[-1]["recordHash"]
-            assert checkpoint["unresolvedCount"] == 0 and checkpoint["coverageScopes"] == []
+            # Each retained policy record holds one prepaid removal, and nothing else is open.
+            prepaid = prepaid_removals(journal)
+            assert prepaid and transaction not in prepaid
+            assert checkpoint["unresolvedCount"] == len(prepaid)
+            assert checkpoint["coverageScopes"] == []
             assert checkpoint["baselineHash"] is checkpoint["stateRoot"] is None
             serialized = json.dumps(final_records)
             assert marker not in serialized and request["classification"] not in serialized

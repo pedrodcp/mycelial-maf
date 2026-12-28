@@ -242,7 +242,7 @@ def test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry
                 source_volume,
                 network_volume,
                 transport,
-                {**request, "interruptAfterTerminal": True},
+                {**request, "interruptAfterTerminal": True, "terminalKind": "action_claimed"},
             )
             assert interrupted.get("interruptedAfterTerminal") is True
             action = UUID(interrupted["actionId"])
@@ -286,8 +286,20 @@ def test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry
                     break
                 assert time.monotonic() < deadline, "parameters did not reach their original expiry"
                 time.sleep(0.05)
-            RetentionStore(base.authority.store).poll()
-            assert e.broker.inspect(e.session, action).content_available is False
+            # The host actor has no journal profile: it removes the expired payload,
+            # and leaves the publication of that removal to the configured source.
+            with pytest.raises(ServiceFault, match="journal_capture_pending"):
+                RetentionStore(base.authority.store).poll()
+            inspect = {
+                **request,
+                "operation": "inspect",
+                "actionId": str(action),
+                "inspectDetails": True,
+            }
+            inspected = action_as_producer(
+                journal, source_volume, network_volume, transport, inspect
+            )
+            assert inspected.get("contentAvailable") is False, inspected
             # Required expiry/removal can reclaim its own payload reservation.
             # Compare publication accounting only after that independent cleanup.
             with base.operator.begin() as connection:
@@ -425,10 +437,13 @@ def test_legacy_broker_cannot_claim_after_concurrent_source_enrollment(
             # none of the existing five-second live-membership validity window.
             wait_action_gate(gate, "old-ready", old, new)
             wait_action_gate(gate, "new-ready", old, new)
-            (gate / "new-start").touch()
-            wait_action_gate(gate, "new-membership", old, new)
+            # The configured producer enrolls the first retention bounds before it
+            # reads membership. Admit the legacy caller first, so only the later
+            # action enrollment can stop its claim.
             (gate / "old-start").touch()
             wait_action_gate(gate, "old-membership", old, new)
+            (gate / "new-start").touch()
+            wait_action_gate(gate, "new-membership", old, new)
             with base.operator.begin() as connection:
                 assert (
                     connection.execute(
@@ -618,11 +633,20 @@ def test_action_publication_retry_preserves_uncertain_claim_without_sending(
             assert committed.receipt is None and e.destination.effects == []
             # Approved read-only uncertainty inspection remains available. Its
             # historical claim clock never asserts that HTTPS was actually sent.
-            status = e.broker.inspect(e.session, action)
-            assert status.intent["state"] == "uncertain" and status.receipt is None
-            assert status.intent["dispatchedAt"] == committed.claimed_at.isoformat().replace(
-                "+00:00", "Z"
+            status = action_as_producer(
+                journal,
+                source_volume,
+                network_volume,
+                transport,
+                {
+                    **request,
+                    "operation": "inspect",
+                    "actionId": str(action),
+                    "inspectDetails": True,
+                },
             )
+            assert status.get("state") == "uncertain" and status["receipt"] is None, status
+            assert status["dispatchedAt"] == committed.claimed_at.isoformat().replace("+00:00", "Z")
             journal.start_custodian()
             retried = action_as_producer(journal, source_volume, network_volume, transport, request)
             assert "error" not in retried, "exact committed claim publication cannot resume"

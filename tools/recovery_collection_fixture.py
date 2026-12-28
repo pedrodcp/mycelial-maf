@@ -312,6 +312,8 @@ try:
         from mycelial.services.recovery_journal import JournalClient
         from mycelial.services.worker_catalog import WorkerCatalog,WorkerHandler
         from mycelial.trusted_process import InstalledProcess
+        # An installed agent enrolls its decision jobs before it accepts work.
+        store.session.enroll()
         catalog=WorkerCatalog(None)
         for handler in value['handlers']:
             reference=handler['handlerRef']

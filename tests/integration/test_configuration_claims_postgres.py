@@ -363,7 +363,7 @@ def test_copy_claim_waits_for_atomic_approval_terminal(
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
-            registration["scopes"] = ["action", "fencing"]
+            registration["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         e.fixture.docker("stop", "--time", "1", e.service_container)

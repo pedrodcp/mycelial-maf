@@ -594,7 +594,7 @@ def test_queued_grant_rechecks_stored_owner_scope_after_lock(environment: Enviro
             waiting.set()
 
     scopes: list[str] | None = None
-    engine = b.authority.pools.control
+    engine = b.authority.pools.control._engine
     event.listen(engine, "before_cursor_execute", observe_lock)
     try:
         identity = runtime.authenticate(

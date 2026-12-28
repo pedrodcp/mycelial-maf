@@ -224,7 +224,7 @@ def test_hardened_tls_service_and_diagnostics_sdk_cli(
     from mycelial.identity.storage import NativeCredentials
     from mycelial.services.client import DiagnosticsClient
     from tools.human_fixture import HUMAN_CLIENT, HUMAN_SUBJECT, BrowserFlow
-    from tools.service_fixture import start_service
+    from tools.service_fixture import agent_cpus, start_service
 
     image = os.environ.get("MYCELIAL_SERVICE_IMAGE")
     if not image:
@@ -237,7 +237,7 @@ def test_hardened_tls_service_and_diagnostics_sdk_cli(
     assert host["ReadonlyRootfs"] is True
     assert host["CapDrop"] == ["ALL"]
     assert host["Memory"] == 256 * 1048576
-    assert host["NanoCpus"] == 1000000000
+    assert host["NanoCpus"] == int(agent_cpus()) * 1000000000
     assert host["PidsLimit"] == 128
     assert any(option.startswith("no-new-privileges") for option in host["SecurityOpt"])
     script = """

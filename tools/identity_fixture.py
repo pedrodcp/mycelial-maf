@@ -207,6 +207,8 @@ class IdentityFixture:
     issuer_database_password: str = field(repr=False)
     replay_password: str = field(repr=False)
     containers: list[str] = field(default_factory=list, repr=False)
+    # Named volumes only: ``rm --volumes`` removes anonymous volumes alone.
+    volumes: list[str] = field(default_factory=list, repr=False)
     # Optimized issuer image booted by this fixture; set by start_issuer.
     issuer_image: str = field(default="", repr=False)
 
@@ -244,6 +246,11 @@ class IdentityFixture:
                 self.docker("rm", "--force", "--volumes", container, timeout=30)
             except RuntimeError, subprocess.TimeoutExpired:
                 failures.append(container)
+        for volume in reversed(self.volumes):
+            try:
+                self.docker("volume", "rm", volume, timeout=30)
+            except RuntimeError, subprocess.TimeoutExpired:
+                failures.append(volume)
         shutil.rmtree(self.directory)
         if failures:
             raise RuntimeError("fixture_cleanup_failed")

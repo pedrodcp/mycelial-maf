@@ -585,7 +585,11 @@ def start_service(
         if action_journal is not None:
             data["recovery_action_journal_profile"] = "/producer/profile.json"
         service_uid = f"{PRODUCER_UID}:{PRODUCER_UID}"
-        service_mounts = ["--mount", "type=volume,destination=/service,readonly"]
+        # Docker 28 refuses a read-only anonymous volume, so name it.
+        configuration_volume = f"mycelial-service-config-{uuid4().hex}"
+        fixture.docker("volume", "create", configuration_volume)
+        fixture.volumes.append(configuration_volume)
+        service_mounts = ["--volume", f"{configuration_volume}:/service:ro"]
         journal_mounts = [
             "--volume",
             f"{journal.volumes[2]}:/socket:ro",

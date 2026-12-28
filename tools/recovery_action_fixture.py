@@ -287,6 +287,9 @@ try:
         response['approvalRef']=result.intent['approvalRef']
     if value.get('retainResult'):
         response['resultAvailable']=result.result_available
+    if value.get('inspectDetails'):
+        response.update(contentAvailable=result.content_available,
+                        dispatchedAt=result.intent.get('dispatchedAt'))
     print(json.dumps(response))
 except ServiceFault as error:
     print(json.dumps({'error':error.code,'status':error.status}))

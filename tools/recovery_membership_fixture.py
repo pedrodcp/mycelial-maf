@@ -36,6 +36,9 @@ if (value.get('gateCommit') or value.get('interruptAfterTerminal')
     from mycelial.services.recovery_journal import JournalClient
     actual_commit=JournalClient.commit_intent
     def controlled_commit(client,receipt,capsule):
+        # Commit the first bounds of private values, unless the test selects them.
+        if capsule.kind=='first_retention_bound' and value.get('terminalKind')!=capsule.kind:
+            return actual_commit(client,receipt,capsule)
         if value.get('interruptBeforeTerminal'):
             print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
             os._exit(8)

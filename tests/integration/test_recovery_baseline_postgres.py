@@ -9,7 +9,6 @@ import secrets
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -27,7 +26,7 @@ from tools.recovery_collection_fixture import collection_call
 from tools.recovery_deletion_fixture import owner_content_call
 from tools.recovery_floor_fixture import reconfigure_as_operator, retention_operator_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import read_record_page
+from tools.recovery_journal_records_fixture import prepaid_removals, read_record_page
 from tools.recovery_revocation_fixture import revocation_producers
 from tools.recovery_task_fixture import seed_accepted_task
 from tools.restore_drill_fixture import RestoreDrillDatabase
@@ -46,28 +45,6 @@ pytestmark = [
         reason="requires real TLS PostgreSQL source fencing and independent custody",
     ),
 ]
-
-
-def prepaid_removals(journal: RecoveryJournalFixture) -> set[str]:
-    """Identify the open removal intents that every retained record holds until deletion."""
-    records: list[dict[str, Any]] = []
-    while True:
-        page = read_record_page(
-            journal,
-            after_sequence=records[-1]["sequence"] if records else 0,
-            limit=64,
-        )["records"]
-        records.extend(item["record"] for item in page)
-        if len(page) < 64:
-            break
-    closed = {record["transactionId"] for record in records if record["phase"] != "intent"}
-    return {
-        record["transactionId"]
-        for record in records
-        if record["phase"] == "intent"
-        and record["data"].get("kind") == "record_removal_planned"
-        and record["transactionId"] not in closed
-    }
 
 
 def test_operator_fence_keeps_independent_baseline_after_source_loss(tmp_path: Path) -> None:

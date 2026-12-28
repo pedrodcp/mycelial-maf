@@ -24,6 +24,7 @@ from tools.network_fixture import ADMIN_ID, NETWORK_ID
 from tools.recovery_baseline_fixture import install_captured_baseline
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.recovery_journal_records_fixture import prepaid_removals
 from tools.recovery_membership_fixture import RecoveryNetworkDatabase, membership_call
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.restore_overlay_fixture import overlay_client
@@ -55,7 +56,7 @@ def test_membership_replay_preserves_revisions_and_uncertain_later_removal(tmp_p
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
-            registration["scopes"] = ["fencing", "revocation"]
+            registration["scopes"] = ["deletion", "fencing", "revocation"]
         journal.replace_registry(registry)
         journal.start_custodian()
         source = RecoveryNetworkDatabase.start()
@@ -193,7 +194,9 @@ def test_membership_replay_preserves_revisions_and_uncertain_later_removal(tmp_p
         checkpoint = JournalCheckpoint.model_validate(
             journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         )
-        assert checkpoint.unresolvedCount == 1
+        # Each retained private value also holds one prepaid removal.
+        prepaid = prepaid_removals(journal)
+        assert prepaid and checkpoint.unresolvedCount == 1 + len(prepaid)
         journal.stop_custodian()
         directory = tmp_path / "baseline"
         directory.mkdir(mode=0o700)
@@ -303,7 +306,8 @@ def test_membership_replay_preserves_revisions_and_uncertain_later_removal(tmp_p
             projected = client.snapshot()
             assert "error" not in projected, projected
             report = projected["projectionStatus"]
-            assert report["deferredTransitions"] == 0 and report["unresolvedCount"] == 1
+            assert report["deferredTransitions"] == 0
+            assert report["unresolvedCount"] == 1 + len(prepaid)
             assert report["projectedRecords"] == captured.manifest.rows
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
             assert report["missingEvidenceScopes"]

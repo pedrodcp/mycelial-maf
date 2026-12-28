@@ -21,6 +21,7 @@ from mycelial.services.database import DatabasePools, create_pool
 from mycelial.services.goal_client import GoalClient
 from mycelial.services.goals import GoalStore
 from mycelial.services.policy_client import PolicyClient
+from mycelial.services.settings import ServiceFault
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
 from tests.integration.test_live_authority import environment as _authority_environment
 from tools.goal_fixture import GoalFixture
@@ -298,18 +299,24 @@ def allocation_case(authority_environment: AuthorityEnvironment) -> Iterator[All
         return
     current = goals.read(owner, goal_id)
     if current["lifecycle"] not in {"cancelled", "expired", "failed", "achieved"}:
-        goals.change(
-            owner,
-            goal_id,
-            rfc8785.dumps(
-                {
-                    "commandId": str(uuid4()),
-                    "goalId": goal["goalRef"]["goalId"],
-                    "expectedRevision": current["revision"],
-                    "command": "cancel",
-                }
-            ),
-        )
+        try:
+            goals.change(
+                owner,
+                goal_id,
+                rfc8785.dumps(
+                    {
+                        "commandId": str(uuid4()),
+                        "goalId": goal["goalRef"]["goalId"],
+                        "expectedRevision": current["revision"],
+                        "command": "cancel",
+                    }
+                ),
+            )
+        except ServiceFault as error:
+            # A test that enrolled this source has already closed its custody. The
+            # host actor then cannot cancel, and this database is not used again.
+            if error.code != "journal_capture_pending":
+                raise
 
 
 def request_binding(e: AuthorityEnvironment, goal: dict[str, Any]) -> dict[str, Any]:

@@ -31,7 +31,7 @@ from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_call
 from tools.recovery_file_collection_fixture import file_collection_call, file_collection_volume
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import read_restore_prefix
+from tools.recovery_journal_records_fixture import prepaid_removals, read_restore_prefix
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.restore_overlay_fixture import overlay_client
 from tools.restore_snapshot_fixture import (
@@ -130,7 +130,10 @@ def test_confirmed_file_controls_survive_source_loss_without_restoring_bytes(
             checkpoint = JournalCheckpoint.model_validate(
                 journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
             )
-            assert checkpoint.unresolvedCount == 1
+            # The one uncertain file holds its collection and its staging intent. Each
+            # retained policy record also holds one prepaid removal.
+            prepaid = prepaid_removals(journal)
+            assert prepaid and checkpoint.unresolvedCount == 2 + len(prepaid)
             journal.stop_custodian()
             directory = tmp_path / "baseline"
             directory.mkdir(mode=0o700)
@@ -194,7 +197,8 @@ def test_confirmed_file_controls_survive_source_loss_without_restoring_bytes(
         # the following verified destruction of the source PostgreSQL volume.
         prefix = read_restore_prefix(journal)
         assert "error" not in prefix, prefix
-        assert prefix["checkpoint"]["unresolvedCount"] == 1
+        prepaid = prepaid_removals(journal)
+        assert prefix["checkpoint"]["unresolvedCount"] == 2 + len(prepaid)
         source.destroy_database_volume()
         captured.path.unlink()
         journal.restart_custodian()
@@ -244,7 +248,9 @@ def test_confirmed_file_controls_survive_source_loss_without_restoring_bytes(
                 ledgers[str(derived)]["delete_by"]
             ) <= datetime.fromisoformat(ledgers[str(newer)]["delete_by"])
             report = projected["projectionStatus"]
-            assert report["deferredTransitions"] == 0 and report["unresolvedCount"] == 1
+            assert report["deferredTransitions"] == 0 and report["unresolvedCount"] == 1 + len(
+                prepaid
+            )
             assert report["projectedRecords"] == captured.manifest.rows + 5
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
             assert projected["application"]["payloadsUnavailable"] is True
