@@ -638,6 +638,9 @@ class _QuotaConnection:
     def begin_nested(self) -> Any:
         yield
 
+    def in_nested_transaction(self) -> bool:
+        return False
+
 
 @dataclass
 class _Accounting:
