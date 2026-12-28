@@ -23,6 +23,7 @@ from sqlalchemy.exc import DBAPIError
 
 from mycelial.services.database import create_pool
 from mycelial.services.operator import register_event_source
+from mycelial.services.settings import ServiceFault
 from tests.integration.test_recovery_delivery_coordinator_postgres import (
     PAYLOAD,
     _Harness,
@@ -284,6 +285,22 @@ def test_full_storage_refuses_events_until_custody_confirms_a_reclaim() -> None:
         assert _receive(h, event).get("processingState") == "pending"
 
 
+def _deliver(e: WorkEnvironment, message: dict[str, Any], permission: UUID) -> Any:
+    """Send one message, and repeat it if its online permission check became too old.
+
+    The provider refuses with 403 when it needs over five seconds between that
+    check and its commit. A small test machine is near this limit. The refusal
+    writes no receipt, and the same message may be sent again.
+    """
+    for _ in range(3):
+        try:
+            return e.client.deliver(message, disclosure_receipt=permission)
+        except ServiceFault as error:
+            if error.code != "forbidden":
+                raise
+    return e.client.deliver(message, disclosure_receipt=permission)
+
+
 @pytest.mark.parametrize("work_environment", [ACCOUNTED | {"acceptance": 120}], indirect=True)
 def test_running_service_refunds_the_peer_and_still_answers_its_old_messages(
     work_environment: WorkEnvironment,
@@ -300,7 +317,7 @@ def test_running_service_refunds_the_peer_and_still_answers_its_old_messages(
         message, permission = request_with_disclosure(
             e, accept_seconds=60, input_seconds=150, complete_seconds=240
         )
-        receipt = e.client.deliver(message, disclosure_receipt=permission)
+        receipt = _deliver(e, message, permission)
         sent.append((message, permission, receipt))
         with e.operator.begin() as connection:
             peers |= set(
