@@ -28,7 +28,7 @@ class ReferenceClaims:
         self._lock = threading.Lock()
         self._changed = threading.Condition(self._lock)
         self._stop = threading.Event()
-        self._pool = ThreadPoolExecutor(max_workers=2)
+        self._pool = ThreadPoolExecutor(max_workers=1)
         self._futures: list[Future[None]] = []
         self._enabled = False
 
@@ -48,8 +48,9 @@ class ReferenceClaims:
             self._enabled = True
             artifacts = tuple(self._permissions)
             self._permissions = dict.fromkeys(artifacts)
-        for artifact in artifacts:
-            self._futures.append(self._pool.submit(self._refresh, artifact))
+        # One observer takes the results in turn. Two at once compete for the same
+        # processors, so each is slower and the older one can pass five seconds.
+        self._futures.append(self._pool.submit(self._refresh, artifacts))
         self.wait_ready()
 
     def wait_ready(self) -> None:
@@ -75,23 +76,24 @@ class ReferenceClaims:
                     raise ServiceFault("received_result_unavailable", 403)
                 self._changed.wait(min(0.1, remaining))
 
-    def _refresh(self, artifact: UUID) -> None:
+    def _refresh(self, artifacts: tuple[UUID, ...]) -> None:
         while not self._stop.is_set():
-            try:
-                permission: ResultPermission | None = self.receiver.permission(artifact)
-            except ServiceFault as error:
-                print(f"reference: original refresh refused ({error.code})", flush=True)
-                permission = None
-            with self._changed:
-                self._permissions[artifact] = permission
-                self._changed.notify_all()
-            # Schedule from the start of the actual online observation, not
-            # its completion. Slow claims must not silently add their duration
-            # to a fixed sleep and carry the previous snapshot past five seconds.
-            delay = (
-                1 if permission is None else max(0.05, permission.checked_at + 1 - time.monotonic())
-            )
-            self._stop.wait(delay)
+            started = time.monotonic()
+            for artifact in artifacts:
+                try:
+                    permission: ResultPermission | None = self.receiver.permission(artifact)
+                except ServiceFault as error:
+                    print(f"reference: original refresh refused ({error.code})", flush=True)
+                    permission = None
+                with self._changed:
+                    self._permissions[artifact] = permission
+                    self._changed.notify_all()
+                if self._stop.is_set():
+                    return
+            # Schedule from the start of the actual online observations, not their
+            # completion. Slow claims must not silently add their duration to a fixed
+            # sleep and carry the previous snapshot past five seconds.
+            self._stop.wait(max(0.05, started + 1 - time.monotonic()))
 
     def assert_current(self, connection: Connection) -> None:
         """Refuse a failed/stale observation; never make remote calls under the SQL lock."""

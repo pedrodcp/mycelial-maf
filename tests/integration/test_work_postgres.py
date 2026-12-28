@@ -7,7 +7,7 @@ import json
 import os
 import platform
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1000,7 +1000,12 @@ def work_environment(
             and restore_limits is not None
             and long_limit_revision is not None
         ):
-            e.policies.change("limits", restore_limits, long_limit_revision, command_id=uuid4())
+            command = uuid4()
+            wait_available(
+                lambda: e.policies.change(
+                    "limits", restore_limits, long_limit_revision, command_id=command
+                )
+            )
         for sdk in (policies, approvals, network, source, preflight, units, client):
             sdk.close()
         for credentials in (requester, provider, owner, provider_network_session):
@@ -1008,6 +1013,18 @@ def work_environment(
         operator.dispose()
         if container in fixture.containers:
             fixture.docker("stop", "--time", "1", container)
+
+
+def wait_available[T](call: Callable[[], T], seconds: float = 20) -> T:
+    """Repeat one unchanged call while the service answers only "try again later" (503)."""
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            return call()
+        except ServiceFault as error:
+            if error.status != 503 or time.monotonic() >= until:
+                raise
+        time.sleep(0.2)
 
 
 def _register_disclosed_origin(
@@ -1057,6 +1074,7 @@ def request_with_disclosure(
     metadata: dict[str, Any] | None = None,
     inline_input: dict[str, Any] | None = None,
     constraints: dict[str, Any] | None = None,
+    patient: bool = False,
 ) -> tuple[dict[str, Any], UUID]:
     base, _, _, _, _, goal = e.disclosure.case
     protected: dict[str, Any] = {
@@ -1118,7 +1136,10 @@ def request_with_disclosure(
         "deleteBy": delete_by,
         "completeBy": request["acceptBy"],
     }
-    decision = e.source.request(disclosure)
+    if patient:
+        decision = wait_available(lambda: e.source.request(disclosure))
+    else:
+        decision = e.source.request(disclosure)
     binding = {key: value for key, value in disclosure.items() if key != "originRef"}
     binding["originRefs"] = [origin]
     receipt = e.preflight.offer(
@@ -1193,7 +1214,11 @@ def test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input
 
 
 def input_with_disclosure(
-    e: WorkEnvironment, task: dict[str, Any], *, value: dict[str, Any] | None = None
+    e: WorkEnvironment,
+    task: dict[str, Any],
+    *,
+    value: dict[str, Any] | None = None,
+    patient: bool = False,
 ) -> tuple[dict[str, Any], UUID]:
     base = e.disclosure.case[0]
     delivery: dict[str, Any] = {
@@ -1229,7 +1254,10 @@ def input_with_disclosure(
         "deleteBy": delete_by,
         "completeBy": terms["inputDueBy"],
     }
-    record = e.source.request(request)
+    if patient:
+        record = wait_available(lambda: e.source.request(request))
+    else:
+        record = e.source.request(request)
     binding = {key: value for key, value in request.items() if key != "originRef"}
     binding["originRefs"] = [origin]
     receipt = e.preflight.offer(

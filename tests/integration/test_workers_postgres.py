@@ -230,7 +230,9 @@ def test_runtime_loss_retains_interrupted_work_without_relaunch(
         assert client.task(task_id)["executionObservation"]["state"] == "running"
         fixture.docker("kill", e.container)
         e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
-        deadline = time.monotonic() + 15
+        # The killed service still owns a 10-second lease. The new service can only
+        # mark the task after that lease ends and its first sweep has run.
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             task = client.task(task_id)
             if task.get("progress") == "recovering":
@@ -462,7 +464,7 @@ def test_worker_action_uses_durable_broker_with_current_session(
     allocation = UUID(message["payload"]["requestUnitRef"]["allocationId"])
     if e.recovery_journal is not None:
         assert "error" not in reconcile_root_allocation(e, allocation)
-    input_message, input_permission = input_with_disclosure(e, e.client.task(task_id))
+    input_message, input_permission = input_with_disclosure(e, e.client.task(task_id), patient=True)
     e.client.deliver(input_message, disclosure_receipt=input_permission)
     fixture.docker("stop", "--time", "1", e.container)
     with worker_harness(

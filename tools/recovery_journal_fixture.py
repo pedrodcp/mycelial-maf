@@ -456,7 +456,8 @@ while time.monotonic()<deadline:
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
             client.connect('/socket/journal.sock')
         raise SystemExit(0)
-    except (FileNotFoundError,ConnectionRefusedError):
+    # The path exists for a moment before its access rights are set.
+    except (FileNotFoundError,ConnectionRefusedError,PermissionError):
         time.sleep(.05)
 raise SystemExit(7)
 """

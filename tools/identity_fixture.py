@@ -403,7 +403,9 @@ class IdentityFixture:
             "realm": REALM,
             "enabled": True,
             "sslRequired": "all",
-            "accessTokenLifespan": 300,
+            # Keycloak reads its clock once for `iat` and again for `exp`. A realm at
+            # the 300-second limit can thus issue a 301-second token, which we refuse.
+            "accessTokenLifespan": 295,
             "clientAuthenticationFlow": "mycelial-client-authentication",
             "authenticationFlows": [
                 {

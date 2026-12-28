@@ -41,8 +41,13 @@ It is an operator test harness, not a production deployment or worker sandbox.
 
 `tools/identity_fixture.py` is the executable configuration, not a reusable realm
 export containing generated credentials. It creates realm `mycelial-identity-compat`
-with TLS required, 300-second access tokens, no default/optional provider scopes,
+with TLS required, 295-second access tokens, no default/optional provider scopes,
 and disabled implicit, browser and password grants for these service clients.
+
+MAF refuses an access token that lives longer than 300 seconds. Keycloak reads its
+clock two times for one token: first for the start, then for the end. If a new second
+starts between the two, the token lives one second longer than the realm says. Set the
+realm to 295 seconds or less. At 300 seconds, a correct caller can sometimes get `401`.
 
 The exact service client is `agent-a`, registered with its generated RSA public
 JWK (`RS256`, `sig`, key ID `client-a-1`); its fixed service-account subject is

@@ -260,9 +260,9 @@ def test_unattended_expiry_does_not_refuse_later_messages(
         ).all()
     assert gaps == []
 
-    def send() -> dict[str, Any]:
-        later, granted = request_with_disclosure(e, accept_seconds=30, complete_seconds=180)
-        return e.client.deliver(later, disclosure_receipt=granted)
-
-    receipt = _eventually(send)
+    # Repeat the same steps, not a new request: each new request uses one more unit.
+    later, granted = request_with_disclosure(
+        e, accept_seconds=30, complete_seconds=180, patient=True
+    )
+    receipt = _eventually(lambda: e.client.deliver(later, disclosure_receipt=granted))
     assert UUID(receipt["receiptId"])

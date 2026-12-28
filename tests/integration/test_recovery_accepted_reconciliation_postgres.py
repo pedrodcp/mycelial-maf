@@ -52,6 +52,17 @@ pytestmark = [
 ]
 
 
+def assert_only_retention_added(before: list[Any], after: list[Any]) -> None:
+    """Allow the service's own collection of expiring inputs, and no other new record."""
+    assert after[: len(before)] == before
+    assert {item["record"]["data"]["kind"] for item in after[len(before) :]} <= {
+        "original_collection_planned",
+        "content_expiry_obligated",
+        "record_removal_planned",
+        "record_local_removed",
+    }
+
+
 def reconcile_root_allocation(e: WorkEnvironment, allocation: UUID) -> dict[str, Any]:
     """Use the captured root's real source identity against its configured HTTPS provider."""
     base, _, _, peer, _, _ = e.disclosure.case
@@ -394,7 +405,7 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
             assert reconcile_as_producer(
                 journal, source_volume, network_volume, peer_volume, request
             ) == {"error": "journal_identity_mismatch", "status": 403}
-            assert all_records(journal) == before_forgery
+            assert_only_retention_added(before_forgery, all_records(journal))
             return
         journal.restart_custodian()
         changed = reconcile_as_producer(
@@ -439,9 +450,9 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
             reconcile_as_producer(journal, source_volume, network_volume, peer_volume, request)
             == changed
         )
-        assert all_records(journal) == lifecycle_records
+        assert_only_retention_added(lifecycle_records, all_records(journal))
         replay = read_restore_prefix(journal)
-        assert replay["records"] == lifecycle_records
+        assert_only_retention_added(lifecycle_records, replay["records"])
         assert replay["checkpoint"]["coverageScopes"] == []
         assert replay["checkpoint"]["baselineHash"] is replay["checkpoint"]["stateRoot"] is None
         # A second genuine issuance proves the one-slot reservation was released;
