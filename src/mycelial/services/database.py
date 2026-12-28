@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture
     from mycelial.services.recovery_action_changes import ActionChanges
 
-SCHEMA_REVISION = "0098_finished_job_reclaim"
+SCHEMA_REVISION = "0099_acceptance_reclaim"
 _DENIED_APPROVALS = "mycelial_denied_approvals"
 
 

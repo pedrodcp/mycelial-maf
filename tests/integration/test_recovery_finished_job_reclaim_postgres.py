@@ -126,7 +126,8 @@ def _check_finished(
 ) -> None:
     """The guards read the marker, and the marker and its job row stay as they are."""
     assert result["checksBefore"] == result["checksAfter"]
-    assert result["lifecycle"] == lifecycle
+    assert result["lifecycle"] == result["readAfterAcceptance"] == lifecycle
+    assert result["acceptances"] == 0
     assert result["jobRoot"] == CONFLICT
     assert result["guard"] is not None and result["unchanged"] is True
     with e.operator.begin() as connection:

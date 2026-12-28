@@ -206,6 +206,7 @@ def test_every_kind_is_refused_until_its_family_lands(source: Source) -> None:
                 "worker_stop",
                 "worker_launch",
                 "worker_checkpoint",
+                "work_acceptance",
             }
             reason = "premature_relay_reclaim" if landed else "relay_kind_not_reclaimable"
             _refused(connection, RECLAIM, values, reason)

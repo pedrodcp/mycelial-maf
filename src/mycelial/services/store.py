@@ -294,6 +294,7 @@ class ControlStore:
         from mycelial.services.recovery_membership import MembershipRelays
         from mycelial.services.recovery_relay_reclaim import RelayReclaimer
         from mycelial.services.recovery_session_changes import SessionRelays
+        from mycelial.services.recovery_work import WorkAcceptanceRelays
         from mycelial.services.recovery_worker_checkpoint import WorkerCheckpointRelays
         from mycelial.services.recovery_worker_launch import WorkerLaunchRelays
         from mycelial.services.recovery_worker_session import WorkerSessionRelays
@@ -320,6 +321,7 @@ class ControlStore:
                 WorkerStopRelays(self),
                 WorkerLaunchRelays(self),
                 WorkerCheckpointRelays(self),
+                WorkAcceptanceRelays(self),
             ),
         )
 

@@ -96,6 +96,7 @@ SUPPORTED_CATALOGS = {
     "0096_consent_reclaim": "control-v96",
     "0097_content_reclaim": "control-v97",
     "0098_finished_job_reclaim": "control-v98",
+    "0099_acceptance_reclaim": "control-v99",
 }
 _METADATA_COLUMNS = (
     "body_id",

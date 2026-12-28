@@ -413,6 +413,14 @@ try:
                 lambda:launch_relays.job_root(store,connection,old.job_id))
         result['guard']=refusal(lambda:workers.guard(old))
         result['unchanged']=job_facts(old.job_id)==settled
+        phase='reclaim_acceptance'
+        from mycelial.services import recovery_work
+        recovery_work.MIN_RECLAIM_RELAYS=1
+        RelayReclaimer(store,[recovery_work.WorkAcceptanceRelays(store)]).reclaim_due()
+        with pools.ordinary.begin() as connection:
+            result['acceptances']=connection.execute(text(
+                'SELECT count(*) FROM control.recovery_work_acceptances')).scalar_one()
+        result['readAfterAcceptance']=workers.owner_read(identity,task_id)['lifecycle']
         print('WORKER_SESSION_DRIVER_RESULT '+json.dumps(result,default=str),flush=True)
         raise SystemExit(0)
     phase='checkpoint'

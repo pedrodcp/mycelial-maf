@@ -646,6 +646,10 @@ its own migration and tests.
   that. The database then refuses each change of that job row. The removal and
   quarantine proofs of a checkpoint are never deleted. A continued job keeps its
   session relays.
+- **Work acceptance relays** (migration `0099_acceptance_reclaim`): when an
+  accepted task is closed, one signed 2 KiB tombstone replaces its acceptance. The
+  tombstone keeps the hashes of the decision, request, terms and spent approval,
+  so each later read still compares them.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -681,8 +685,9 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0094_allocation_reclaim`) uses `control-v94`, schema 95
 (`0095_action_claim_reclaim`) uses `control-v95`, schema 96
 (`0096_consent_reclaim`) uses `control-v96`, schema 97
-(`0097_content_reclaim`) uses `control-v97`, and schema 98
-(`0098_finished_job_reclaim`) uses `control-v98`, all also with the same tables.
+(`0097_content_reclaim`) uses `control-v97`, schema 98
+(`0098_finished_job_reclaim`) uses `control-v98`, and schema 99
+(`0099_acceptance_reclaim`) uses `control-v99`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 

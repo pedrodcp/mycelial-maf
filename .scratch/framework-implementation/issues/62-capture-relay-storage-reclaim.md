@@ -200,3 +200,5 @@ confirms each family's custody publication path in its matrix.
   relays of removed content (schema 97).
 - 2026-12-28: WP4c replaces the stop relay of a finished worker job with one marker
   and deletes its launch, channel and checkpoint relays (schema 98).
+- 2026-12-28: WP4d replaces the acceptance relay of a closed task with one marker
+  (schema 99).

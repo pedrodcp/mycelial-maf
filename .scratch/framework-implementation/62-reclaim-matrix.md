@@ -278,6 +278,13 @@ and `worker_checkpoint` kinds. Points that differ from the design:
 - **A continued job has no stop relay**, so it gets no marker here. Its session
   relays follow the rule of WP4a.
 
+## WP4d work acceptance as built (2026-12-28)
+
+Migration `0099_acceptance_reclaim` enables the `work_acceptance` kind. The marker
+of a closed task keeps four hashes, because a read of a finished task still
+compares the decision, request, terms and approval. A child of a closed parent
+reads the acceptance identity from the marker.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

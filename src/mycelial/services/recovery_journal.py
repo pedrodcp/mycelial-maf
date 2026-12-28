@@ -2625,16 +2625,16 @@ def task_acceptance_scopes(plan: TaskAcceptancePlans) -> list[Literal["action", 
 
 def task_acceptance_transaction_id(authority: AuthorityRef, plan: TaskAcceptancePlans) -> str:
     """Retain one acceptance identity per original addressed requester/request."""
+    return accepted_request_transaction_id(authority, plan.requesterAgentId, plan.requestId)
+
+
+def accepted_request_transaction_id(authority: AuthorityRef, requester: str, request: str) -> str:
+    """Name the acceptance of one request when its plan is not here any more."""
     return str(
         uuid5(
             NAMESPACE_URL,
             rfc8785.dumps(
-                [
-                    "mycelial-task-acceptance-v1",
-                    authority.model_dump(),
-                    plan.requesterAgentId,
-                    plan.requestId,
-                ]
+                ["mycelial-task-acceptance-v1", authority.model_dump(), requester, request]
             ).decode(),
         )
     )
