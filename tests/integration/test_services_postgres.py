@@ -335,9 +335,12 @@ print(json.dumps({
         try:
             # Saturate every ordinary TLS slot with an incomplete request. The
             # separately admitted control listener must still authenticate reads.
-            for _ in range(28):
+            # Two source addresses are needed: one alone cannot fill a listener.
+            for index in range(28):
                 connection = socket.create_connection(
-                    ("127.0.0.1", settings.listen_port), timeout=3
+                    ("127.0.0.1", settings.listen_port),
+                    timeout=3,
+                    source_address=(f"127.0.0.{2 + index % 2}", 0),
                 )
                 sockets.append(
                     service_fixture.tls.wrap_socket(connection, server_hostname="localhost")

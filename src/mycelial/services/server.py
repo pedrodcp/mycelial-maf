@@ -12,6 +12,7 @@ import logging
 import signal
 import socket
 import ssl
+from collections import Counter
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -102,7 +103,12 @@ class DeadlineH11Protocol(H11Protocol):
 
 
 class TLSListener:
-    """Cap accepted sockets, handshakes and established connections in one permit pool."""
+    """Cap accepted sockets, handshakes and established connections in one permit pool.
+
+    One source address can hold at most three quarters of the pool, so silent or
+    unauthenticated connections from one address leave permits for the others.
+    The address is the socket peer: callers behind one proxy or NAT share a cap.
+    """
 
     def __init__(
         self,
@@ -116,6 +122,9 @@ class TLSListener:
         """Bind one explicit listener; capacity is reserved before the next accept."""
         self.context, self.config, self.state = context, config, state
         self.permits = asyncio.Semaphore(capacity)
+        self.source_capacity = max(1, capacity - max(1, capacity // 4))
+        # Holds only sources with an open connection, so capacity bounds its size.
+        self.sources: Counter[str] = Counter()
         self.connections: set[asyncio.Task[None]] = set()
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
@@ -132,15 +141,22 @@ class TLSListener:
         while True:
             await self.permits.acquire()
             try:
-                connection, _ = await asyncio.get_running_loop().sock_accept(self.socket)
+                connection, address = await asyncio.get_running_loop().sock_accept(self.socket)
             except BaseException:
                 self.permits.release()
                 raise
-            task = asyncio.create_task(self._connection(connection))
+            source = address[0]
+            if self.sources[source] >= self.source_capacity:
+                # Refuse before the handshake: waiting here would hold the permit.
+                connection.close()
+                self.permits.release()
+                continue
+            self.sources[source] += 1
+            task = asyncio.create_task(self._connection(connection, source))
             self.connections.add(task)
             task.add_done_callback(self.connections.discard)
 
-    async def _connection(self, connection: socket.socket) -> None:
+    async def _connection(self, connection: socket.socket, source: str) -> None:
         transport: asyncio.BaseTransport | None = None
         try:
             transport, protocol = await asyncio.get_running_loop().connect_accepted_socket(
@@ -157,6 +173,9 @@ class TLSListener:
             if transport is not None:
                 transport.close()
             connection.close()
+            self.sources[source] -= 1
+            if not self.sources[source]:
+                del self.sources[source]
             self.permits.release()
 
     async def close(self) -> None:

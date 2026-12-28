@@ -10,7 +10,11 @@ and [v1 contracts](../contracts/v1/README.md).
 per process. Public and control HTTPS listeners share bounded ingress accounting
 but reserve separate accepted-socket/TLS capacity before accepting connections.
 For an agent, the split is 28 public plus 4 control connections; for the network,
-120 plus 8. Ordinary traffic cannot take the reserved control sockets.
+120 plus 8. Ordinary traffic cannot take the reserved control sockets. One source
+address can hold at most three quarters of a listener's connections (21 and 3 for
+an agent, 90 and 6 for the network); the listener closes more of them at once.
+Callers behind one proxy or NAT share one address. Many addresses together can
+still fill a listener, so limit who can reach it at the network level.
 
 The control listener implements
 `GET /v1/owner/agents/{agentId}/diagnostics`, requiring a registered owner human
