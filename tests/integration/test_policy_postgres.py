@@ -253,18 +253,28 @@ def test_revocation_and_missing_payload_survive_restart_without_restoring_permis
         )
     with pytest.raises(ServiceFault):
         e.client.read(reference)
-    e.client.register("policy", body, command_id=uuid4())
-    assert e.client.read(reference)["body"] == body
+    # Registration cannot bring back removed content under its original identity.
+    with pytest.raises(ServiceFault) as removed:
+        e.client.register("policy", body, command_id=uuid4())
+    assert removed.value.status == 404
+    with pytest.raises(ServiceFault):
+        e.client.read(reference)
+    replacement = {**body, "version": "2"}
+    replacement_reference = definition_reference(replacement)
+    e.client.register("policy", replacement, command_id=uuid4())
+    assert e.client.read(replacement_reference)["body"] == replacement
     with e.pools.control.begin() as connection:
         with pytest.raises(ServiceFault, match="policy_unavailable"):
             restarted.decide(connection, "share.input", {"/data/classification": "internal"})
-    again = e.client.change("policy", reference, revoked["revision"], command_id=uuid4())
+    again = e.client.change(
+        "policy", replacement_reference, revoked["revision"], command_id=uuid4()
+    )
     assert again["revision"] == revoked["revision"] + 1
     e.fixture.docker("restart", e.container)
     deadline = time.monotonic() + 60
     while True:
         try:
-            assert e.client.read(reference)["body"] == body
+            assert e.client.read(replacement_reference)["body"] == replacement
             break
         except ServiceFault as error:
             if error.code != "temporarily_unavailable" or time.monotonic() >= deadline:
