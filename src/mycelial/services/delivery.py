@@ -48,7 +48,11 @@ from mycelial.services.recovery_delivery_change_types import (
     queue_delta,
     stop_after_gap_key,
 )
-from mycelial.services.recovery_delivery_changes import PreparedDelivery, observe_queue
+from mycelial.services.recovery_delivery_changes import (
+    RELAY_BYTES,
+    PreparedDelivery,
+    observe_queue,
+)
 from mycelial.services.recovery_first_bound import record_id
 from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE, bind_quota_owner
 from mycelial.services.recovery_records import (
@@ -59,7 +63,7 @@ from mycelial.services.recovery_records import (
     require_record,
 )
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge
+from mycelial.services.store import PUBLISHER_CONTROL_LIMIT, ControlStore, charge
 from mycelial.services.wire import decode_body
 
 if TYPE_CHECKING:
@@ -456,16 +460,20 @@ class DeliveryStore:
             "receipt": receipt,
         }
         encoded = rfc8785.dumps(body)
-        charge(connection, len(rfc8785.dumps(metadata)) + 512, len(encoded), safety=safety)
+        # A charge reserves its change in custody at once, and a rollback does not
+        # undo it. Do each check that can refuse this receipt before the charge.
         if not safety:
             self._require_published_releases(connection, identity.principal_id)
             reserve_queue(connection, identity.principal_id, "inbox")
+            if delivery is not None:
+                self._require_publisher_room(connection, identity.principal_id)
         history_until = self._history_bound(connection, channel, body, collected)
         first_until = complete_record(
             self.store, connection, "inbox", str(receipt_id), encoded, metadata, until=history_until
         )
         if first_until is not None:
             history_until = min(history_until, first_until)
+        charge(connection, len(rfc8785.dumps(metadata)) + 512, len(encoded), safety=safety)
         connection.execute(
             text("INSERT INTO payload.deliveries VALUES (:id,CAST(:body AS jsonb))"),
             {"id": receipt_id, "body": encoded.decode()},
@@ -630,6 +638,24 @@ class DeliveryStore:
         ).scalar_one_or_none()
         if blocked is not None:
             raise ServiceFault("journal_capture_pending")
+
+    @staticmethod
+    def _require_publisher_room(connection: Connection, principal: UUID) -> None:
+        """Refuse a peer whose budget cannot hold the receipt's relay.
+
+        ``charge_relay`` applies the same limit, but only after it charged storage.
+        Call under the storage lock, which every publisher charge also holds.
+        """
+        full = connection.execute(
+            text(
+                "SELECT 1 FROM control.publication_usage u JOIN control.principals p "
+                "USING(principal_id) WHERE u.principal_id=:principal AND p.kind='agent' "
+                "AND u.control_bytes+:relay>:limit"
+            ),
+            {"principal": principal, "relay": RELAY_BYTES, "limit": PUBLISHER_CONTROL_LIMIT},
+        ).scalar_one_or_none()
+        if full is not None:
+            raise ServiceFault("rate_limited", 429)
 
     def _owned_delivery(
         self,

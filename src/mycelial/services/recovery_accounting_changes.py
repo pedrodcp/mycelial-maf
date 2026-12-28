@@ -7,7 +7,7 @@ import os
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, LiteralString
 from uuid import UUID
@@ -86,6 +86,8 @@ class PreparedAccounting:
     profile: _Profile | None
     receipt: AppendReceipt | None
     mandatory: bool
+    # Set while an ordinary quota change waits for its reservation.
+    intent: AccountingChangeIntent | None = None
 
 
 @dataclass(frozen=True)
@@ -293,8 +295,12 @@ class AccountingCapture:
         proposal: AccountingState | None = None,
         deadline: float | None = None,
         release: bool = False,
+        defer: bool = False,
     ) -> PreparedAccounting | None:
-        """Reserve under the caller's owner lock with a short custody deadline."""
+        """Reserve under the caller's owner lock with a short custody deadline.
+
+        With ``defer``, make every local check now, and let ``reserve`` ask custody.
+        """
         if not self.active(connection):
             return None
         from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE, QuotaOwner
@@ -302,7 +308,8 @@ class AccountingCapture:
         transaction = connection.info.get(QUOTA_CAPTURE)
         custody_deadline = time.monotonic() + 0.75
         if transaction is not None:
-            custody_deadline = min(custody_deadline, transaction.custody_deadline())
+            if not defer:
+                custody_deadline = min(custody_deadline, transaction.custody_deadline())
             if operation not in {"storage_adjustment", "publisher_adjustment"}:
                 transaction.bind(QuotaOwner(key, request_sha256))
         if deadline is not None:
@@ -341,6 +348,8 @@ class AccountingCapture:
                     original = self._original_proposal(client, intent)
                 if original is not None:
                     return PreparedAccounting(original[0], profile, original[1], mandatory)
+            if defer:
+                return PreparedAccounting(plan, profile, None, mandatory, intent)
             receipt = self._reserve(
                 connection, profile, intent, custody_deadline, mandatory=mandatory
             )
@@ -349,6 +358,26 @@ class AccountingCapture:
             if not mandatory:
                 raise
             return PreparedAccounting(plan, None, None, True)
+
+    def reserve(
+        self, connection: Connection, prepared: PreparedAccounting, deadline: float
+    ) -> PreparedAccounting:
+        """Reserve a deferred ordinary change, or refuse the owning transaction."""
+        if prepared.profile is None or prepared.intent is None:
+            raise ServiceFault("journal_invalid_request", 400)
+        if time.monotonic() >= deadline:
+            raise ServiceFault("journal_unavailable")
+        try:
+            receipt = self._reserve(
+                connection,
+                prepared.profile,
+                prepared.intent,
+                min(deadline, time.monotonic() + 0.75),
+                mandatory=prepared.mandatory,
+            )
+        except OSError:
+            raise ServiceFault("journal_unavailable") from None
+        return replace(prepared, receipt=receipt, intent=None)
 
     def _reserve(
         self,
