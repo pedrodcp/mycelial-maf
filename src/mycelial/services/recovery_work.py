@@ -53,7 +53,7 @@ from mycelial.services.recovery_relay_reclaim import (
     retained_head,
 )
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge
+from mycelial.services.store import ControlStore, charge, charge_relay, peer_publisher
 
 MAX_ACCEPTANCES = 4096
 RELAY_BYTES = 24576
@@ -302,7 +302,15 @@ def retain_acceptance(
     ).scalar_one()
     if count >= MAX_ACCEPTANCES:
         raise ServiceFault("journal_capacity_exceeded", 429)
-    charge(connection, RELAY_BYTES, 0)
+    # The requester caused this relay, so its own limit pays until a reclaim.
+    charge_relay(
+        connection,
+        "work_acceptance",
+        UUID(prepared.intent.transactionId),
+        RELAY_BYTES,
+        publisher=peer_publisher(connection, store.settings.instance_id, row["requester_id"]),
+        admission=True,
+    )
     observed = {
         **plan.model_dump(),
         "intentHash": prepared.intent.recordHash,

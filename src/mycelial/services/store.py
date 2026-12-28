@@ -220,6 +220,23 @@ def charge_publisher(
         raise ServiceFault("rate_limited", 429)
 
 
+def peer_publisher(connection: Connection, own_agent: str, agent: UUID) -> UUID | None:
+    """Name the principal whose limit pays for a relay that another agent caused.
+
+    Without a known principal the shared budget pays, as for this agent's own work.
+    """
+    if str(agent) == own_agent:
+        return None
+    found = connection.execute(
+        text(
+            "SELECT principal_id FROM control.principals "
+            "WHERE agent_id=:agent AND kind='agent' ORDER BY enabled DESC,principal_id LIMIT 1"
+        ),
+        {"agent": agent},
+    ).scalar_one_or_none()
+    return None if found is None else UUID(str(found))
+
+
 def charge_relay(
     connection: Connection,
     kind: RelayKind,
@@ -228,6 +245,7 @@ def charge_relay(
     *,
     publisher: UUID | None = None,
     safety: bool = False,
+    admission: bool = False,
 ) -> None:
     """Charge one capture relay and record what a later reclaim must refund.
 
@@ -237,7 +255,7 @@ def charge_relay(
     """
     if safety:
         publisher = None
-    charge(connection, amount, 0, safety=safety, admission=False)
+    charge(connection, amount, 0, safety=safety, admission=admission)
     if publisher is not None:
         charge_publisher(connection, publisher, amount, 0)
     connection.execute(

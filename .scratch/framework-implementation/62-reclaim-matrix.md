@@ -326,6 +326,18 @@ goal. This closes the point that WP2b left open.
 - The last limit relay of an allocation stays. It exists only when its limits were
   made stricter.
 
+## Publisher charge as built (2026-12-28)
+
+Work acceptance, received collection and received staging relays now also charge
+the sending agent. Points that differ from section 4.5:
+
+- **A child N3 decision never charges the peer.** Each one is a mandatory change,
+  and a mandatory change must not be refused.
+- **The 12 KiB of a received relay that pays for the removal proofs** stays in the
+  shared budget, because a reclaim does not free it.
+- A relay from an agent without a known principal, or from this agent itself, uses
+  only the shared budget.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

@@ -42,13 +42,15 @@ from mycelial.services.recovery_quota_accounting import bind_quota_owner, publis
 from mycelial.services.recovery_task_derivation import TaskDerivationCapture
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge
+from mycelial.services.store import ControlStore, charge, charge_relay, peer_publisher
 
 if TYPE_CHECKING:
     from mycelial.services.received_artifacts import ReceivedArtifacts
 
 # Includes bounded local removal proofs, report, publication, and shared enrollment.
 RECEIVED_RELAY_BYTES = 65536
+# This part pays for the removal proofs, so it stays after a reclaim.
+KEPT_RELAY_BYTES = 12288
 MAX_RECEIVED_COLLECTIONS = 4096
 
 
@@ -172,6 +174,7 @@ class _ReceivedStaging(FileStagingCapture):
     def __init__(self, capture: ReceivedCollectionCapture) -> None:
         self.capture = capture
         super().__init__(capture.receiver.artifacts, None, capture.content)
+        self.sender = capture.sender
 
     def _authorize(self, connection: Connection) -> None:
         self.capture.receiver.artifacts._lock(connection)
@@ -201,6 +204,11 @@ class ReceivedCollectionCapture:
         if self._content is None:
             raise ServiceFault("journal_capture_pending")
         return self._content
+
+    @property
+    def sender(self) -> UUID:
+        """Name the agent that sent the content, whose limit pays for its relays."""
+        return UUID(self.binding["senderAgentId"])
 
     def prepare(self, sender: dict[str, Any], maximum: int) -> None:
         """Persist the first proposal, reserve custody, and prepare one exact staging attempt."""
@@ -304,7 +312,17 @@ class ReceivedCollectionCapture:
                     )
                 ).scalar_one_or_none()
                 bind_quota_owner(connection, operation, inputs.stable_binding())
-                charge(connection, RECEIVED_RELAY_BYTES + (4096 if enrolled is None else 0), 0)
+                charge(connection, KEPT_RELAY_BYTES + (4096 if enrolled is None else 0), 0)
+                # The sender caused this relay, so its own limit pays until a reclaim.
+                charge_relay(
+                    connection,
+                    "received_collection",
+                    self.content,
+                    RECEIVED_RELAY_BYTES - KEPT_RELAY_BYTES,
+                    publisher=peer_publisher(
+                        connection, self.store.settings.instance_id, self.sender
+                    ),
+                )
                 connection.execute(
                     text(
                         "INSERT INTO control.recovery_file_collection_enrollment "

@@ -659,9 +659,11 @@ below is refused.
   it keeps the parent task, the stop state and the provider revision. A denied or
   revoked action item is not in this list: its last relay always stays. A late
   change of a closed item is still captured.
-- A receipt that another agent sends charges its relay to that agent's 4 MiB
-  limit until the relay is deleted. The later processing charges only this
-  agent. Otherwise an agent at its limit could block the work that frees it.
+- A relay that another agent causes also counts against that agent's 4 MiB limit
+  until the relay is deleted: a receipt of its message, the acceptance of its
+  request, and the content that it sends. The later processing of a receipt
+  charges only this agent. Otherwise an agent at its limit could block the work
+  that frees it. A stop or a refusal never charges the other agent.
 - `control.recovery_relay_charges` records what each relay charged, and to which
   peer. `control.recovery_relay_tombstones` keeps the signed end of a closed
   subject and costs 2 KiB. Neither table is exported.

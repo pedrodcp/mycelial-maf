@@ -115,7 +115,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [59: Return bounded task results with original-authority provenance](issues/59-peer-result-return.md) | M6 | [55](issues/55-worker-artifact-input.md), [58](issues/58-peer-artifact-transfer.md) | done |
 | [60: Bound children_state lock work during child confirmation](issues/60-bound-child-confirmation-lock-work.md) | M5 | None | done |
 | [61: Capture the retention changes to saved checkpoints](issues/61-checkpoint-retention-capture.md) | M5 | [47](issues/47-recovery-session-capture.md) | done |
-| [62: Reclaim the control storage held by published capture relays](issues/62-capture-relay-storage-reclaim.md) | M5 | [48](issues/48-recovery-delivery-capture.md) | ready-for-agent |
+| [62: Reclaim the control storage held by published capture relays](issues/62-capture-relay-storage-reclaim.md) | M5 | [48](issues/48-recovery-delivery-capture.md) | done |
 | [63: Add the installed delivery proofs that are unit only](issues/63-delivery-installed-fault-proofs.md) | M5 | [48](issues/48-recovery-delivery-capture.md) | ready-for-agent |
 | [64: Give every unattended task expiry an owned storage charge](issues/64-unowned-safety-charge-gap.md) | M5 | None | done |
 | [65: Reserve ordinary quota changes last](issues/65-reserve-quota-changes-last.md) | M5 | None | done |
