@@ -524,15 +524,12 @@ delivered and never resent. Mandatory stop receipts (V3) and event expiries
 they still commit, with a sticky gap. Monitor `control_bytes` in
 `control.storage_usage`.
 
-Known risk: with accounting enrolled, each delivery change also leaves a ticket
-44 relay in the shared control budget, and reclaim does not delete those yet. So
-an authenticated peer that stays within its own delivery limits can still push
-the agent to `CONTROL_LIMIT` over time. After that, ordinary changes are refused
-with `rate_limited` (429) for every principal, the owner included, until relay
-storage is reclaimed. Issue 62 must enable the other relay families before the
-hostile-input, 50-agent workload and two-hour soak qualifications (tickets 37,
-38 and 39) can pass. Until then, admit only peers
-you trust not to exhaust control storage, and watch `control_bytes`.
+Relay reclaim (below) frees the storage of these relays after the custodian
+confirms them. Without a custodian nothing is freed: past `CONTROL_LIMIT`,
+ordinary changes are refused with `rate_limited` (429) for every principal, the
+owner included. So watch `control_bytes`, and repair a custody outage soon. The
+hostile-input, 50-agent and two-hour qualifications (tickets 37, 38 and 39) have
+not run yet.
 
 The coordinator's processing and dispatch seam (`process_one`,
 `dispatch_one`) is captured at its owner, but the production server loop
@@ -563,10 +560,9 @@ stays quarantined and `coverageScopes` stays empty.
 
 Relay reclaim (issue 62) deletes a published capture relay after the custodian
 returns its exact terminal, and refunds only the bytes that the relay charged.
-Only the `delivery_change` and `accounting_change` kinds are enabled. A service
-with `recovery_accounting_journal_profile`, or an agent with
-`recovery_journal_profile`, polls once per second. Every other kind waits for
-its own migration and tests.
+A service with `recovery_accounting_journal_profile`, or an agent with
+`recovery_journal_profile`, polls once per second. A kind without its own rule
+below is refused.
 
 - One `SECURITY DEFINER` function, `control.reclaim_relays`, is the only delete
   path. Its owner is the `NOLOGIN` role `<database>_relay_reclaim`. For a
@@ -585,8 +581,10 @@ its own migration and tests.
 - **Accounting relays** (migrations `0085_accounting_reclaim` and
   `0087_goal_reclaim`): storage and publisher totals, work capacity, goals and
   allocation limits. A published relay with a later published one for the same
-  subject may go; the latest one always stays, and no tombstone exists. A goal
-  goes from its oldest relay up, so a guard never sees half of a pair.
+  subject may go. A goal goes from its oldest relay up, so a guard never sees half
+  of a pair. The latest relay stays, except for a finished goal without a held
+  step: one signed 2 KiB tombstone replaces its last relay (migration
+  `0102_goal_markers`), and the database then refuses another end for that goal.
   A relay stays while an action change or an open retention refund names it, or
   while its total has a gap or an earlier unpublished relay. Fewer than 32
   such relays (1 MiB) wait, because each reclaim adds one relay of its own and
@@ -595,16 +593,19 @@ its own migration and tests.
   is refused when the custodian doesn't answer.
 - **Child-task relays** (migration `0088_child_reclaim`): cancellation, delegation
   and child-goal changes. A published relay with a later published one for the
-  same row may go. The latest relay of a row always stays, and so does the latest
-  delegation relay of an attempt, which holds the provider revision. A row with a
+  same row may go. The latest relay of a row stays while the row is open, and so
+  does the latest delegation relay of an attempt, which holds the provider revision. A row with a
   gap keeps every relay, and fewer than 32 such relays wait.
 - **Action relays** (migration `0089_action_reclaim`): approvals, configuration
   claims, disclosures and work attempts. A published relay with a later published
   one for the same subject may go, unless its owning row names it. The latest
-  relay always stays. Broker action relays are never deleted.
+  relay stays while the item is open. Broker action relays are never deleted.
 - **Session relays** (migration `0090_session_reclaim`): worker jobs and decision
-  jobs. The first relay (the root) and the latest one always stay. A published
-  relay between them may go.
+  jobs. The first relay (the root) and the latest one stay. A published relay
+  between them may go. When a decision job stopped and freed its slot, one signed
+  2 KiB tombstone replaces all its relays (migration `0101_session_markers`). It
+  keeps the close and the hash of the job state, and the database then refuses
+  each change of that job row.
 - **Worker channel generations** (migration `0091_worker_session_reclaim`): the
   oldest published generations of a job may go. The latest one stays, and so does
   each one from the first that a checkpoint names, until the job is finished.
@@ -650,6 +651,14 @@ its own migration and tests.
   accepted task is closed, one signed 2 KiB tombstone replaces its acceptance. The
   tombstone keeps the hashes of the decision, request, terms and spent approval,
   so each later read still compares them.
+- **Closed items** (migration `0100_closed_item_markers`): when an action or child
+  item is closed, one signed 2 KiB tombstone replaces its last relay. Closed means
+  a spent approval, a configuration claim, a claimed approved disclosure, a
+  settled send, a decided attempt, a settled task or child, or a request decision
+  that is final. The tombstone keeps the state hash of an action item. For a child
+  it keeps the parent task, the stop state and the provider revision. A denied or
+  revoked action item is not in this list: its last relay always stays. A late
+  change of a closed item is still captured.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -662,6 +671,10 @@ its own migration and tests.
   deletes nothing and its reservation is completed as a change that freed
   nothing.
 - During a custody outage nothing is deleted or refunded.
+- These relays are never deleted: sender revocations, retention limits, removal
+  and quarantine proofs, and first retention dates.
+- Known limits: a continued worker job keeps its first and its last session relay,
+  and an allocation whose limits were made stricter keeps its last limit relay.
 
 The migrator can't create roles. **Before you migrate an existing database to
 schema 82**, call `mycelial.services.operator.provision_relay_reclaim_role(operator,
@@ -686,8 +699,11 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0095_action_claim_reclaim`) uses `control-v95`, schema 96
 (`0096_consent_reclaim`) uses `control-v96`, schema 97
 (`0097_content_reclaim`) uses `control-v97`, schema 98
-(`0098_finished_job_reclaim`) uses `control-v98`, and schema 99
-(`0099_acceptance_reclaim`) uses `control-v99`, all also with the same tables.
+(`0098_finished_job_reclaim`) uses `control-v98`, schema 99
+(`0099_acceptance_reclaim`) uses `control-v99`, schema 100
+(`0100_closed_item_markers`) uses `control-v100`, schema 101
+(`0101_session_markers`) uses `control-v101`, and schema 102
+(`0102_goal_markers`) uses `control-v102`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 

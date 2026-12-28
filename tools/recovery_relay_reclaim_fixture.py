@@ -62,6 +62,7 @@ from mycelial.services import recovery_child_change_types as changes
 from mycelial.services import recovery_child_changes as child
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
+from mycelial.services.delegation_tracker import DelegationTracker
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
@@ -115,8 +116,14 @@ def grow(count, publisher=None):
                 publisher=UUID(publisher) if publisher else None)
     return keys
 
-def child_state(family, subject, revision):
+def child_state(family, subject, revision, decision=None):
     clock = '2026-01-01T00:00:00Z'
+    if decision:
+        closed = revision > 1
+        return changes.ProviderDecisionState(requesterId=str(instance), requestId=decision,
+            messageSha256='a' * 64, decision='declined' if closed else 'pending',
+            declineCode='busy' if closed else None, revision=revision,
+            decidedAt=clock if closed else None)
     if family == 'work_tasks':
         return changes.TaskCancellationState(taskId=subject, requesterId=str(instance),
             requestId=str(instance), revision=revision, lifecycle='open',
@@ -126,9 +133,12 @@ def child_state(family, subject, revision):
         requestId=str(instance), providerId=str(instance), claimed=True, stopKind='none',
         providerRevision=revision, providerSha256=f'{revision:064x}')
 
-def grow_child(family, subject, count):
+def grow_child(family, subject, count, decision=None):
     # Synthetic but valid changes of one row, each captured and published for real.
     operation = {'work_tasks': 'task_cancel_requested', 'work_attempts': 'child_observed'}[family]
+    if decision:
+        operation = 'provider_decision_closed'
+        subject = str(changes.provider_decision_subject(str(instance), decision))
     keys = []
     for revision in range(1, count + 1):
         keys.append(uuid4())
@@ -136,10 +146,11 @@ def grow_child(family, subject, count):
             connection.execute(text('SELECT 1 FROM control.storage_usage FOR UPDATE'))
             bind_quota_owner(connection, keys[-1])
             prepared = store.child.prepare(connection, operation, UUID(subject), keys[-1],
-                child_state(family, subject, revision))
-            store.child.save(connection, prepared, child_state(family, subject, revision + 1))
+                child_state(family, subject, revision, decision))
+            store.child.save(connection, prepared,
+                child_state(family, subject, revision + 1, decision))
         store.child.publish(keys[-1])
-    return [str(key) for key in keys]
+    return {'keys': [str(key) for key in keys], 'subject': subject}
 
 def grow_fencing(count):
     # Each new holder takes over an expired lease, so each one adds a generation.
@@ -179,7 +190,8 @@ try:
         RelayReclaimer(store, [accounting.AccountingRelays(store.accounting)]).reclaim_due()
         result = {'reclaimed': True}
     elif request['operation'] == 'grow_child':
-        result = {'keys': grow_child(request['family'], request['subject'], request['count'])}
+        result = grow_child(request['family'], request.get('subject'), request['count'],
+            request.get('decision'))
     elif request['operation'] == 'reclaim_child':
         RelayReclaimer(store, [child.ChildRelays(store.child)]).reclaim_due()
         result = {'reclaimed': True}
@@ -190,8 +202,13 @@ try:
             state = store.child.latest_state(connection, request['family'], subject)
             proven = store.child.prove_delegations(
                 store.child.delegation_rows(connection, [subject]))
+            prior = DelegationTracker._prior_revision(None, connection, subject)
+        proof = proven[subject].after if subject in proven else None
         result = {'state': state.model_dump(mode='json') if state else None,
-            'delegation': proven[subject].after.providerRevision if subject in proven else None}
+            'delegation': getattr(proof, 'providerRevision', None),
+            'marked': [proof.parentTaskId, proof.childState]
+                if isinstance(proof, child.MarkedDelegation) else None,
+            'prior': prior[0]}
     elif request['operation'] == 'grow_fencing':
         result = {'generation': grow_fencing(request['count'])}
     elif request['operation'] == 'reclaim_fencing':

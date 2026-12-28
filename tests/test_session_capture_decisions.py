@@ -280,6 +280,15 @@ class FakeSession:
     chain_fault: bool = False
     intents: dict[UUID, SessionChangePlan] = field(default_factory=dict)
     prepared: list[SessionChangePlan] = field(default_factory=list)
+    markers: dict[UUID, tuple[str, Any]] = field(default_factory=dict)
+
+    def finished_decision(self, connection: Any, job: UUID, state: Any) -> str | None:
+        if job not in self.markers:
+            return None
+        operation, sealed = self.markers[job]
+        if sealed != state:
+            raise ServiceFault("journal_conflict", 409)
+        return operation
 
     def active(self, connection: Any) -> bool:
         return self.enabled
@@ -1063,6 +1072,42 @@ def test_d5_refuses_reuse_of_an_uncaptured_close(harness: Harness) -> None:
     assert h.condition(invocation) == "satisfied"
     h.session.enabled = True
     with pytest.raises(ServiceFault, match="^job_authority_unavailable$"):
+        h.condition(invocation)
+
+
+def _seal(h: Harness, invocation: UUID, operation: str) -> None:
+    """Replace the relays of one job with its marker, as reclaim does."""
+    h.session.markers[invocation] = (operation, h.relays(invocation)[-1]["after"])
+    h.db.relays[:] = [relay for relay in h.db.relays if relay["subject"] != invocation]
+
+
+def test_d5_reuses_a_retained_result_from_its_marker(harness: Harness) -> None:
+    h, invocation = harness, uuid4()
+    assert h.condition(invocation) == "satisfied"
+    _seal(h, invocation, "decision_closed")
+    assert h.relays(invocation) == []
+    assert h.condition(invocation) == "satisfied"
+    assert len(h.runner.calls) == 1
+
+
+def test_d5_refuses_a_marker_that_does_not_release_the_slot(harness: Harness) -> None:
+    h, invocation = harness, uuid4()
+    assert h.condition(invocation) == "satisfied"
+    _seal(h, invocation, "decision_lost")
+    with pytest.raises(ServiceFault, match="^job_authority_unavailable$"):
+        h.condition(invocation)
+
+
+def test_d5_refuses_a_marker_of_another_state(harness: Harness) -> None:
+    h, invocation = harness, uuid4()
+    assert h.condition(invocation) == "satisfied"
+    _seal(h, invocation, "decision_closed")
+    operation, state = h.session.markers[invocation]
+    h.session.markers[invocation] = (
+        operation,
+        state.model_copy(update={"jobSha256": "0" * 64}),
+    )
+    with pytest.raises(ServiceFault, match="^journal_conflict$"):
         h.condition(invocation)
 
 

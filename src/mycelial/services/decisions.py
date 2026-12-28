@@ -492,16 +492,22 @@ class DecisionStore:
         holder, worker instance digest and stop evidence. A pending or gapped
         close, a lost close or an uncaptured job is refused.
         """
+        try:
+            current = decision_job_state(row, row["evidence"])
+        except ValueError:
+            raise ServiceFault("job_authority_unavailable", 403) from None
+        closed = self.store.session.finished_decision(connection, row["job_id"], current)
+        if closed is not None:
+            # The marker of a finished job proves the same close (ticket 62).
+            if closed not in _RELEASING_CLOSES or current.holderId != str(self.holder):
+                raise ServiceFault("job_authority_unavailable", 403)
+            return
         chain = self.store.session.chain(connection, _FAMILY, row["job_id"])
         if chain is None:
             raise ServiceFault("job_authority_unavailable", 403)
         chain.require_published()
         history = self.store.session.relays(connection, _FAMILY, row["job_id"])
         latest = history[-1] if history else None
-        try:
-            current = decision_job_state(row, row["evidence"])
-        except ValueError:
-            raise ServiceFault("job_authority_unavailable", 403) from None
         if (
             latest is None
             or latest.terminal is None

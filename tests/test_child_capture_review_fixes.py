@@ -161,6 +161,8 @@ class _Database:
         if "WHERE first_change_id=:key" in sql:
             found = str(values["key"]) in self.gaps.values()
             return _Result(1 if found else None)
+        if "FROM control.recovery_relay_tombstones" in sql:
+            return _Result()  # No attempt in these cases has a marker (ticket 62).
         if "recovery_child_changes" not in sql and "recovery_child_gaps" not in sql:
             return None
         if sql.startswith("SELECT count(*) FROM control.recovery_child_changes"):

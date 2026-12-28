@@ -318,6 +318,21 @@ DB periods under an older, longer runtime file. A shorter local file still needs
 privileged synchronization. Current floor evidence covers captured originals;
 task, file, derived, history and configuration coverage remain pending.
 
+## Reclaimed source relays
+
+A source agent deletes a local relay only after the custodian returns its exact
+terminal. The custodian's record is never deleted by this, so the journal chain
+stays complete, and restore reads that chain and not the local relays. Every
+recovery scope stays uncovered, and restored work stays quarantined.
+
+- A 2 KiB tombstone with the signed custody receipt replaces the relays of closed
+  work. Each read of a tombstone verifies that receipt again.
+- Tombstones and relay charges are not exported. A restored database has none,
+  and it can't reuse one from the source.
+- A source reader that needs a deleted relay asks the custodian for the exact
+  record. It is refused when the custodian doesn't answer.
+- The rule of each relay kind is in the
+  [service guide](toolchain/services.md#relay-reclaim).
 
 ## Independently retained network membership changes
 

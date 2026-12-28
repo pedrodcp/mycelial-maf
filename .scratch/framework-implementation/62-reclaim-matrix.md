@@ -285,6 +285,47 @@ of a closed task keeps four hashes, because a read of a finished task still
 compares the decision, request, terms and approval. A child of a closed parent
 reads the acceptance identity from the marker.
 
+## Closed item markers as built (2026-12-28)
+
+Migration `0100_closed_item_markers` lets the `action_change` and `child_change`
+kinds seal. Points that differ from the design:
+
+- **The marker names the family and the subject.** Two families of one kind can
+  share a subject, so the tombstone subject is a hash of both.
+- **"Closed" is read from the owning row**, except for a provider decision, which
+  has no owning row: its own final state closes it.
+- **A denial and a revocation never seal.** Their last relay stays.
+- **A late change is not refused.** Its relay stays beside the marker, because a
+  marker is written once.
+- Goals have their own section below.
+
+## Decision job markers as built (2026-12-28)
+
+Migration `0101_session_markers` lets the `session_change` kind seal a decision job
+that stopped and freed its slot. Points that differ from the design:
+
+- **The marker holds one hash of the whole recorded state**, which PostgreSQL makes
+  from its own text form. A reuse of the result compares the current row with it.
+- **A lost decision keeps its relays** until it is reconciled, because its slot is
+  still held.
+- A continued worker job keeps its root and its head.
+
+## Goal markers as built (2026-12-28)
+
+Migration `0102_goal_markers` lets the `accounting_change` kind seal a finished
+goal. This closes the point that WP2b left open.
+
+- **The marker comes last.** The older relays go first, from the oldest up. Only
+  then the marker replaces the one relay that is left, so no guard sees half of a
+  pair.
+- **A goal that still holds a step keeps its last relay.** Its release can still
+  come. After the release, the goal can get its marker.
+- **The end is checked two times.** The last relay and the goal row must name the
+  same end. After that, the database refuses another end for that row.
+- The slot count reads only goals with relays, so it needs no change.
+- The last limit relay of an allocation stays. It exists only when its limits were
+  made stricter.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

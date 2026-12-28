@@ -27,7 +27,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Sequence
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -59,7 +59,12 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
-from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate,
+    RelayKind,
+    RelayPage,
+    marker_subject,
+)
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -106,6 +111,9 @@ class _Profile:
     digest: str
 
     def transaction(self, plan: ChildChangePlan) -> str:
+        return self.transaction_of(plan.changeId)
+
+    def transaction_of(self, change_id: str) -> str:
         value = self.value
         return child_change_transaction_id(
             value.authorityRef,
@@ -113,7 +121,7 @@ class _Profile:
             value.epoch,
             value.serviceId,
             value.keyId,
-            plan.changeId,
+            change_id,
         )
 
 
@@ -156,25 +164,69 @@ class _Relay:
 
 
 @dataclass(frozen=True)
+class MarkedDelegation:
+    """The stop facts that the marker of a closed attempt keeps (ticket 62)."""
+
+    parentTaskId: str
+    childState: str | None
+
+
+@dataclass(frozen=True)
 class ProvenDelegation:
-    """The closed facts of one authenticated, published delegation relay."""
+    """The closed facts of one authenticated, published delegation relay or marker."""
 
     operation: ChildOperation
-    after: DelegationState
+    after: DelegationState | MarkedDelegation
 
 
 @dataclass(frozen=True)
 class DelegationRows:
     """Latest delegation relays read in one snapshot, before any signature check.
 
-    A subject with a gap, a pending change or no delegation relay has no row.
+    A subject with a gap, a pending change or no delegation relay has no row. A
+    closed attempt whose relays a reclaim deleted has a marker instead.
     """
 
     profile: _Profile
     rows: dict[UUID, Any]
+    markers: dict[UUID, Any] = field(default_factory=dict)
 
 
 _RELAY_COLUMNS = "change_id,family,subject,profile_sha256,capsule,intent_receipt,terminal_receipt"
+# The three rules of ``control.reclaim_relay_rows`` for a published relay: a later
+# one replaced it, it is the last one of a closed item, or a marker replaced it.
+_SUPERSEDED = """
+    (EXISTS(SELECT FROM control.recovery_child_changes n
+        WHERE n.family=c.family AND n.subject=c.subject
+            AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL)
+    AND NOT EXISTS(SELECT FROM control.recovery_child_changes p
+        WHERE p.family=c.family AND p.subject=c.subject
+            AND p.ordinal<c.ordinal AND p.terminal_receipt IS NULL)
+    AND NOT EXISTS(SELECT FROM control.recovery_child_gaps g
+        WHERE g.family=c.family AND g.subject=c.subject)
+    AND (c.capsule#>>'{after,kind}'<>'delegation' OR EXISTS(
+        SELECT FROM control.recovery_child_changes d
+        WHERE d.family=c.family AND d.subject=c.subject
+            AND d.ordinal>c.ordinal AND d.terminal_receipt IS NOT NULL
+            AND d.capsule#>>'{after,kind}'='delegation')))
+"""
+_CLOSED = """
+    (control.child_item_closed(c.family,c.subject,c.capsule->'after')
+    AND NOT EXISTS(SELECT FROM control.recovery_child_changes o
+        WHERE o.family=c.family AND o.subject=c.subject AND o.change_id<>c.change_id
+            AND (o.ordinal>c.ordinal OR o.terminal_receipt IS NULL
+                OR o.capsule#>>'{after,kind}'<>'delegation'))
+    AND NOT EXISTS(SELECT FROM control.recovery_child_gaps g
+        WHERE g.family=c.family AND g.subject=c.subject)
+    AND NOT EXISTS(SELECT FROM control.recovery_relay_tombstones s
+        WHERE s.relay_kind='child_change'
+            AND s.subject=control.relay_marker_subject(c.family,c.subject)))
+"""
+_MARKED = """
+    EXISTS(SELECT FROM control.recovery_relay_tombstones s
+        WHERE s.relay_kind='child_change' AND s.head_ordinal>c.ordinal
+            AND s.subject=control.relay_marker_subject(c.family,c.subject))
+"""
 
 
 class ChildCapture:
@@ -401,7 +453,30 @@ class ChildCapture:
             """),  # noqa: S608 -- fixed module column list only.
             {"subjects": [str(subject) for subject in subjects]},
         ).mappings()
-        return DelegationRows(profile, {row["subject"]: dict(row) for row in rows})
+        found = {row["subject"]: dict(row) for row in rows}
+        missing = [subject for subject in subjects if subject not in found]
+        return DelegationRows(profile, found, self._marker_rows(connection, missing))
+
+    @staticmethod
+    def _marker_rows(connection: Connection, subjects: Sequence[UUID]) -> dict[UUID, Any]:
+        """Read the markers of closed attempts that have no delegation relay."""
+        if not subjects:
+            return {}
+        rows = connection.execute(
+            text("""
+                SELECT s.row_key,s.head_change_key,s.terminal_receipt,s.facts
+                FROM control.recovery_relay_tombstones s
+                WHERE s.relay_kind='child_change' AND s.subject=ANY(CAST(:markers AS uuid[]))
+                    AND jsonb_typeof(s.facts)='object'
+                    AND NOT EXISTS(SELECT FROM control.recovery_child_gaps g
+                        WHERE g.family='work_attempts' AND g.subject=s.row_key)
+                    AND NOT EXISTS(SELECT FROM control.recovery_child_changes p
+                        WHERE p.family='work_attempts' AND p.subject=s.row_key
+                            AND p.terminal_receipt IS NULL)
+            """),
+            {"markers": [str(marker_subject("work_attempts", subject)) for subject in subjects]},
+        ).mappings()
+        return {row["row_key"]: dict(row) for row in rows}
 
     def prove_delegations(self, selected: DelegationRows) -> dict[UUID, ProvenDelegation]:
         """Authenticate the selected relays; an unproven subject is left out.
@@ -433,7 +508,28 @@ class ChildCapture:
                     while len(self._proven) > MAX_PROVEN_DELEGATIONS:
                         self._proven.popitem(last=False)
             proven[subject] = known
+        for subject, row in selected.markers.items():
+            marked = self._prove_marker(selected.profile, row)
+            if marked is not None:
+                proven[subject] = marked
         return proven
+
+    @staticmethod
+    def _prove_marker(profile: _Profile, row: Any) -> ProvenDelegation | None:
+        """Authenticate a marker's signed end; a marker that fails proves nothing."""
+        try:
+            terminal = AppendReceipt.model_validate(row["terminal_receipt"])
+            verify_append_receipt(profile.value, terminal)
+        except ValidationError, ServiceFault:
+            return None
+        facts = row["facts"]
+        if terminal.phase != "commit" or terminal.transactionId != profile.transaction_of(
+            str(row["head_change_key"])
+        ):
+            return None
+        return ProvenDelegation(
+            facts["operation"], MarkedDelegation(facts["parentTaskId"], facts["childState"])
+        )
 
     @staticmethod
     def _fingerprint(profile: _Profile, row: Any) -> str:
@@ -826,12 +922,13 @@ class ChildRelays:
         self._capture = capture
 
     def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
-        """Return published relays that a later published relay replaced.
+        """Return published relays that a later relay or a marker replaced.
 
-        The latest relay of each row stays, also after the row ends, so nothing
-        seals. The latest delegation of an attempt stays too: later relays of
-        the attempt don't repeat its provider revision. A row with a gap keeps
-        every relay. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
+        The latest relay of a row stays until the row is closed. Then a marker
+        replaces it. The latest delegation of an attempt stays until then too:
+        later relays of the attempt don't repeat its provider revision, and the
+        marker does. A row with a gap keeps every relay. A page below
+        ``MIN_RECLAIM_RELAYS`` waits for more.
         """
         if not self._capture.active(connection):
             return RelayPage(Path(), (), None)
@@ -839,23 +936,12 @@ class ChildRelays:
         rows = (
             connection.execute(
                 text(f"""
-                    SELECT {_RELAY_COLUMNS},ordinal FROM control.recovery_child_changes c
+                    SELECT {_RELAY_COLUMNS},ordinal,{_CLOSED} AS seals
+                    FROM control.recovery_child_changes c
                     WHERE c.ordinal>:after AND c.terminal_receipt IS NOT NULL
-                        AND EXISTS(SELECT FROM control.recovery_child_changes n
-                            WHERE n.family=c.family AND n.subject=c.subject
-                                AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL)
-                        AND NOT EXISTS(SELECT FROM control.recovery_child_changes p
-                            WHERE p.family=c.family AND p.subject=c.subject
-                                AND p.ordinal<c.ordinal AND p.terminal_receipt IS NULL)
-                        AND NOT EXISTS(SELECT FROM control.recovery_child_gaps g
-                            WHERE g.family=c.family AND g.subject=c.subject)
-                        AND (c.capsule#>>'{{after,kind}}'<>'delegation' OR EXISTS(
-                            SELECT FROM control.recovery_child_changes d
-                            WHERE d.family=c.family AND d.subject=c.subject
-                                AND d.ordinal>c.ordinal AND d.terminal_receipt IS NOT NULL
-                                AND d.capsule#>>'{{after,kind}}'='delegation'))
+                        AND ({_SUPERSEDED} OR {_CLOSED} OR {_MARKED})
                     ORDER BY c.ordinal LIMIT :limit
-                """),  # noqa: S608 -- fixed module column list only.
+                """),  # noqa: S608 -- fixed module predicates only.
                 {"after": after, "limit": limit},
             )
             .mappings()
@@ -875,6 +961,7 @@ class ChildRelays:
                     relay.intent.transactionId,
                     relay.terminal,
                     RELAY_BYTES,
+                    seals=row["seals"],
                 )
             )
         cursor = int(rows[-1]["ordinal"]) if len(rows) == limit else None

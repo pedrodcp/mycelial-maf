@@ -48,10 +48,16 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
-from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate,
+    RelayKind,
+    RelayPage,
+    retained_head,
+)
 from mycelial.services.recovery_session_change_types import (
     CapacityFacts,
     ContinuationFacts,
+    DecisionJobState,
     JobChannelState,
     JobRootLink,
     SessionChangePlan,
@@ -96,10 +102,10 @@ PUBLICATION_SECONDS = 5.0
 MIN_RECLAIM_RELAYS = 32
 
 
-def _transaction(profile: WorkCaptureProfile, plan: SessionChangePlan) -> str:
+def _transaction(profile: WorkCaptureProfile, change_id: str) -> str:
     value = profile.value
     return session_change_transaction_id(
-        value.authorityRef, value.streamId, value.epoch, value.serviceId, value.keyId, plan.changeId
+        value.authorityRef, value.streamId, value.epoch, value.serviceId, value.keyId, change_id
     )
 
 
@@ -372,6 +378,36 @@ class SessionCapture:
             return JobChain(root, None, None)
         return JobChain(root, last.terminal.recordHash, _generation(last.capsule.after))
 
+    def finished_decision(
+        self, connection: Connection, job: UUID, state: DecisionJobState
+    ) -> SessionOperation | None:
+        """Return the close that the marker of a finished decision job proves, or ``None``.
+
+        The marker (ticket 62) replaces the D1 root and the close. It keeps the
+        hash of the recorded state, so the current row must still describe that
+        exact state.
+        """
+        profile = self._profile(connection)
+        marker = retained_head(
+            connection,
+            "session_change",
+            job,
+            profile.value,
+            lambda key: _transaction(profile, str(key)),
+        )
+        if marker is None:
+            return None
+        # PostgreSQL made the hash from its own text form of the state.
+        current = connection.execute(
+            text("SELECT encode(sha256(convert_to(CAST(:state AS jsonb)::text,'UTF8')),'hex')"),
+            {"state": state.model_dump_json()},
+        ).scalar_one()
+        facts = marker.facts or {}
+        if facts.get("afterSha256") != current:
+            raise ServiceFault("journal_conflict", 409)
+        operation: SessionOperation = facts["operation"]
+        return operation
+
     def require_history(
         self, connection: Connection, subjects: list[tuple[SessionFamily, UUID]]
     ) -> None:
@@ -497,7 +533,7 @@ class SessionCapture:
                 raise ServiceFault("journal_capacity_exceeded", 429)
         profile = self._profile(connection, enrolled=True)
         intent = SessionChangeIntent(
-            transactionId=_transaction(profile, plan),
+            transactionId=_transaction(profile, plan.changeId),
             bindingSha256=session_change_binding(plan),
             scopes=plan.scopes,
             entities=session_change_entities(plan),
@@ -686,7 +722,7 @@ class SessionCapture:
             or row["family"] != capsule.plan.family
             or str(row["subject"]) != capsule.plan.subjectId
             or intent.phase != "intent"
-            or intent.transactionId != _transaction(profile, capsule.plan)
+            or intent.transactionId != _transaction(profile, capsule.plan.changeId)
             or intent.recordHash != capsule.intentHash
             or intent.bindingSha256 != capsule.transition_binding()
         ):
@@ -869,8 +905,40 @@ class SessionCapture:
             raise failure
 
 
+# The three rules of ``control.reclaim_relay_rows`` for a published relay.
+_SUPERSEDED = """
+    (EXISTS(SELECT FROM control.recovery_session_changes r
+        WHERE r.family=c.family AND r.subject=c.subject AND r.ordinal<c.ordinal)
+    AND EXISTS(SELECT FROM control.recovery_session_changes n
+        WHERE n.family=c.family AND n.subject=c.subject
+            AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL)
+    AND NOT EXISTS(SELECT FROM control.recovery_session_changes p
+        WHERE p.family=c.family AND p.subject=c.subject
+            AND p.ordinal<c.ordinal AND p.terminal_receipt IS NULL)
+    AND NOT EXISTS(SELECT FROM control.recovery_session_gaps g
+        WHERE g.family=c.family AND g.subject=c.subject))
+"""
+_FINISHED = """
+    (c.family='decision_jobs'
+    AND c.capsule#>>'{plan,operation}' IN ('decision_closed','decision_reconciled')
+    AND EXISTS(SELECT FROM control.decision_jobs j
+        WHERE j.job_id=c.subject AND NOT j.occupied
+            AND j.job->>'state'='stopped' AND j.session->>'state'='revoked')
+    AND NOT EXISTS(SELECT FROM control.recovery_session_changes o
+        WHERE o.family=c.family AND o.subject=c.subject
+            AND (o.ordinal>c.ordinal OR o.terminal_receipt IS NULL))
+    AND NOT EXISTS(SELECT FROM control.recovery_session_gaps g
+        WHERE g.family=c.family AND g.subject=c.subject))
+"""
+_MARKED = """
+    (c.family='decision_jobs' AND EXISTS(SELECT FROM control.recovery_relay_tombstones s
+        WHERE s.relay_kind='session_change' AND s.subject=c.subject
+            AND s.head_ordinal>c.ordinal))
+"""
+
+
 class SessionRelays:
-    """Offer the relays between a root and its head to the reclaimer (ticket 62)."""
+    """Offer the relays that no reader of a job needs to the reclaimer (ticket 62)."""
 
     kind: RelayKind = "session_change"
 
@@ -879,11 +947,12 @@ class SessionRelays:
         self._capture = capture
 
     def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
-        """Return published relays with an earlier relay and a later published one.
+        """Return published relays between a root and a head, and finished decision jobs.
 
         The first relay of a row is the root that each later plan names, and the
-        latest proves the current state. Both stay, also after a job ends, so
-        nothing seals. A row with a gap keeps every relay. A page below
+        latest proves the current state. Both stay, except for a decision job that
+        stopped and freed its slot: one marker replaces its last relay, and the
+        older ones go after that. A row with a gap keeps every relay. A page below
         ``MIN_RECLAIM_RELAYS`` waits for more.
         """
         if not self._capture.active(connection):
@@ -892,21 +961,12 @@ class SessionRelays:
         rows = (
             connection.execute(
                 text(f"""
-                    SELECT {_RELAY_COLUMNS},ordinal FROM control.recovery_session_changes c
+                    SELECT {_RELAY_COLUMNS},ordinal,{_FINISHED} AS seals
+                    FROM control.recovery_session_changes c
                     WHERE c.ordinal>:after AND c.terminal_receipt IS NOT NULL
-                        AND EXISTS(SELECT FROM control.recovery_session_changes r
-                            WHERE r.family=c.family AND r.subject=c.subject
-                                AND r.ordinal<c.ordinal)
-                        AND EXISTS(SELECT FROM control.recovery_session_changes n
-                            WHERE n.family=c.family AND n.subject=c.subject
-                                AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL)
-                        AND NOT EXISTS(SELECT FROM control.recovery_session_changes p
-                            WHERE p.family=c.family AND p.subject=c.subject
-                                AND p.ordinal<c.ordinal AND p.terminal_receipt IS NULL)
-                        AND NOT EXISTS(SELECT FROM control.recovery_session_gaps g
-                            WHERE g.family=c.family AND g.subject=c.subject)
+                        AND ({_SUPERSEDED} OR {_FINISHED} OR {_MARKED})
                     ORDER BY c.ordinal LIMIT :limit
-                """),  # noqa: S608 -- fixed module column list only.
+                """),  # noqa: S608 -- fixed module predicates only.
                 {"after": after, "limit": limit},
             )
             .mappings()
@@ -926,6 +986,7 @@ class SessionRelays:
                     relay.intent.transactionId,
                     relay.terminal,
                     RELAY_BYTES,
+                    seals=row["seals"],
                 )
             )
         cursor = int(rows[-1]["ordinal"]) if len(rows) == limit else None

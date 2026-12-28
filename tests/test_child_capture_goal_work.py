@@ -404,8 +404,9 @@ def test_unclaimed_stop_records_mandatory_never_accepted_before_sql() -> None:
     key = fixture.delegation()._captured_save(
         cast(Connection, fixture.connection), "child_stop_intent", parent, row, before, record
     )
-    assert fixture.kinds() == ["SELECT", "prepare", "UPDATE", "save"]
-    prepare, save = fixture.events[1], fixture.events[3]
+    # The latest relay is read first, and then the marker of a closed attempt.
+    assert fixture.kinds() == ["SELECT", "SELECT", "prepare", "UPDATE", "save"]
+    prepare, save = fixture.events[2], fixture.events[4]
     assert prepare[1:3] == ("child_stop_intent", row["action_id"]) and prepare[4] is True
     assert save[1] == key and save[2].childState == "never_accepted" and not save[2].claimed
 
