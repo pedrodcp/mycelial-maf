@@ -69,6 +69,7 @@ from mycelial.services.recovery_records import (
     require_record,
     verify_record_transaction,
 )
+from mycelial.services.recovery_work import acceptance_transaction
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
 from mycelial.services.wire import decode_body
@@ -518,12 +519,7 @@ class WorkRequester:
         child: tuple[UUID, UUID, datetime] | None = None,
     ) -> ParentBindingState:
         """Pin the parent acceptance, inherited limits and deadline a child inherits."""
-        acceptance = connection.execute(
-            text(
-                "SELECT transaction_id FROM control.recovery_work_acceptances WHERE task_id=:task"
-            ),
-            {"task": parent["task_id"]},
-        ).scalar_one_or_none()
+        acceptance = acceptance_transaction(connection, parent["task_id"])
         if acceptance is None:
             # Without the retained parent acceptance there is nothing to inherit from.
             raise ServiceFault("journal_capture_pending")

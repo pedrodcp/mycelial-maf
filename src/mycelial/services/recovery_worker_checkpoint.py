@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -40,6 +41,7 @@ from mycelial.services.recovery_journal import (
     worker_checkpoint_transaction_id,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.recovery_session_change_types import (
     CheckpointState,
     continuation_change_key,
@@ -50,7 +52,7 @@ from mycelial.services.recovery_work import (
     work_capture_profile,
 )
 from mycelial.services.recovery_worker_launch import launch_evidence
-from mycelial.services.recovery_worker_session import verify_session_history
+from mycelial.services.recovery_worker_session import MIN_RECLAIM_RELAYS, verify_session_history
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -885,3 +887,57 @@ def _commit_removal(
                 ),
                 {"id": checkpoint, "receipt": terminal.model_dump_json()},
             )
+
+
+class WorkerCheckpointRelays:
+    """Offer the removed checkpoints of marked jobs to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "worker_checkpoint"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return creations whose job has its marker and whose removal is published.
+
+        ``after`` is a position in a fixed order. A page below
+        ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if self._store.settings.kind != "agent" or not require_work_profile(
+            self._store, connection
+        ):
+            return RelayPage(Path(), (), None)
+        profile = work_capture_profile(self._store, connection)
+        rows = connection.execute(
+            text("""
+                SELECT c.checkpoint_id FROM control.recovery_worker_checkpoints c
+                    JOIN control.recovery_relay_tombstones s
+                        ON s.relay_kind='worker_stop' AND s.subject=c.job_id
+                WHERE c.terminal_receipt IS NOT NULL AND EXISTS(
+                    SELECT FROM control.recovery_worker_checkpoint_removals m
+                    WHERE m.checkpoint_id=c.checkpoint_id)
+                ORDER BY c.checkpoint_id OFFSET :after LIMIT :limit
+            """),
+            {"after": after, "limit": limit},
+        ).all()
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for place, row in enumerate(rows, start=after + 1):
+            relay = _relay(connection, checkpoint=row.checkpoint_id)
+            if relay is None or relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            _verify(profile, relay)
+            candidates.append(
+                RelayCandidate(
+                    row.checkpoint_id,
+                    place,
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES,
+                )
+            )
+        return RelayPage(
+            profile.path, tuple(candidates), after + limit if len(rows) == limit else None
+        )

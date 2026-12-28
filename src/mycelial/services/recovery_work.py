@@ -38,6 +38,7 @@ from mycelial.services.recovery_journal import (
     TaskAcceptedCapsule,
     TaskAcceptedCapsules,
     TransactionState,
+    accepted_request_transaction_id,
     protected_json,
     task_acceptance_entities,
     task_acceptance_scopes,
@@ -45,11 +46,20 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate,
+    RelayKind,
+    RelayPage,
+    retained_head,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
 MAX_ACCEPTANCES = 4096
 RELAY_BYTES = 24576
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 768 KiB is held.
+MIN_RECLAIM_RELAYS = 32
 
 
 def _hash(value: dict[str, Any]) -> str:
@@ -459,6 +469,89 @@ def _source(connection: Connection, relay: _Relay) -> None:
             raise ServiceFault("work_acceptance_evidence_conflict", 409)
 
 
+def _closed_acceptance(
+    store: ControlStore, connection: Connection, sender: UUID, request: UUID
+) -> bool:
+    """Authenticate a closed task from the marker that replaced its acceptance.
+
+    The marker (ticket 62) holds the signed terminal and the hashes of the rows
+    that ``_source`` compares. The transaction ID binds the requester and request.
+    """
+    row = (
+        connection.execute(
+            text(
+                "SELECT r.decision,r.request_sha256,r.task_id,r.approval_id,r.terms,t.record "
+                "FROM control.work_requests r JOIN control.work_tasks t "
+                "ON t.task_id=r.task_id AND t.requester_id=r.requester_id "
+                "AND t.request_id=r.request_id "
+                "WHERE r.requester_id=:sender AND r.request_id=:request"
+            ),
+            {"sender": sender, "request": request},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        return False
+    profile = work_capture_profile(store, connection).value
+    marker = retained_head(
+        connection,
+        "work_acceptance",
+        row["task_id"],
+        profile,
+        lambda _: accepted_request_transaction_id(profile.authorityRef, str(sender), str(request)),
+    )
+    if marker is None:
+        return False
+    approval = None
+    if row["approval_id"] is not None:
+        grant = (
+            connection.execute(
+                text(
+                    "SELECT record,binding_sha256,consumed_claim_id FROM control.approvals "
+                    "WHERE approval_id=:id"
+                ),
+                {"id": row["approval_id"]},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if grant is None or grant["consumed_claim_id"] != row["task_id"]:
+            raise ServiceFault("work_acceptance_evidence_conflict", 409)
+        approval = hashlib.sha256(
+            (_hash(grant["record"]) + grant["binding_sha256"]).encode()
+        ).hexdigest()
+    terms = _hash(row["terms"])
+    if (
+        marker.facts
+        != {
+            "decisionSha256": _hash(row["decision"]),
+            "requestSha256": row["request_sha256"],
+            "termsSha256": terms,
+            "approvalSha256": approval,
+        }
+        or row["record"]["lifecycle"] == "open"
+        or row["record"]["taskRef"] != row["decision"].get("taskRef")
+        or row["record"]["taskRef"]["taskId"] != str(row["task_id"])
+        or row["record"]["requesterAgentId"] != str(sender)
+        or _hash(row["record"]["acceptedTerms"]) != terms
+    ):
+        raise ServiceFault("work_acceptance_evidence_conflict", 409)
+    return True
+
+
+def acceptance_transaction(connection: Connection, task: UUID) -> UUID | None:
+    """Return the acceptance identity of a task from its relay or its marker."""
+    return connection.execute(
+        text(
+            "SELECT transaction_id FROM control.recovery_work_acceptances WHERE task_id=:task "
+            "UNION SELECT head_change_key FROM control.recovery_relay_tombstones "
+            "WHERE relay_kind='work_acceptance' AND subject=:task"
+        ),
+        {"task": task},
+    ).scalar_one_or_none()
+
+
 def require_acceptance_publication(
     store: ControlStore, connection: Connection, sender: UUID, request: UUID
 ) -> None:
@@ -486,6 +579,8 @@ def require_acceptance_publication(
         return
     relay = _relay(connection, sender, request)
     if relay is None:
+        if _closed_acceptance(store, connection, sender, request):
+            return
         raise ServiceFault("work_acceptance_capture_required", 409)
     _verify(work_capture_profile(store, connection), relay)
     _source(connection, relay)
@@ -531,3 +626,58 @@ def publish_pending_acceptance(store: ControlStore) -> None:
         ).one_or_none()
     if row is not None:
         publish_acceptance(store, row[0], row[1])
+
+
+class WorkAcceptanceRelays:
+    """Replace the acceptance of each closed task with one marker (ticket 62)."""
+
+    kind: RelayKind = "work_acceptance"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return the published acceptances of closed tasks.
+
+        ``after`` is a position in a fixed order. A page below
+        ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if self._store.settings.kind != "agent" or not require_work_profile(
+            self._store, connection
+        ):
+            return RelayPage(Path(), (), None)
+        profile = work_capture_profile(self._store, connection)
+        rows = connection.execute(
+            text("""
+                SELECT c.requester_id,c.request_id,c.transaction_id
+                FROM control.recovery_work_acceptances c JOIN control.work_tasks t USING(task_id)
+                WHERE c.terminal_receipt IS NOT NULL AND t.record->>'lifecycle' IN
+                    ('completed','failed','cancelled','expired')
+                ORDER BY c.transaction_id OFFSET :after LIMIT :limit
+            """),
+            {"after": after, "limit": limit},
+        ).all()
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for place, row in enumerate(rows, start=after + 1):
+            relay = _relay(connection, row.requester_id, row.request_id)
+            if relay is None or relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            _verify(profile, relay)
+            # The marker replaces every check of this source, so run them once more.
+            _source(connection, relay)
+            candidates.append(
+                RelayCandidate(
+                    row.transaction_id,
+                    place,
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES,
+                    seals=True,
+                )
+            )
+        return RelayPage(
+            profile.path, tuple(candidates), after + limit if len(rows) == limit else None
+        )

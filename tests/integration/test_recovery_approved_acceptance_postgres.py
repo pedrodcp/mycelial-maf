@@ -7,6 +7,8 @@ import json
 import os
 import platform
 import time
+from collections.abc import Callable
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from inspect import unwrap
 from typing import Any
@@ -18,7 +20,9 @@ from sqlalchemy import text
 
 from mycelial.policy import definition_reference
 from mycelial.services.settings import ServiceFault
+from mycelial.services.worker_client import WorkerClient
 from tests.integration.record_removal_fixtures import all_records
+from tests.integration.test_recovery_relay_reclaim_postgres import SAVE
 from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
 from tests.integration.test_work_postgres import authority_environment as _authority_environment
@@ -278,3 +282,114 @@ def test_grant_revocation_or_source_exit_preserves_exact_single_consumption(
     replay = read_restore_prefix(journal)
     assert replay["records"] == records
     assert replay["checkpoint"]["coverageScopes"] == []
+
+
+@pytest.mark.parametrize(
+    "work_environment",
+    [
+        {
+            "acceptance": 60,
+            "candidates": 3,
+            "capture_provider": True,
+            "capture_provider_approval": True,
+        }
+    ],
+    indirect=True,
+)
+def test_reclaim_replaces_the_acceptance_of_a_closed_task_with_its_marker(
+    work_environment: WorkEnvironment,
+) -> None:
+    """The live service finishes a saved batch; each read then uses the marker (ticket 62)."""
+    e = work_environment
+    fixture = e.disclosure.case[0].fixture
+    _, request, granted = granted_request(e)
+
+    def settled(read: Callable[[], dict[str, Any]], key: str, pending: str) -> dict[str, Any]:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                value = read()
+            except ServiceFault as error:
+                assert (error.code, error.status) == ("temporarily_unavailable", 503)
+            else:
+                if value[key] != pending:
+                    return value
+            assert time.monotonic() < deadline, "expected_state_not_observed"
+            time.sleep(0.1)
+
+    decision = settled(lambda: e.client.request(request), "decision", "pending")
+    assert decision["decision"] == "accepted"
+    task = UUID(decision["taskRef"]["taskId"])
+
+    def reclaim() -> tuple[int, dict[str, Any] | None, int]:
+        """Save one batch, wait for the service to end it, and return what is left."""
+        with e.operator.begin() as connection:
+            before = connection.execute(
+                text("SELECT control_bytes FROM control.storage_usage")
+            ).scalar_one()
+            row = connection.execute(
+                text(
+                    "SELECT transaction_id,terminal_receipt->>'recordHash' "
+                    "FROM control.recovery_work_acceptances WHERE task_id=:task"
+                ),
+                {"task": task},
+            ).one()
+            connection.execute(
+                SAVE,
+                {
+                    "kind": "work_acceptance",
+                    "keys": [row[0]],
+                    "hashes": [row[1]],
+                    "operation": uuid4(),
+                },
+            )
+        deadline = time.monotonic() + 20
+        while True:
+            with e.operator.begin() as connection:
+                open_batch, left, facts, after = connection.execute(
+                    text("""
+                        SELECT (SELECT count(*) FROM control.recovery_relay_reclaim_batch),
+                            (SELECT count(*) FROM control.recovery_work_acceptances),
+                            (SELECT facts FROM control.recovery_relay_tombstones
+                                WHERE relay_kind='work_acceptance' AND subject=:task),
+                            (SELECT control_bytes FROM control.storage_usage)
+                    """),
+                    {"task": task},
+                ).one()
+            if not open_batch:
+                return left, facts, before - after
+            assert time.monotonic() < deadline, "saved_batch_not_finished"
+            time.sleep(0.1)
+
+    # An open task keeps its acceptance: the saved batch ends without a change.
+    assert reclaim() == (1, None, 0)
+    with closing(
+        WorkerClient(
+            e.settings.control_origin,
+            UUID(e.settings.instance_id),
+            e.policies.session,
+            tls=fixture.tls,
+        )
+    ) as owner:
+        owner.cancel(task, e.client.task(task)["revision"], command_id=uuid4())
+    view = settled(lambda: e.client.task(task), "lifecycle", "open")
+    assert view["lifecycle"] == "cancelled"
+    left, facts, freed = reclaim()
+    assert (left, freed) == (0, 24576 - 2048)
+    assert facts is not None and len(json.dumps(facts)) <= 512
+    assert e.client.request(request) == decision
+    assert e.client.task(task) == view
+    # The marker still pins the approval that this task spent.
+    with e.operator.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE control.approvals DISABLE TRIGGER USER")
+        connection.execute(
+            text(
+                "UPDATE control.approvals SET record=jsonb_set(record,'{revision}','99') "
+                "WHERE approval_id=:id"
+            ),
+            {"id": UUID(granted["approvalId"])},
+        )
+        connection.exec_driver_sql("ALTER TABLE control.approvals ENABLE TRIGGER USER")
+    with pytest.raises(ServiceFault) as changed:
+        e.client.task(task)
+    assert changed.value.status in {409, 503}
