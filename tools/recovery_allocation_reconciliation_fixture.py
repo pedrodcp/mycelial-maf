@@ -97,6 +97,12 @@ try:
         owner=identity(value['ownerIdentity'])
         goal=UUID(value['goalId'])
         result={'goal':goals.read(owner,goal),'outstanding':allocations.outstanding(owner,goal)}
+    elif value['operation']=='reclaim_allocations':
+        from mycelial.services import recovery_allocation_reclaim as reclaim
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        reclaim.MIN_RECLAIM_RELAYS=1
+        RelayReclaimer(store,reclaim.allocation_relays(store)).reclaim_due()
+        result={'reclaimed':True}
     elif value['operation']=='corrupt_task_publication':
         from sqlalchemy import text
         # Exercise only the real runtime role's local progress privilege.

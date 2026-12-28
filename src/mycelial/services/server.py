@@ -53,7 +53,7 @@ from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_authority import AuthorityCapture
 from mycelial.services.recovery_child_changes import ChildCapture
 from mycelial.services.recovery_delivery_changes import DeliveryCapture
-from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+from mycelial.services.recovery_relay_reclaim import RECLAIM_POLL_SECONDS, RelayReclaimer
 from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
 from mycelial.services.recovery_session_changes import SessionCapture
 from mycelial.services.retention import RetentionStore
@@ -414,7 +414,7 @@ async def _serve(
                 while not stopped.is_set():
                     await attempt(relays.reclaim_due)
                     try:
-                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                        await asyncio.wait_for(stopped.wait(), timeout=RECLAIM_POLL_SECONDS)
                     except TimeoutError:
                         pass
 

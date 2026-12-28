@@ -824,10 +824,9 @@ class ExecutionRecovery:
             )
             if changes.active(connection) != captured:
                 raise ServiceFault("journal_capture_pending")
-            parent = (
+            parent_hash = (
                 require_action_publication(self.store, connection, action_id) if captured else None
             )
-            parent_hash = parent.recordHash if parent is not None else None
             prior = connection.execute(
                 text(
                     "SELECT receipt,request_sha256,recovery_change_id "

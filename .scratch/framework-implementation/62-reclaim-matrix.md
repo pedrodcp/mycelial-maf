@@ -220,6 +220,31 @@ differ from the design:
 - **A late retry of a deleted approval** passes when the custodian returns its
   committed transaction. Without the custodian it is refused.
 
+## WP6a allocations as built (2026-12-28)
+
+Migration `0094_allocation_reclaim` enables the five allocation kinds. Points that
+differ from the design:
+
+- **One marker per allocation, not one per kind.** The tombstone holds the signed
+  terminal of the issuance. The other four kinds go only when it exists.
+- **"Ended" is read from the owning row**: no reservation and no continuation.
+  Neither can come back. Every relay of the allocation must be published first.
+- **The task relays of one allocation go together**, before its observation,
+  because each one names the relay before it.
+
+## WP6b broker actions as built (2026-12-28)
+
+Migration `0095_action_claim_reclaim` enables the `action_claim` and
+`action_observation` kinds. Points that differ from the design:
+
+- **One marker per action.** It holds the signed terminal of the observation and
+  the claim facts that a guard still compares.
+- **An unknown effect does not block the reclaim.** Almost every HTTP answer
+  leaves the effect unknown. The receipt never changes, and a later
+  reconciliation needs only the facts in the marker.
+- **An action without a published observation keeps both relays.** Its send may
+  still be in progress, and absence without a marker still denies.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is
