@@ -737,7 +737,7 @@ refresh/logout concurrency rules remain those of ticket 03.
 ## Linux qualification and reproduction
 
 The [service foundation workflow](../../.github/workflows/service-foundation.yml)
-uses Ubuntu 24.04, CPython 3.14.7, Temurin 21.0.13+9, and the immutable Python,
+uses Ubuntu 24.04, CPython 3.14.11, Temurin 21.0.13+9, and the immutable Python,
 PostgreSQL 17.12 and Keycloak 26.8.4 images in [images.lock.json](images.lock.json).
 It builds the existing strict assertion provider. The IdP schema/import phase
 uses an operator credential; the restarted issuer uses a distinct DML-only role,

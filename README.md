@@ -85,7 +85,7 @@ The [glossary](GLOSSARY.md) defines the project's terms.
 This installs Mycelial from source and runs two local examples. They need no
 database, identity provider or network service.
 
-You need Git, a POSIX shell on Linux or macOS, and **CPython 3.14.7** (the standard
+You need Git, a POSIX shell on Linux or macOS, and **CPython 3.14.11** (the standard
 build) available as `python3.14`.
 
 ### 1. Install
