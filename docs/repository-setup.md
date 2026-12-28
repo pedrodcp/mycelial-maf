@@ -49,6 +49,8 @@ or a matrix entry, or no pull request can merge.
 - Three workflows run on pull requests: quality (Linux and macOS), identity
   compatibility and service foundation. They use only standard GitHub machines,
   which are free for public repositories.
+- A fourth workflow, restricted workers, runs only when a pull request changes the
+  restricted worker code, its tests or its image. It is not a required check.
 - The two settings below were recorded on 2026-11-05 and not read back since.
 - Actions are enabled with external actions limited to GitHub-owned actions;
   Marketplace verified publishers are not broadly allowed, and the additional

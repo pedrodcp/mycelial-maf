@@ -580,18 +580,26 @@ def test_launcher_restart_blocks_uncertain_launch_and_never_repeats_job(
 
 
 def test_requested_stop_preserves_launcher_evidence(environment: dict[str, Any]) -> None:
-    started = time.monotonic()
+    specification = job(environment, seconds=30)
+    running: list[float] = []
 
     def guard() -> None:
-        if time.monotonic() - started > 1:
+        # Count from the worker's start. A stop before it closes the launch instead
+        # (``not_started``), and a slow machine needs over a second to launch.
+        if not running and any(
+            item.job["jobId"] == specification["jobId"] and item.process is not None
+            for item in list(environment["launcher"].jobs.values())
+        ):
+            running.append(time.monotonic())
+        if running and time.monotonic() - running[0] > 1:
             raise ServiceFault("task_stop_requested", 403)
 
     outcome = RestrictedProcess(environment["client"]).run(
-        environment["handler"], job(environment, seconds=30), {"mode": "slow"}, guard=guard
+        environment["handler"], specification, {"mode": "slow"}, guard=guard
     )
     assert outcome.execution == "stopped"
     assert outcome.worker_instance is not None
-    assert time.monotonic() - started < 15
+    assert time.monotonic() - running[0] < 15
 
 
 def test_stop_reaches_launcher_while_broker_action_is_blocked(environment: dict[str, Any]) -> None:

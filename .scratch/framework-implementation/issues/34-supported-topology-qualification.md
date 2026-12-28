@@ -1,10 +1,10 @@
 # 34: Qualify supported deployment topologies
 
 Type: task
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 32, 33
 Milestone: M6
-Updated: 2026-11-23
+Updated: 2026-12-28
 
 **What to build:** An operator can reproduce the supported development and restricted-Linux deployments and demonstrate collaboration across separately controlled owner boundaries.
 
@@ -37,3 +37,6 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+- 2026-12-28: Started. The restricted-worker flows on Linux x86-64 now run on a standard
+  GitHub machine. The [validation record](../34-validation.md) has the result and the
+  open parts.
