@@ -285,6 +285,21 @@ of a closed task keeps four hashes, because a read of a finished task still
 compares the decision, request, terms and approval. A child of a closed parent
 reads the acceptance identity from the marker.
 
+## Closed item markers as built (2026-12-28)
+
+Migration `0100_closed_item_markers` lets the `action_change` and `child_change`
+kinds seal. Points that differ from the design:
+
+- **The marker names the family and the subject.** Two families of one kind can
+  share a subject, so the tombstone subject is a hash of both.
+- **"Closed" is read from the owning row**, except for a provider decision, which
+  has no owning row: its own final state closes it.
+- **A denial and a revocation never seal.** Their last relay stays.
+- **A late change is not refused.** Its relay stays beside the marker, because a
+  marker is written once.
+- Goals keep their last relay: a guard adds up every goal, so a marker there
+  needs its own design.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

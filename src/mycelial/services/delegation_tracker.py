@@ -47,6 +47,7 @@ from mycelial.services.recovery_child_change_types import (
     DelegationState,
 )
 from mycelial.services.recovery_records import record_available
+from mycelial.services.recovery_relay_reclaim import marker_subject
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -562,6 +563,16 @@ class DelegationTracker:
             """),
             {"family": DELEGATION_FAMILY, "subject": action},
         ).one_or_none()
+        if row is None:
+            # The marker of a closed attempt keeps both facts (ticket 62).
+            row = connection.execute(
+                text("""
+                    SELECT facts->>'providerRevision',facts->>'providerSha256'
+                    FROM control.recovery_relay_tombstones
+                    WHERE relay_kind='child_change' AND subject=:marker
+                """),
+                {"marker": marker_subject(DELEGATION_FAMILY, action)},
+            ).one_or_none()
         if row is None or row[0] is None:
             return None, None
         return int(row[0]), row[1]

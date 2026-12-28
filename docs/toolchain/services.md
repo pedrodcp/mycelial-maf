@@ -595,13 +595,13 @@ its own migration and tests.
   is refused when the custodian doesn't answer.
 - **Child-task relays** (migration `0088_child_reclaim`): cancellation, delegation
   and child-goal changes. A published relay with a later published one for the
-  same row may go. The latest relay of a row always stays, and so does the latest
-  delegation relay of an attempt, which holds the provider revision. A row with a
+  same row may go. The latest relay of a row stays while the row is open, and so
+  does the latest delegation relay of an attempt, which holds the provider revision. A row with a
   gap keeps every relay, and fewer than 32 such relays wait.
 - **Action relays** (migration `0089_action_reclaim`): approvals, configuration
   claims, disclosures and work attempts. A published relay with a later published
   one for the same subject may go, unless its owning row names it. The latest
-  relay always stays. Broker action relays are never deleted.
+  relay stays while the item is open. Broker action relays are never deleted.
 - **Session relays** (migration `0090_session_reclaim`): worker jobs and decision
   jobs. The first relay (the root) and the latest one always stay. A published
   relay between them may go.
@@ -650,6 +650,14 @@ its own migration and tests.
   accepted task is closed, one signed 2 KiB tombstone replaces its acceptance. The
   tombstone keeps the hashes of the decision, request, terms and spent approval,
   so each later read still compares them.
+- **Closed items** (migration `0100_closed_item_markers`): when an action or child
+  item is closed, one signed 2 KiB tombstone replaces its last relay. Closed means
+  a spent approval, a configuration claim, a claimed approved disclosure, a
+  settled send, a decided attempt, a settled task or child, or a request decision
+  that is final. The tombstone keeps the state hash of an action item. For a child
+  it keeps the parent task, the stop state and the provider revision. A denied or
+  revoked action item is not in this list: its last relay always stays. A late
+  change of a closed item is still captured.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -686,8 +694,9 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0095_action_claim_reclaim`) uses `control-v95`, schema 96
 (`0096_consent_reclaim`) uses `control-v96`, schema 97
 (`0097_content_reclaim`) uses `control-v97`, schema 98
-(`0098_finished_job_reclaim`) uses `control-v98`, and schema 99
-(`0099_acceptance_reclaim`) uses `control-v99`, all also with the same tables.
+(`0098_finished_job_reclaim`) uses `control-v98`, schema 99
+(`0099_acceptance_reclaim`) uses `control-v99`, and schema 100
+(`0100_closed_item_markers`) uses `control-v100`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 

@@ -77,6 +77,8 @@ class _Source:
             return _Rows([])
         if "FROM control.work_attempts" in sql:
             return _Rows(self.attempts[: values["limit"]])
+        if "recovery_relay_tombstones s" in sql:
+            return _Rows([])  # No attempt in these cases has a marker (ticket 62).
         if "recovery_child_changes c" in sql:
             wanted = [UUID(value) for value in values["subjects"]]
             # A gap or a pending change removes the subject from the result.

@@ -396,6 +396,9 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT,DELETE ON control.recovery_relay_reclaim_batch TO {role}",
         "GRANT EXECUTE ON FUNCTION "
         f"control.reclaim_relays(control.relay_kind,uuid[],text[],uuid) TO {role}",
+        "GRANT EXECUTE ON FUNCTION control.relay_marker_subject(text,uuid),"
+        "control.action_item_closed(text,uuid),"
+        f"control.child_item_closed(text,uuid,jsonb) TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_allocation_closures TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_closures TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_allocation_claims TO {role}",

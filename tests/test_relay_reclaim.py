@@ -97,6 +97,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         control_backup_v97,
         control_backup_v98,
         control_backup_v99,
+        control_backup_v100,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
@@ -117,6 +118,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0097_content_reclaim,
         v0098_finished_job_reclaim,
         v0099_acceptance_reclaim,
+        v0100_closed_item_markers,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -125,6 +127,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0100_closed_item_markers", "0099_acceptance_reclaim"),
         ("0099_acceptance_reclaim", "0098_finished_job_reclaim"),
         ("0098_finished_job_reclaim", "0097_content_reclaim"),
         ("0097_content_reclaim", "0096_consent_reclaim"),
@@ -186,6 +189,8 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     assert control_backup_v98.SOURCE_COLUMNS == control_backup_v97.SOURCE_COLUMNS
     assert control_backup_v99.TABLES == control_backup_v98.TABLES
     assert control_backup_v99.SOURCE_COLUMNS == control_backup_v98.SOURCE_COLUMNS
+    assert control_backup_v100.TABLES == control_backup_v99.TABLES
+    assert control_backup_v100.SOURCE_COLUMNS == control_backup_v99.SOURCE_COLUMNS
     for migration in (
         v0082_relay_reclaim,
         v0083_delivery_reclaim,
@@ -203,6 +208,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0097_content_reclaim,
         v0098_finished_job_reclaim,
         v0099_acceptance_reclaim,
+        v0100_closed_item_markers,
     ):
         with pytest.raises(RuntimeError):
             migration.downgrade()
