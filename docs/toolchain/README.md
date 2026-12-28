@@ -11,9 +11,9 @@ does. If you do not have it, install it with a newer uv in its own environment:
 
 ```sh
 cd "$HOME"
-python3 -m venv "$HOME/.local/share/uv-python"
-"$HOME/.local/share/uv-python/bin/python" -m pip install 'uv>=0.13.15'
-"$HOME/.local/share/uv-python/bin/uv" python install 3.14.11
+python3 -m venv "$HOME/.uv-tool"
+"$HOME/.uv-tool/bin/python" -m pip install --upgrade pip uv
+"$HOME/.uv-tool/bin/uv" python install 3.14.11
 export PATH="$HOME/.local/bin:$PATH"
 python3.14 --version
 ```
