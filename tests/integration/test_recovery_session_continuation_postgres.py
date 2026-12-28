@@ -25,13 +25,14 @@ import os
 import platform
 import time
 from typing import Any
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from mycelial.services.operator import configure_retention
 from tests.integration.record_removal_fixtures import all_records
+from tests.integration.test_recovery_relay_reclaim_postgres import RECLAIM, SAVE, _refused
 from tests.integration.test_recovery_worker_checkpoint_postgres import lose_source_evidence
 from tests.integration.test_recovery_worker_session_postgres import (
     allocation_case as allocation_case,
@@ -573,6 +574,177 @@ def test_a_continued_jobs_reconciled_stop_binds_its_interruption_and_waits_for_c
         zip(("pending", "running", "returnReserved"), reconciled["capacity"], strict=True)
     )
     assert data["after"]["stopEvidence"]["state"] == "stopped"
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_reclaim_keeps_the_root_and_the_head_of_a_continued_job(
+    work_environment: WorkEnvironment,
+) -> None:
+    """Every transition and an exact retry work without the relays between (ticket 62)."""
+    e = work_environment
+    prepared_session_driver(e, "continuation_reclaim")
+    result = driver_result(e)
+    # The first job keeps only its latest generation, and still changes its
+    # channel, saves a checkpoint, returns and continues without the others.
+    assert result["firstReplaced"] == [1, 2, 3]
+    assert result["firstRetained"] == [3] and result["firstLater"] == [3, 4]
+    root = "job_continued"
+    assert result["replaced"] == [
+        [root, "session_replaced", "session_replaced"],
+        [root, "session_replaced"],
+    ]
+    assert result["interrupted"] == [
+        [root, "session_replaced", "job_interrupted"],
+        [root, "job_interrupted"],
+    ]
+    assert result["reconciled"] == [
+        [root, "job_interrupted", "job_stop_reconciled"],
+        [root, "job_stop_reconciled"],
+    ]
+    settled = result["settled"]
+    assert (settled["job_state"], settled["gaps"], result["retryUnchanged"]) == ("stopped", 0, True)
+    assert result["continuedGuard"] == CHANNEL_DENIED
+    # Custody still holds each record that the source deleted.
+    records = assert_restore_replays(e)
+    kept = {
+        operation: sum(
+            item["record"]["data"]["plan"]["subjectId"] == result["jobId"]
+            for item in session_items(records, operation)
+        )
+        for operation in (root, "session_replaced", "job_interrupted", "job_stop_reconciled")
+    }
+    assert kept == {
+        root: 1,
+        "session_replaced": 2,
+        "job_interrupted": 1,
+        "job_stop_reconciled": 1,
+    }
+    _check_database_rules(e, UUID(result["jobId"]))
+    _check_generation_rules(e, UUID(result["firstJobId"]))
+
+
+def _check_generation_rules(e: WorkEnvironment, job: UUID) -> None:
+    """The delete step keeps the head, a checkpoint's generation and a whole chain."""
+    spoils = {
+        "none": "SELECT 1",
+        "head-unpublished": """
+            UPDATE control.recovery_worker_sessions SET terminal_receipt=NULL
+            WHERE job_id=:job AND before_generation=4
+        """,
+        "older-kept": """
+            INSERT INTO control.recovery_worker_sessions
+                (job_id,task_id,before_generation,next_session_id,transaction_id,
+                 capsule,intent_receipt,terminal_receipt)
+            SELECT job_id,task_id,2,gen_random_uuid(),gen_random_uuid(),
+                capsule,intent_receipt,terminal_receipt
+            FROM control.recovery_worker_sessions WHERE job_id=:job AND before_generation=3
+        """,
+        "checkpoint": """
+            UPDATE control.recovery_worker_checkpoints
+            SET capsule=jsonb_set(capsule,'{generation}','4') WHERE job_id=:job
+        """,
+    }
+    tables = ("recovery_worker_sessions", "recovery_worker_checkpoints")
+    with e.operator.begin() as connection:
+        rows = connection.execute(
+            text("""
+                SELECT transaction_id,terminal_receipt->>'recordHash' AS record_hash
+                FROM control.recovery_worker_sessions WHERE job_id=:job ORDER BY before_generation
+            """),
+            {"job": job},
+        ).all()
+        assert len(rows) == 2
+        for name, spoil in spoils.items():
+            for index, row in enumerate(rows):
+                outer = connection.begin_nested()
+                for table in tables:
+                    connection.exec_driver_sql(f"ALTER TABLE control.{table} DISABLE TRIGGER USER")
+                connection.execute(text(spoil), {"job": job} if ":job" in spoil else {})
+                for table in tables:
+                    connection.exec_driver_sql(f"ALTER TABLE control.{table} ENABLE TRIGGER USER")
+                batch = {
+                    "kind": "worker_session",
+                    "keys": [row.transaction_id],
+                    "hashes": [row.record_hash],
+                    "operation": uuid4(),
+                }
+                connection.execute(SAVE, batch)
+                if name == "none" and index == 0:
+                    assert [item[1] for item in connection.execute(RECLAIM, batch)] == [24576]
+                else:
+                    _refused(connection, RECLAIM, batch, "premature_relay_reclaim")
+                outer.rollback()
+
+
+def _check_database_rules(e: WorkEnvironment, job: UUID) -> None:
+    """The delete step checks each rule itself; without a spoiled row it accepts."""
+    spoils = {
+        "none": "SELECT 1",
+        "gap": """
+            INSERT INTO control.recovery_session_gaps(family,subject,first_change_id)
+            VALUES('worker_jobs',:subject,gen_random_uuid())
+        """,
+        "root-unpublished": """
+            UPDATE control.recovery_session_changes SET terminal_receipt=NULL WHERE subject=:subject
+                AND ordinal=(SELECT min(ordinal) FROM control.recovery_session_changes
+                    WHERE subject=:subject)
+        """,
+        "head-unpublished": """
+            UPDATE control.recovery_session_changes SET terminal_receipt=NULL WHERE subject=:subject
+                AND ordinal=(SELECT max(ordinal) FROM control.recovery_session_changes
+                    WHERE subject=:subject)
+        """,
+    }
+    tables = ("recovery_session_changes", "recovery_session_gaps")
+
+    def triggers(connection: Connection, state: str) -> None:
+        for table in tables:
+            connection.exec_driver_sql(f"ALTER TABLE control.{table} {state} TRIGGER USER")
+
+    with e.operator.begin() as connection:
+        whole = connection.begin_nested()
+        triggers(connection, "DISABLE")
+        # The deleted relay is back as a copy of the head, between root and head.
+        connection.execute(
+            text("""
+                INSERT INTO control.recovery_session_changes(change_id,ordinal,family,
+                    subject,profile_sha256,mutation_xid,capsule,intent_receipt,terminal_receipt)
+                OVERRIDING SYSTEM VALUE
+                SELECT gen_random_uuid(),ordinal-1,family,subject,profile_sha256,
+                    mutation_xid,capsule,intent_receipt,terminal_receipt
+                FROM control.recovery_session_changes WHERE subject=:subject
+                ORDER BY ordinal DESC LIMIT 1
+            """),
+            {"subject": job},
+        )
+        triggers(connection, "ENABLE")
+        rows = connection.execute(
+            text("""
+                SELECT change_id,terminal_receipt->>'recordHash' AS record_hash
+                FROM control.recovery_session_changes WHERE subject=:subject ORDER BY ordinal
+            """),
+            {"subject": job},
+        ).all()
+        assert len(rows) == 3
+        for name, spoil in spoils.items():
+            for index, row in enumerate(rows):
+                outer = connection.begin_nested()
+                triggers(connection, "DISABLE")
+                connection.execute(text(spoil), {"subject": job} if ":subject" in spoil else {})
+                triggers(connection, "ENABLE")
+                batch = {
+                    "kind": "session_change",
+                    "keys": [row.change_id],
+                    "hashes": [row.record_hash],
+                    "operation": uuid4(),
+                }
+                connection.execute(SAVE, batch)
+                if name == "none" and index == 1:
+                    assert [item[1] for item in connection.execute(RECLAIM, batch)] == [32768]
+                else:
+                    _refused(connection, RECLAIM, batch, "premature_relay_reclaim")
+                outer.rollback()
+        whole.rollback()
 
 
 @pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)

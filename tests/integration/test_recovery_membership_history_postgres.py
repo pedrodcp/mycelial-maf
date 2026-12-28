@@ -18,6 +18,7 @@ from sqlalchemy import Engine, text
 
 from mycelial.services.database import create_pool
 from tests.integration.record_removal_fixtures import erase_captured_records
+from tests.integration.test_recovery_relay_reclaim_postgres import RECLAIM, SAVE, _refused
 from tools.network_fixture import ADMIN_ID, NETWORK_ID
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
@@ -40,6 +41,7 @@ class _Network:
     source: RecoveryNetworkDatabase
     operator: Engine
     volume: str
+    first_approval: dict[str, Any]
 
     def manage(self, body: dict[str, Any], **flags: Any) -> dict[str, Any]:
         return membership_call(
@@ -64,8 +66,10 @@ class _Network:
 
 
 @contextmanager
-def _network() -> Iterator[_Network]:
-    journal = RecoveryJournalFixture.start(authority_id=NETWORK_ID, authority_kind="network")
+def _network(*, custody_bytes: int = 16777216) -> Iterator[_Network]:
+    journal = RecoveryJournalFixture.start(
+        total_bytes=custody_bytes, authority_id=NETWORK_ID, authority_kind="network"
+    )
     source = None
     operator = None
     try:
@@ -94,7 +98,14 @@ def _network() -> Iterator[_Network]:
             control=False,
         )
         with source_profile(journal, settings) as volume:
-            e = _Network(journal, source, operator, volume)
+            first_approval = {
+                "commandId": str(uuid4()),
+                "agentId": source.agent_id,
+                "expectedRevision": 1,
+                "state": "approved",
+                "reasonCode": "initial_review",
+            }
+            e = _Network(journal, source, operator, volume, first_approval)
             enrolled = membership_call(
                 journal,
                 volume,
@@ -112,16 +123,7 @@ def _network() -> Iterator[_Network]:
                 },
             )
             assert enrolled.get("state") == "requested", enrolled
-            approved = e.manage(
-                {
-                    "commandId": str(uuid4()),
-                    "agentId": source.agent_id,
-                    "expectedRevision": 1,
-                    "state": "approved",
-                    "reasonCode": "initial_review",
-                },
-                omitProfile=True,
-            )
+            approved = e.manage(e.first_approval, omitProfile=True)
             assert approved.get("state") == "approved", approved
             yield e
     finally:
@@ -314,3 +316,91 @@ def test_network_command_first_reservation_charges_the_actual_agent_publisher() 
                 ).scalar_one()
                 < 1000000
             )
+
+
+def test_reclaim_keeps_each_suspension_and_the_current_membership() -> None:
+    """Old approvals go; the current state, each denial and each retry stay (ticket 62)."""
+    with _network(custody_bytes=67108864) as e:
+        commands, answers = [], []
+        for revision in range(2, 8):
+            state = "suspended" if revision % 2 == 0 else "approved"
+            commands.append(dict(e.suspension(), expectedRevision=revision, state=state))
+            answers.append(e.manage(commands[-1]))
+            assert answers[-1].get("state") == state, answers[-1]
+        before = _relays(e)
+        assert [row.after_revision for row in before] == list(range(3, 9))
+        _check_database_rules(e, before)
+        call = {"principalId": ADMIN_ID, "body": {"agentId": e.source.agent_id}}
+        assert membership_call(e.journal, e.volume, call | {"operation": "reclaimMembership"}) == {
+            "reclaimed": True
+        }
+        kept = _relays(e)
+        assert [row.after_revision for row in kept] == [3, 5, 7, 8]
+        verify = call | {"operation": "verifyMembership"}
+        assert membership_call(e.journal, e.volume, verify) == {"verified": True}
+        # Each exact retry gets its first answer, also when its relay is gone.
+        for command, answer in zip(commands, answers, strict=True):
+            assert e.manage(command) == answer
+        # A command from before enrollment still has no proof.
+        unavailable = {"error": "membership_capture_unavailable", "status": 409}
+        assert e.manage(e.first_approval) == unavailable
+        changed = dict(commands[1], reasonCode="another-reason")
+        assert e.manage(changed) == {"error": "conflict", "status": 409}
+        e.journal.pause_custodian()
+        try:
+            assert e.manage(commands[1]).get("status") == 503
+        finally:
+            e.journal.resume_custodian()
+        assert _relays(e) == kept
+        removal = dict(e.suspension(), expectedRevision=8, state="removed")
+        assert e.manage(removal).get("state") == "removed"
+        membership_call(e.journal, e.volume, call | {"operation": "reclaimMembership"})
+        assert [row.after_revision for row in _relays(e)] == [3, 5, 7, 9]
+
+
+def _relays(e: _Network) -> list[Any]:
+    with e.operator.begin() as connection:
+        return list(
+            connection.execute(
+                text("""
+                    SELECT event_id,after_revision,terminal_receipt->>'recordHash' AS digest
+                    FROM control.recovery_membership_changes ORDER BY after_revision
+                """)
+            ).all()
+        )
+
+
+def _check_database_rules(e: _Network, relays: list[Any]) -> None:
+    """The delete step checks each rule itself; without a spoiled row it accepts."""
+    unpublished = "UPDATE control.recovery_membership_changes SET terminal_receipt=NULL WHERE "
+    spoils = {
+        "none": "SELECT 1",
+        "later-unpublished": unpublished + "after_revision>4",
+        "earlier-unpublished": unpublished + "after_revision=3",
+        "owner-behind": "UPDATE control.memberships SET revision=4",
+        "no-state": ("UPDATE control.recovery_membership_changes SET capsule=capsule-'afterState'"),
+    }
+    tables = ("recovery_membership_changes", "memberships")
+    with e.operator.begin() as connection:
+        for name, spoil in spoils.items():
+            # An approval that was replaced, a suspension, and the current approval.
+            for row in (relays[1], relays[2], relays[5]):
+                outer = connection.begin_nested()
+                for table in tables:
+                    connection.exec_driver_sql(f"ALTER TABLE control.{table} DISABLE TRIGGER USER")
+                connection.exec_driver_sql(spoil)
+                for table in tables:
+                    connection.exec_driver_sql(f"ALTER TABLE control.{table} ENABLE TRIGGER USER")
+                batch = {
+                    "kind": "membership",
+                    "keys": [row.event_id],
+                    "hashes": [row.digest],
+                    "operation": uuid4(),
+                }
+                connection.execute(SAVE, batch)
+                if name == "none" and row == relays[1]:
+                    released = connection.execute(RECLAIM, batch).all()
+                    assert [value[1] for value in released] == [16384]
+                else:
+                    _refused(connection, RECLAIM, batch, "premature_relay_reclaim")
+                outer.rollback()

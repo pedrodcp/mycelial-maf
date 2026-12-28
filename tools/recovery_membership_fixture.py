@@ -67,6 +67,12 @@ try:
     elif operation=='publishMembershipOnly':
         from mycelial.services.recovery_membership import MembershipCapture
         result={'published':MembershipCapture(network.store).publish_one_pending()}
+    elif operation=='reclaimMembership':
+        from mycelial.services import recovery_membership as membership
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        membership.MIN_RECLAIM_RELAYS=1
+        RelayReclaimer(network.store,[membership.MembershipRelays(network.store)]).reclaim_due()
+        result={'reclaimed':True}
     elif operation=='verifyMembership':
         from mycelial.services.recovery_membership import require_membership_publication
         with pools.ordinary.begin() as connection:

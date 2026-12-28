@@ -602,6 +602,24 @@ its own migration and tests.
   claims, disclosures and work attempts. A published relay with a later published
   one for the same subject may go, unless its owning row names it. The latest
   relay always stays. Broker action relays are never deleted.
+- **Session relays** (migration `0090_session_reclaim`): worker jobs and decision
+  jobs. The first relay (the root) and the latest one always stay. A published
+  relay between them may go.
+- **Worker channel generations** (migration `0091_worker_session_reclaim`): the
+  oldest published generations of a job may go. The latest one stays, and so does
+  each one from the first that a checkpoint names. Launch, checkpoint and stop
+  relays are never deleted.
+- **Authority relays** (migration `0092_authority_reclaim`): membership
+  observations, policy and limits. A published relay that gives authority may go
+  when a later published one exists and its owning row has moved on without a gap
+  or a hold. A relay that blocks or revokes is never deleted, and the latest
+  relay always stays.
+- **Coordinator fence relays** (migration `0092_authority_reclaim`): a published
+  generation below the current one may go when a later published one exists.
+- **Membership relays of a network** (migration `0093_membership_reclaim`): a
+  published approval may go when a later published change of that member exists.
+  A suspension, a removal and the latest relay always stay. A late retry of an
+  old approval asks the custodian for its proof.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -628,8 +646,12 @@ schema 85 uses `control-v85`, both with the same tables.
 Schema 86 (`0086_checkpoint_limits`) needs no new role. Call `grant_runtime` after
 the migration. Control archives then use table set `control-v86`.
 Schema 87 (`0087_goal_reclaim`) uses `control-v87` with the same tables.
-Schema 88 (`0088_child_reclaim`) uses `control-v88`, and schema 89
-(`0089_action_reclaim`) uses `control-v89`, both also with the same tables.
+Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
+(`0089_action_reclaim`) uses `control-v89`, schema 90
+(`0090_session_reclaim`) uses `control-v90`, schema 91
+(`0091_worker_session_reclaim`) uses `control-v91`, schema 92
+(`0092_authority_reclaim`) uses `control-v92`, and schema 93
+(`0093_membership_reclaim`) uses `control-v93`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 

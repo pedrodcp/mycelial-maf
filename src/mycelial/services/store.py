@@ -283,9 +283,14 @@ class ControlStore:
         self.delivery_changes = DeliveryCapture(self)
         from mycelial.services.recovery_accounting_changes import AccountingRelays
         from mycelial.services.recovery_action_changes import ActionRelays
+        from mycelial.services.recovery_authority import AuthorityRelays
+        from mycelial.services.recovery_capture import FencingRelays
         from mycelial.services.recovery_child_changes import ChildRelays
         from mycelial.services.recovery_delivery_changes import DeliveryRelays
+        from mycelial.services.recovery_membership import MembershipRelays
         from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        from mycelial.services.recovery_session_changes import SessionRelays
+        from mycelial.services.recovery_worker_session import WorkerSessionRelays
 
         # Relay reclaim (ticket 62). A family registers with its own delete code.
         self.relays = RelayReclaimer(
@@ -295,6 +300,11 @@ class ControlStore:
                 AccountingRelays(self.accounting),
                 ChildRelays(self.child),
                 ActionRelays(self.actions),
+                SessionRelays(self.session),
+                WorkerSessionRelays(self),
+                AuthorityRelays(self),
+                FencingRelays(self),
+                MembershipRelays(self),
             ),
         )
 

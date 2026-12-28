@@ -31,10 +31,15 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore, charge
 
 MAX_OUTBOX = 1024
+RELAY_BYTES = 8192
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 256 KiB is held.
+MIN_RECLAIM_RELAYS = 32
 ENROLLMENT_CONTROL_BYTES = 4096
 LEASE_SECONDS = 10
 
@@ -397,7 +402,7 @@ def acquire_captured(
                 raise ServiceFault("journal_capacity_exceeded", 429)
             # A new holder may retry an uncommitted generation after its lease window.
             bind_quota_owner(connection, _quota_owner(store.settings, generation))
-            charge(connection, 8192, 0)
+            charge(connection, RELAY_BYTES, 0)
             if _enrollment(connection, store.settings) != profile_digest:
                 raise ServiceFault("journal_identity_mismatch", 403)
             connection.execute(
@@ -424,3 +429,65 @@ def acquire_captured(
                 holder,
                 started,
             )
+
+
+class FencingRelays:
+    """Offer old coordinator generations to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "fencing"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published generations below the current one, from the oldest up.
+
+        The latest published generation always stays: each lease check reads it.
+        A page below ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        settings = self._store.settings
+        if (
+            settings.kind != "agent"
+            or settings.recovery_journal_profile is None
+            or _enrollment(connection, settings) is None
+        ):
+            return RelayPage(Path(), (), None)
+        profile, path = _profile(settings)[0], Path(settings.recovery_journal_profile)
+        rows = (
+            connection.execute(
+                text("""
+                    SELECT transaction_id,after_generation,intent_receipt,capsule,terminal_receipt
+                    FROM control.recovery_journal_outbox c
+                    WHERE c.after_generation>:after AND c.terminal_receipt IS NOT NULL
+                        AND EXISTS(SELECT FROM control.recovery_journal_outbox n
+                            WHERE n.after_generation>c.after_generation
+                                AND n.terminal_receipt IS NOT NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_journal_outbox p
+                            WHERE p.after_generation<c.after_generation
+                                AND p.terminal_receipt IS NULL)
+                        AND EXISTS(SELECT FROM control.coordinator o
+                            WHERE o.generation>c.after_generation)
+                    ORDER BY c.after_generation LIMIT :limit
+                """),
+                {"after": after, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(path, (), None)
+        candidates = []
+        for row in rows:
+            intent, capsule = _validated_relay(profile, row, require_terminal=True)
+            candidates.append(
+                RelayCandidate(
+                    row["transaction_id"],
+                    capsule.afterGeneration,
+                    intent.transactionId,
+                    AppendReceipt.model_validate(row["terminal_receipt"]),
+                    RELAY_BYTES,
+                )
+            )
+        cursor = candidates[-1].ordinal if len(rows) == limit else None
+        return RelayPage(path, tuple(candidates), cursor)

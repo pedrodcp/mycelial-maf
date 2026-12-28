@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -31,13 +32,21 @@ from mycelial.services.recovery_journal import (
     worker_session_transaction_id,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
-from mycelial.services.recovery_work import WorkCaptureProfile, work_capture_profile
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
+from mycelial.services.recovery_work import (
+    WorkCaptureProfile,
+    require_work_profile,
+    work_capture_profile,
+)
 from mycelial.services.recovery_worker_launch import launch_evidence, launch_record_hashes
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
 MAX_REPLACEMENTS = 4096
 RELAY_BYTES = 24576
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 768 KiB is held.
+MIN_RECLAIM_RELAYS = 32
 
 
 def _hash(value: Any) -> str:
@@ -81,31 +90,57 @@ def _records(connection: Connection, job: UUID) -> list[_Relay]:
     )
     if len(rows) > MAX_REPLACEMENTS:
         raise ServiceFault("journal_capacity_exceeded", 429)
-    result = []
+    return [_relay(row) for row in rows]
+
+
+def _relay(row: Any) -> _Relay:
+    """Parse one row and require its keys to be those of its capsule and intent."""
     try:
-        for row in rows:
-            cap = WorkerSessionReplacedCapsule.model_validate(row["capsule"])
-            intent = AppendReceipt.model_validate(row["intent_receipt"])
-            if (
-                cap.jobId != str(job)
-                or cap.taskRef.taskId != str(row["task_id"])
-                or cap.nextSessionId != str(row["next_session_id"])
-                or cap.beforeGeneration != row["before_generation"]
-                or intent.transactionId != str(row["transaction_id"])
-            ):
-                raise ValueError("invalid_worker_session_key")
-            result.append(
-                _Relay(
-                    cap,
-                    intent,
-                    AppendReceipt.model_validate(row["terminal_receipt"])
-                    if row["terminal_receipt"] is not None
-                    else None,
-                )
-            )
+        cap = WorkerSessionReplacedCapsule.model_validate(row["capsule"])
+        intent = AppendReceipt.model_validate(row["intent_receipt"])
+        if (
+            cap.jobId != str(row["job_id"])
+            or cap.taskRef.taskId != str(row["task_id"])
+            or cap.nextSessionId != str(row["next_session_id"])
+            or cap.beforeGeneration != row["before_generation"]
+            or intent.transactionId != str(row["transaction_id"])
+        ):
+            raise ValueError("invalid_worker_session_key")
+        saved = row["terminal_receipt"]
+        return _Relay(
+            cap, intent, AppendReceipt.model_validate(saved) if saved is not None else None
+        )
     except ValueError, TypeError:
         raise ServiceFault("journal_invalid_request", 400) from None
-    return result
+
+
+def _require_reclaimed_parent(
+    relay: _Relay, initial: WorkerLaunchClaimedCapsule, initial_hash: str
+) -> None:
+    """Accept the oldest retained generation when a reclaim deleted its parents.
+
+    A reclaim (ticket 62) deletes only the oldest generations, and only below a
+    published one. The custodian compared this replacement with its own copy of
+    the parent before it signed, so a signed terminal proves that link. Without
+    a terminal nothing proves it, and the generation is refused. The links to
+    the launch are still checked here.
+    """
+    cap = relay.capsule
+    if (
+        relay.terminal is None
+        or cap.beforeGeneration < 2
+        or cap.initialLaunchRecordHash != initial_hash
+        or cap.providerAgentId != initial.providerAgentId
+        or cap.taskRef != initial.taskRef
+        or cap.jobId != initial.jobId
+        or cap.attemptId != initial.attemptId
+        or cap.resultId != initial.resultId
+        or cap.supervisorId != initial.supervisorId
+        or cap.coordinatorGeneration != initial.coordinatorGeneration
+        or cap.jobCreatedAt != initial.createdAt
+        or cap.expiresAt != initial.completeBy
+    ):
+        raise ValueError("journal_worker_session_parent_mismatch")
 
 
 def _verify(profile: WorkCaptureProfile, relay: _Relay, *, pending: bool = False) -> None:
@@ -138,7 +173,7 @@ def verify_session_history(
     *,
     pending: WorkerSessionReplacedCapsule | None = None,
 ) -> tuple[str | None, WorkerSessionReplacedCapsule | None]:
-    """Authenticate the whole bounded chain and current source, including old pending history.
+    """Authenticate the retained chain and current source, including old pending history.
 
     Only historical publication may supply its exact pending capsule. That path
     reports an already committed source mutation and does not return a credential.
@@ -151,7 +186,12 @@ def verify_session_history(
             _verify(profile, relay, pending=pending == cap)
             if initial_hash is None or head_hash is None:
                 raise ValueError("missing_worker_session_parent")
-            validate_worker_session_parent(cap.plan(), initial, previous, initial_hash, head_hash)
+            if previous is None and cap.beforeGeneration > 1:
+                _require_reclaimed_parent(relay, initial, initial_hash)
+            else:
+                validate_worker_session_parent(
+                    cap.plan(), initial, previous, initial_hash, head_hash
+                )
             head_hash = relay.terminal.recordHash if relay.terminal is not None else None
             previous = cap
         expected_generation = previous.afterGeneration if previous is not None else 1
@@ -371,3 +411,75 @@ def publish_pending_replacement(store: ControlStore) -> None:
         ).scalar_one_or_none()
     if job is not None:
         publish_replacements(store, job)
+
+
+class WorkerSessionRelays:
+    """Offer the oldest channel generations of a job to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "worker_session"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published generations below a published one, from the oldest up.
+
+        The launch relay and the latest generation stay, also after the job
+        ends, so nothing seals. A generation that a checkpoint names stays, with
+        each later one. The table has no ordinal, so ``after`` is a position in
+        a fixed order. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if self._store.settings.kind != "agent" or not require_work_profile(
+            self._store, connection
+        ):
+            return RelayPage(Path(), (), None)
+        profile = work_capture_profile(self._store, connection)
+        rows = (
+            connection.execute(
+                text("""
+                    SELECT c.*,row_number() OVER(ORDER BY c.job_id,c.before_generation) AS place,
+                        (SELECT count(*) FROM control.recovery_worker_sessions e
+                            WHERE e.job_id=c.job_id AND e.before_generation<c.before_generation)
+                            AS generations_before
+                    FROM control.recovery_worker_sessions c
+                    WHERE EXISTS(SELECT FROM control.recovery_worker_sessions n
+                            WHERE n.job_id=c.job_id AND n.before_generation>c.before_generation
+                                AND n.terminal_receipt IS NOT NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_worker_sessions p
+                            WHERE p.job_id=c.job_id AND p.before_generation<=c.before_generation
+                                AND (p.terminal_receipt IS NULL OR EXISTS(
+                                    SELECT FROM control.recovery_worker_checkpoints k
+                                    WHERE k.job_id=p.job_id AND
+                                        (k.capsule->>'generation')::bigint=p.before_generation+1)))
+                    ORDER BY place OFFSET :after LIMIT :limit
+                """),
+                {"after": after, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        chosen: set[UUID] = set()
+        for row in rows:
+            relay = _relay(row)
+            _verify(profile, relay)
+            if relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            if row["job_id"] not in chosen and row["generations_before"]:
+                # An earlier generation is still here but not in this page.
+                continue
+            chosen.add(row["job_id"])
+            candidates.append(
+                RelayCandidate(
+                    row["transaction_id"],
+                    int(row["place"]),
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES,
+                )
+            )
+        cursor = int(rows[-1]["place"]) if len(rows) == limit else None
+        return RelayPage(profile.path, tuple(candidates), cursor)

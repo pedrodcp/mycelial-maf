@@ -57,9 +57,12 @@ from pathlib import Path
 from uuid import UUID, uuid4
 from sqlalchemy import text
 from mycelial.services import recovery_accounting_changes as accounting
+from mycelial.services import recovery_capture as fencing
 from mycelial.services import recovery_child_change_types as changes
 from mycelial.services import recovery_child_changes as child
+from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
+from mycelial.services.delivery import DeliveryStore
 from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
 from mycelial.services.recovery_relay_reclaim import (
@@ -138,6 +141,19 @@ def grow_child(family, subject, count):
         store.child.publish(keys[-1])
     return [str(key) for key in keys]
 
+def grow_fencing(count):
+    # Each new holder takes over an expired lease, so each one adds a generation.
+    for _ in range(count):
+        with pools.ordinary.begin() as connection:
+            connection.execute(text("UPDATE control.coordinator SET expires_at='-infinity'"))
+        holder = DeliveryCoordinator(DeliveryStore(store), compatibility_only=True)
+        if not holder.acquire():
+            raise RuntimeError('fixture_lease_not_acquired')
+        holder.renew()
+        with pools.ordinary.begin() as connection:
+            generation = holder.fence(connection)
+    return generation
+
 def interrupted(*_, **__):
     print(json.dumps({'interrupted': True}), flush=True)
     os._exit(8)
@@ -176,6 +192,11 @@ try:
                 store.child.delegation_rows(connection, [subject]))
         result = {'state': state.model_dump(mode='json') if state else None,
             'delegation': proven[subject].after.providerRevision if subject in proven else None}
+    elif request['operation'] == 'grow_fencing':
+        result = {'generation': grow_fencing(request['count'])}
+    elif request['operation'] == 'reclaim_fencing':
+        RelayReclaimer(store, [fencing.FencingRelays(store)]).reclaim_due()
+        result = {'reclaimed': True}
     elif request['operation'] == 'late_publisher':
         # Custody confirms a change, but its own publisher stops before SQL. Another
         # publisher stores the terminal, and a reclaim then deletes the relay.
