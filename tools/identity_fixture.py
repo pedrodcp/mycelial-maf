@@ -299,7 +299,7 @@ class IdentityFixture:
             "128",
             "--env-file",
             str(self.directory / "postgres.env"),
-            pinned_image("postgres:17.11-bookworm"),
+            pinned_image("postgres:17.12-bookworm"),
         )
         deadline = time.monotonic() + 60
         while True:
@@ -455,7 +455,7 @@ class IdentityFixture:
             f"KC_DB_URL=jdbc:postgresql://127.0.0.1:{self.database_port}/keycloak_fixture\n",
         )
         self.issuer_image = optimized_issuer_image(
-            pinned_image("quay.io/keycloak/keycloak:26.8.1"), self.docker, self.containers
+            pinned_image("quay.io/keycloak/keycloak:26.8.4"), self.docker, self.containers
         )
         self.launch_issuer(self.issuer_image)
 

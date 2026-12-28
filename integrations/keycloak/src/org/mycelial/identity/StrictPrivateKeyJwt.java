@@ -47,7 +47,7 @@ public final class StrictPrivateKeyJwt extends JWTClientAuthenticator {
 
     @Override
     public void init(Config.Scope configuration) {
-        if (!"26.8.1".equals(Version.VERSION)) {
+        if (!"26.8.4".equals(Version.VERSION)) {
             throw new IllegalStateException("mycelial_issuer_version_unqualified");
         }
     }

@@ -108,8 +108,8 @@ version is distinct from the pinned PostgreSQL 17 server. Linux/macOS CI invento
 must be retained with their own builds; these local numbers do not describe them.
 
 [images.lock.json](images.lock.json) records official immutable Linux amd64 and
-arm64 manifests for Python 3.14.7 slim-bookworm, PostgreSQL 17.11 bookworm and
-Keycloak 26.8.1. Digests were resolved from the official registries without running
+arm64 manifests for Python 3.14.7 slim-bookworm, PostgreSQL 17.12 bookworm and
+Keycloak 26.8.4 (the last two updated on 2026-12-28). Digests were resolved from the official registries without running
 the images. They pin the base/fixture artifacts; they do not establish image
 execution, an OS-package security scan, a production runtime build, or Linux
 isolation. Do not deploy from floating tags. No local container daemon was

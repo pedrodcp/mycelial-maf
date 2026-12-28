@@ -10,7 +10,7 @@ import pytest
 
 from tools import keycloak_provider as kp
 
-BASE = "quay.io/keycloak/keycloak:26.8.1@sha256:" + "a" * 64
+BASE = "quay.io/keycloak/keycloak:26.8.4@sha256:" + "a" * 64
 MANIFEST = {"providerSha256": "b" * 64, "classpath": []}
 
 
