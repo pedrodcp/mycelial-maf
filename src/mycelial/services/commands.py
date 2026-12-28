@@ -133,32 +133,35 @@ class CommandLedger:
             self.store.settings.instance_id,
             [str(identity.principal_id), str(command_id)],
         )
-        with self._engine.begin() as connection:
-            registered = self.store.authorize(
-                connection, identity.principal_id, target.scope, target.instance_id
+        try:
+            with self._engine.begin() as connection:
+                registered = self.store.authorize(
+                    connection, identity.principal_id, target.scope, target.instance_id
+                )
+                self.store.assert_identity_current(connection, identity)
+                previous = connection.execute(
+                    text(
+                        "SELECT result_id,body_sha256 FROM control.commands "
+                        "WHERE principal_id=:principal AND command_id=:command"
+                    ),
+                    {"principal": identity.principal_id, "command": command_id},
+                ).one_or_none()
+                if previous is None and not self._safety:
+                    self.store.require_quota_publication(connection)
+            publisher = (
+                identity.principal_id
+                if self.store.settings.kind == "network" and registered.identity.kind == "agent"
+                else None
             )
-            self.store.assert_identity_current(connection, identity)
-            previous = connection.execute(
-                text(
-                    "SELECT result_id,body_sha256 FROM control.commands "
-                    "WHERE principal_id=:principal AND command_id=:command"
-                ),
-                {"principal": identity.principal_id, "command": command_id},
-            ).one_or_none()
-            if previous is None and not self._safety:
-                self.store.require_quota_publication(connection)
-        publisher = (
-            identity.principal_id
-            if self.store.settings.kind == "network" and registered.identity.kind == "agent"
-            else None
-        )
-        if previous is not None:
-            result_id, previous_digest = previous
-            if previous_digest != digest:
-                raise ServiceFault("conflict", 409)
-            if publisher is not None:
-                self.store.accounting.publish_scope("publication_usage", publisher)
-            self.store.accounting.publish_scope("storage_usage", target.instance_id)
+            if previous is not None:
+                result_id, previous_digest = previous
+                if previous_digest != digest:
+                    raise ServiceFault("conflict", 409)
+                if publisher is not None:
+                    self.store.accounting.publish_scope("publication_usage", publisher)
+                self.store.accounting.publish_scope("storage_usage", target.instance_id)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
         records = (RecordAdmission(result_kind, str(result_id), digest, 65536), *retention_records)
 
         def authorize(connection: Connection) -> None:
@@ -188,6 +191,8 @@ class CommandLedger:
             if not self._safety or not capture_unavailable(error):
                 raise
             capture_failure = error
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
         try:
             outcome = self._execute_local(
                 identity,

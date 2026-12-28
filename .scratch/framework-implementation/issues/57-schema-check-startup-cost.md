@@ -42,3 +42,5 @@ services failed to start.
   investigated. In the policy integration suite, 12 of 14 pass. One failure
   needs `gnome-keyring`. The other is a pre-existing definition
   re-registration failure (`not_found`), not investigated.
+  (2026-12-28: resolved. The test still expected ticket 08's body restore, which
+  ticket 30 replaced with non-resurrection. The test and `policies.md` now match.)
