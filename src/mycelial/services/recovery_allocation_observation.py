@@ -26,6 +26,7 @@ from mycelial.services.peer_access import require_peer
 from mycelial.services.recovery_accounting import (
     AllocationCapture,
     _profile,
+    allocation_ended,
     require_issued_allocation_publication,
 )
 from mycelial.services.recovery_accounting import _relay as issue_relay
@@ -338,6 +339,10 @@ class AllocationObservationCapture:
                 {"id": UUID(capsule.allocationId), "receipt": terminal.model_dump_json()},
             )
             persisted = _observation(connection, UUID(capsule.allocationId))
+            if persisted is None and allocation_ended(
+                self.store, connection, UUID(capsule.allocationId)
+            ):
+                return  # Another publisher finished it, and then a reclaim deleted it.
             if persisted is None or persisted.terminal != terminal:
                 raise ServiceFault("journal_capture_pending")
 
@@ -361,6 +366,11 @@ class AllocationObservationCapture:
                     if _decision(captured.capsule) != observation:
                         raise ServiceFault("conflict", 409)
                     proposal = captured.capsule
+                elif allocation_ended(self.store, connection, allocation):
+                    # Its relays are gone. The record still holds the first decision.
+                    if row["record"]["acceptanceObservation"] == observation:
+                        return dict(row["record"])
+                    raise ServiceFault("conflict", 409)
                 else:
                     proposal = self._plan(connection, row, observation, continuation_open)
             with JournalClient(profile.path) as client:

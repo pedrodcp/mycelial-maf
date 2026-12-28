@@ -42,6 +42,7 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
+from mycelial.services.recovery_relay_reclaim import retained_head
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -174,6 +175,40 @@ def _relay(connection: Connection, allocation: UUID) -> _Relay | None:
     if row is None:
         return None
     return _parse_relay(row, allocation)
+
+
+def allocation_ended(store: ControlStore, connection: Connection, allocation: UUID) -> bool:
+    """Report whether a signed marker replaced the relays of an ended allocation.
+
+    A guard must ask this before it reads "no relay" as "never captured".
+    """
+    row = connection.execute(
+        text(
+            "SELECT goal_id,requester_id,request_id FROM control.request_allocations "
+            "WHERE allocation_id=:id"
+        ),
+        {"id": allocation},
+    ).one_or_none()
+    if row is None:
+        return False
+    if (
+        connection.execute(
+            text("SELECT 1 FROM control.recovery_accounting_enrollment WHERE singleton")
+        ).scalar_one_or_none()
+        is None
+    ):
+        return False
+    profile = _profile(store, connection).value
+    marker = retained_head(
+        connection,
+        "allocation",
+        allocation,
+        profile,
+        lambda _: allocation_transaction_id(
+            profile.authorityRef, str(row.goal_id), str(row.requester_id), str(row.request_id)
+        ),
+    )
+    return marker is not None
 
 
 def _parse_relay(row: RowMapping, allocation: UUID) -> _Relay:
@@ -416,6 +451,10 @@ class AllocationCapture:
                 {"receipt": terminal.model_dump_json(), "id": UUID(relay.plan.allocationId)},
             )
             persisted = _relay(connection, UUID(relay.plan.allocationId))
+            if persisted is None and allocation_ended(
+                self.store, connection, UUID(relay.plan.allocationId)
+            ):
+                return  # Another publisher finished it, and then a reclaim deleted it.
             if persisted is None or persisted.terminal != terminal:
                 raise ServiceFault("journal_capture_pending")
 
@@ -568,7 +607,9 @@ class AllocationCapture:
                         if winner_id is not None:
                             existing = _relay(connection, winner_id)
                             if existing is None:
-                                raise ServiceFault("journal_capture_pending")
+                                if not allocation_ended(self.store, connection, winner_id):
+                                    raise ServiceFault("journal_capture_pending")
+                                return dict(self.allocations._load(connection, winner_id)["record"])
                         else:
                             row = self.goals.load(connection, goal)
                             if (

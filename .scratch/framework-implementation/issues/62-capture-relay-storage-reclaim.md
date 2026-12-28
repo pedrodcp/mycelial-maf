@@ -192,3 +192,5 @@ confirms each family's custody publication path in its matrix.
   (schema 92). A relay that blocks or revokes stays, and so does the latest one.
 - 2026-12-28: WP5b enables reclaim for old membership approvals of a network
   (schema 93). A suspension, a removal and the latest relay stay.
+- 2026-12-28: WP6a replaces the relays of an ended allocation with one signed
+  2 KiB marker (schema 94). An allocation that can still change keeps each relay.

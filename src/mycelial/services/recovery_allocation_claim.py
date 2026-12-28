@@ -26,6 +26,7 @@ from mycelial.services.goals import timestamp
 from mycelial.services.recovery_accounting import (
     _profile,
     _revisions,
+    allocation_ended,
     require_issued_allocation_publication,
 )
 from mycelial.services.recovery_accounting import _relay as issue_relay
@@ -209,6 +210,10 @@ class AllocationClaimCapture:
                 {"id": UUID(capsule.allocationId), "receipt": terminal.model_dump_json()},
             )
             persisted = _claim(connection, UUID(capsule.allocationId))
+            if persisted is None and allocation_ended(
+                self.store, connection, UUID(capsule.allocationId)
+            ):
+                return  # Another publisher finished it, and then a reclaim deleted it.
             if persisted is None or persisted.terminal != terminal:
                 raise ServiceFault("journal_capture_pending")
 
@@ -225,12 +230,16 @@ class AllocationClaimCapture:
                     raise ServiceFault("conflict", 409)
                 existing = _claim(connection, allocation)
                 issue = issue_relay(connection, allocation)
-                if issue is None or issue.terminal is None:
+                ended = issue is None and allocation_ended(self.store, connection, allocation)
+                if not ended and (issue is None or issue.terminal is None):
                     raise ServiceFault("accounting_claim_unavailable", 409)
                 profile = _profile(self.store, connection)
             permits = self.allocations._members(binding)
             if self.store.settings.recovery_accounting_journal_profile is not None:
                 self.store.accounting.publish_scope("request_allocations", allocation)
+            if issue is None:
+                # The allocation ended, so an exact retry only reads its record.
+                return self._current_claim(identity, allocation, binding)
             with JournalClient(profile.path) as client:
                 if existing is None:
                     parent = self.allocations._parent(binding)
@@ -393,6 +402,8 @@ class AllocationClaimCapture:
                 if attempt:
                     break  # A second concurrent policy change needs a fresh authorized call.
                 first = _claim(connection, allocation)
+                if first is None and allocation_ended(self.store, connection, allocation):
+                    raise ServiceFault("accounting_claim_reconciliation_required", 409)
                 if first is None or first.terminal is None:
                     raise ServiceFault("journal_capture_pending")
                 self._spent(connection, first.capsule)

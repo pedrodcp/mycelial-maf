@@ -20,7 +20,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.authority import MembershipPermit
 from mycelial.services.peer_access import require_peer
-from mycelial.services.recovery_accounting import _profile, require_issued_allocation_publication
+from mycelial.services.recovery_accounting import (
+    _profile,
+    allocation_ended,
+    require_issued_allocation_publication,
+)
 from mycelial.services.recovery_allocation_claim import require_allocation_claim_publication
 from mycelial.services.recovery_allocation_limits import latest_allocation_limits
 from mycelial.services.recovery_allocation_observation import _observation, _verify_observation
@@ -215,6 +219,8 @@ class AllocationTaskCapture:
         require_allocation_claim_publication(self.store, connection, allocation)
         self.store.accounting.require(connection, "request_allocations", allocation)
         accepted = _observation(connection, allocation)
+        if accepted is None and allocation_ended(self.store, connection, allocation):
+            return row
         if accepted is None or not isinstance(
             accepted.capsule.acceptanceObservation, ProviderAcceptedObservation
         ):
@@ -238,6 +244,8 @@ class AllocationTaskCapture:
         with self.store.pools.control.begin() as connection:
             self._authorize(connection, identity, allocation)
             history = _history(self.store, connection, allocation, allow_pending=True)
+            if not history and allocation_ended(self.store, connection, allocation):
+                return  # Another publisher finished it, and then a reclaim deleted it.
             if not history or history[-1].capsule != relay.capsule:
                 raise ServiceFault("journal_capture_pending")
             connection.execute(
@@ -268,6 +276,12 @@ class AllocationTaskCapture:
                     row = self._authorize(connection, identity, allocation)
                     profile = _profile(self.store, connection)
                     accepted = _observation(connection, allocation)
+                    if accepted is None and allocation_ended(self.store, connection, allocation):
+                        # Its relays are gone. The record still names the accepted task.
+                        decision = row["record"]["acceptanceObservation"]
+                        if decision.get("taskRef") != view["taskRef"]:
+                            raise ServiceFault("invalid_service_response")
+                        return dict(row["record"])
                     if accepted is None or accepted.terminal is None:
                         raise ServiceFault("journal_capture_pending")
                     observation = accepted.capsule.acceptanceObservation
