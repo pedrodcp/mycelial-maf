@@ -147,6 +147,20 @@ the same subject exists. Two points differ from the design:
   per finished goal, and it counts against the 4,096-row cap. A later package
   must first define when no further relay is possible.
 
+## WP3a child tasks as built (2026-12-28)
+
+Migration `0088_child_reclaim` enables the `child_change` kind. A published relay
+goes when a later published relay for the same row exists. Points that differ
+from the design:
+
+- **The latest relay stays after the row ends (3.3).** There is no tombstone yet,
+  for the same reason as for goals: a finished task can still get a relay, for
+  example when an expiry repeats a cancellation. The cost is 32 KiB per row.
+- **An attempt also keeps its latest delegation relay.** That relay holds the
+  provider revision that the stop proof of ticket 60 reads. A later relay of the
+  attempt doesn't repeat it.
+- **Fewer than 32 such relays wait**, as for accounting.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

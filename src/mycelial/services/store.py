@@ -276,12 +276,18 @@ class ControlStore:
         # ``delivery`` already names ``DeliveryStore`` in callers (decision 1).
         self.delivery_changes = DeliveryCapture(self)
         from mycelial.services.recovery_accounting_changes import AccountingRelays
+        from mycelial.services.recovery_child_changes import ChildRelays
         from mycelial.services.recovery_delivery_changes import DeliveryRelays
         from mycelial.services.recovery_relay_reclaim import RelayReclaimer
 
         # Relay reclaim (ticket 62). A family registers with its own delete code.
         self.relays = RelayReclaimer(
-            self, (DeliveryRelays(self.delivery_changes), AccountingRelays(self.accounting))
+            self,
+            (
+                DeliveryRelays(self.delivery_changes),
+                AccountingRelays(self.accounting),
+                ChildRelays(self.child),
+            ),
         )
 
     def require_quota_publication(

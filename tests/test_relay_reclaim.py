@@ -84,6 +84,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         control_backup_v85,
         control_backup_v86,
         control_backup_v87,
+        control_backup_v88,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
@@ -92,6 +93,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0083_delivery_reclaim,
         v0085_accounting_reclaim,
         v0087_goal_reclaim,
+        v0088_child_reclaim,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -100,6 +102,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0088_child_reclaim", "0087_goal_reclaim"),
         ("0087_goal_reclaim", "0086_checkpoint_limits"),
         ("0085_accounting_reclaim", "0083_delivery_reclaim"),
         ("0083_delivery_reclaim", "0082_relay_reclaim"),
@@ -125,11 +128,14 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     assert control_backup_v85.SOURCE_COLUMNS == control_backup_v83.SOURCE_COLUMNS
     assert control_backup_v87.TABLES == control_backup_v86.TABLES
     assert control_backup_v87.SOURCE_COLUMNS == control_backup_v86.SOURCE_COLUMNS
+    assert control_backup_v88.TABLES == control_backup_v87.TABLES
+    assert control_backup_v88.SOURCE_COLUMNS == control_backup_v87.SOURCE_COLUMNS
     for migration in (
         v0082_relay_reclaim,
         v0083_delivery_reclaim,
         v0085_accounting_reclaim,
         v0087_goal_reclaim,
+        v0088_child_reclaim,
     ):
         with pytest.raises(RuntimeError):
             migration.downgrade()
@@ -297,7 +303,11 @@ def test_only_families_with_their_own_delete_code_are_registered() -> None:
     pools = SimpleNamespace(control=SimpleNamespace(), ordinary=SimpleNamespace())
     settings = SimpleNamespace(instance_id=str(INSTANCE))
     families = ControlStore(cast(Any, pools), cast(Any, settings)).relays.families
-    assert [family.kind for family in families] == ["delivery_change", "accounting_change"]
+    assert [family.kind for family in families] == [
+        "delivery_change",
+        "accounting_change",
+        "child_change",
+    ]
 
 
 def test_a_few_superseded_accounting_relays_wait(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -331,7 +341,7 @@ def test_a_few_superseded_accounting_relays_wait(monkeypatch: pytest.MonkeyPatch
     assert page(64).candidates == ()
 
 
-@pytest.mark.parametrize("family", ["accounting", "delivery"])
+@pytest.mark.parametrize("family", ["accounting", "child", "delivery"])
 def test_publish_accepts_a_reclaimed_relay_and_refuses_another_terminal(
     monkeypatch: pytest.MonkeyPatch, family: str
 ) -> None:
@@ -339,7 +349,7 @@ def test_publish_accepts_a_reclaimed_relay_and_refuses_another_terminal(
     from importlib import import_module
 
     module = import_module(f"mycelial.services.recovery_{family}_changes")
-    capture_type = {"accounting": "AccountingCapture", "delivery": "DeliveryCapture"}[family]
+    capture_type = f"{family.capitalize()}Capture"
     receipt = SimpleNamespace(model_dump_json=lambda: "{}")
     profile = SimpleNamespace(path=Path("/profile"))
     client = SimpleNamespace(commit_intent=lambda *_: receipt)

@@ -593,6 +593,11 @@ its own migration and tests.
   can make a concurrent request try again. A reader that
   needs a deleted relay reads the exact committed change from the custodian, and
   is refused when the custodian doesn't answer.
+- **Child-task relays** (migration `0088_child_reclaim`): cancellation, delegation
+  and child-goal changes. A published relay with a later published one for the
+  same row may go. The latest relay of a row always stays, and so does the latest
+  delegation relay of an attempt, which holds the provider revision. A row with a
+  gap keeps every relay, and fewer than 32 such relays wait.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -619,6 +624,7 @@ schema 85 uses `control-v85`, both with the same tables.
 Schema 86 (`0086_checkpoint_limits`) needs no new role. Call `grant_runtime` after
 the migration. Control archives then use table set `control-v86`.
 Schema 87 (`0087_goal_reclaim`) uses `control-v87` with the same tables.
+Schema 88 (`0088_child_reclaim`) uses `control-v88`, also with the same tables.
 
 ## Provision, migrate and bootstrap
 

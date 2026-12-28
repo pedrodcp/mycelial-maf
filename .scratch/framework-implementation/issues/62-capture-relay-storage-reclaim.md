@@ -179,3 +179,5 @@ confirms each family's custody publication path in its matrix.
 - 2026-12-28: WP2b enables reclaim for goal, capacity and allocation limit relays
   (schema 87). The latest relay of a finished goal stays, so criterion "one small
   marker per closed item" is still open for goals.
+- 2026-12-28: WP3a enables reclaim for child-task relays (schema 88). The latest
+  relay of a row, and the latest delegation relay of an attempt, stay.
