@@ -26,27 +26,44 @@ def _constant(value: str) -> None:
     raise ValueError
 
 
+def _require_canonical(value: Any) -> None:
+    """Require bounded depth, no NUL, and the canonical number and string domain."""
+    pending = [(value, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if depth > 32:
+            raise ValueError
+        if isinstance(item, dict):
+            if any("\x00" in key for key in item):
+                raise ValueError
+            pending.extend((child, depth + 1) for child in item.values())
+        elif isinstance(item, list):
+            pending.extend((child, depth + 1) for child in item)
+        elif isinstance(item, str) and "\x00" in item:
+            raise ValueError
+    # Match the canonical command representation's supported number/string domain.
+    rfc8785.dumps(value)
+
+
+def require_response(value: Any) -> None:
+    """Refuse a parsed service answer that the canonical wire format cannot represent.
+
+    The contract schemas do not bound integers or reject lone surrogates, but
+    answers are hashed and stored in canonical form.
+    """
+    try:
+        _require_canonical(value)
+    except ValueError, TypeError, UnicodeError, RecursionError:
+        raise ServiceFault("invalid_service_response") from None
+
+
 def decode_value(value: bytes, *, max_bytes: int = 1048576) -> Any:
     """Parse one standalone bounded JSON value without coercion or wrapper concatenation."""
     if not 1 <= max_bytes <= 16777216 or len(value) > max_bytes:
         raise ServiceFault("payload_too_large", 413)
     try:
         result = json.loads(value, object_pairs_hook=_pairs, parse_constant=_constant)
-        pending = [(result, 0)]
-        while pending:
-            item, depth = pending.pop()
-            if depth > 32:
-                raise ValueError
-            if isinstance(item, dict):
-                if any("\x00" in key for key in item):
-                    raise ValueError
-                pending.extend((child, depth + 1) for child in item.values())
-            elif isinstance(item, list):
-                pending.extend((child, depth + 1) for child in item)
-            elif isinstance(item, str) and "\x00" in item:
-                raise ValueError
-        # Match the canonical command representation's supported number/string domain.
-        rfc8785.dumps(result)
+        _require_canonical(result)
         return result
     except ValueError, TypeError, UnicodeError, RecursionError:
         raise ServiceFault("invalid_request", 400) from None
