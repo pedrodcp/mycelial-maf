@@ -169,6 +169,8 @@ class _Database:
             requester = str(values["requester"])
             owned = sum(1 for owner in self.gap_requesters.values() if owner == requester)
             return _Result((owned, len(self.gaps)))
+        if "unnest(CAST(:subjects AS uuid[]))" in sql:
+            return _Result(rows=self._latest_delegations(values["subjects"]))
         if "unnest" in sql:
             wanted = set(zip(values["families"], values["subjects"], strict=True))
             if "recovery_child_gaps g" in sql:
@@ -201,6 +203,19 @@ class _Database:
                 (None if revision is None else str(revision), after.get("providerSha256"))
             )
         return _Result(rows=latest)
+
+    def _latest_delegations(self, subjects: list[str]) -> list[dict[str, Any]]:
+        """Return each subject's newest delegation relay unless it is gapped or pending."""
+        selected: list[dict[str, Any]] = []
+        for subject in subjects:
+            rows = self._scope({"family": "work_attempts", "subject": subject})
+            if ("work_attempts", subject) in self.gaps or any(
+                row["terminal_receipt"] is None for row in rows
+            ):
+                continue
+            rows = [r for r in rows if r["capsule"].get("after", {}).get("kind") == "delegation"]
+            selected.extend(row | {"subject": UUID(subject)} for row in rows[-1:])
+        return selected
 
     def _domain_sql(self, sql: str, values: dict[str, Any]) -> _Result:
         if sql.startswith("SELECT requester_id FROM control.work_tasks"):

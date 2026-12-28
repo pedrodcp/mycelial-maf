@@ -148,6 +148,12 @@ and goal close. Each one leaves a durable gap. The affected row stays denied
 with `journal_capture_pending`. A parent stays `childrenStopState=unconfirmed`
 until the child observation is published.
 
+One check covers at most 1,024 child attempts; a larger set stays `unconfirmed`.
+The service remembers relays that it verified, in memory only, so it does not
+repeat their signature checks while it holds the parent task lock. It still reads
+the rows and the profile again under the lock. After a restart, the first check
+of each parent can take longer.
+
 Gaps are sticky in this release. Nothing clears a gap until ticket 49 builds
 reconciliation, and the runtime role has no `DELETE` on the gap table, so do not
 delete gaps by hand. A gap keeps only its own row denied. Gaps count against

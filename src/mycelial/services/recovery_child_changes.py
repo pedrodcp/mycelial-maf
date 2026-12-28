@@ -20,8 +20,11 @@ removing the profile setting cannot silently re-open fresh authority.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -38,6 +41,7 @@ from mycelial.services.recovery_child_change_types import (
     ChildFamily,
     ChildOperation,
     ChildState,
+    DelegationState,
     mandatory_rule,
 )
 from mycelial.services.recovery_journal import (
@@ -84,6 +88,9 @@ MAX_REQUESTER_GAPS = 64
 MAX_HISTORY_RELAYS = 4096
 MAX_HISTORY_SUBJECTS = 1024
 MAX_PUBLICATION_BATCH = 16
+# Remembered signature checks: two parents at the subject bound. An evicted or
+# unknown relay is only verified again, so the size affects time, never proof.
+MAX_PROVEN_DELEGATIONS = 2 * MAX_HISTORY_SUBJECTS
 CUSTODY_SECONDS = 0.75
 PUBLICATION_SECONDS = 5.0
 
@@ -128,6 +135,25 @@ class _Relay:
     terminal: AppendReceipt | None
 
 
+@dataclass(frozen=True)
+class ProvenDelegation:
+    """The closed facts of one authenticated, published delegation relay."""
+
+    operation: ChildOperation
+    after: DelegationState
+
+
+@dataclass(frozen=True)
+class DelegationRows:
+    """Latest delegation relays read in one snapshot, before any signature check.
+
+    A subject with a gap, a pending change or no delegation relay has no row.
+    """
+
+    profile: _Profile
+    rows: dict[UUID, Any]
+
+
 _RELAY_COLUMNS = "change_id,family,subject,profile_sha256,capsule,intent_receipt,terminal_receipt"
 
 
@@ -137,6 +163,9 @@ class ChildCapture:
     def __init__(self, store: ControlStore) -> None:
         """Use the source role and recovery journal profile of the installed service."""
         self.store = store
+        # Service threads share this capture; the lock covers only the lookup.
+        self._proven: OrderedDict[str, ProvenDelegation] = OrderedDict()
+        self._proven_lock = threading.Lock()
 
     def active(self, connection: Connection) -> bool:
         """Keep a previously enrolled or degraded agent fail-closed after restart."""
@@ -322,6 +351,76 @@ class ChildCapture:
         for row in rows:
             if self._validate_relay(row, profile).terminal is None:
                 raise ServiceFault("journal_capture_pending")
+
+    def delegation_rows(self, connection: Connection, subjects: Sequence[UUID]) -> DelegationRows:
+        """Read the latest delegation relay of every named attempt in one query.
+
+        The profile is loaded and validated once. More than
+        ``MAX_HISTORY_SUBJECTS`` subjects are denied, never truncated. A subject
+        with a gap or any pending change is left out, so callers must treat a
+        missing subject as unproven.
+        """
+        if len(subjects) > MAX_HISTORY_SUBJECTS:
+            raise ServiceFault("journal_capacity_exceeded", 429)
+        profile = self._profile(connection)
+        rows = connection.execute(
+            text(f"""
+                SELECT latest.*
+                FROM unnest(CAST(:subjects AS uuid[])) AS wanted(subject)
+                CROSS JOIN LATERAL (
+                    SELECT {_RELAY_COLUMNS} FROM control.recovery_child_changes c
+                    WHERE c.family='work_attempts' AND c.subject=wanted.subject
+                        AND c.capsule->'after'->>'kind'='delegation'
+                    ORDER BY c.ordinal DESC LIMIT 1
+                ) AS latest
+                WHERE NOT EXISTS(SELECT FROM control.recovery_child_gaps g
+                        WHERE g.family='work_attempts' AND g.subject=wanted.subject)
+                    AND NOT EXISTS(SELECT FROM control.recovery_child_changes p
+                        WHERE p.family='work_attempts' AND p.subject=wanted.subject
+                            AND p.terminal_receipt IS NULL)
+            """),  # noqa: S608 -- fixed module column list only.
+            {"subjects": [str(subject) for subject in subjects]},
+        ).mappings()
+        return DelegationRows(profile, {row["subject"]: dict(row) for row in rows})
+
+    def prove_delegations(self, selected: DelegationRows) -> dict[UUID, ProvenDelegation]:
+        """Authenticate the selected relays; an unproven subject is left out.
+
+        Needs no connection, so callers can verify signatures before they take
+        an owner lock. The proof is remembered by a hash of the profile and the
+        complete row. A later call under the lock re-reads the rows and skips
+        the signature check only for exactly the same bytes and profile. A
+        failure is never remembered.
+        """
+        proven: dict[UUID, ProvenDelegation] = {}
+        for subject, row in selected.rows.items():
+            fingerprint = self._fingerprint(selected.profile, row)
+            with self._proven_lock:
+                known = self._proven.get(fingerprint)
+                if known is not None:
+                    self._proven.move_to_end(fingerprint)
+            if known is None:
+                try:
+                    relay = self._validate_relay(row, selected.profile)
+                except ServiceFault:
+                    continue
+                after = relay.capsule.after
+                if relay.terminal is None or not isinstance(after, DelegationState):
+                    continue
+                known = ProvenDelegation(relay.capsule.plan.operation, after)
+                with self._proven_lock:
+                    self._proven[fingerprint] = known
+                    while len(self._proven) > MAX_PROVEN_DELEGATIONS:
+                        self._proven.popitem(last=False)
+            proven[subject] = known
+        return proven
+
+    @staticmethod
+    def _fingerprint(profile: _Profile, row: Any) -> str:
+        """Hash every column that ``_validate_relay`` reads, with the pinned profile."""
+        content = [profile.digest, *(row[name] for name in _RELAY_COLUMNS.split(","))]
+        encoded = json.dumps(content, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(encoded.encode()).hexdigest()
 
     def prepare(
         self,

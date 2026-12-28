@@ -126,19 +126,24 @@ class FakeCapture:
         for family, subject in {scope for scope, _, _ in self.relays.values()}:
             self.publish_scope(family, subject)
 
-    # Private relay helpers used by TaskCancellation._published_stop.
-    def _profile(self, connection: Any) -> None:
-        return None
+    # Batched delegation proofs used by TaskCancellation._published_stops.
+    def delegation_rows(self, connection: Any, subjects: list[UUID]) -> dict[UUID, Any]:
+        return {
+            subject: connection.delegations[subject]
+            for subject in subjects
+            if subject in connection.delegations
+            and not self.pending(connection, "work_attempts", subject)
+        }
 
     @staticmethod
-    def _validate_relay(row: Any, profile: Any) -> Any:
-        return SimpleNamespace(
-            capsule=SimpleNamespace(
-                after=row["after"],
-                plan=SimpleNamespace(operation=row.get("operation", "child_observed")),
-            ),
-            terminal=row["terminal"],
-        )
+    def prove_delegations(selected: dict[UUID, Any]) -> dict[UUID, Any]:
+        return {
+            subject: SimpleNamespace(
+                operation=row.get("operation", "child_observed"), after=row["after"]
+            )
+            for subject, row in selected.items()
+            if row["terminal"] is not None
+        }
 
 
 @dataclass
@@ -191,9 +196,6 @@ class ScriptedConnection:
             return _Result((len(self.attempts), stopped))
         if "FROM control.work_attempts" in sql:
             return _Result(rows=self.attempts[: parameters["limit"]])
-        if "recovery_child_changes" in sql:
-            relay = self.delegations.get(parameters["subject"])
-            return _Result(rows=[relay] if relay is not None else [])
         if "work_withdrawals" in sql:
             return _Result(self.tombstone)
         if "worker_jobs" in sql:
