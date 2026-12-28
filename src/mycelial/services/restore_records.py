@@ -99,6 +99,7 @@ SUPPORTED_CATALOGS = {
     "0099_acceptance_reclaim": "control-v99",
     "0100_closed_item_markers": "control-v100",
     "0101_session_markers": "control-v101",
+    "0102_goal_markers": "control-v102",
 }
 _METADATA_COLUMNS = (
     "body_id",

@@ -37,7 +37,12 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
-from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate,
+    RelayKind,
+    RelayPage,
+    retained_head,
+)
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -215,6 +220,15 @@ class AccountingCapture:
         )
         if latest is not None:
             self._validate_relay(latest, profile)
+        elif family == "goals":
+            # A finished goal has a marker and not a relay (ticket 62).
+            retained_head(
+                connection,
+                "accounting_change",
+                subject,
+                profile.value,
+                lambda key: profile.transaction_of(str(key)),
+            )
 
     def prepare_aggregate(
         self,
@@ -710,6 +724,23 @@ class AccountingCapture:
             self.publish(key, deadline=deadline)
 
 
+# The one relay that is left of a finished goal, as in ``control.reclaim_relay_rows``.
+_FINISHED = """
+    (c.family='goals'
+    AND EXISTS(SELECT FROM control.goals o WHERE o.goal_id=c.subject
+        AND o.record->>'lifecycle' IN ('achieved','failed','cancelled','expired')
+        AND o.record->>'lifecycle'=coalesce(
+            c.capsule#>>'{after,goal,lifecycle}',c.capsule#>>'{after,lifecycle}'))
+    AND NOT EXISTS(SELECT FROM control.plan_steps t
+        JOIN control.plan_runs r ON r.attempt_id=t.attempt_id
+        WHERE r.goal_id=c.subject AND NOT t.released)
+    AND NOT EXISTS(SELECT FROM control.recovery_accounting_changes o
+        WHERE o.family=c.family AND o.subject=c.subject AND o.change_id<>c.change_id)
+    AND NOT EXISTS(SELECT FROM control.recovery_relay_tombstones s
+        WHERE s.relay_kind='accounting_change' AND s.subject=c.subject))
+"""
+
+
 class AccountingRelays:
     """Offer superseded accounting relays to the reclaimer (ticket 62)."""
 
@@ -722,20 +753,21 @@ class AccountingRelays:
     def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
         """Return published relays that a later published relay replaced.
 
-        The latest published relay of each subject always stays, so nothing
-        seals. A relay also stays while an action or an open retention refund
-        names it, or while its subject has a gap or an earlier unpublished
-        relay. A goal relay is offered only together with every earlier relay
-        of that goal. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
+        The latest published relay of each subject stays. Only a finished goal
+        without a held step ends: a marker replaces the one relay that is left of
+        it. A relay also stays while an action or an open retention refund names
+        it, or while its subject has a gap or an earlier unpublished relay. A
+        goal relay is offered only together with every earlier relay of that
+        goal. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
         """
         if not self._capture.active(connection):
             return RelayPage(Path(), (), None)
         profile = self._capture._profile(connection)
         rows = (
             connection.execute(
-                text("""
+                text(f"""
                     SELECT change_id,ordinal,family,subject,profile_sha256,capsule,
-                        intent_receipt,terminal_receipt,
+                        intent_receipt,terminal_receipt,{_FINISHED} AS seals,
                         CASE WHEN c.family='goals' THEN (
                             SELECT count(*) FROM control.recovery_accounting_changes e
                             WHERE e.family=c.family AND e.subject=c.subject
@@ -743,9 +775,10 @@ class AccountingRelays:
                     FROM control.recovery_accounting_changes c
                     WHERE c.ordinal>:after
                         AND c.terminal_receipt IS NOT NULL
-                        AND EXISTS(SELECT FROM control.recovery_accounting_changes n
+                        AND ({_FINISHED} OR EXISTS(
+                            SELECT FROM control.recovery_accounting_changes n
                             WHERE n.family=c.family AND n.subject=c.subject
-                                AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL)
+                                AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL))
                         AND NOT EXISTS(SELECT FROM control.recovery_accounting_changes p
                             WHERE p.family=c.family AND p.subject=c.subject
                                 AND p.ordinal<c.ordinal AND p.terminal_receipt IS NULL)
@@ -755,9 +788,9 @@ class AccountingRelays:
                             WHERE a.capsule->>'quotaChangeId'=c.change_id::text)
                         AND NOT EXISTS(SELECT FROM control.retention_health h
                             WHERE h.quota_frozen_id=c.change_id OR h.quota_frozen_id::text=
-                                c.capsule#>>'{plan,ownerOperationId}')
+                                c.capsule#>>'{{plan,ownerOperationId}}')
                     ORDER BY c.ordinal LIMIT :limit
-                """),
+                """),  # noqa: S608 -- fixed module predicate only.
                 {"after": after, "limit": limit},
             )
             .mappings()
@@ -782,6 +815,7 @@ class AccountingRelays:
                     relay.intent.transactionId,
                     relay.terminal,
                     RELAY_BYTES,
+                    seals=row["seals"],
                 )
             )
         cursor = int(rows[-1]["ordinal"]) if len(rows) == limit else None

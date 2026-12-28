@@ -207,3 +207,5 @@ confirms each family's custody publication path in its matrix.
   last relay.
 - 2026-12-28: One marker replaces the relays of a finished decision job (schema
   101). A continued worker job keeps its root and its head.
+- 2026-12-28: One marker replaces the last relay of a finished goal without a held
+  step (schema 102).

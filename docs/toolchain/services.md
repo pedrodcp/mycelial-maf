@@ -581,8 +581,10 @@ below is refused.
 - **Accounting relays** (migrations `0085_accounting_reclaim` and
   `0087_goal_reclaim`): storage and publisher totals, work capacity, goals and
   allocation limits. A published relay with a later published one for the same
-  subject may go; the latest one always stays, and no tombstone exists. A goal
-  goes from its oldest relay up, so a guard never sees half of a pair.
+  subject may go. A goal goes from its oldest relay up, so a guard never sees half
+  of a pair. The latest relay stays, except for a finished goal without a held
+  step: one signed 2 KiB tombstone replaces its last relay (migration
+  `0102_goal_markers`), and the database then refuses another end for that goal.
   A relay stays while an action change or an open retention refund names it, or
   while its total has a gap or an earlier unpublished relay. Fewer than 32
   such relays (1 MiB) wait, because each reclaim adds one relay of its own and
@@ -671,9 +673,8 @@ below is refused.
 - During a custody outage nothing is deleted or refunded.
 - These relays are never deleted: sender revocations, retention limits, removal
   and quarantine proofs, and first retention dates.
-- Known limits: the last relay (32 KiB) of each finished goal stays, because a
-  goal can still change after its end. A continued worker job keeps its first and
-  its last session relay.
+- Known limits: a continued worker job keeps its first and its last session relay,
+  and an allocation whose limits were made stricter keeps its last limit relay.
 
 The migrator can't create roles. **Before you migrate an existing database to
 schema 82**, call `mycelial.services.operator.provision_relay_reclaim_role(operator,
@@ -700,8 +701,9 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0097_content_reclaim`) uses `control-v97`, schema 98
 (`0098_finished_job_reclaim`) uses `control-v98`, schema 99
 (`0099_acceptance_reclaim`) uses `control-v99`, schema 100
-(`0100_closed_item_markers`) uses `control-v100`, and schema 101
-(`0101_session_markers`) uses `control-v101`, all also with the same tables.
+(`0100_closed_item_markers`) uses `control-v100`, schema 101
+(`0101_session_markers`) uses `control-v101`, and schema 102
+(`0102_goal_markers`) uses `control-v102`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 

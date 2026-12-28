@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference
@@ -499,6 +500,57 @@ def test_reclaim_leaves_each_goal_guard_working() -> None:
         assert reclaimed()[goal] == ["goal_change"]
         assert h.call(changed)["lifecycle"] == "suspended"
         assert submit(newcomer)["lifecycle"] == "active"
+
+        # A finished goal keeps only a marker, but not while it still holds a step.
+        def cancel(identifier: str) -> dict[str, Any]:
+            current = h.call({"operation": "goal_read", "goalId": identifier})["revision"]
+            body = {
+                "commandId": str(uuid4()),
+                "goalId": identifier,
+                "expectedRevision": current,
+                "command": "cancel",
+            }
+            command = {"operation": "goal_change", "goalId": identifier, "body": body}
+            assert h.call(command)["lifecycle"] == "cancelled"
+            return command
+
+        def markers() -> dict[str, str]:
+            with h.operator.begin() as connection:
+                rows = connection.execute(
+                    text("""
+                        SELECT subject::text,facts->>'lifecycle'
+                        FROM control.recovery_relay_tombstones
+                        WHERE relay_kind='accounting_change'
+                    """)
+                )
+                return {row[0]: row[1] for row in rows}
+
+        assert markers() == {}
+        ended = [cancel(goal), cancel(other)]
+        reclaimed()
+        kept = reclaimed()
+        assert goal not in kept and len(kept[other]) == 1
+        assert markers() == {goal: "cancelled"}
+        assert h.call({"operation": "abandon_step", **held}) == {"released": True}
+        reclaimed()
+        assert other not in reclaimed()
+        assert markers() == {goal: "cancelled", other: "cancelled"}
+        for command in ended:
+            assert h.call(command)["lifecycle"] == "cancelled"
+        assert h.call({"operation": "abandon_step", **held}) == {"released": True}
+        assert submit(str(uuid4()))["lifecycle"] == "active"
+        assert submit(str(uuid4())) == {"error": "rate_limited", "status": 429}
+        with (
+            pytest.raises(DBAPIError, match="captured_goal_retained"),
+            h.operator.begin() as connection,
+        ):
+            connection.execute(
+                text("""
+                    UPDATE control.goals SET record=jsonb_set(record,'{lifecycle}','"active"')
+                    WHERE goal_id=:goal
+                """),
+                {"goal": goal},
+            )
 
 
 def test_standing_renewal_reuses_the_original_interval_after_publication() -> None:

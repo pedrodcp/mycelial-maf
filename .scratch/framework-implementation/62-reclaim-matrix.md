@@ -297,8 +297,7 @@ kinds seal. Points that differ from the design:
 - **A denial and a revocation never seal.** Their last relay stays.
 - **A late change is not refused.** Its relay stays beside the marker, because a
   marker is written once.
-- Goals keep their last relay: a guard adds up every goal, so a marker there
-  needs its own design.
+- Goals have their own section below.
 
 ## Decision job markers as built (2026-12-28)
 
@@ -310,6 +309,22 @@ that stopped and freed its slot. Points that differ from the design:
 - **A lost decision keeps its relays** until it is reconciled, because its slot is
   still held.
 - A continued worker job keeps its root and its head.
+
+## Goal markers as built (2026-12-28)
+
+Migration `0102_goal_markers` lets the `accounting_change` kind seal a finished
+goal. This closes the point that WP2b left open.
+
+- **The marker comes last.** The older relays go first, from the oldest up. Only
+  then the marker replaces the one relay that is left, so no guard sees half of a
+  pair.
+- **A goal that still holds a step keeps its last relay.** Its release can still
+  come. After the release, the goal can get its marker.
+- **The end is checked two times.** The last relay and the goal row must name the
+  same end. After that, the database refuses another end for that row.
+- The slot count reads only goals with relays, so it needs no change.
+- The last limit relay of an allocation stays. It exists only when its limits were
+  made stricter.
 
 ## Legend
 
