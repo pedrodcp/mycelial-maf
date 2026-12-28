@@ -81,6 +81,26 @@ def test_first_configuration_clock_and_completion_survive_actual_source_loss() -
         assert restored["checkpoint"]["coverageScopes"] == []
 
 
+def _assert_planned_bounds_completed(
+    before: list[dict[str, Any]], after: list[dict[str, Any]]
+) -> None:
+    """The retry adds only the terminals of the configuration and its command result."""
+    assert after[: len(before)] == before
+    planned = {
+        entry["recordHash"]: entry["record"]["data"]["boundPlan"]
+        for entry in before
+        if entry["record"]["data"].get("kind") == "first_retention_bound_planned"
+    }
+    added = [entry["record"] for entry in after[len(before) :]]
+    assert {record["data"]["kind"] for record in added} == {"first_retention_bound"}
+    assert sorted(record["data"]["boundPlan"]["recordRef"]["recordKind"] for record in added) == [
+        "command_result",
+        "configuration_body",
+    ]
+    for record in added:
+        assert planned[record["data"]["intentHash"]] == record["data"]["boundPlan"]
+
+
 def test_unpublished_configuration_is_denied_until_exact_retry_publishes() -> None:
     with _harness("first_configuration_publication") as h:
         registration = _registration(str(h.settings.owner_id), h.settings.instance_id)
@@ -96,9 +116,7 @@ def test_unpublished_configuration_is_denied_until_exact_retry_publishes() -> No
             }
         ) == {"error": "journal_capture_pending", "status": 503}
         assert h.call(request).get("state") == "recorded"
-        after = h.records()
-        assert after[:-1] == before
-        assert after[-1]["record"]["data"]["intentHash"] == before[-1]["recordHash"]
+        _assert_planned_bounds_completed(before, h.records())
         assert h.call(request | {"omitProfile": True}) == {
             "error": "journal_profile_required",
             "status": 503,
@@ -121,8 +139,7 @@ def test_sql_abort_and_conflicting_concurrency_keep_the_first_configuration_prop
             )
         assert h.call(request).get("status") == 503
         before = h.records()
-        first = before[-1]
-        assert first["record"]["phase"] == "intent"
+        assert before[-1]["record"]["phase"] == "intent"
         with h.operator.begin() as connection:
             assert (
                 connection.execute(
@@ -144,9 +161,7 @@ def test_sql_abort_and_conflicting_concurrency_keep_the_first_configuration_prop
             results = list(executor.map(h.call, [request, request]))
         assert all(result.get("state") == "recorded" for result in results), results
         assert results[0] == results[1]
-        after = h.records()
-        assert after[:-1] == before
-        assert after[-1]["record"]["data"]["boundPlan"] == first["record"]["data"]["boundPlan"]
+        _assert_planned_bounds_completed(before, h.records())
 
 
 def test_custody_outage_and_control_quota_deny_new_configuration_without_body() -> None:
