@@ -1,9 +1,10 @@
-"""Drive the installed relay reclaimer with a stand-in family over real custody.
+"""Drive the installed relay reclaimer over real custody.
 
-No production family can reclaim yet. The stand-in deletes superseded ticket 44
-relays, so these cases prove the shared mechanism against PostgreSQL and the
-custodian. Its SQL is installed only in disposable fixture databases, by the
-migrator, in the way that a family's own migration does it.
+A stand-in family deletes superseded ticket 44 relays and also seals a
+publisher, which the real accounting family never does. So these cases prove the
+shared mechanism, tombstones included. Its SQL is installed only in disposable
+fixture databases, by the migrator, in the way that a family's own migration
+does it. ``reclaim_accounting`` runs the real accounting family instead.
 """
 
 from __future__ import annotations
@@ -23,10 +24,7 @@ BEGIN
     IF NOT control.is_relay_reclaim() THEN RAISE EXCEPTION 'immutable_accounting_relay'; END IF;
     RETURN OLD;
 END $$;
-DROP TRIGGER immutable_accounting_relay ON control.recovery_accounting_changes;
-CREATE TRIGGER immutable_accounting_relay BEFORE INSERT OR UPDATE
-    ON control.recovery_accounting_changes FOR EACH ROW
-    EXECUTE FUNCTION control.pin_accounting_change();
+DROP TRIGGER guard_accounting_reclaim ON control.recovery_accounting_changes;
 CREATE TRIGGER fixture_accounting_relay BEFORE DELETE
     ON control.recovery_accounting_changes FOR EACH ROW
     EXECUTE FUNCTION control.fixture_accounting_relay();
@@ -128,6 +126,13 @@ try:
                 else accounting.accounting_change_transaction_id(value.authorityRef,
                     value.streamId, value.epoch, value.serviceId, value.keyId, str(key)))
         result = {'found': head is not None, 'facts': head.facts if head else None}
+    elif request['operation'] == 'reclaim_accounting':
+        RelayReclaimer(store, [accounting.AccountingRelays(store.accounting)]).reclaim_due()
+        result = {'reclaimed': True}
+    elif request['operation'] == 'require':
+        with pools.ordinary.begin() as connection:
+            store.accounting.require_change(connection, UUID(request['key']), required=True)
+        result = {'proven': True}
     else:
         fault = request.get('fault')
         if fault == 'after_reservation':

@@ -37,6 +37,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -47,6 +48,10 @@ MAX_RELAYS = 4096
 # A reclaim must still record its release when the table is at its row cap.
 RELEASE_RELAYS = 16
 MAX_PUBLICATION_BATCH = 16
+# Each reclaim adds its own relay, and a request that arrives before that relay is
+# published is told to try again. So wait for a full batch: at most 1 MiB is held.
+MIN_RECLAIM_RELAYS = 32
+CUSTODY_SECONDS = 2.0
 AuthenticatedRelay = tuple[RowMapping, AccountingChangeCapsule]
 _RELAY_FINGERPRINT = "encode(sha256(convert_to(to_jsonb(retained)::text,'UTF8')),'hex')"
 
@@ -58,6 +63,10 @@ class _Profile:
     digest: str
 
     def transaction(self, plan: AccountingChangePlan) -> str:
+        return self.transaction_of(plan.changeId)
+
+    def transaction_of(self, change: str) -> str:
+        """Derive the custody transaction of one change from its key alone."""
         value = self.value
         return accounting_change_transaction_id(
             value.authorityRef,
@@ -65,7 +74,7 @@ class _Profile:
             value.epoch,
             value.serviceId,
             value.keyId,
-            plan.changeId,
+            change,
         )
 
 
@@ -364,10 +373,7 @@ class AccountingCapture:
     def reserved(self, connection: Connection, key: UUID, *, deadline: float) -> bool:
         """Ask custody whether this change still has an open reservation."""
         profile = self._profile(connection)
-        value = profile.value
-        transaction = accounting_change_transaction_id(
-            value.authorityRef, value.streamId, value.epoch, value.serviceId, value.keyId, str(key)
-        )
+        transaction = profile.transaction_of(str(key))
         try:
             with JournalClient(profile.path, deadline=deadline) as client:
                 retained = client.read_transaction(transaction)
@@ -532,12 +538,53 @@ class AccountingCapture:
         return result
 
     def require_change(self, connection: Connection, key: UUID, *, required: bool = False) -> None:
-        """Verify a retained change before exposing its result or permit legacy state."""
+        """Verify a retained change before exposing its result or permit legacy state.
+
+        A required relay that is absent may have been reclaimed (ticket 62). Only
+        the custodian's committed transaction for this exact key then proves it.
+        """
         if not required and not self.active(connection):
             return
         result = self._load_exact(connection, key)
-        if (result is None and required) or (result is not None and result[1].terminal is None):
+        if result is not None:
+            if result[1].terminal is None:
+                raise ServiceFault("journal_capture_pending")
+        elif required and not self._committed(connection, key):
             raise ServiceFault("journal_capture_pending")
+
+    @staticmethod
+    def absent(connection: Connection, key: UUID) -> bool:
+        """Report whether no local relay holds this change, published or not."""
+        return not connection.execute(
+            text(
+                "SELECT EXISTS(SELECT FROM control.recovery_accounting_changes "
+                "WHERE change_id=:change)"
+            ),
+            {"change": key},
+        ).scalar_one()
+
+    def _committed(self, connection: Connection, key: UUID) -> bool:
+        """Ask custody for the signed terminal of one change that has no local relay."""
+        profile = self._profile(connection)
+        transaction = profile.transaction_of(str(key))
+        try:
+            with JournalClient(profile.path, deadline=time.monotonic() + CUSTODY_SECONDS) as client:
+                retained = client.read_transaction(transaction)
+        except ServiceFault as error:
+            if error.code == "journal_not_found":
+                return False
+            raise
+        if (
+            not isinstance(retained, TransactionState)
+            or retained.accountingPlan is None
+            or retained.accountingPlan.changeId != str(key)
+            or retained.terminalReceipt is None
+            or retained.terminalReceipt.phase != "commit"
+            or retained.terminalReceipt.transactionId != transaction
+        ):
+            return False
+        verify_append_receipt(profile.value, retained.terminalReceipt)
+        return True
 
     def publish_scope(self, family: AccountingFamily, subject: UUID) -> None:
         """Resume a bounded set of committed but unacknowledged source changes."""
@@ -584,3 +631,72 @@ class AccountingCapture:
         deadline = time.monotonic() + 5
         for key in keys:
             self.publish(key, deadline=deadline)
+
+
+class AccountingRelays:
+    """Offer superseded storage and publisher relays to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "accounting_change"
+
+    def __init__(self, capture: AccountingCapture) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._capture = capture
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published relays that a later published relay replaced.
+
+        A quota subject never closes, so its latest published relay always
+        stays and nothing seals. A relay also stays while an action or an open
+        retention refund names it, or while its subject has a gap or an earlier
+        unpublished relay. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if not self._capture.active(connection):
+            return RelayPage(Path(), (), None)
+        profile = self._capture._profile(connection)
+        rows = (
+            connection.execute(
+                text("""
+                    SELECT change_id,ordinal,family,subject,profile_sha256,capsule,
+                        intent_receipt,terminal_receipt
+                    FROM control.recovery_accounting_changes c
+                    WHERE c.ordinal>:after
+                        AND c.family IN ('storage_usage','publication_usage')
+                        AND c.terminal_receipt IS NOT NULL
+                        AND EXISTS(SELECT FROM control.recovery_accounting_changes n
+                            WHERE n.family=c.family AND n.subject=c.subject
+                                AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_accounting_changes p
+                            WHERE p.family=c.family AND p.subject=c.subject
+                                AND p.ordinal<c.ordinal AND p.terminal_receipt IS NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_accounting_gaps g
+                            WHERE g.family=c.family AND g.subject=c.subject)
+                        AND NOT EXISTS(SELECT FROM control.recovery_action_changes a
+                            WHERE a.capsule->>'quotaChangeId'=c.change_id::text)
+                        AND NOT EXISTS(SELECT FROM control.retention_health h
+                            WHERE h.quota_frozen_id=c.change_id OR h.quota_frozen_id::text=
+                                c.capsule#>>'{plan,ownerOperationId}')
+                    ORDER BY c.ordinal LIMIT :limit
+                """),
+                {"after": after, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for row in rows:
+            relay = self._capture._validate_relay(row, profile)
+            if relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            candidates.append(
+                RelayCandidate(
+                    row["change_id"],
+                    row["ordinal"],
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES,
+                )
+            )
+        cursor = int(rows[-1]["ordinal"]) if len(rows) == limit else None
+        return RelayPage(profile.path, tuple(candidates), cursor)

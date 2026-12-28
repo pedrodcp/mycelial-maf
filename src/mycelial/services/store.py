@@ -275,11 +275,14 @@ class ControlStore:
         # Delivery capture (ticket 48) is wired here; owners call it explicitly.
         # ``delivery`` already names ``DeliveryStore`` in callers (decision 1).
         self.delivery_changes = DeliveryCapture(self)
+        from mycelial.services.recovery_accounting_changes import AccountingRelays
         from mycelial.services.recovery_delivery_changes import DeliveryRelays
         from mycelial.services.recovery_relay_reclaim import RelayReclaimer
 
         # Relay reclaim (ticket 62). A family registers with its own delete code.
-        self.relays = RelayReclaimer(self, (DeliveryRelays(self.delivery_changes),))
+        self.relays = RelayReclaimer(
+            self, (DeliveryRelays(self.delivery_changes), AccountingRelays(self.accounting))
+        )
 
     def require_quota_publication(
         self, connection: Connection, publisher: UUID | None = None
