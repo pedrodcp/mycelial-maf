@@ -1,10 +1,10 @@
 # 61: Capture the retention changes to saved checkpoints
 
 Type: task
-Status: needs-triage
+Status: ready-for-agent
 Blocked by: 47
 Milestone: M5
-Updated: 2026-11-22
+Updated: 2026-12-28
 
 **What to build:** Two retention paths change saved checkpoint control state, and
 no capture ticket owns either one. Ticket 47 WP4 found both while closing K3/K4
@@ -30,9 +30,18 @@ covers neither.
    'source_evidence_missing')` for a preview item whose source is unknown. This
    is a local restriction on a captured checkpoint, and custody never sees it.
 
+## Triage decision (2026-12-28)
+
+The user chose **"Copy both limits"**: the shortened `delete_by` and the
+quarantine each get an independently durable record. The recommendation on the
+same decision card was to put both in the `deletion` scope, because retention
+rules cause both. The reason: without a record, a restore could keep a checkpoint
+past the shortened bound, or lose its quarantine, once ticket 50 re-enables
+restored work. Neither change relies on a written fail-closed proof instead.
+
 ## Acceptance criteria
 
-- [ ] Decide, with the user, which of the two changes need an independently
+- [x] Decide, with the user, which of the two changes need an independently
   durable record, and which scope owns each (`deletion` or `session`). Record
   the decision and its reason in this issue. A change that needs no record must
   have a written proof that restore stays fail-closed without it: a restored
@@ -60,3 +69,6 @@ covers neither.
 
 - 2026-11-22: Split from ticket 47 WP4/WP5 by coordinator direction. No
   implementation started.
+- 2026-12-28: Triaged with the user (see Triage decision). Status
+  `ready-for-agent`. The new records add relay bytes, so ticket 62 must cover
+  this family if this ticket lands first.

@@ -469,7 +469,8 @@ class DelegationTracker:
             except ServiceFault, OSError:
                 return False
         with self.store.pools.control.begin() as connection:
-            return self.work.cancellation._published_stop(connection, action, str(parent), state)
+            attempt = {"action_id": action, "child_state": state}
+            return self.work.cancellation._published_stops(connection, [attempt], str(parent))
 
     def _settle_parent(
         self, connection: Connection, parent: UUID, *, follow_up: bool = False
@@ -523,6 +524,7 @@ class DelegationTracker:
             capture.publish_scope(PARENT_FAMILY, parent)
         except ServiceFault, OSError:
             return
+        self.work.cancellation.verify_children(parent)
         with self.store.pools.control.begin() as connection:
             self.work.fence(connection, generation)
             self.work.policy._lock_authority(connection)

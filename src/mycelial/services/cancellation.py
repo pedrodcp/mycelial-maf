@@ -10,7 +10,7 @@ change is pending it is deferred and the capacity hold stays in place.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -18,7 +18,8 @@ from uuid import UUID, uuid5
 
 import rfc8785
 from pydantic import ValidationError
-from sqlalchemy import Connection, RowMapping, text
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget
@@ -29,7 +30,6 @@ from mycelial.services.recovery_child_change_types import (
     ChildFamily,
     ChildOperation,
     ChildState,
-    DelegationState,
     TaskCancellationState,
     mandatory_rule,
 )
@@ -43,12 +43,10 @@ if TYPE_CHECKING:
     from mycelial.services.work import WorkStore
 
 TASK_FAMILY: ChildFamily = "work_tasks"
-ATTEMPT_FAMILY: ChildFamily = "work_attempts"
 # Child states that may count as stopped, and only from a published S1/N5 record.
 STOPPED_CHILD_STATES = frozenset({"finished", "never_accepted"})
 # Only the S1 observation and the N5 no-claim stop intent may establish a stopped child.
 CHILD_STOP_OPERATIONS = frozenset({"child_observed", "child_stop_intent"})
-_RELAY_COLUMNS = "change_id,family,subject,profile_sha256,capsule,intent_receipt,terminal_receipt"
 
 
 @dataclass(frozen=True)
@@ -183,20 +181,24 @@ def task_cancellation_state(task: dict[str, Any]) -> TaskCancellationState:
     )
 
 
-def child_attempts(connection: Connection, task: UUID, limit: int) -> list[RowMapping]:
+def child_attempts(connection: Connection, task: UUID, limit: int) -> list[dict[str, Any]]:
     """List a parent task's delegated attempts in a bounded, stable order."""
-    return list(
-        connection.execute(
-            text(
-                "SELECT a.action_id,a.record->>'childState' AS child_state "
-                "FROM control.work_attempts a "
-                "JOIN control.work_searches s USING(goal_id,operation_id) "
-                "WHERE s.record->'parentTaskRef'->>'taskId'=:task "
-                "ORDER BY a.action_id LIMIT :limit"
-            ),
-            {"task": str(task), "limit": limit},
-        ).mappings()
-    )
+    rows = connection.execute(
+        text(
+            "SELECT a.action_id,a.record->>'childState' AS child_state "
+            "FROM control.work_attempts a "
+            "JOIN control.work_searches s USING(goal_id,operation_id) "
+            "WHERE s.record->'parentTaskRef'->>'taskId'=:task "
+            "ORDER BY a.action_id LIMIT :limit"
+        ),
+        {"task": str(task), "limit": limit},
+    ).mappings()
+    return [dict(row) for row in rows]
+
+
+def _all_stopped(attempts: Sequence[Mapping[str, Any]]) -> bool:
+    """Say whether every local attempt row claims a stop that still needs proof."""
+    return all(attempt["child_state"] in STOPPED_CHILD_STATES for attempt in attempts)
 
 
 class TaskCancellation:
@@ -347,48 +349,56 @@ class TaskCancellation:
             # A bounded check denies rather than confirming a truncated prefix.
             cancellation["childrenStopState"] = "unconfirmed"
         else:
-            stopped = all(
-                attempt["child_state"] in STOPPED_CHILD_STATES
-                and self._published_stop(
-                    connection, attempt["action_id"], parent, attempt["child_state"]
-                )
-                for attempt in attempts
-            )
+            stopped = self._published_stops(connection, attempts, parent)
             cancellation["childrenStopState"] = "confirmed" if stopped else "unconfirmed"
 
-    def _published_stop(
-        self, connection: Connection, action: UUID, parent: str, child_state: str
-    ) -> bool:
-        """Confirm one child only from its latest published delegation record."""
+    def verify_children(self, task: UUID) -> None:
+        """Check the children's relay signatures before a caller takes the task lock.
+
+        This only warms the proof memory of ``ChildCapture``. It decides nothing:
+        ``children_state`` reads the rows again under the lock, and verifies there
+        any relay that changed or was not proven here. A failure is therefore
+        left for the locked check to report.
+        """
         capture = self.store.child
-        if capture.pending(connection, ATTEMPT_FAMILY, action):
-            return False
-        row = (
-            connection.execute(
-                text(
-                    f"SELECT {_RELAY_COLUMNS} FROM control.recovery_child_changes "  # noqa: S608
-                    "WHERE family=:family AND subject=:subject "
-                    "AND capsule->'after'->>'kind'='delegation' ORDER BY ordinal DESC LIMIT 1"
-                ),
-                {"family": ATTEMPT_FAMILY, "subject": action},
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if row is None:
-            return False
         try:
-            relay = capture._validate_relay(row, capture._profile(connection))
+            with self.store.pools.control.begin() as connection:
+                if not capture.active(connection):
+                    return
+                attempts = child_attempts(connection, task, MAX_HISTORY_SUBJECTS + 1)
+                if len(attempts) > MAX_HISTORY_SUBJECTS or not _all_stopped(attempts):
+                    return
+                selected = capture.delegation_rows(
+                    connection, [attempt["action_id"] for attempt in attempts]
+                )
+            # The transaction is closed: no lock or pooled connection is held here.
+            capture.prove_delegations(selected)
+        except ServiceFault, SQLAlchemyError:
+            return
+
+    def _published_stops(
+        self, connection: Connection, attempts: Sequence[Mapping[str, Any]], parent: str
+    ) -> bool:
+        """Confirm children only from their latest published delegation records."""
+        if not _all_stopped(attempts):
+            return False
+        capture = self.store.child
+        try:
+            proven = capture.prove_delegations(
+                capture.delegation_rows(connection, [attempt["action_id"] for attempt in attempts])
+            )
         except ServiceFault:
             return False
-        after = relay.capsule.after
-        return (
-            relay.terminal is not None
-            and relay.capsule.plan.operation in CHILD_STOP_OPERATIONS
-            and isinstance(after, DelegationState)
-            and after.parentTaskId == parent
-            and after.childState == child_state
-        )
+        for attempt in attempts:
+            proof = proven.get(attempt["action_id"])
+            if (
+                proof is None
+                or proof.operation not in CHILD_STOP_OPERATIONS
+                or proof.after.parentTaskId != parent
+                or proof.after.childState != attempt["child_state"]
+            ):
+                return False
+        return True
 
     def settle_pending(self, connection: Connection, task: dict[str, Any]) -> None:
         """Close never-launched work under the same lock that guards every launch intent."""
@@ -463,6 +473,7 @@ class TaskCancellation:
             self.request(connection, retained, "owner_cancelled")
             return self.view(connection, retained)
 
+        self.verify_children(task)
         result = CommandLedger(self.store, safety=True).execute(
             identity,
             CommandTarget(
