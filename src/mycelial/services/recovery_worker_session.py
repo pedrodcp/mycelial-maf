@@ -425,9 +425,9 @@ class WorkerSessionRelays:
     def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
         """Return published generations below a published one, from the oldest up.
 
-        The launch relay and the latest generation stay, also after the job
-        ends, so nothing seals. A generation that a checkpoint names stays, with
-        each later one. The table has no ordinal, so ``after`` is a position in
+        The latest generation stays until the finished job has its marker, so
+        nothing seals here. A generation that a checkpoint names stays, with each
+        later one, until then too. The table has no ordinal, so ``after`` is a position in
         a fixed order. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
         """
         if self._store.settings.kind != "agent" or not require_work_profile(
@@ -443,7 +443,9 @@ class WorkerSessionRelays:
                             WHERE e.job_id=c.job_id AND e.before_generation<c.before_generation)
                             AS generations_before
                     FROM control.recovery_worker_sessions c
-                    WHERE EXISTS(SELECT FROM control.recovery_worker_sessions n
+                    WHERE EXISTS(SELECT FROM control.recovery_relay_tombstones s
+                            WHERE s.relay_kind='worker_stop' AND s.subject=c.job_id)
+                        OR EXISTS(SELECT FROM control.recovery_worker_sessions n
                             WHERE n.job_id=c.job_id AND n.before_generation>c.before_generation
                                 AND n.terminal_receipt IS NOT NULL)
                         AND NOT EXISTS(SELECT FROM control.recovery_worker_sessions p

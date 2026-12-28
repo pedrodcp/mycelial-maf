@@ -46,6 +46,8 @@ WorkerSessionMode = Literal[
     "continuation_concurrent",
     "continuation_reconcile",
     "continuation_reclaim",
+    "finished_job_reclaim",
+    "reconciled_job_reclaim",
     "continuation_finish_outage",
     "session_interrupt_own",
     "session_interrupt_settle",

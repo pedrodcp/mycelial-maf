@@ -261,6 +261,30 @@ design:
 - **Copies that never became content stay.** An abandoned first copy has no
   published removal.
 
+## WP4c finished worker jobs as built (2026-12-28)
+
+Migration `0098_finished_job_reclaim` enables the `worker_stop`, `worker_launch`
+and `worker_checkpoint` kinds. Points that differ from the design:
+
+- **One marker per job, not one per kind.** The tombstone holds the signed
+  terminal of the stop, and hashes of the final job and session. The launch, each
+  channel generation and each checkpoint go only when it exists.
+- **The job row is closed with its marker.** The database refuses a later change,
+  so the hashes in the marker stay true.
+- **"Finished" is read from the owning rows**: a stopped job without a channel, a
+  closed task, and no held place. A job with a gap keeps every relay.
+- **A checkpoint goes only after its published removal.** Its removal and
+  quarantine proofs stay, because they prove a deletion or a limit.
+- **A continued job has no stop relay**, so it gets no marker here. Its session
+  relays follow the rule of WP4a.
+
+## WP4d work acceptance as built (2026-12-28)
+
+Migration `0099_acceptance_reclaim` enables the `work_acceptance` kind. The marker
+of a closed task keeps four hashes, because a read of a finished task still
+compares the decision, request, terms and approval. A child of a closed parent
+reads the acceptance identity from the marker.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

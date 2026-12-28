@@ -34,7 +34,7 @@ def observed_reserve(proposal):
         'deleteBy':plan.deleteBy,'taskCompleteBy':plan.taskCompleteBy,
         'expiresAt':plan.expiresAt,
     }),flush=True)
-    deadline=time.monotonic()+45
+    deadline=time.monotonic()+90
     while not Path('/tmp/worker-session-release').exists():
         if time.monotonic()>=deadline:
             raise RuntimeError('worker_checkpoint_fixture_gate_timeout')

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -32,6 +33,7 @@ from mycelial.services.recovery_journal import (
     worker_launch_entities,
     worker_launch_transaction_id,
 )
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.recovery_session_change_types import JobRootLink
 from mycelial.services.recovery_session_changes import JobChain
 from mycelial.services.recovery_work import (
@@ -51,6 +53,8 @@ from mycelial.services.worker_launch_controls import (
 MAX_LAUNCHES = 4096
 RELAY_BYTES = 32768
 RECOVERABLE_RELAY_BYTES = 98304
+# These relays are large, so a small batch already holds at most 768 KiB.
+MIN_RECLAIM_LAUNCHES = 8
 
 
 def _hash(value: Any) -> str:
@@ -447,6 +451,13 @@ def _continued_source(
     return True
 
 
+def _finished(store: ControlStore, connection: Connection, job: UUID) -> bool:
+    """Report a job whose signed marker replaced its launch and channel history."""
+    from mycelial.services.recovery_worker_stop import finished_job
+
+    return finished_job(store, connection, job) is not None
+
+
 def require_launch_publication(store: ControlStore, connection: Connection, task: UUID) -> None:
     """Deny dependent session/task use until the exact job root has signed custody.
 
@@ -456,12 +467,12 @@ def require_launch_publication(store: ControlStore, connection: Connection, task
     """
     if not require_work_profile(store, connection):
         return
-    if (
-        connection.execute(
-            text("SELECT 1 FROM control.worker_jobs WHERE task_id=:id"), {"id": task}
-        ).scalar_one_or_none()
-        is None
-    ):
+    job = connection.execute(
+        text("SELECT job_id FROM control.worker_jobs WHERE task_id=:id"), {"id": task}
+    ).scalar_one_or_none()
+    if job is None:
+        return
+    if _finished(store, connection, job):
         return
     relay = _relay(connection, task)
     if relay is None:
@@ -486,6 +497,9 @@ def job_root(store: ControlStore, connection: Connection, job_id: UUID) -> JobCh
     ``JobChain.require_published`` for ordinary dependents and ``link`` to
     name the root and parent in a new plan.
     """
+    if require_work_profile(store, connection) and _finished(store, connection, job_id):
+        # A finished job never opens a channel or continues again.
+        raise ServiceFault("worker_launch_evidence_conflict", 409)
     continued = store.session.chain(connection, "worker_jobs", job_id)
     row = (
         connection.execute(
@@ -560,6 +574,8 @@ def publish_launch(store: ControlStore, task: UUID) -> None:
             return
         profile = work_capture_profile(store, connection)
         _verify(profile, relay, pending=True)
+        if _finished(store, connection, UUID(relay.capsule.jobId)):
+            return
         if relay.terminal is not None and _continued_source(store, connection, relay, task):
             # The first launch is historical; its continued job publishes K1.
             return
@@ -593,3 +609,55 @@ def publish_pending_launch(store: ControlStore) -> None:
         ).scalar_one_or_none()
     if task is not None:
         publish_launch(store, task)
+
+
+class WorkerLaunchRelays:
+    """Offer the launches of marked jobs to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "worker_launch"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return each launch whose finished job already has its marker.
+
+        ``after`` is a position in a fixed order. A page below
+        ``MIN_RECLAIM_LAUNCHES`` waits for more.
+        """
+        if self._store.settings.kind != "agent" or not require_work_profile(
+            self._store, connection
+        ):
+            return RelayPage(Path(), (), None)
+        profile = work_capture_profile(self._store, connection)
+        rows = connection.execute(
+            text("""
+                SELECT c.task_id FROM control.recovery_worker_launches c
+                    JOIN control.recovery_relay_tombstones s
+                        ON s.relay_kind='worker_stop' AND s.subject=c.job_id
+                WHERE c.terminal_receipt IS NOT NULL
+                ORDER BY c.task_id OFFSET :after LIMIT :limit
+            """),
+            {"after": after, "limit": limit},
+        ).all()
+        if len(rows) < MIN_RECLAIM_LAUNCHES:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for place, row in enumerate(rows, start=after + 1):
+            relay = _relay(connection, row.task_id)
+            if relay is None or relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            _verify(profile, relay)
+            candidates.append(
+                RelayCandidate(
+                    UUID(relay.capsule.jobId),
+                    place,
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES if relay.capsule.recovery is None else RECOVERABLE_RELAY_BYTES,
+                )
+            )
+        return RelayPage(
+            profile.path, tuple(candidates), after + limit if len(rows) == limit else None
+        )
