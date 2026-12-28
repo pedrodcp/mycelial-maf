@@ -89,6 +89,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         control_backup_v89,
         control_backup_v90,
         control_backup_v91,
+        control_backup_v92,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
@@ -101,6 +102,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0089_action_reclaim,
         v0090_session_reclaim,
         v0091_worker_session_reclaim,
+        v0092_authority_reclaim,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -109,6 +111,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0092_authority_reclaim", "0091_worker_session_reclaim"),
         ("0091_worker_session_reclaim", "0090_session_reclaim"),
         ("0090_session_reclaim", "0089_action_reclaim"),
         ("0089_action_reclaim", "0088_child_reclaim"),
@@ -146,6 +149,8 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     assert control_backup_v90.SOURCE_COLUMNS == control_backup_v89.SOURCE_COLUMNS
     assert control_backup_v91.TABLES == control_backup_v90.TABLES
     assert control_backup_v91.SOURCE_COLUMNS == control_backup_v90.SOURCE_COLUMNS
+    assert control_backup_v92.TABLES == control_backup_v91.TABLES
+    assert control_backup_v92.SOURCE_COLUMNS == control_backup_v91.SOURCE_COLUMNS
     for migration in (
         v0082_relay_reclaim,
         v0083_delivery_reclaim,
@@ -155,6 +160,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0089_action_reclaim,
         v0090_session_reclaim,
         v0091_worker_session_reclaim,
+        v0092_authority_reclaim,
     ):
         with pytest.raises(RuntimeError):
             migration.downgrade()
@@ -329,6 +335,8 @@ def test_only_families_with_their_own_delete_code_are_registered() -> None:
         "action_change",
         "session_change",
         "worker_session",
+        "authority",
+        "fencing",
     ]
 
 

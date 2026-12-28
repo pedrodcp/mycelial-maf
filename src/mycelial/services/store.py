@@ -283,6 +283,8 @@ class ControlStore:
         self.delivery_changes = DeliveryCapture(self)
         from mycelial.services.recovery_accounting_changes import AccountingRelays
         from mycelial.services.recovery_action_changes import ActionRelays
+        from mycelial.services.recovery_authority import AuthorityRelays
+        from mycelial.services.recovery_capture import FencingRelays
         from mycelial.services.recovery_child_changes import ChildRelays
         from mycelial.services.recovery_delivery_changes import DeliveryRelays
         from mycelial.services.recovery_relay_reclaim import RelayReclaimer
@@ -299,6 +301,8 @@ class ControlStore:
                 ActionRelays(self.actions),
                 SessionRelays(self.session),
                 WorkerSessionRelays(self),
+                AuthorityRelays(self),
+                FencingRelays(self),
             ),
         )
 

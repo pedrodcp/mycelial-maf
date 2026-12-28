@@ -505,6 +505,12 @@ try:
         actions.MIN_RECLAIM_RELAYS=1
         RelayReclaimer(store,[actions.ActionRelays(store.actions)]).reclaim_due()
         result={'reclaimed':True}
+    elif value['operation']=='reclaim_authority':
+        from mycelial.services import recovery_authority as authority
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        authority.MIN_RECLAIM_RELAYS=1
+        RelayReclaimer(store,[authority.AuthorityRelays(store)]).reclaim_due()
+        result={'reclaimed':True}
     elif value['operation']=='publish_accounting_changes':
         store.accounting.publish_due()
         result={'completed':True}

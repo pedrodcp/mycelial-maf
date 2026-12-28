@@ -89,6 +89,7 @@ SUPPORTED_CATALOGS = {
     "0089_action_reclaim": "control-v89",
     "0090_session_reclaim": "control-v90",
     "0091_worker_session_reclaim": "control-v91",
+    "0092_authority_reclaim": "control-v92",
 }
 _METADATA_COLUMNS = (
     "body_id",

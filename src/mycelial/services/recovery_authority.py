@@ -36,12 +36,16 @@ from mycelial.services.recovery_quota_accounting import (
     quota_change_id,
     require_storage_quota,
 )
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
 Topic = Literal["membership_observations", "policy", "limits"]
 MAX_RELAYS = 4096
 RELAY_BYTES = 16384
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 512 KiB is held.
+MIN_RECLAIM_RELAYS = 32
 _CAPSULE = TypeAdapter(AuthorityChangeCapsule)
 
 
@@ -389,7 +393,11 @@ class AuthorityCapture:
                 {"change": change_id, "receipt": terminal.model_dump_json()},
             )
             current = self.find(connection, change_id)
-            if current is None or current.terminal != terminal:
+            if current is None:
+                # Another publisher stored this terminal first, a later change
+                # replaced it, and a reclaim deleted it. Custody just confirmed it.
+                return AuthorityRelay(relay.capsule, relay.intent, terminal)
+            if current.terminal != terminal:
                 raise ServiceFault("journal_capture_pending")
             return current
 
@@ -428,3 +436,70 @@ class AuthorityCapture:
                 self.publish(change_id)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+
+class AuthorityRelays:
+    """Offer superseded authority relays to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "authority"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._capture = AuthorityCapture(store)
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published relays that give authority and that a later one replaced.
+
+        A relay that takes authority away always stays. The owning row must have
+        moved on without a gap or a hold. The sequence belongs to one subject, so
+        ``after`` is a position in a fixed order. A page below
+        ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if self._capture.store.settings.recovery_authority_journal_profile is None:
+            return RelayPage(Path(), (), None)
+        if (
+            connection.execute(
+                text("SELECT 1 FROM control.recovery_authority_enrollment")
+            ).scalar_one_or_none()
+            is None
+        ):
+            return RelayPage(Path(), (), None)
+        profile = self._capture._profile(connection)
+        rows = connection.execute(
+            text("""
+                SELECT c.* FROM control.recovery_authority_outbox c
+                WHERE c.terminal_receipt IS NOT NULL
+                    AND c.capsule#>'{after,blocked}' IS DISTINCT FROM 'true'::jsonb
+                    AND c.capsule#>>'{after,state}' IN ('active','approved')
+                    AND EXISTS(SELECT FROM control.recovery_authority_outbox n
+                        WHERE n.topic=c.topic AND n.subject=c.subject
+                            AND n.sequence>c.sequence AND n.terminal_receipt IS NOT NULL)
+                    AND NOT EXISTS(SELECT FROM control.recovery_authority_outbox p
+                        WHERE p.topic=c.topic AND p.subject=c.subject
+                            AND p.sequence<c.sequence AND p.terminal_receipt IS NULL)
+                    AND CASE WHEN c.topic='membership_observations' THEN EXISTS(
+                        SELECT FROM control.membership_observations o
+                        WHERE o.agent_id=c.subject AND o.recovery_sequence>c.sequence
+                            AND NOT o.recovery_gap AND NOT o.recovery_hold)
+                    ELSE EXISTS(SELECT FROM control.activation_slots o
+                        WHERE o.slot=c.topic AND o.recovery_sequence>c.sequence
+                            AND NOT o.recovery_gap) END
+                ORDER BY c.topic,c.subject,c.sequence OFFSET :after LIMIT :limit
+            """),
+            {"after": after, "limit": limit},
+        ).all()
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for place, row in enumerate(rows, start=after + 1):
+            relay = self._capture._relay(profile, row)
+            if relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            candidates.append(
+                RelayCandidate(
+                    row.change_id, place, relay.intent.transactionId, relay.terminal, RELAY_BYTES
+                )
+            )
+        return RelayPage(
+            profile.path, tuple(candidates), after + limit if len(rows) == limit else None
+        )

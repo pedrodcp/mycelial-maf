@@ -204,6 +204,15 @@ only from the oldest up. Points that differ from the design:
 - **Launch, checkpoint and stop relays all stay.** Each job has only one launch
   and one stop. They wait for the marker of a finished job.
 
+Migration `0092_authority_reclaim` enables the `authority` and `fencing` kinds.
+Points that differ from the design:
+
+- **An authority relay that blocks or revokes always stays**, also when a later
+  one replaced it. So a policy that is revoked often keeps each revocation.
+- **An owning row with a gap or a hold keeps every relay.**
+- **The fence table had no delete trigger.** Only the missing grant refused a
+  delete. It now has the same guard as the other tables.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is
