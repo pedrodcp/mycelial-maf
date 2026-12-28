@@ -179,6 +179,17 @@ Points that differ from the design:
   subject has the gap.
 - Each deleted relay also frees the accounting relay that it named (32 KiB).
 
+## WP4a sessions as built (2026-12-28)
+
+Migration `0090_session_reclaim` enables the `session_change` kind: worker jobs,
+decision jobs and checkpoints. A published relay goes when it lies between the
+first relay and a later published relay of the same row. Points that differ from
+the design:
+
+- **The root and the head stay after a job ends (3.3).** There is no tombstone.
+  A checkpoint has one relay, so none of its relays go.
+- **Fewer than 32 such relays wait**, as for accounting.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

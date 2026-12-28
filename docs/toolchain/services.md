@@ -602,6 +602,9 @@ its own migration and tests.
   claims, disclosures and work attempts. A published relay with a later published
   one for the same subject may go, unless its owning row names it. The latest
   relay always stays. Broker action relays are never deleted.
+- **Session relays** (migration `0090_session_reclaim`): worker jobs and decision
+  jobs. The first relay (the root) and the latest one always stay. A published
+  relay between them may go.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -628,8 +631,9 @@ schema 85 uses `control-v85`, both with the same tables.
 Schema 86 (`0086_checkpoint_limits`) needs no new role. Call `grant_runtime` after
 the migration. Control archives then use table set `control-v86`.
 Schema 87 (`0087_goal_reclaim`) uses `control-v87` with the same tables.
-Schema 88 (`0088_child_reclaim`) uses `control-v88`, and schema 89
-(`0089_action_reclaim`) uses `control-v89`, both also with the same tables.
+Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
+(`0089_action_reclaim`) uses `control-v89`, and schema 90
+(`0090_session_reclaim`) uses `control-v90`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 
