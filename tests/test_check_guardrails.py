@@ -92,3 +92,24 @@ def test_the_bootstrap_uv_prefers_this_checkout_then_the_main_one(
             uv.touch()
     found = setup_worktree.find_bootstrap_uv(roots["root"], roots["main"])
     assert found == (None if expected is None else roots[expected] / setup_worktree.BOOTSTRAP_UV)
+
+
+def test_setup_names_the_guide_when_the_bootstrap_python_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    with pytest.raises(SystemExit) as stopped:
+        setup_worktree.bootstrap_uv(ROOT)
+    message = str(stopped.value)
+    assert "python3.14 was not found" in message
+    assert setup_worktree.python_version(ROOT) in message
+    assert setup_worktree.INSTALL_GUIDE in message
+
+
+def test_setup_names_the_guide_when_uv_cannot_find_the_pinned_python(tmp_path: Path) -> None:
+    uv = tmp_path / "uv"
+    uv.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+    uv.chmod(0o755)
+    with pytest.raises(SystemExit) as stopped:
+        setup_worktree.require_pinned_python(uv, ROOT)
+    assert setup_worktree.INSTALL_GUIDE in str(stopped.value)

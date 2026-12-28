@@ -86,7 +86,20 @@ This installs Mycelial from source and runs two local examples. They need no
 database, identity provider or network service.
 
 You need Git, a POSIX shell on Linux or macOS, and **CPython 3.14.11** (the standard
-build) available as `python3.14`.
+build) available as `python3.14`. If `python3.14 --version` does not show 3.14.11, run
+these steps first. They need only an older `python3`:
+
+```sh
+cd "$HOME"
+python3 -m venv "$HOME/.local/share/uv-python"
+"$HOME/.local/share/uv-python/bin/python" -m pip install 'uv>=0.13.15'
+"$HOME/.local/share/uv-python/bin/uv" python install 3.14.11
+export PATH="$HOME/.local/bin:$PATH"
+python3.14 --version
+```
+
+The last line must show `Python 3.14.11`. The [toolchain guide](docs/toolchain/README.md#install-python)
+explains the steps.
 
 ### 1. Install
 

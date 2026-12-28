@@ -3,11 +3,29 @@
 Ticket: [01 — Lock the build and verification toolchain](../../.scratch/framework-implementation/issues/01-locked-build-and-toolchain.md).
 Baseline: [Q6 runtime and packaging](../../.scratch/framework/implementation-and-operations.md).
 
+## Install Python
+
+Use the standard GIL build of CPython **3.14.11**, available as `python3.14`. The
+pinned uv 0.13.7 does not list this version for download; uv 0.13.15 or later
+does. If you do not have it, install it with a newer uv in its own environment:
+
+```sh
+cd "$HOME"
+python3 -m venv "$HOME/.local/share/uv-python"
+"$HOME/.local/share/uv-python/bin/python" -m pip install 'uv>=0.13.15'
+"$HOME/.local/share/uv-python/bin/uv" python install 3.14.11
+export PATH="$HOME/.local/bin:$PATH"
+python3.14 --version
+```
+
+Run these steps outside this repository. Inside it, a newer uv stops, because
+`pyproject.toml` requires uv 0.13.7. `python3` can be an older version, such as
+the one that macOS supplies. uv puts `python3.14` in `~/.local/bin`; the `export`
+line applies to the present shell only, so add it to your shell profile to keep it.
+
 ## Install and check
 
-Use the standard GIL build of CPython **3.14.11**. The pinned uv 0.13.7 does not
-list this version for download, so install it from another source first (uv
-0.13.15 or later lists it). Bootstrap uv in a local
+Bootstrap uv in a local
 environment from its hash-pinned official PyPI artifacts, then install the frozen
 runtime, build and development groups:
 
