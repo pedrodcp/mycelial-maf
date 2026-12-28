@@ -5,7 +5,8 @@ on:
   pull_request:
     branches: [develop, main]
   push:
-    branches: [develop, main, 'codex/**', 'claude/**']
+    # A branch push would cancel its pull request's run, and block the merge.
+    branches: [develop, main]
 
 permissions:
   contents: read
