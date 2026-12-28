@@ -700,8 +700,9 @@ def serve(settings: ServiceSettings) -> None:
                 store.delivery_changes
                 if settings.kind == "agent" and settings.recovery_journal_profile
                 else None,
-                # No family is registered yet (ticket 62 WP0), so no loop starts.
-                store.relays if store.relays.families else None,
+                store.relays
+                if settings.kind == "agent" and settings.recovery_journal_profile
+                else None,
             )
         )
     finally:

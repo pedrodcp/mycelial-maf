@@ -22,7 +22,9 @@ performs one operation:
   ``invalid`` (a reply whose ``statusPath`` does not match).
 - ``dispatch_fenced``: a valid reply arrives after another holder took the
   lease, so the old holder's D3 is fenced.
+- ``reclaim``: one bounded poll of the registered relay families (ticket 62).
 
+``captureAccounting`` also enrolls ticket 44 accounting, as production does.
 ``interruptBeforeTerminal`` names one delivery operation; the process exits
 (code 8) at that change's terminal publication, after its owning commit.
 
@@ -45,9 +47,18 @@ DeliveryOperation = Literal[
     "process_two_holders",
     "dispatch",
     "dispatch_fenced",
+    "reclaim",
 ]
 DELIVERY_OPERATIONS: frozenset[str] = frozenset(
-    {"adopt", "publish_due", "process", "process_two_holders", "dispatch", "dispatch_fenced"}
+    {
+        "adopt",
+        "publish_due",
+        "process",
+        "process_two_holders",
+        "dispatch",
+        "dispatch_fenced",
+        "reclaim",
+    }
 )
 TRANSPORTS: frozenset[str] = frozenset({"deliver", "lost_reply", "invalid"})
 INTERRUPTIBLE: frozenset[str] = frozenset(
@@ -73,6 +84,9 @@ value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':
     None if value.get('omitProfile') else '/producer/profile.json'})
+if value.get('captureAccounting'):
+    settings=settings.model_copy(update={'recovery_accounting_journal_profile':
+        '/producer/profile.json'})
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 interrupt=value.get('interruptBeforeTerminal')
@@ -127,6 +141,9 @@ try:
     elif operation=='publish_due':
         store.delivery_changes.publish_due()
         result={'published':True}
+    elif operation=='reclaim':
+        store.relays.reclaim_due()
+        result={'reclaimed':True}
     elif operation=='process':
         coordinator=acquired(DeliveryCoordinator(DeliveryStore(store),compatibility_only=True))
         planned=tuple(intents())

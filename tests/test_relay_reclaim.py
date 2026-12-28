@@ -72,23 +72,33 @@ def _reclaimer(
     return RelayReclaimer(cast(Any, store), cast(Any, families))
 
 
-def test_schema_82_is_the_single_head_and_exports_no_reclaim_table() -> None:
+def test_schema_83_is_the_single_head_and_exports_no_reclaim_table() -> None:
     """The reclaim tables are known to the exporter and never exported."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    from mycelial.services import control_backup_v81, control_backup_v82, database
+    from mycelial.services import (
+        control_backup_v81,
+        control_backup_v82,
+        control_backup_v83,
+        database,
+    )
     from mycelial.services.control_exports import TABLE_SET_VERSION
-    from mycelial.services.migrations.versions import v0082_relay_reclaim as migration
+    from mycelial.services.migrations.versions import v0082_relay_reclaim, v0083_delivery_reclaim
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
     config = Config()
     config.set_main_option("script_location", str(Path(database.__file__).with_name("migrations")))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0082_relay_reclaim"]
-    revision = script.get_revision("0082_relay_reclaim")
-    assert revision is not None and revision.down_revision == "0081_delivery_changes"
-    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS["0082_relay_reclaim"] == "control-v82"
+    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0083_delivery_reclaim"]
+    for name, parent in (
+        ("0083_delivery_reclaim", "0082_relay_reclaim"),
+        ("0082_relay_reclaim", "0081_delivery_changes"),
+    ):
+        revision = script.get_revision(name)
+        assert revision is not None and revision.down_revision == parent
+    assert SUPPORTED_CATALOGS["0082_relay_reclaim"] == "control-v82"
+    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS["0083_delivery_reclaim"] == "control-v83"
     added = set(control_backup_v82.SOURCE_COLUMNS) - set(control_backup_v81.SOURCE_COLUMNS)
     assert added == {
         "recovery_relay_charges",
@@ -97,8 +107,11 @@ def test_schema_82_is_the_single_head_and_exports_no_reclaim_table() -> None:
         "recovery_relay_tombstones",
     }
     assert control_backup_v82.TABLES == control_backup_v81.TABLES
-    with pytest.raises(RuntimeError):
-        migration.downgrade()
+    assert control_backup_v83.TABLES == control_backup_v82.TABLES
+    assert control_backup_v83.SOURCE_COLUMNS == control_backup_v82.SOURCE_COLUMNS
+    for migration in (v0082_relay_reclaim, v0083_delivery_reclaim):
+        with pytest.raises(RuntimeError):
+            migration.downgrade()
 
 
 def test_kinds_match_the_database_and_leave_out_the_four_rare_families() -> None:
@@ -256,10 +269,11 @@ def test_each_poll_is_bounded_and_starts_at_another_family(
     assert len(quiet.calls) == 1
 
 
-def test_no_family_is_registered_by_the_shared_base() -> None:
-    """The server starts no reclaim loop until a family's delete code lands."""
+def test_only_families_with_their_own_delete_code_are_registered() -> None:
+    """The reclaim loop may offer a kind only after its package landed."""
     from mycelial.services.store import ControlStore
 
     pools = SimpleNamespace(control=SimpleNamespace(), ordinary=SimpleNamespace())
     settings = SimpleNamespace(instance_id=str(INSTANCE))
-    assert ControlStore(cast(Any, pools), cast(Any, settings)).relays.families == ()
+    families = ControlStore(cast(Any, pools), cast(Any, settings)).relays.families
+    assert [family.kind for family in families] == ["delivery_change"]

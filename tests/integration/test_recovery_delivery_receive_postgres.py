@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -34,6 +35,7 @@ from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.recovery_delivery_change_types import publisher_digest
 from mycelial.services.recovery_delivery_changes import MAX_PRINCIPAL_GAPS
 from mycelial.services.settings import ServiceFault
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_consent_postgres import _harness
 from tests.integration.test_recovery_history_bound_postgres import _event
 from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
@@ -85,6 +87,21 @@ def _relays(operator: Engine, row: UUID | None = None) -> list[dict[str, Any]]:
             {"row": None if row is None else str(row)},
         ).mappings()
         return [dict(item) for item in rows]
+
+
+def _confirmed(journal: RecoveryJournalFixture, receipt: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return the changes of one receipt that custody confirmed.
+
+    The running service deletes the relays of a closed receipt (ticket 62), so a
+    service case reads the custodian, which keeps every change.
+    """
+    return [
+        item["record"]["data"]
+        for item in all_records(journal)
+        if item["record"]["phase"] == "commit"
+        and item["record"]["data"].get("kind") == "delivery_changed"
+        and item["record"]["data"]["after"].get("receiptId") == receipt["receiptId"]
+    ]
 
 
 def _gaps(operator: Engine) -> list[dict[str, Any]]:
@@ -258,7 +275,7 @@ def test_v2_custody_outage_refuses_the_request_with_no_receipt(
         )
     assert _inbox(e.operator) == before
     receipt = e.client.deliver(message, disclosure_receipt=permission)
-    assert _relays(e.operator, UUID(receipt["receiptId"]))[0]["published"]
+    assert len(_confirmed(e.provider_journal, receipt)) == 1
 
 
 # -- V3: requester stop receipts ------------------------------------------------------
@@ -317,7 +334,9 @@ def test_v3_withdrawal_commits_with_a_gap_during_outage_and_stays_refused_until_
         with pytest.raises(ServiceFault) as refused:
             e.client.deliver(withdrawal)
         assert refused.value.status == 503
-    assert _relays(e.operator) == relays_before
+    # The refused retries add no relay. The service may meanwhile delete a relay of
+    # the closed request (ticket 62), so an earlier relay need not stay.
+    assert all(relay in relays_before for relay in _relays(e.operator))
     assert _gaps(e.operator) == gaps
 
 
@@ -366,24 +385,24 @@ def test_v2_task_input_and_v3_task_cancel_receipts_publish_before_acknowledgemen
     # and its terminal exists before the 202; the redelivery is identical.
     input_message, input_permission = input_with_disclosure(e, task)
     received = e.client.deliver(input_message, disclosure_receipt=input_permission)
-    (relay,) = _relays(e.operator, UUID(received["receiptId"]))
-    after = relay["capsule"]["after"]
-    assert relay["published"] and relay["capsule"]["plan"]["operation"] == "message_received"
+    (relay,) = _confirmed(e.provider_journal, received)
+    after = relay["after"]
+    assert relay["plan"]["operation"] == "message_received"
     assert after["messageKind"] == "task.input" and after["state"] == "processed"
     assert after["queue"]["delta"] == 0 and after["safety"] is False
-    assert "hello" not in json.dumps(relay["capsule"])
+    assert "hello" not in json.dumps(relay)
     assert e.client.deliver(input_message, disclosure_receipt=input_permission) == received
-    assert len(_relays(e.operator, UUID(received["receiptId"]))) == 1
+    assert len(_confirmed(e.provider_journal, received)) == 1
     # V3: the cancel stop is a mandatory safety receipt, published before the 202.
     cancel = _stop(e, "task.cancel", {"taskRef": decision["taskRef"]})
     stopped = e.client.deliver(cancel)
-    (stop,) = _relays(e.operator, UUID(stopped["receiptId"]))
-    after = stop["capsule"]["after"]
-    assert stop["published"] and stop["capsule"]["plan"]["operation"] == "stop_received"
+    (stop,) = _confirmed(e.provider_journal, stopped)
+    after = stop["after"]
+    assert stop["plan"]["operation"] == "stop_received"
     assert after["messageKind"] == "task.cancel" and after["safety"] is True
     assert after["state"] == "processed" and after["queue"]["delta"] == 0
     assert e.client.deliver(cancel) == stopped
-    assert len(_relays(e.operator, UUID(stopped["receiptId"]))) == 1
+    assert len(_confirmed(e.provider_journal, stopped)) == 1
     assert e.client.task(UUID(decision["taskRef"]["taskId"]))["cancellation"]["state"] in {
         "requested",
         "confirmed",
@@ -417,4 +436,4 @@ def test_v4_conflicting_digest_is_409_and_v5_owner_read_needs_the_terminal(
         assert owner.read_receipt(UUID(message["messageId"])) == receipt
     finally:
         owner.close()
-    assert len(_relays(e.operator, UUID(receipt["receiptId"]))) == 1
+    assert len(_confirmed(e.provider_journal, receipt)) == 1

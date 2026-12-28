@@ -497,13 +497,13 @@ commits when accounting capture is enrolled. Every relay charges storage, so
 this includes the send claim (D2), the send record (D3) and the event expiry
 (P3).
 
-Delivery relays use control storage for the life of the agent. Each relay
-charges 32 KiB (`RELAY_BYTES`). Relays are immutable and can't be deleted,
-and nothing refunds their bytes. The ticket 44, 46 and 47 relay families
-work the same way, at 32 KiB each. Ordinary charges stop at 124 MiB
+Each delivery relay charges 32 KiB (`RELAY_BYTES`) of control storage. It is
+immutable, and only [relay reclaim](#relay-reclaim) can delete it and refund its
+bytes, after its row closes or a later relay replaces it. The ticket 44, 46 and
+47 relay families also charge 32 KiB each, and nothing deletes those yet. Ordinary charges stop at 124 MiB
 (`CONTROL_LIMIT`), which is about 3,968 relays in all, shared with every
 other control record. With accounting enrolled, each delivery transaction
-also commits a 32 KiB ticket 44 relay. Rough lifetime budgets, if delivery
+also commits a 32 KiB ticket 44 relay. Rough budgets before reclaim, if delivery
 used all of control storage:
 
 | Work | Relays per item | Items with accounting | Items without accounting |
@@ -518,20 +518,16 @@ and sent but can't be recorded stays `uncertain`; it is never treated as not
 delivered and never resent. Mandatory stop receipts (V3) and event expiries
 (P3) may use the last 4 MiB safety reserve (about 128 more relays). Past that
 they still commit, with a sticky gap. Monitor `control_bytes` in
-`control.storage_usage`. No release reclaims relay storage yet. Issue 62 has
-added the shared mechanism (see [Relay reclaim](#relay-reclaim)), but every
-relay kind is still refused until its own delete code lands.
+`control.storage_usage`.
 
-Known risk: relay bytes are charged to the one shared control budget, never
-per publisher. An authenticated peer that stays within its own delivery
-limits (1,000 unprocessed inbox rows) can still send about 990 events, or
-more `work.request` messages over time, and push the agent to
-`CONTROL_LIMIT` for good. After that, ordinary changes are refused with
-`rate_limited` (429) for every principal, the owner included, until relay
-storage is reclaimed. Ticket 48 keeps this behaviour (matrix decision 43).
-Issue 62, or a per-publisher bound on relay bytes that it designs, must be
-resolved before the hostile-input, 50-agent workload and two-hour soak
-qualifications (tickets 37, 38 and 39) can pass. Until then, admit only peers
+Known risk: with accounting enrolled, each delivery change also leaves a ticket
+44 relay in the shared control budget, and reclaim does not delete those yet. So
+an authenticated peer that stays within its own delivery limits can still push
+the agent to `CONTROL_LIMIT` over time. After that, ordinary changes are refused
+with `rate_limited` (429) for every principal, the owner included, until relay
+storage is reclaimed. Issue 62 must enable the other relay families before the
+hostile-input, 50-agent workload and two-hour soak qualifications (tickets 37,
+38 and 39) can pass. Until then, admit only peers
 you trust not to exhaust control storage, and watch `control_bytes`.
 
 The coordinator's processing and dispatch seam (`process_one`,
@@ -544,7 +540,7 @@ Migration `0081_delivery_changes` (after `0080_session_changes`) adds
 `control.recovery_delivery_enrollment`, `control.recovery_delivery_changes` and
 `control.recovery_delivery_gaps`. A trigger pins each relay to the inserting
 transaction, the enrollment's profile and its owning row. It allows one
-terminal update and forbids deletion. Gaps and the enrollment are immutable,
+terminal update and forbids deletion, except by the reclaim role since schema 83. Gaps and the enrollment are immutable,
 and every new table refuses `TRUNCATE`. The runtime role gets `SELECT` and
 `INSERT` on the three tables and `UPDATE(terminal_receipt)` on the relay
 table. Startup refuses a runtime role that holds `DELETE` or `TRUNCATE` on
@@ -563,7 +559,9 @@ stays quarantined and `coverageScopes` stays empty.
 
 Relay reclaim (issue 62) deletes a published capture relay after the custodian
 returns its exact terminal, and refunds only the bytes that the relay charged.
-**No relay kind is enabled yet**, so the service starts no reclaim loop.
+Only the `delivery_change` kind is enabled. An agent with
+`recovery_journal_profile` polls for it once per second. Every other kind waits
+for its own migration and tests.
 
 - One `SECURITY DEFINER` function, `control.reclaim_relays`, is the only delete
   path. Its owner is the `NOLOGIN` role `<database>_relay_reclaim`. For a
@@ -573,6 +571,15 @@ returns its exact terminal, and refunds only the bytes that the relay charged.
 - `control.reclaim_relay_rows` is the per-kind step. Migration
   `0082_relay_reclaim` refuses every kind there. A family's own migration adds
   its static statement and its `DELETE` grant together with its tests.
+- **Delivery relays** (migration `0083_delivery_reclaim`): a relay with a later
+  one for the same row may go. The latest relay stays while its row is open. An
+  inbox receipt closes at `processed` and an outbox intent at `recorded`; then
+  one tombstone replaces all its relays. A row with a gap or an unpublished
+  relay keeps every relay. A repeated message still gets its first receipt, and
+  no change can follow a tombstone.
+- A receipt that another agent sends charges its relay to that agent's 4 MiB
+  limit until the relay is deleted. The later processing charges only this
+  agent. Otherwise an agent at its limit could block the work that frees it.
 - `control.recovery_relay_charges` records what each relay charged, and to which
   peer. `control.recovery_relay_tombstones` keeps the signed end of a closed
   subject and costs 2 KiB. Neither table is exported.
@@ -590,7 +597,8 @@ migration stops with `relay_reclaim_role_required` and changes nothing. After th
 migration, call `grant_runtime` as usual. `provision_database` creates the role
 for a new database. The migrator is a member of this one role. The restore check
 accepts exactly that membership for the database owner and refuses any other.
-Control archives use table set `control-v82`.
+Control archives use table set `control-v82`. Schema 83 uses `control-v83` with
+the same tables.
 
 ## Provision, migrate and bootstrap
 

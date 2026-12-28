@@ -180,7 +180,7 @@ class _Capture:
 
     events: list[tuple[Any, ...]]
     connection: _Connection
-    head: DeliveryHead | None
+    published: DeliveryHead | None
     deny_head: BaseException | None = None
     prepare_fault: BaseException | None = None
     resolved: bool = True
@@ -197,7 +197,10 @@ class _Capture:
             return None
         if self.deny_head is not None:
             raise self.deny_head
-        return self.head
+        return self.published
+
+    def head(self, connection: Any, family: str, row: UUID) -> DeliveryHead | None:
+        return self.require_published(connection, family, row)
 
     def prepare(
         self,
@@ -633,7 +636,7 @@ def test_expiry_relay_fallback_to_a_gap_rolls_back_the_release() -> None:
 def test_expiry_over_an_inconsistent_head_still_commits_with_a_gap() -> None:
     f = _Fixture(body=None)
     processed = f.before.model_copy(update={"state": "processed"})
-    f.capture.head = DeliveryHead(processed, PARENT)
+    f.capture.published = DeliveryHead(processed, PARENT)
     f.capture.prepare_fault = ServiceFault("journal_invalid_request", 400)
     assert f.controller.ingest() is True
     assert f.kinds()[-3:] == ["mark_processed", "retain_gap", "commit"]
