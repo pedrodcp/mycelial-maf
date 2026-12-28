@@ -131,6 +131,22 @@ Differences from the design:
   holds the custodian's receipt, so it no longer reports the change as pending.
   The delivery publisher (WP1) has the same correction.
 
+## WP2b goals, capacity and limits as built (2026-12-28)
+
+Migration `0087_goal_reclaim` enables the last three accounting families. The
+rule is the one of WP2a: a published relay goes when a later published relay for
+the same subject exists. Two points differ from the design:
+
+- **A goal goes only from its oldest relay up.** The step guard pairs each
+  released preparation with its later release, and the slot guard follows each
+  goal to the end of its pursuit. Both stay true for what is left of a goal only
+  when no relay is missing between two others. The database checks this.
+- **The latest relay stays after a goal or an allocation ends (3.3).** There is
+  no tombstone yet. A finished goal can still get a relay, for example when a
+  held step is released, and a tombstone would refuse that. The cost is 32 KiB
+  per finished goal, and it counts against the 4,096-row cap. A later package
+  must first define when no further relay is possible.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

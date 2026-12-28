@@ -682,7 +682,7 @@ class AccountingCapture:
 
 
 class AccountingRelays:
-    """Offer superseded storage and publisher relays to the reclaimer (ticket 62)."""
+    """Offer superseded accounting relays to the reclaimer (ticket 62)."""
 
     kind: RelayKind = "accounting_change"
 
@@ -693,10 +693,11 @@ class AccountingRelays:
     def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
         """Return published relays that a later published relay replaced.
 
-        A quota subject never closes, so its latest published relay always
-        stays and nothing seals. A relay also stays while an action or an open
-        retention refund names it, or while its subject has a gap or an earlier
-        unpublished relay. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
+        The latest published relay of each subject always stays, so nothing
+        seals. A relay also stays while an action or an open retention refund
+        names it, or while its subject has a gap or an earlier unpublished
+        relay. A goal relay is offered only together with every earlier relay
+        of that goal. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
         """
         if not self._capture.active(connection):
             return RelayPage(Path(), (), None)
@@ -705,10 +706,13 @@ class AccountingRelays:
             connection.execute(
                 text("""
                     SELECT change_id,ordinal,family,subject,profile_sha256,capsule,
-                        intent_receipt,terminal_receipt
+                        intent_receipt,terminal_receipt,
+                        CASE WHEN c.family='goals' THEN (
+                            SELECT count(*) FROM control.recovery_accounting_changes e
+                            WHERE e.family=c.family AND e.subject=c.subject
+                                AND e.ordinal<c.ordinal) ELSE 0 END AS earlier
                     FROM control.recovery_accounting_changes c
                     WHERE c.ordinal>:after
-                        AND c.family IN ('storage_usage','publication_usage')
                         AND c.terminal_receipt IS NOT NULL
                         AND EXISTS(SELECT FROM control.recovery_accounting_changes n
                             WHERE n.family=c.family AND n.subject=c.subject
@@ -733,7 +737,12 @@ class AccountingRelays:
         if len(rows) < MIN_RECLAIM_RELAYS:
             return RelayPage(profile.path, (), None)
         candidates = []
+        goals: dict[UUID, int] = {}
         for row in rows:
+            if row["family"] == "goals":
+                if goals.get(row["subject"], 0) != row["earlier"]:
+                    continue  # An earlier relay is on another page: wait for a later scan.
+                goals[row["subject"]] = row["earlier"] + 1
             relay = self._capture._validate_relay(row, profile)
             if relay.terminal is None:
                 raise ServiceFault("journal_capture_pending")

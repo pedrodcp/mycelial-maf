@@ -82,6 +82,8 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         control_backup_v82,
         control_backup_v83,
         control_backup_v85,
+        control_backup_v86,
+        control_backup_v87,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
@@ -89,6 +91,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0082_relay_reclaim,
         v0083_delivery_reclaim,
         v0085_accounting_reclaim,
+        v0087_goal_reclaim,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -97,6 +100,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0087_goal_reclaim", "0086_checkpoint_limits"),
         ("0085_accounting_reclaim", "0083_delivery_reclaim"),
         ("0083_delivery_reclaim", "0082_relay_reclaim"),
         ("0082_relay_reclaim", "0081_delivery_changes"),
@@ -119,7 +123,14 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     assert control_backup_v83.SOURCE_COLUMNS == control_backup_v82.SOURCE_COLUMNS
     assert control_backup_v85.TABLES == control_backup_v83.TABLES
     assert control_backup_v85.SOURCE_COLUMNS == control_backup_v83.SOURCE_COLUMNS
-    for migration in (v0082_relay_reclaim, v0083_delivery_reclaim, v0085_accounting_reclaim):
+    assert control_backup_v87.TABLES == control_backup_v86.TABLES
+    assert control_backup_v87.SOURCE_COLUMNS == control_backup_v86.SOURCE_COLUMNS
+    for migration in (
+        v0082_relay_reclaim,
+        v0083_delivery_reclaim,
+        v0085_accounting_reclaim,
+        v0087_goal_reclaim,
+    ):
         with pytest.raises(RuntimeError):
             migration.downgrade()
 
@@ -303,7 +314,10 @@ def test_a_few_superseded_accounting_relays_wait(monkeypatch: pytest.MonkeyPatch
     family = accounting.AccountingRelays(cast(Any, capture))
 
     def page(count: int) -> RelayPage:
-        rows = [{"change_id": uuid4(), "ordinal": index + 1} for index in range(count)]
+        rows = [
+            {"change_id": uuid4(), "ordinal": index + 1, "family": "storage_usage"}
+            for index in range(count)
+        ]
         result = SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: rows))
         connection = SimpleNamespace(execute=lambda *_: result)
         return family.page(cast(Any, connection), 0, 64)
@@ -342,3 +356,33 @@ def test_publish_accepts_a_reclaimed_relay_and_refuses_another_terminal(
     stored[0] = (profile, SimpleNamespace(terminal=object()))
     with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
         capture.publish(uuid4())
+
+
+def test_a_goal_relay_waits_for_its_earlier_relays() -> None:
+    """A page that starts in the middle of a goal offers none of that goal."""
+    from mycelial.services import recovery_accounting_changes as accounting
+
+    receipt = SimpleNamespace(transactionId="0" * 64)
+    capture = SimpleNamespace(
+        active=lambda _: True,
+        _profile=lambda _: SimpleNamespace(path=Path("/profile")),
+        _validate_relay=lambda *_: SimpleNamespace(terminal=receipt, intent=receipt),
+    )
+    whole, middle = uuid4(), uuid4()
+    rows = [
+        {
+            "change_id": uuid4(),
+            "ordinal": 2 * index + offset,
+            "family": "goals",
+            "subject": subject,
+            "earlier": index + offset,
+        }
+        for index in range(20)
+        for offset, subject in ((0, whole), (1, middle))
+    ]
+    result = SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: rows))
+    connection = SimpleNamespace(execute=lambda *_: result)
+    page = accounting.AccountingRelays(cast(Any, capture)).page(cast(Any, connection), 0, 64)
+    assert [item.key for item in page.candidates] == [
+        row["change_id"] for row in rows if row["subject"] == whole
+    ]

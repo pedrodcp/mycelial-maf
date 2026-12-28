@@ -534,7 +534,7 @@ def test_cleanup_leaves_a_captured_checkpoint_to_the_publisher_only_once(
     assert sweep._defer_captured(cast(Any, None), items) == set()
 
 
-def test_schema_86_is_the_single_head_and_exports_no_new_table() -> None:
+def test_schema_86_follows_85_and_exports_no_new_table() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
@@ -546,10 +546,12 @@ def test_schema_86_is_the_single_head_and_exports_no_new_table() -> None:
     config = Config()
     config.set_main_option("script_location", str(Path(database.__file__).with_name("migrations")))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0086_checkpoint_limits"]
+    # A later schema may follow; the reclaim tests check that one head is left.
+    assert script.get_heads() == [database.SCHEMA_REVISION]
     revision = script.get_revision("0086_checkpoint_limits")
     assert revision is not None and revision.down_revision == "0085_accounting_reclaim"
-    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS["0086_checkpoint_limits"] == "control-v86"
+    assert SUPPORTED_CATALOGS["0086_checkpoint_limits"] == "control-v86"
+    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS[database.SCHEMA_REVISION]
     assert control_backup_v86.TABLES == control_backup_v85.TABLES
     assert set(control_backup_v86.SOURCE_COLUMNS) - set(control_backup_v85.SOURCE_COLUMNS) == {
         "recovery_checkpoint_bound_gaps",

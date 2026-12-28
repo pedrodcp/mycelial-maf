@@ -493,6 +493,12 @@ try:
         from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
         publish_retention_quota_refund(store)
         result={'completed':True}
+    elif value['operation']=='reclaim_accounting':
+        from mycelial.services import recovery_accounting_changes as accounting
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        accounting.MIN_RECLAIM_RELAYS=2
+        RelayReclaimer(store,[accounting.AccountingRelays(store.accounting)]).reclaim_due()
+        result={'reclaimed':True}
     elif value['operation']=='publish_accounting_changes':
         store.accounting.publish_due()
         result={'completed':True}
