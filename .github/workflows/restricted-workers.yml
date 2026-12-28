@@ -1,0 +1,108 @@
+name: Restricted workers
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [develop, main]
+    # This workflow is not a required check, so it can skip unrelated changes.
+    paths:
+      - .github/workflows/restricted-workers.yml
+      - deploy/**
+      - docs/toolchain/images.lock.json
+      - src/mycelial/launcher*.py
+      - src/mycelial/_restricted_entrypoint.py
+      - src/mycelial/services/worker*.py
+      - tests/integration/test_restricted_workers*.py
+      - tools/restricted*.py
+      - tools/service_image.py
+      - uv.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  restricted-workers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.11'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9.0.LTS'
+      - name: Install frozen environment
+        run: |
+          python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
+          uv sync --frozen --all-groups --no-install-project --no-build
+          uv sync --frozen --all-groups --no-editable --no-build-isolation
+      - name: Start a rootless engine with delegated cgroup v2 controllers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends uidmap dbus-user-session docker-ce-rootless-extras gnome-keyring dbus-x11
+          # Ubuntu 24.04 denies user namespaces to programs without an AppArmor profile.
+          printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+            '/usr/bin/rootlesskit flags=(unconfined) {' '  userns,' '}' |
+            sudo tee /etc/apparmor.d/usr.bin.rootlesskit >/dev/null
+          sudo systemctl restart apparmor.service
+          sudo mkdir -p /etc/systemd/system/user@.service.d
+          printf '%s\n' '[Service]' 'Delegate=cpu cpuset io memory pids' |
+            sudo tee /etc/systemd/system/user@.service.d/delegate.conf >/dev/null
+          sudo systemctl daemon-reload
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl restart "user@$(id -u).service"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          dockerd-rootless-setuptool.sh install --force
+          echo "MYCELIAL_ROOTLESS_SOCKET=$XDG_RUNTIME_DIR/docker.sock" >> "$GITHUB_ENV"
+          echo 'DOCKER_CONTEXT=default' >> "$GITHUB_ENV"
+      - name: Record the tested platform
+        run: |
+          mkdir -p build
+          {
+            uname -srm
+            . /etc/os-release && echo "$PRETTY_NAME"
+            systemctl --version | head -n 1
+            stat -fc 'cgroup filesystem: %T' /sys/fs/cgroup
+            nproc
+            grep MemTotal /proc/meminfo
+            docker --host "unix://$MYCELIAL_ROOTLESS_SOCKET" info --format \
+              '{{.ServerVersion}} cgroup v{{.CgroupVersion}} {{.CgroupDriver}} {{.SecurityOptions}} {{.Warnings}}'
+          } | tee build/restricted-platform.txt
+      - name: Build the locked service and restricted images
+        run: |
+          uv run --frozen --no-sync python -c 'from tools.service_image import prepare_image; print(prepare_image(image="mycelial-workers-compat:local"))'
+          docker save mycelial-workers-compat:local | docker --host "unix://$MYCELIAL_ROOTLESS_SOCKET" load
+          uv run --frozen --no-sync python -m tools.restricted_image
+          docker --host "unix://$MYCELIAL_ROOTLESS_SOCKET" save mycelial-restricted-compat:local | docker load
+          echo "MYCELIAL_LAUNCHER_IMAGE=$(docker --host "unix://$MYCELIAL_ROOTLESS_SOCKET" image inspect mycelial-restricted-compat:local --format '{{.Id}}')" >> "$GITHUB_ENV"
+      - name: Qualify restricted workers and the owner flow
+        env:
+          MYCELIAL_RESTRICTED_INTEGRATION: '1'
+          MYCELIAL_SERVICE_IMAGE: mycelial-restricted-compat:local
+          XDG_DATA_HOME: ${{ runner.temp }}/mycelial-restricted-credentials
+        run: |
+          dbus-run-session -- bash -e -c '
+            python -c "import secrets; print(secrets.token_urlsafe(32))" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            uv run --frozen --no-sync python -m pytest tests/integration/test_restricted_workers.py tests/integration/test_restricted_workers_postgres.py --tb=short --no-showlocals --junitxml=build/restricted-results.xml
+          '
+      - name: Preserve safe qualification evidence
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: restricted-workers-evidence
+          path: |
+            build/restricted-results.xml
+            build/restricted-platform.txt
+            build/restricted-image-manifest.json
+            build/service-image-manifest.json
+          if-no-files-found: ignore
+          retention-days: 7
