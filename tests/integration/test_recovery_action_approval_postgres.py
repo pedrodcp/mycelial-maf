@@ -192,7 +192,10 @@ def test_reclaim_keeps_the_relay_that_an_approval_names() -> None:
         revoked = harness.call(revoke)
         assert revoked.get("state") == "revoked", revoked
         kept = _relays(harness)
-        assert [operation for _, operation in kept] == ["approval_granted", "approval_revoked"]
+        assert [operation for _, operation in kept] == [
+            "approval_granted",
+            "approval_owner_revoked",
+        ]
         _check_database_rules(harness, UUID(proposed["approvalId"]), kept)
         assert harness.call({"operation": "reclaim_actions"}) == {"reclaimed": True}
         assert _relays(harness) == kept[1:]
