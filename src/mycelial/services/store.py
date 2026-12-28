@@ -289,6 +289,7 @@ class ControlStore:
         from mycelial.services.recovery_capture import FencingRelays
         from mycelial.services.recovery_child_changes import ChildRelays
         from mycelial.services.recovery_consent import ConsentRelays
+        from mycelial.services.recovery_content_reclaim import content_relays
         from mycelial.services.recovery_delivery_changes import DeliveryRelays
         from mycelial.services.recovery_membership import MembershipRelays
         from mycelial.services.recovery_relay_reclaim import RelayReclaimer
@@ -312,6 +313,7 @@ class ControlStore:
                 BrokerObservationRelays(self),
                 BrokerClaimRelays(self),
                 ConsentRelays(self),
+                *content_relays(self),
             ),
         )
 

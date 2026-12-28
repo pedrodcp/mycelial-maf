@@ -172,7 +172,9 @@ def test_approval_needs_history_publication_after_membership_terminal() -> None:
     with _network() as e:
         assert e.manage(e.suspension()).get("state") == "suspended"
         grant = dict(e.suspension(), expectedRevision=3, state="approved")
-        assert e.manage(grant, interruptBeforeTerminal=True) == {"interruptedBeforeTerminal": True}
+        assert e.manage(
+            grant, interruptBeforeTerminal=True, terminalKind="first_retention_bound"
+        ) == {"interruptedBeforeTerminal": True}
         request = {"principalId": ADMIN_ID, "body": {"agentId": e.source.agent_id}}
         assert membership_call(
             e.journal, e.volume, request | {"operation": "publishMembershipOnly"}

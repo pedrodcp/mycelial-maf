@@ -245,6 +245,22 @@ Migration `0095_action_claim_reclaim` enables the `action_claim` and
 - **An action without a published observation keeps both relays.** Its send may
   still be in progress, and absence without a marker still denies.
 
+## WP7 consent and content as built (2026-12-28)
+
+Migration `0096_consent_reclaim` enables the `consent` kind and migration
+`0097_content_reclaim` enables the six content kinds. Points that differ from the
+design:
+
+- **Consent needs no separate enrollment marker** (decision 6). The latest relay
+  of each content always stays, so "any relay exists" keeps its answer.
+- **A withdrawal always stays.** Only a replaced grant may go.
+- **"Content removed" is the row in `recovery_deletion_publications`.** It exists
+  only after custody holds the removal.
+- **A file or received relay refunds its charge less 12 KiB.** That part paid for
+  the two removal proofs, the publication and the report.
+- **Copies that never became content stay.** An abandoned first copy has no
+  published removal.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

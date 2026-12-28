@@ -196,3 +196,5 @@ confirms each family's custody publication path in its matrix.
   2 KiB marker (schema 94). An allocation that can still change keeps each relay.
 - 2026-12-28: WP6b replaces the claim and observation relays of an observed action
   with one marker (schema 95). An action without a published result keeps both.
+- 2026-12-28: WP7 deletes replaced consent grants (schema 96) and the collection
+  relays of removed content (schema 97).

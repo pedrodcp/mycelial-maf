@@ -559,6 +559,12 @@ try:
         reclaim.MIN_RECLAIM_RELAYS=1
         RelayReclaimer(store,(reclaim.ConsentRelays(store),)).reclaim_due()
         result={'reclaimed':True}
+    elif value['operation']=='reclaim_content':
+        from mycelial.services import recovery_content_reclaim as reclaim
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        reclaim.MIN_RECLAIM_RELAYS=1
+        RelayReclaimer(store,reclaim.content_relays(store)).reclaim_due()
+        result={'reclaimed':True}
     elif value['operation']=='read_consent':
         stored=OriginStore(store).read(identity,UUID(value['contentId']))
         result={'revision':stored.revision,'allowed':stored.control_retention_allowed}
