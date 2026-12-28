@@ -506,7 +506,7 @@ class IntentRequest(JournalModel):
         }:
             family = self.entities[0].family
         # Saved checkpoint state is retained under its own family, not as
-        # registered content; its removal observation keeps that identity.
+        # registered content; its removal and quarantine keep that identity.
         if self.scopes == ["deletion"] and self.entities[0].family == "worker_checkpoints":
             family = "worker_checkpoints"
         if (
@@ -3515,6 +3515,74 @@ class WorkerCheckpointStateRemovedCapsule(JournalModel):
         ) == (self.checkpointId, self.jobId, self.creationRecordHash, self.stateSha256)
 
 
+class WorkerCheckpointQuarantinedCapsule(JournalModel):
+    """Observe the local quarantine of one captured checkpoint (ticket 61).
+
+    The source loses the evidence that bounds the saved state, so it refuses the
+    checkpoint for good. The record binds the exact committed creation, its state
+    digest and its original bound. It is a denial only: it never shortens or
+    lengthens a bound, removes state or proves that a worker stopped.
+    """
+
+    kind: Literal["worker_checkpoint_quarantined"]
+    intentHash: Digest
+    providerAgentId: Uuid
+    checkpointId: Uuid
+    jobId: Uuid
+    creationRecordHash: Digest
+    stateSha256: Digest
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    reason: Literal["source_evidence_missing"]
+    quarantinedAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require explicit absolute UTC clocks."""
+        _utc_instant(self.originalDeleteBy)
+        _utc_instant(self.quarantinedAt)
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind every fact known before the SQL; the terminal seals the SQL clock.
+
+        The intent precedes the quarantine row, so its binding cannot name that
+        row's clock. An interrupted attempt therefore reuses the same intent.
+        """
+        return hashlib.sha256(
+            rfc8785.dumps(self.model_dump(exclude={"intentHash", "quarantinedAt"}))
+        ).hexdigest()
+
+    def matches_creation(self, authority: AuthorityRef, creation: object) -> bool:
+        """Join to the one ticket 31 or W2 creation, signed for this record's agent."""
+        if authority != AuthorityRef(kind="agent", id=self.providerAgentId):
+            return False
+        facts: WorkerCheckpointCreatedCapsule | CheckpointState
+        if isinstance(creation, WorkerCheckpointCreatedCapsule):
+            facts = creation
+        elif (
+            isinstance(creation, SessionChangeCapsule)
+            and creation.plan.operation == "checkpoint_saved"
+            and creation.plan.subjectId == self.checkpointId
+            and isinstance(creation.after, CheckpointState)
+        ):
+            facts = creation.after
+        else:
+            return False
+        return (
+            self.providerAgentId,
+            self.checkpointId,
+            self.jobId,
+            self.stateSha256,
+            self.originalDeleteBy,
+        ) == (
+            facts.providerAgentId,
+            facts.checkpointId,
+            facts.jobId,
+            facts.stateSha256,
+            facts.deleteBy,
+        )
+
+
 def checkpoint_creation_id(data: object) -> str | None:
     """Name the checkpoint a committed record creates, or ``None`` for any other record.
 
@@ -3537,6 +3605,18 @@ def worker_checkpoint_removal_transaction_id(authority: AuthorityRef, checkpoint
             NAMESPACE_URL,
             rfc8785.dumps(
                 ["mycelial-worker-checkpoint-removal-v1", authority.model_dump(), checkpoint_id]
+            ).decode(),
+        )
+    )
+
+
+def worker_checkpoint_quarantine_transaction_id(authority: AuthorityRef, checkpoint_id: str) -> str:
+    """Allow exactly one quarantine observation per original checkpoint."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                ["mycelial-worker-checkpoint-quarantine-v1", authority.model_dump(), checkpoint_id]
             ).decode(),
         )
     )
@@ -4337,6 +4417,7 @@ TransitionCapsule = (
     | WorkerSessionReplacedCapsule
     | WorkerCheckpointCreatedCapsule
     | WorkerCheckpointStateRemovedCapsule
+    | WorkerCheckpointQuarantinedCapsule
     | WorkerStoppedCapsule
     | WorkerReturnedCapsule
     | WorkerStopReconciledCapsule
@@ -4362,6 +4443,7 @@ CAPSULE_SCOPES = {
     "record_local_removed": ("deletion", "retention_records"),
     "worker_checkpoint_created": ("session", "worker_checkpoints"),
     "worker_checkpoint_state_removed": ("deletion", "worker_checkpoints"),
+    "worker_checkpoint_quarantined": ("deletion", "worker_checkpoints"),
     "worker_stop_reconciled": ("session", "worker_jobs"),
     "worker_returned": ("session", "worker_jobs"),
     "worker_stopped": ("session", "worker_jobs"),
@@ -5209,6 +5291,7 @@ CAPSULE_TYPES = (
     WorkerSessionReplacedCapsule,
     WorkerCheckpointCreatedCapsule,
     WorkerCheckpointStateRemovedCapsule,
+    WorkerCheckpointQuarantinedCapsule,
     WorkerStoppedCapsule,
     WorkerReturnedCapsule,
     WorkerStopReconciledCapsule,
@@ -5722,6 +5805,16 @@ class JournalRecord(JournalModel):
                 )
             ):
                 raise ValueError("journal_invalid_worker_checkpoint_removal_transaction")
+            if isinstance(self.data, WorkerCheckpointQuarantinedCapsule) and (
+                self.authorityRef != AuthorityRef(kind="agent", id=self.data.providerAgentId)
+                or self.entities
+                != [EntityRef(family="worker_checkpoints", id=self.data.checkpointId)]
+                or self.transactionId
+                != worker_checkpoint_quarantine_transaction_id(
+                    self.authorityRef, self.data.checkpointId
+                )
+            ):
+                raise ValueError("journal_invalid_worker_checkpoint_quarantine_transaction")
             if isinstance(self.data, WorkerStoppedCapsules) and (
                 self.authorityRef.kind != "agent"
                 or self.authorityRef.id != self.data.providerAgentId

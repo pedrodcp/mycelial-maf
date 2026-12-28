@@ -307,10 +307,10 @@ Retained checkpoints follow these rules:
   exactly: agent, checkpoint, job, state digest, original `delete_by` and the
   reclaimed bytes. A saved state without those details never matches, so its
   removal stays pending.
-- Until a removal is published, a restore keeps the captured `delete_by`, even
-  if a shorter retention policy set a nearer bound in the source. This is safe
-  only because restored work stays quarantined. Ticket 61 tracks the capture
-  of retention changes.
+- A shorter retention policy reaches a restore through its published retention
+  floor, and a quarantine through its own record. Until that floor is published,
+  the source refuses to continue the checkpoint. See
+  [recovery](../recovery.md) for both records (ticket 61).
 - Checkpoint, job history, recovery decision and worker evidence metadata is
   never deleted. The runtime role has no `DELETE` on those tables. Cleanup
   removes only the saved checkpoint bytes.
@@ -599,6 +599,9 @@ for a new database. The migrator is a member of this one role. The restore check
 accepts exactly that membership for the database owner and refuses any other.
 Control archives use table set `control-v82`. Schema 83 uses `control-v83` with
 the same tables.
+
+Schema 84 (`0084_checkpoint_limits`) needs no new role. Call `grant_runtime` after
+the migration. Control archives then use table set `control-v84`.
 
 ## Provision, migrate and bootstrap
 

@@ -406,6 +406,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT ON control.recovery_worker_checkpoints TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_worker_checkpoints TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_worker_checkpoint_removals TO {role}",
+        "GRANT SELECT,INSERT,UPDATE(terminal_receipt) "
+        f"ON control.recovery_worker_checkpoint_quarantines TO {role}",
+        f"GRANT SELECT ON control.recovery_checkpoint_bound_gaps TO {role}",
+        f"GRANT EXECUTE ON FUNCTION control.checkpoint_bound_pending(uuid) TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_worker_stops TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_worker_stops TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_worker_sessions TO {role}",

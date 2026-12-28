@@ -32,6 +32,7 @@ from mycelial.services.recovery_broker_changes import (
     publish_broker_history,
     require_effect_reconciliation,
 )
+from mycelial.services.recovery_checkpoint_quarantine import require_recorded_bound
 from mycelial.services.recovery_continued_jobs import (
     ContinuedChange,
     begin_job_change,
@@ -1066,6 +1067,7 @@ class CheckpointLaunch:
         )
         if datetime.now(UTC) >= until:
             raise ServiceFault("checkpoint_unavailable", 409)
+        require_recorded_bound(connection, self.checkpoint)
         content = bytes(checkpoint["content"])
         ledger, refs = self.recovery.ledger(connection, task["task_id"])
         if (

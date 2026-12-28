@@ -142,6 +142,7 @@ class RetentionStore:
         self._preview_query = text(PREVIEW_SQL_BY_KIND[store.settings.kind])
         self._overdue_query = text(OVERDUE_SQL_BY_KIND[store.settings.kind])
         self._pending_query = text(PENDING_SQL_BY_KIND[store.settings.kind])
+        self._deferred: set[str] = set()
 
     def _preview(
         self,
@@ -439,6 +440,12 @@ class RetentionStore:
 
                 capture_pending = checkpoint_removals_pending(self.store)
             if self.store.settings.kind == "agent" and not capture_pending:
+                from mycelial.services.recovery_checkpoint_quarantine import (
+                    checkpoint_limits_pending,
+                )
+
+                capture_pending = checkpoint_limits_pending(self.store)
+            if self.store.settings.kind == "agent" and not capture_pending:
                 from mycelial.services.origins import OriginStore
                 from mycelial.services.recovery_consent import ConsentCapture
 
@@ -511,6 +518,16 @@ class RetentionStore:
             failed = True
         if self.store.settings.kind == "agent":
             try:
+                from mycelial.services.recovery_checkpoint_quarantine import (
+                    capture_checkpoint_quarantines,
+                    checkpoint_limits_pending,
+                )
+
+                capture_checkpoint_quarantines(self.store)
+                pending = pending or checkpoint_limits_pending(self.store)
+            except ServiceFault, SQLAlchemyError, ValidationError:
+                failed = True
+            try:
                 publish_checkpoint_removals(self.store)
                 pending = pending or checkpoint_removals_pending(self.store)
             except ServiceFault, SQLAlchemyError, ValidationError:
@@ -556,6 +573,29 @@ class RetentionStore:
         # an unrelated cleanup, provenance or policy failure.
         return {"pending": pending}
 
+    def _defer_captured(self, connection: Connection, items: list[dict[str, Any]]) -> set[str]:
+        """Leave a captured checkpoint to the publisher, which reserves its record first.
+
+        The publisher runs every second. A checkpoint that this cleanup finds a
+        second time has a blocked publisher, so cleanup then quarantines it at once
+        and the missing record stays pending (ticket 61).
+        """
+        if self.store.settings.kind != "agent" or (
+            self.store.settings.recovery_journal_profile is None
+        ):
+            return set()
+        from mycelial.services.recovery_checkpoint_quarantine import captured_checkpoints
+
+        unknown = [
+            item["recordKey"]
+            for item in items
+            if item["kind"] == "checkpoint" and not item["sourceKnown"]
+        ]
+        captured = captured_checkpoints(connection, unknown)
+        deferred = captured - self._deferred
+        self._deferred = (self._deferred - captured) | deferred
+        return deferred
+
     def _capture_fault(self) -> None:
         """Retain owner-visible pending evidence without changing deletion outcomes."""
         try:
@@ -593,7 +633,10 @@ class RetentionStore:
                     preview = self._preview(connection)
                 items = preview["items"]
                 last = (items[-1]["kind"], items[-1]["recordKey"]) if items else ("", "")
+                deferred = self._defer_captured(connection, items)
                 for item in items:
+                    if item["kind"] == "checkpoint" and item["recordKey"] in deferred:
+                        continue
                     if not item["sourceKnown"]:
                         kind = {
                             "checkpoint": "worker_checkpoints",
@@ -685,6 +728,7 @@ class RetentionStore:
                 quarantined = connection.execute(
                     text("SELECT count(*) FROM control.retention_quarantine")
                 ).scalar_one()
+                quarantined += len(deferred)
                 overdue = connection.execute(self._overdue_query).scalar_one()
                 pending = connection.execute(self._pending_query).scalar_one()
                 failures = max(failures, int(overdue))

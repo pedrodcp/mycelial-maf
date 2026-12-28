@@ -12,13 +12,15 @@ import copy
 import hashlib
 import time
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import rfc8785
 
 from mycelial.services.recovery_journal import (
+    OriginalRetentionFloorCapsule,
     WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointQuarantinedCapsule,
     WorkerCheckpointStateRemovedCapsule,
 )
 from mycelial.services.restore_replay import RecoverySnapshot
@@ -93,14 +95,35 @@ class CheckpointReplay:
         # only: the removed state is never recreated and storage holds stay held,
         # because a removal observation does not release recorded accounting.
         self._removed: dict[str, str] = {}
+        # Post-baseline knowledge floors as (terminal sequence, seconds). The
+        # operator reserves each floor before the SQL that shortens checkpoints.
+        self._floors: list[tuple[int, int]] = []
+        self._created: dict[str, int] = {}
+        # Post-baseline quarantines, already joined to their one creation. Each
+        # adds the source's own denial row and changes nothing else.
+        self._quarantined: dict[str, str] = {}
         for signed in snapshot.suffix:
             removal = signed.record.data
+            if signed.record.phase == "commit" and isinstance(
+                removal, OriginalRetentionFloorCapsule
+            ):
+                self._floors.extend(
+                    (signed.record.sequence, floor.maximumSeconds)
+                    for floor in removal.floors
+                    if floor.contentClass == "knowledge"
+                )
             if signed.record.phase == "commit" and isinstance(
                 removal, WorkerCheckpointStateRemovedCapsule
             ):
                 if removal.checkpointId in self._removed:
                     raise _conflict()
                 self._removed[removal.checkpointId] = removal.deleteBy
+            if signed.record.phase == "commit" and isinstance(
+                removal, WorkerCheckpointQuarantinedCapsule
+            ):
+                if removal.checkpointId in self._quarantined:
+                    raise _conflict()
+                self._quarantined[removal.checkpointId] = removal.quarantinedAt
         affected = {
             signed.record.data.checkpointId
             for signed in snapshot.suffix
@@ -150,6 +173,7 @@ class CheckpointReplay:
                     raise ServiceFault("restore_checkpoint_replay_incomplete", 409)
                 self._checkpoints[identifier] = row
                 self._new.add(identifier)
+                self._created[identifier] = intents[str(record.transactionId)]
                 storage_holds.retain(
                     "worker_checkpoints",
                     identifier,
@@ -159,23 +183,55 @@ class CheckpointReplay:
                     observed_payload=capsule.afterStorage.payloadBytes,
                 )
 
-    def _removal_bound(self, row: dict[str, Any]) -> dict[str, Any]:
-        """Apply an observed state removal's earlier bound; never extend a lifetime."""
-        bound = self._removed.get(row["checkpoint_id"])
-        if bound is None:
-            return row
+    def _bound(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Apply observed floors and state removals; never extend a lifetime.
+
+        A checkpoint that existed when the policy decrease committed has its
+        intent before the floor's terminal. A baseline row precedes every floor
+        here. A checkpoint created between the decrease and that terminal already
+        carries the shorter bound, so applying the floor again changes nothing.
+        """
+        bounds = []
+        removed = self._removed.get(row["checkpoint_id"])
+        if removed is not None:
+            bounds.append(removed)
+        created = self._created.get(row["checkpoint_id"], 0)
+        seconds = min(
+            (maximum for sequence, maximum in self._floors if created < sequence), default=None
+        )
+        collected = (row.get("record") or {}).get("createdAt")
+        if seconds is not None and collected is not None:
+            try:
+                bounds.append(
+                    (datetime.fromisoformat(collected) + timedelta(seconds=seconds)).isoformat()
+                )
+            except OverflowError:
+                pass  # A floor beyond the representable range shortens nothing.
         current = row.get("delete_by")
-        if current is not None and datetime.fromisoformat(current) <= datetime.fromisoformat(bound):
-            return row
-        return {**row, "delete_by": bound}
+        for bound in bounds:
+            if current is None or datetime.fromisoformat(bound) < datetime.fromisoformat(current):
+                current = bound
+        return row if current == row.get("delete_by") else {**row, "delete_by": current}
 
     def project(self, family: str, row: dict[str, Any]) -> dict[str, Any]:
         """Preserve historical controls and holds without releasing worker capacity."""
         if family == "worker_checkpoints":
-            return self._removal_bound(self._checkpoints.get(row["checkpoint_id"], row))
+            return self._bound(self._checkpoints.get(row["checkpoint_id"], row))
+        if family == "retention_quarantine" and row["kind"] == "worker_checkpoints":
+            # The baseline already holds this denial and its original clock.
+            self._quarantined.pop(row["record_key"], None)
         return row
 
     def additions(self) -> Iterator[tuple[str, dict[str, Any]]]:
-        """Emit only confirmed post-baseline creations, in deterministic order."""
+        """Emit only confirmed post-baseline creations and quarantines, in a fixed order."""
         for identifier in sorted(self._new):
-            yield "worker_checkpoints", self._removal_bound(self._checkpoints[identifier])
+            yield "worker_checkpoints", self._bound(self._checkpoints[identifier])
+        for identifier in sorted(self._quarantined):
+            yield (
+                "retention_quarantine",
+                {
+                    "kind": "worker_checkpoints",
+                    "record_key": identifier,
+                    "recorded_at": self._quarantined[identifier],
+                },
+            )

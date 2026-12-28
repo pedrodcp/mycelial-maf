@@ -155,6 +155,7 @@ from mycelial.services.recovery_journal import (
     WorkerCheckpointCreatedCapsule,
     WorkerCheckpointIntent,
     WorkerCheckpointPlan,
+    WorkerCheckpointQuarantinedCapsule,
     WorkerCheckpointStateRemovedCapsule,
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
@@ -216,6 +217,7 @@ from mycelial.services.recovery_journal import (
     validate_worker_session_parent,
     validate_worker_stop_parent,
     verify,
+    worker_checkpoint_quarantine_transaction_id,
     worker_checkpoint_removal_transaction_id,
     worker_checkpoint_transaction_id,
     worker_launch_transaction_id,
@@ -1164,6 +1166,12 @@ class JournalCustodian:
             if type(intent.record.data) is not IntentRequest:
                 raise ServiceFault("journal_unavailable")
             self._checkpoint_removal_parent(
+                ledger, record.data, record.producerServiceId, record.producerKeyId
+            )
+        if isinstance(record.data, WorkerCheckpointQuarantinedCapsule):
+            if type(intent.record.data) is not IntentRequest:
+                raise ServiceFault("journal_unavailable")
+            self._checkpoint_quarantine_parent(
                 ledger, record.data, record.producerServiceId, record.producerKeyId
             )
         if isinstance(intent.record.data, WorkerStopIntents):
@@ -2444,12 +2452,12 @@ class JournalCustodian:
                         raise ServiceFault("journal_identity_mismatch", 403)
                 elif entity.family == "worker_checkpoints":
                     # A continued job's checkpoint creation (W2) is a typed
-                    # session change; every other use is the removal intent.
+                    # session change; every other use is a removal or quarantine.
                     if isinstance(intent, SessionChangeIntent):
                         continue
                     if not isinstance(intent, IntentRequest):
                         raise ServiceFault("journal_invalid_request", 400)
-                    self._require_checkpoint_removal_intent(request, intent)
+                    self._require_checkpoint_retention_intent(request, intent)
                 elif entity.family == "retention_records":
                     if not isinstance(intent, (FirstRetentionBoundIntent, RecordRemovalIntent)):
                         raise ServiceFault("journal_invalid_request", 400)
@@ -2593,6 +2601,10 @@ class JournalCustodian:
                 if type(planned_commit) is not IntentRequest:
                     raise ServiceFault("journal_conflict", 409)
                 self._checkpoint_removal_parent(ledger, capsule, source.serviceId, source.keyId)
+            if isinstance(capsule, WorkerCheckpointQuarantinedCapsule):
+                if type(planned_commit) is not IntentRequest:
+                    raise ServiceFault("journal_conflict", 409)
+                self._checkpoint_quarantine_parent(ledger, capsule, source.serviceId, source.keyId)
             if isinstance(planned_commit, WorkerStopIntents):
                 if (
                     not isinstance(capsule, WorkerStoppedCapsules)
@@ -2762,20 +2774,26 @@ class JournalCustodian:
                 raise ServiceFault("journal_conflict", 409)
 
     @staticmethod
-    def _require_checkpoint_removal_intent(request: RpcRequest, intent: IntentRequest) -> None:
-        """Admit a generic checkpoint-family intent only as its one removal observation.
+    def _require_checkpoint_retention_intent(request: RpcRequest, intent: IntentRequest) -> None:
+        """Admit a generic checkpoint-family intent only as its removal or quarantine.
 
-        Checkpoint creation uses its own typed intent. The only generic intent on
-        this family is the agent's single deletion-scoped removal transaction for
-        one checkpoint; any other shape is rejected before anything is appended.
-        The creation parent and producer are checked when the removal commits.
+        Checkpoint creation uses its own typed intent. The only generic intents on
+        this family are the agent's single deletion-scoped removal and quarantine
+        transactions for one checkpoint; any other shape is rejected before anything
+        is appended. The creation and producer are checked when either one commits.
         """
         if (
             request.authorityRef.kind != "agent"
             or intent.scopes != ["deletion"]
             or len(intent.entities) != 1
             or intent.transactionId
-            != worker_checkpoint_removal_transaction_id(request.authorityRef, intent.entities[0].id)
+            not in {
+                identity(request.authorityRef, intent.entities[0].id)
+                for identity in (
+                    worker_checkpoint_removal_transaction_id,
+                    worker_checkpoint_quarantine_transaction_id,
+                )
+            }
         ):
             raise ServiceFault("journal_invalid_request", 400)
 
@@ -2847,6 +2865,34 @@ class JournalCustodian:
             or (consumption.record.producerServiceId, consumption.record.producerKeyId)
             != (service_id, key_id)
             or not removal.matches_consumption(plan.continuation)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _checkpoint_quarantine_parent(
+        ledger: _Ledger,
+        quarantine: WorkerCheckpointQuarantinedCapsule,
+        service_id: str | None,
+        key_id: str | None,
+    ) -> None:
+        """Require the one committed creation from the same producer before its quarantine.
+
+        A continuation or a state removal may commit before or after it: the
+        quarantine only denies, so neither order can give the state authority.
+        """
+        creations = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and checkpoint_creation_id(t.terminal.signed.record.data) == quarantine.checkpointId
+        ]
+        if len(creations) != 1:
+            raise ServiceFault("journal_conflict", 409)
+        record = creations[0].record
+        if (
+            creations[0].recordHash != quarantine.creationRecordHash
+            or not quarantine.matches_creation(record.authorityRef, record.data)
+            or (record.producerServiceId, record.producerKeyId) != (service_id, key_id)
         ):
             raise ServiceFault("journal_conflict", 409)
 

@@ -40,6 +40,7 @@ WorkerSessionMode = Literal[
     "continuation_chain",
     "continuation_again",
     "continuation_removal",
+    "continuation_quarantine",
     "continuation_custody_outage",
     "continuation_before_terminal",
     "continuation_concurrent",

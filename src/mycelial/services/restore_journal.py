@@ -78,6 +78,7 @@ from mycelial.services.recovery_journal import (
     WorkerCheckpointCreatedCapsule,
     WorkerCheckpointIntent,
     WorkerCheckpointPlan,
+    WorkerCheckpointQuarantinedCapsule,
     WorkerCheckpointStateRemovedCapsule,
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
@@ -126,6 +127,7 @@ from mycelial.services.recovery_journal import (
     validate_worker_session_parent,
     validate_worker_stop_parent,
     verify,
+    worker_checkpoint_quarantine_transaction_id,
     worker_checkpoint_removal_transaction_id,
 )
 from mycelial.services.settings import ServiceFault
@@ -405,6 +407,35 @@ def _checkpoint_removal_parent(
             or not removal.matches_consumption(data.plan.continuation)
         ):
             raise ServiceFault("restore_journal_unavailable")
+
+
+def _checkpoint_quarantine_parent(
+    authority: AuthorityRef,
+    intent: SignedRecord,
+    record: JournalRecord,
+    creations: dict[str, list[SignedRecord]],
+) -> None:
+    """Join a quarantine to the one earlier committed creation it names (ticket 61)."""
+    quarantine = record.data
+    if (
+        not isinstance(quarantine, WorkerCheckpointQuarantinedCapsule)
+        or type(intent.record.data) is not IntentRequest
+        or record.transactionId
+        != worker_checkpoint_quarantine_transaction_id(authority, quarantine.checkpointId)
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    matching = creations.get(quarantine.checkpointId, [])
+    if len(matching) != 1:
+        raise ServiceFault("restore_journal_unavailable")
+    creation = matching[0].record
+    if (
+        matching[0].recordHash != quarantine.creationRecordHash
+        or creation.authorityRef != authority
+        or not quarantine.matches_creation(authority, creation.data)
+        or (creation.producerServiceId, creation.producerKeyId)
+        != (record.producerServiceId, record.producerKeyId)
+    ):
+        raise ServiceFault("restore_journal_unavailable")
 
 
 def _continued_checkpoint(record: JournalRecord, removed: set[str]) -> str | None:
@@ -1038,6 +1069,8 @@ def _read(
                             authority, intent, record, creations, consumptions
                         )
                         removed.add(record.data.checkpointId)
+                    if isinstance(record.data, WorkerCheckpointQuarantinedCapsule):
+                        _checkpoint_quarantine_parent(authority, intent, record, creations)
                     continued = _continued_checkpoint(record, removed)
                     if continued is not None:
                         consumptions.setdefault(continued, []).append(signed)

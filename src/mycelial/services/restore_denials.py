@@ -232,6 +232,7 @@ def _report(connection: Connection, restore: str) -> dict[str, Any]:
         "appliedDeletionRemovals": counts.get("content_local_removed", 0),
         "appliedOriginalFloors": counts.get("original_retention_floor", 0),
         "appliedCheckpointRemovals": counts.get("worker_checkpoint_state_removed", 0),
+        "appliedCheckpointQuarantines": counts.get("worker_checkpoint_quarantined", 0),
         "expiredApprovals": expired_approvals,
         "expiredAllocations": expired_allocations,
         "revokedSessions": sessions,
