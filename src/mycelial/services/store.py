@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 CONTROL_LIMIT = 124 * 1048576
 PAYLOAD_LIMIT = 256 * 1048576
 ORDINARY_PAYLOAD_LIMIT = 252 * 1048576
+PUBLISHER_CONTROL_LIMIT = 4 * 1048576
 
 # Startup least-privilege probe for the ticket 48 delivery evidence tables
 # (delivery matrix decision 22, Standards/Spec review S-5). It is true only
@@ -191,7 +192,7 @@ def charge_publisher(
             principal_id,
             control,
             payload,
-            (4194304, 16777216),
+            (PUBLISHER_CONTROL_LIMIT, 16777216),
             safety=safety,
         )
     connection.execute(
@@ -205,10 +206,15 @@ def charge_publisher(
         text(
             "UPDATE control.publication_usage SET control_bytes=control_bytes+:control,"
             "payload_bytes=payload_bytes+:payload WHERE principal_id=:principal "
-            "AND control_bytes+:control BETWEEN 0 AND 4194304 "
+            "AND control_bytes+:control BETWEEN 0 AND :limit "
             "AND payload_bytes+:payload BETWEEN 0 AND 16777216 RETURNING principal_id"
         ),
-        {"principal": principal_id, "control": control, "payload": payload},
+        {
+            "principal": principal_id,
+            "control": control,
+            "payload": payload,
+            "limit": PUBLISHER_CONTROL_LIMIT,
+        },
     ).scalar_one_or_none()
     if accepted is None:
         raise ServiceFault("rate_limited", 429)

@@ -251,6 +251,35 @@ def test_event_ingest_publishes_before_wake_and_survives_source_loss() -> None:
         assert restored["checkpoint"]["coverageScopes"] == []
 
 
+def test_refused_event_leaves_other_work_available() -> None:
+    with _delivery_harness("delivery_ingest_refused") as h:
+        source, _ = _subscribed_source(h)
+        receipt = _receive(h, source)
+        _, _, _, held = _inbox(h, receipt)
+
+        def fill(count: int) -> None:
+            with h.operator.begin() as connection:
+                connection.execute(
+                    text("UPDATE control.delivery_publishers SET inbox=:n WHERE principal_id=:id"),
+                    {"n": count, "id": h.principal},
+                )
+
+        fill(1000)
+        event = {
+            "sourceId": source,
+            "eventId": "private-event-" + uuid4().hex,
+            "typeRef": EVENT_TYPE,
+            "payload": 1,
+        }
+        refused = h.call({"operation": "receive_event", "event": event})
+        assert refused == {"error": "rate_limited", "status": 429}
+        # The refused event is not sent again. Its queue is still full, but
+        # processing can release a slot, and then a different event is admitted.
+        assert h.call({"operation": "ingest_event"}) == {"processed": True}
+        fill(held - 1)
+        _receive(h, source)
+
+
 def test_custody_outage_refuses_ingest_and_keeps_the_event_pending() -> None:
     with _delivery_harness("delivery_ingest_outage") as h:
         source, _ = _subscribed_source(h)

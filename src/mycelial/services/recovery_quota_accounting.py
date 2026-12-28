@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from mycelial.services.store import ControlStore
 
 QUOTA_CAPTURE = "mycelial_quota_capture"
+QUOTA_CUSTODY_SECONDS = 1.5
 QuotaKind = Literal["storage", "publisher"]
 
 
@@ -104,7 +105,15 @@ def _read(connection: Connection, kind: QuotaKind, subject: UUID) -> QuotaAccoun
 
 
 class QuotaCaptureTransaction:
-    """Reserve before modifying quota and persist the net effect before SQL commit."""
+    """Reserve quota changes in custody and persist the net effect before SQL commit.
+
+    Custody allows one pending quota owner, and a SQL rollback doesn't close its
+    reservation. So an ordinary change is checked at its first charge, but it is
+    reserved in ``save``, after every check of the owning operation. An operation that
+    is refused then leaves nothing in custody. Two changes are reserved at once:
+    a mandatory one, and one in a savepoint, whose owner continues without it when
+    custody is unavailable. Nothing commits before its reservation in any case.
+    """
 
     def __init__(self, capture: AccountingCapture) -> None:
         """Bind this collector to one connection transaction and source."""
@@ -147,7 +156,7 @@ class QuotaCaptureTransaction:
     def custody_deadline(self) -> float:
         """Bound combined reservation I/O while the owner holds its SQL lock."""
         if self._deadline is None:
-            self._deadline = time.monotonic() + 1.5
+            self._deadline = time.monotonic() + QUOTA_CUSTODY_SECONDS
         return self._deadline
 
     def storage_change_id(self) -> UUID | None:
@@ -192,6 +201,12 @@ class QuotaCaptureTransaction:
         if previous is not None:
             # A mandatory stop can proceed during a gap. Ordinary work within
             # that SQL transaction still requires authoritative accounting.
+            if previous.intent is not None:
+                if not safety and connection.in_nested_transaction():
+                    self._changes[(kind, subject)] = self.capture.reserve(
+                        connection, previous, self.custody_deadline()
+                    )
+                return
             if not safety and previous.receipt is None:
                 raise ServiceFault("journal_capture_pending")
             if not safety and previous.mandatory:
@@ -216,7 +231,14 @@ class QuotaCaptureTransaction:
             and 0 <= before.payloadBytes + payload <= payload_bytes
         ):
             raise ServiceFault("rate_limited", 429)
-        self._reserve(connection, kind, subject, before, mandatory=safety)
+        self._reserve(
+            connection,
+            kind,
+            subject,
+            before,
+            mandatory=safety,
+            defer=not safety and not connection.in_nested_transaction(),
+        )
 
     def _reserve(
         self,
@@ -226,6 +248,7 @@ class QuotaCaptureTransaction:
         before: QuotaAccountingState,
         *,
         mandatory: bool,
+        defer: bool = False,
     ) -> None:
         owner = self._owner
         if owner is None:
@@ -240,6 +263,7 @@ class QuotaCaptureTransaction:
             request_sha256=owner.request_digest,
             owner_operation=owner.operation,
             release=self._release,
+            defer=defer,
         )
         if prepared is not None:
             self._changes[(kind, subject)] = prepared
@@ -253,11 +277,13 @@ class QuotaCaptureTransaction:
             ((kind, subject), prepared)
             for (kind, subject), prepared in self._changes.items()
             if prepared.receipt is not None
+            or prepared.intent is not None
             or _read(connection, kind, subject) != prepared.plan.before
         ]
         # The one storage record accounts for both payload/record charges and
-        # the cost of retaining the batch's accounting relays.
-        prepaid = len([prepared for _, prepared in changed if prepared.receipt]) * RELAY_BYTES
+        # the cost of retaining the batch's accounting relays. A deferred change
+        # gets its receipt below, or the transaction is refused.
+        prepaid = len([item for _, item in changed if item.receipt or item.intent]) * RELAY_BYTES
         storage_key: tuple[QuotaKind, UUID] = ("storage", self.instance)
         storage = self._changes.get(storage_key)
         if prepaid and storage is None:
@@ -273,7 +299,7 @@ class QuotaCaptureTransaction:
             storage = self._changes.get(storage_key)
         if prepaid and storage is not None and not any(key == storage_key for key, _ in changed):
             changed.append((storage_key, storage))
-            if storage.receipt is not None:
+            if storage.receipt is not None or storage.intent is not None:
                 prepaid += RELAY_BYTES
         lost_capacity = False
         if prepaid:
@@ -290,6 +316,17 @@ class QuotaCaptureTransaction:
                 if self._release or self._has_fresh_charge:
                     raise
                 lost_capacity = True
+        # Reserve last: only the relay rows and the SQL commit can still fail.
+        deadline = time.monotonic() + QUOTA_CUSTODY_SECONDS
+        changed = [
+            (
+                key,
+                prepared
+                if prepared.intent is None
+                else self.capture.reserve(connection, prepared, deadline),
+            )
+            for key, prepared in changed
+        ]
         keys = []
         gap = False
         for (kind, subject), prepared in changed:
