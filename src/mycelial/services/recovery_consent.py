@@ -10,6 +10,7 @@ observation. It never relabels the observation as independently prior intent.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Never
 from uuid import UUID, uuid5
 
@@ -33,11 +34,15 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
 MAX_CONSENT_OPERATIONS = 4096
 CONSENT_RELAY_BYTES = 12288
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 384 KiB of superseded relays is held.
+MIN_RECLAIM_RELAYS = 32
 
 
 @dataclass(frozen=True)
@@ -328,6 +333,20 @@ class ConsentCapture:
             raise ServiceFault("journal_identity_mismatch", 403)
         return intent
 
+    @staticmethod
+    def _replaced(connection: Connection, capsule: ContentConsentCapsule) -> bool:
+        """Accept an absent grant only when a later published relay replaced it."""
+        return capsule.allowed and bool(
+            connection.execute(
+                text(
+                    "SELECT EXISTS(SELECT 1 FROM control.recovery_consent_outbox "
+                    "WHERE content_id=:id AND before_revision>:before "
+                    "AND terminal_receipt IS NOT NULL)"
+                ),
+                {"id": UUID(capsule.contentId), "before": capsule.beforeRevision},
+            ).scalar_one()
+        )
+
     def _publish(self, relay: _Relay, client: JournalClient, profile: _Profile) -> None:
         content, capsule = UUID(relay.capsule.contentId), relay.capsule
         if relay.intent is None:
@@ -379,6 +398,8 @@ class ConsentCapture:
                 },
             )
             current = _relay(connection, content, capsule.beforeRevision)
+            if current is None and self._replaced(connection, capsule):
+                return  # Another publisher finished it, and then a reclaim deleted it.
             if current is None or current.terminal != terminal:
                 raise ServiceFault("journal_capture_pending")
             _verify(profile, current, terminal=True)
@@ -489,3 +510,64 @@ class ConsentCapture:
                     relay = _relay(connection, content, revision)
                 if relay is not None:
                     self._publish(relay, client, profile)
+
+
+class ConsentRelays:
+    """Offer superseded consent grants to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "consent"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published grants that a later published change replaced.
+
+        A withdrawal always stays, and so does the latest relay of each content.
+        ``after`` is a position in a fixed order. A page below
+        ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if (
+            self._store.settings.kind != "agent"
+            or self._store.settings.recovery_journal_profile is None
+        ):
+            return RelayPage(Path(), (), None)
+        rows = connection.execute(
+            text("""
+                SELECT c.content_id,c.before_revision
+                FROM control.recovery_consent_outbox c
+                    JOIN control.origin_contents o ON o.artifact_id=c.content_id
+                WHERE c.terminal_receipt IS NOT NULL AND NOT c.local_gap
+                    AND c.capsule->'allowed'='true'::jsonb AND o.revision>c.after_revision
+                    AND EXISTS(SELECT FROM control.recovery_consent_outbox n
+                        WHERE n.content_id=c.content_id AND n.before_revision>c.before_revision
+                            AND n.terminal_receipt IS NOT NULL)
+                    AND NOT EXISTS(SELECT FROM control.recovery_consent_outbox p
+                        WHERE p.content_id=c.content_id AND p.before_revision<c.before_revision
+                            AND p.terminal_receipt IS NULL)
+                ORDER BY c.content_id,c.before_revision OFFSET :after LIMIT :limit
+            """),
+            {"after": after, "limit": limit},
+        ).all()
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(Path(), (), None)
+        profile = _profile(self._store, connection)
+        candidates = []
+        for place, row in enumerate(rows, start=after + 1):
+            relay = _relay(connection, row.content_id, row.before_revision)
+            if relay is None or relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            _verify(profile, relay, terminal=True)
+            candidates.append(
+                RelayCandidate(
+                    relay.transaction_id,
+                    place,
+                    relay.terminal.transactionId,
+                    relay.terminal,
+                    CONSENT_RELAY_BYTES,
+                )
+            )
+        return RelayPage(
+            profile.path, tuple(candidates), after + limit if len(rows) == limit else None
+        )

@@ -196,6 +196,7 @@ def test_every_kind_is_refused_until_its_family_lands(source: Source) -> None:
                 "allocation_observation",
                 "action_observation",
                 "action_claim",
+                "consent",
             }
             reason = "premature_relay_reclaim" if landed else "relay_kind_not_reclaimable"
             _refused(connection, RECLAIM, values, reason)
