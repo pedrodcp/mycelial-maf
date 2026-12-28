@@ -62,6 +62,8 @@ MAX_BATCH_RELAYS = 64
 MAX_BATCH_PUBLISHERS = 8
 MAX_BATCHES = 16
 CUSTODY_SECONDS = 5.0
+# Old storage can wait. A scan of all the families each second slows the requests.
+RECLAIM_POLL_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
