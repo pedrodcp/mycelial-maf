@@ -21,6 +21,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
+from mycelial.services.recovery_accounting_change_types import QuotaAccountingState
 from mycelial.services.recovery_allocation_limit_history import (
     latest_limit_state,
     require_no_pending_limits,
@@ -2161,6 +2162,34 @@ class JournalCustodian:
         ):
             raise ServiceFault("journal_conflict", 409)
 
+    def _open_quota(self, source: SourceRegistration, ledger: _Ledger) -> TransactionState:
+        """Return only the requesting producer's own oldest open quota reservation."""
+        for transaction_id, (service, key, _) in ledger.pending_quota.items():
+            if (service, key) != (source.serviceId, source.keyId):
+                continue
+            transaction = ledger.transactions[transaction_id]
+            self._owner(transaction, source)
+            receipt, data = transaction.intent.receipt, transaction.intent.signed.record.data
+            if receipt is None or not isinstance(data, AccountingChangeIntent):
+                raise ServiceFault("journal_unavailable")
+            return TransactionState(
+                state="pending",
+                intentReceipt=receipt,
+                terminalReceipt=None,
+                accountingPlan=data.plan,
+            )
+        raise ServiceFault("journal_not_found", 404)
+
+    @staticmethod
+    def _closed_quota(transaction: _Transaction) -> bool:
+        """Find a quota reservation that its source closed without a SQL change."""
+        data = transaction.terminal.signed.record.data if transaction.terminal else None
+        return (
+            isinstance(data, AccountingChangeCapsule)
+            and isinstance(data.after, QuotaAccountingState)
+            and data.after.closed
+        )
+
     @staticmethod
     def _owner(transaction: _Transaction, source: SourceRegistration) -> None:
         record = transaction.intent.signed.record
@@ -2401,6 +2430,8 @@ class JournalCustodian:
             )
         if source.role != "producer":
             raise ServiceFault("journal_forbidden", 403)
+        if request.operation == "open_quota":
+            return self._open_quota(source, ledger)
         if request.operation == "reserve":
             intent = request.intent
             if intent is None:
@@ -2487,6 +2518,9 @@ class JournalCustodian:
                     raise ServiceFault("journal_conflict", 409)
                 if existing.intent.receipt is None:
                     raise ServiceFault("journal_unavailable")
+                if self._closed_quota(existing):
+                    # The source must not commit SQL under a closed reservation.
+                    raise ServiceFault("journal_conflict", 409)
                 return existing.intent.receipt
             if isinstance(intent, AccountingChangeIntent) and intent.plan.family in {
                 "storage_usage",

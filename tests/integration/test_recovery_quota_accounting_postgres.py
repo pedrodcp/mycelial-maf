@@ -233,12 +233,6 @@ def test_enrollment_rollback_reuses_signed_quota_intents_with_a_fresh_proof() ->
             "principalId": principal,
             "apiBaseUri": "https://private-rollback-publisher.example.test/",
         }
-        contender = request | {
-            "commandId": str(uuid4()),
-            "agentId": fixture.second_agent_id,
-            "principalId": fixture.second_principal_id,
-            "apiBaseUri": "https://private-rollback-contender.example.test/",
-        }
         container = start_service(
             fixture,
             settings,
@@ -281,20 +275,12 @@ def test_enrollment_rollback_reuses_signed_quota_intents_with_a_fresh_proof() ->
                 )
 
                 start_service(fixture, settings, image, accounting_journal=journal)
-                denied = fixture.agent_request(
-                    http, settings, "POST", "enrollment", contender, second=True
-                )
-                assert denied.status_code == 503, denied.text
-                still_pending, contender_replay_bytes = _quota_snapshot(engine, principal)
-                assert still_pending == baseline
-                assert contender_replay_bytes > crash_replay_bytes
-
                 # The fixture obtains a new DPoP proof for both this retry and the exact replay.
                 acknowledged = fixture.agent_request(http, settings, "POST", "enrollment", request)
                 assert acknowledged.status_code == 202, acknowledged.text
                 assert acknowledged.json()["state"] == "requested"
                 committed, retry_replay_bytes = _quota_snapshot(engine, principal)
-                assert retry_replay_bytes > contender_replay_bytes
+                assert retry_replay_bytes > crash_replay_bytes
                 assert (
                     committed["memberships"]
                     == committed["commands"]
@@ -349,6 +335,97 @@ def test_enrollment_rollback_reuses_signed_quota_intents_with_a_fresh_proof() ->
             assert after["controlReleased"] == after["payloadReleased"] == 0
         assert "private-rollback-" not in json.dumps(complete)
         assert complete["checkpoint"]["coverageScopes"] == []
+    finally:
+        fixture.close()
+        if journal is not None:
+            journal.close()
+
+
+def test_next_change_closes_an_interrupted_reservation_and_the_retry_charges_once() -> None:
+    fixture = NetworkFixture.start()
+    assert isinstance(fixture, NetworkFixture)
+    journal = None
+    try:
+        settings = fixture.provision_network()
+        journal = RecoveryJournalFixture.start(
+            authority_id=settings.instance_id,
+            authority_kind="network",
+            total_bytes=67_108_864,
+        )
+        _start_accounting_custodian(journal)
+        image = os.environ["MYCELIAL_SERVICE_IMAGE"]
+        command = uuid4()
+        principal = fixture.agent_principal_id
+        request = {
+            "commandId": str(command),
+            "networkId": settings.network_id,
+            "agentId": fixture.agent_id,
+            "principalId": principal,
+            "apiBaseUri": "https://private-interrupted.example.test/",
+        }
+        contender = request | {
+            "commandId": str(uuid4()),
+            "agentId": fixture.second_agent_id,
+            "principalId": fixture.second_principal_id,
+            "apiBaseUri": "https://private-contender.example.test/",
+        }
+        container = start_service(
+            fixture,
+            settings,
+            image,
+            accounting_journal=journal,
+            interrupt_quota_before_commit=command,
+        )
+        engine = create_pool(settings.database, 1, control=False)
+        try:
+            baseline, _ = _quota_snapshot(engine, principal)
+            with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=15) as http:
+                with pytest.raises(httpx2.TransportError):
+                    fixture.agent_request(http, settings, "POST", "enrollment", request)
+                wait_for_quota_rollback(fixture, container)
+                assert _quota_snapshot(engine, principal)[0] == baseline
+                initial = read_restore_prefix(journal)["records"]
+                assert [item["record"]["phase"] for item in initial[1:]] == ["intent"] * 2
+
+                start_service(fixture, settings, image, accounting_journal=journal)
+                accepted = fixture.agent_request(
+                    http, settings, "POST", "enrollment", contender, second=True
+                )
+                assert accepted.status_code == 202, accepted.text
+                other, _ = _quota_snapshot(engine, principal)
+                # The closed reservation adds no relay and no charge of its publisher.
+                assert (other["memberships"], other["relays"], other["publishers"]) == (1, 2, 1)
+                one_charge = other["durable_control_bytes"] - baseline["durable_control_bytes"]
+
+                acknowledged = fixture.agent_request(http, settings, "POST", "enrollment", request)
+                assert acknowledged.status_code == 202, acknowledged.text
+                committed, _ = _quota_snapshot(engine, principal)
+                assert committed["relays"] == committed["published_relays"] == 4
+                charged = committed["durable_control_bytes"] - other["durable_control_bytes"]
+                # The two requests differ only in the length of their text.
+                assert abs(charged - one_charge) < 1024
+                replay = fixture.agent_request(http, settings, "POST", "enrollment", request)
+                assert replay.status_code == 202 and replay.json() == acknowledged.json()
+                assert _quota_snapshot(engine, principal)[0] == committed
+        finally:
+            engine.dispose()
+
+        records = read_restore_prefix(journal)["records"]
+        assert records[: len(initial)] == initial
+        interrupted = {item["record"]["transactionId"] for item in initial[1:]}
+        terminals = {
+            item["record"]["transactionId"]: item["record"]["data"]
+            for item in records
+            if item["record"]["phase"] == "commit"
+        }
+        # Two closed reservations, then two changes for each accepted request.
+        assert len(terminals) == 6 and interrupted < set(terminals)
+        owner = initial[1]["record"]["data"]["plan"]["ownerOperationId"]
+        for transaction, data in terminals.items():
+            before, after = data["plan"]["before"], data["after"]
+            unchanged = all(before[key] == after[key] for key in ("controlBytes", "payloadBytes"))
+            assert unchanged == (transaction in interrupted)
+        assert [data["plan"]["ownerOperationId"] for data in terminals.values()].count(owner) == 4
     finally:
         fixture.close()
         if journal is not None:
@@ -733,9 +810,18 @@ def test_policy_check_rollback_preserves_decision_invocation(tmp_path: Path) -> 
             assert [row["record"]["phase"] for row in pending[8:]] == ["intent", "commit", "intent"]
             assert loss == {"interruptedBeforeCommit": pending[-1]["record"]["transactionId"]}
             assert evaluate(lost_deadline) == {"effect": "deny"}
-            assert evaluate(lost_deadline + timedelta(seconds=1)) == {"effect": "deny"}
             assert quota_and_jobs() == (baseline + 5 * charge, 5, 5)
             assert read_record_page(journal, after_sequence=1, limit=64)["records"] == pending
+            # A new decision runs both checks. It first closes the lost reservation.
+            assert evaluate(lost_deadline + timedelta(seconds=1)) == {"effect": "allow"}
+            assert quota_and_jobs() == (baseline + 7 * charge, 7, 7)
+            final = read_record_page(journal, after_sequence=1, limit=64)["records"]
+            assert final[: len(pending)] == pending
+            closing, *fresh = final[len(pending) :]
+            assert closing["record"]["transactionId"] == pending[-1]["record"]["transactionId"]
+            data = closing["record"]["data"]
+            assert data["after"]["controlBytes"] == data["plan"]["before"]["controlBytes"]
+            assert [row["record"]["phase"] for row in fresh] == ["intent", "commit"] * 2
     finally:
         if operator is not None:
             operator.dispose()

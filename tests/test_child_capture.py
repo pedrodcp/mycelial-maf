@@ -777,6 +777,7 @@ def test_only_a_mandatory_charge_finishes_the_quota_change_before_it(
 ) -> None:
     """Ticket 64: a mandatory charge that meets a committed change leaves no gap."""
     calls: list[str] = []
+    closing: list[bool] = []
     completed: list[tuple[str, str]] = []
 
     class Client:
@@ -790,12 +791,6 @@ def test_only_a_mandatory_charge_finishes_the_quota_change_before_it(
 
         def __exit__(self, *_: object) -> None:
             return None
-
-        def reserve_accounting_change(self, intent: str) -> str:
-            calls.append(intent)
-            if not completed:
-                raise ServiceFault(code)
-            return "receipt"
 
         def commit_intent(self, intent: str, capsule: str) -> None:
             completed.append((intent, capsule))
@@ -812,16 +807,35 @@ def test_only_a_mandatory_charge_finishes_the_quota_change_before_it(
     monkeypatch.setattr(recovery_accounting_changes, "JournalClient", Client)
     # A stop command may hold the only control connection, so no pool is available here.
     capture = AccountingCapture(cast(Any, SimpleNamespace()))
-    profile, intent = cast(Any, SimpleNamespace(path="profile")), cast(Any, "intent")
+    profile, intent = (
+        cast(Any, SimpleNamespace(path="profile")),
+        cast(Any, SimpleNamespace(plan=SimpleNamespace(family="storage_usage"))),
+    )
     relay = SimpleNamespace(intent="earlier", capsule="capsule", terminal=None)
     monkeypatch.setattr(capture, "_load_exact", lambda _, key: {earlier: (profile, relay)}[key])
+
+    def reserve(_: object, selected: str, __: float) -> tuple[str, str]:
+        calls.append(selected)
+        if not completed:
+            raise ServiceFault(code)
+        return "plan", "receipt"
+
+    monkeypatch.setattr(capture, "_reserve_attempt", reserve)
+
+    def refuse_to_close(*_: object) -> bool:
+        closing.append(True)
+        return False
+
+    # Custody has no open reservation of an interrupted change.
+    monkeypatch.setattr(capture, "_close_interrupted", refuse_to_close)
     connection = cast(Connection, Rows())
     if attempts == 2:
         receipt: object = capture._reserve(connection, profile, intent, 5.0, mandatory=mandatory)
-        assert receipt == "receipt"
+        assert receipt == ("plan", "receipt")
         assert completed == [("earlier", "capsule")]
     else:
         with pytest.raises(ServiceFault, match=f"^{code}$"):
             capture._reserve(connection, profile, intent, 5.0, mandatory=mandatory)
         assert not completed
-    assert calls == ["intent"] * attempts
+    assert calls == [intent] * attempts
+    assert bool(closing) == (not mandatory)

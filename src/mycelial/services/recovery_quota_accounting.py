@@ -18,12 +18,29 @@ if TYPE_CHECKING:
 
 QUOTA_CAPTURE = "mycelial_quota_capture"
 QUOTA_CUSTODY_SECONDS = 1.5
+MAX_QUOTA_ATTEMPTS = 16
 QuotaKind = Literal["storage", "publisher"]
 
 
 def quota_change_id(owner: UUID, instance: UUID, kind: QuotaKind, subject: UUID) -> UUID:
     """Return the original charge identity for one authenticated owner and quota subject."""
     return uuid5(owner, f"mycelial:quota:v1:{instance}:{kind}:{subject}")
+
+
+def quota_attempts(change: UUID) -> list[UUID]:
+    """Return the identities that one charge can use, in the order of their use.
+
+    Another change can close a reservation that has no SQL change (ticket 66). The
+    exact retry then reserves again with the next identity. At most one of these
+    identities has a relay in SQL, and callers always name the first one.
+    """
+    return [
+        change,
+        *(
+            uuid5(change, f"mycelial:quota-attempt:v1:{number}")
+            for number in range(2, MAX_QUOTA_ATTEMPTS + 1)
+        ),
+    ]
 
 
 @dataclass(frozen=True)
@@ -122,6 +139,7 @@ class QuotaCaptureTransaction:
         self._active: bool | None = None
         self._owner: QuotaOwner | None = None
         self._changes: dict[tuple[QuotaKind, UUID], PreparedAccounting] = {}
+        self._savepoint: set[tuple[QuotaKind, UUID]] = set()
         self._publication: dict[UUID, None] = {}
         self._deadline: float | None = None
         self._has_fresh_charge = False
@@ -161,8 +179,9 @@ class QuotaCaptureTransaction:
 
     def storage_change_id(self) -> UUID | None:
         """Identify the exact storage charge reserved by this owning transaction."""
-        change = self._changes.get(("storage", self.instance))
-        return UUID(change.plan.changeId) if change is not None else None
+        if self._owner is None or ("storage", self.instance) not in self._changes:
+            return None
+        return quota_change_id(self._owner.operation, self.instance, "storage", self.instance)
 
     def prepare(
         self,
@@ -206,6 +225,7 @@ class QuotaCaptureTransaction:
                     self._changes[(kind, subject)] = self.capture.reserve(
                         connection, previous, self.custody_deadline()
                     )
+                    self._savepoint.add((kind, subject))
                 return
             if not safety and previous.receipt is None:
                 raise ServiceFault("journal_capture_pending")
@@ -267,6 +287,8 @@ class QuotaCaptureTransaction:
         )
         if prepared is not None:
             self._changes[(kind, subject)] = prepared
+            if prepared.receipt is not None and connection.in_nested_transaction():
+                self._savepoint.add((kind, subject))
 
     def save(self, connection: Connection) -> tuple[list[UUID], bool]:
         """Write each immutable net effect, then return its publication obligations."""
@@ -318,6 +340,17 @@ class QuotaCaptureTransaction:
                 lost_capacity = True
         # Reserve last: only the relay rows and the SQL commit can still fail.
         deadline = time.monotonic() + QUOTA_CUSTODY_SECONDS
+        # A savepoint that was rolled back released the storage lock with it. Another
+        # change could then close its reservation, so check it again under the lock.
+        changed = [
+            (
+                key,
+                self.capture.confirm(prepared, deadline)
+                if key in self._savepoint and prepared.receipt is not None
+                else prepared,
+            )
+            for key, prepared in changed
+        ]
         changed = [
             (
                 key,
