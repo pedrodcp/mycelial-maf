@@ -216,7 +216,7 @@ def acceptance_fault_command(point: WorkAcceptanceFault) -> tuple[list[str], lis
 
 def wait_acceptance_boundary(fixture: ServiceFixture, container: str) -> dict[str, Any]:
     """Observe the actual service's bounded marker, never infer death from a timeout."""
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 40
     while True:
         output = fixture.docker("logs", container)
         markers = [

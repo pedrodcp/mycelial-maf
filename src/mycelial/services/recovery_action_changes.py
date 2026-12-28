@@ -39,7 +39,13 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE, bind_quota_owner
-from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate,
+    RelayKind,
+    RelayPage,
+    marker_subject,
+    retained_head,
+)
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -77,6 +83,18 @@ _SUPERSEDED = """
     AND NOT (c.family='work_attempts' AND EXISTS(SELECT FROM control.work_attempts o
         WHERE o.action_id=c.subject AND o.recovery_action_change_id=c.change_id))
 """
+# The only relay left of a closed item gets a marker.
+_CLOSED = """
+    (c.terminal_receipt IS NOT NULL AND control.action_item_closed(c.family,c.subject)
+    AND NOT (SELECT gap_overflow FROM control.recovery_action_change_health)
+    AND NOT EXISTS(SELECT FROM control.recovery_action_changes o
+        WHERE o.family=c.family AND o.subject=c.subject AND o.change_id<>c.change_id)
+    AND NOT EXISTS(SELECT FROM control.recovery_action_change_gaps g
+        WHERE g.family=c.family AND g.subject=c.subject)
+    AND NOT EXISTS(SELECT FROM control.recovery_relay_tombstones s
+        WHERE s.relay_kind='action_change'
+            AND s.subject=control.relay_marker_subject(c.family,c.subject)))
+"""
 
 
 @dataclass
@@ -94,6 +112,9 @@ class _Profile:
     digest: str
 
     def transaction(self, plan: ActionChangePlan) -> str:
+        return self.transaction_of(plan.changeId)
+
+    def transaction_of(self, change_id: str) -> str:
         profile = self.value
         return action_change_transaction_id(
             profile.authorityRef,
@@ -101,7 +122,7 @@ class _Profile:
             profile.epoch,
             profile.serviceId,
             profile.keyId,
-            plan.changeId,
+            change_id,
         )
 
 
@@ -124,6 +145,8 @@ class _Relay:
 
 class ActionChanges:
     """Publish action evidence without replaying business work."""
+
+    relay_kind: RelayKind = "action_change"
 
     def __init__(self, store: ControlStore) -> None:
         """Use the installed source's pools and settings for every change."""
@@ -365,6 +388,8 @@ class ActionChanges:
                 text("""
                 SELECT EXISTS(SELECT FROM control.recovery_action_changes WHERE change_id=:key)
                     OR EXISTS(SELECT FROM control.recovery_action_change_gaps WHERE change_id=:key)
+                    OR EXISTS(SELECT FROM control.recovery_relay_tombstones
+                        WHERE relay_kind='action_change' AND head_change_key=:key)
             """),
                 {"key": change_id},
             ).scalar_one()
@@ -448,7 +473,7 @@ class ActionChanges:
         )
         if row is None:
             if change_id is not None:
-                raise ServiceFault("journal_capture_pending")
+                self._require_marker(connection, family, subject, change_id, after_sha256)
             return
         if change_id is not None and row["change_id"] != change_id:
             raise ServiceFault("journal_capture_pending")
@@ -458,6 +483,38 @@ class ActionChanges:
         ):
             raise ServiceFault("journal_capture_pending")
         self._require_quota(connection, relay)
+
+    def _require_marker(
+        self,
+        connection: Connection,
+        family: ActionFamily,
+        subject: UUID,
+        change_id: UUID,
+        after_sha256: str | None,
+    ) -> None:
+        """Accept the signed marker of a closed item for the relay that its owner names.
+
+        The item was closed and its storage change was published before the relay
+        could go (ticket 62), so only the key and the state are compared.
+        """
+        profile = self._profile(connection)
+        marker = retained_head(
+            connection,
+            self.relay_kind,
+            marker_subject(family, subject),
+            profile.value,
+            lambda key: profile.transaction_of(str(key)),
+        )
+        facts = marker.facts if marker is not None else None
+        if (
+            marker is None
+            or facts is None
+            or marker.head_change_key != change_id
+            or marker.row_key != subject
+            or facts.get("family") != family
+            or (after_sha256 is not None and facts.get("afterSha256") != after_sha256)
+        ):
+            raise ServiceFault("journal_capture_pending")
 
     def _exact(self, connection: Connection, change_id: UUID) -> tuple[_Profile, _Relay] | None:
         values = {"key": change_id}
@@ -531,7 +588,16 @@ class ActionChanges:
         captured = self._exact(connection, change_id)
         if captured is None:
             if expected:
-                raise ServiceFault("journal_capture_pending")
+                owner = connection.execute(
+                    text("""
+                        SELECT facts->>'family',row_key FROM control.recovery_relay_tombstones
+                        WHERE relay_kind='action_change' AND head_change_key=:key
+                    """),
+                    {"key": change_id},
+                ).one_or_none()
+                if owner is None:
+                    raise ServiceFault("journal_capture_pending")
+                self._require_marker(connection, owner[0], owner[1], change_id, after_sha256)
             return
         _, relay = captured
         if relay.terminal is None or relay.capsule.afterSha256 != after_sha256:
@@ -551,10 +617,10 @@ class ActionRelays:
     def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
         """Return published relays that a later published relay replaced.
 
-        The latest relay of each owner stays, also after the owner ends, so
-        nothing seals. A relay that its owning row names stays, and so does each
-        broker action relay: its readers ask for a fixed key and refuse the
-        action when a relay exists without its marker. A page below
+        The latest relay of an owner stays until the owner is closed. Then a
+        marker replaces it. An older relay that its owning row names stays, and
+        so does each broker action relay: its readers ask for a fixed key and
+        refuse the action when a relay exists without its marker. A page below
         ``MIN_RECLAIM_RELAYS`` waits for more.
         """
         if not self._changes.active(connection):
@@ -564,9 +630,9 @@ class ActionRelays:
             connection.execute(
                 text(f"""
                     SELECT change_id,ordinal,family,subject,profile_sha256,capsule,
-                        intent_receipt,terminal_receipt
+                        intent_receipt,terminal_receipt,{_CLOSED} AS seals
                     FROM control.recovery_action_changes c
-                    WHERE c.ordinal>:after AND {_SUPERSEDED}
+                    WHERE c.ordinal>:after AND ({_SUPERSEDED} OR {_CLOSED})
                     ORDER BY c.ordinal LIMIT :limit
                 """),  # noqa: S608 -- fixed module predicate only.
                 {"after": after, "limit": limit},
@@ -588,6 +654,7 @@ class ActionRelays:
                     relay.intent.transactionId,
                     relay.terminal,
                     RELAY_BYTES,
+                    seals=row["seals"],
                 )
             )
         cursor = int(rows[-1]["ordinal"]) if len(rows) == limit else None

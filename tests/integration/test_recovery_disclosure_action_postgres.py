@@ -29,6 +29,7 @@ from tests.integration.test_disclosure_postgres import (
 )
 from tests.integration.test_goals_postgres import allocation_case as allocation_case
 from tests.integration.test_live_authority import environment as authority_environment
+from tests.integration.test_recovery_relay_reclaim_postgres import RECLAIM, SAVE, _refused
 from tools.recovery_action_publication_fixture import release_action_publication
 from tools.recovery_authority_fixture import AuthorityPublicationSlot
 from tools.recovery_capture_fixture import source_profile
@@ -236,8 +237,10 @@ def test_disclosure_send_needs_published_claim_and_never_replays_spent_transport
         captured_disclosure(e) as journal,
         source_profile(journal, e.settings, additional_files=source_files) as volume,
     ):
+        actions = []
         for hold in (True, False):
             action = str(uuid4())
+            actions.append(action)
             request = scope | {"actionId": action, "transferId": str(uuid4())}
             prepared = disclosure_as_source(journal, volume, request | {"operation": "prepare"})
             assert "error" not in prepared, prepared
@@ -269,6 +272,79 @@ def test_disclosure_send_needs_published_claim_and_never_replays_spent_transport
         assert phases.count("disclosure_send_prepared") == 2
         assert phases.count("disclosure_send_claimed") == 2
         assert phases.count("disclosure_send_observed") == 1
+        _reclaim_closed_disclosures(e, journal, volume, *actions)
+        # The markers still answer the exact retry, and nothing is sent again.
+        assert disclosure_as_source(journal, volume, dispatch) == retry
+
+
+def _reclaim_closed_disclosures(
+    e: DisclosureEnvironment,
+    journal: RecoveryJournalFixture,
+    volume: str,
+    uncertain: str,
+    settled: str,
+) -> None:
+    """Replace the relays of settled sends and claimed decisions with markers."""
+    operator = e.case[0].operator
+    with operator.begin() as connection:
+        decisions = [
+            row.disclosure_id
+            for row in connection.execute(
+                text(
+                    "SELECT disclosure_id FROM control.disclosure_decisions WHERE state='approved'"
+                )
+            )
+        ]
+    assert len(decisions) == 2
+    views = [e.sender.read(identifier) for identifier in decisions]
+    reclaim = {
+        "operation": "reclaim_actions",
+        "principalId": str(e.case[3].principal_id),
+        "captureAction": True,
+        "actionOnly": True,
+    }
+    # The first pass leaves one relay for each item, and the second one seals it.
+    for _ in range(2):
+        assert collection_call(journal, volume, reclaim) == {"reclaimed": True}
+    with operator.begin() as connection:
+        kept = connection.execute(
+            text("""
+                SELECT DISTINCT family,subject::text
+                FROM control.recovery_action_changes WHERE family LIKE 'disclosure%'
+            """)
+        ).all()
+        markers = connection.execute(
+            text("""
+                SELECT facts->>'family' AS family,row_key::text AS subject
+                FROM control.recovery_relay_tombstones WHERE relay_kind='action_change'
+            """)
+        ).all()
+        # The delete step itself keeps the relay of a send with an unknown result.
+        batch = {
+            "kind": "action_change",
+            "operation": uuid4(),
+            **connection.execute(
+                text("""
+                    SELECT array_agg(change_id) AS keys,
+                        array_agg(terminal_receipt->>'recordHash') AS hashes
+                    FROM (SELECT * FROM control.recovery_action_changes
+                        WHERE subject=CAST(:subject AS uuid) ORDER BY ordinal DESC LIMIT 1) c
+                """),
+                {"subject": uncertain},
+            )
+            .mappings()
+            .one(),
+        }
+        outer = connection.begin_nested()
+        connection.execute(SAVE, batch)
+        _refused(connection, RECLAIM, batch, "premature_relay_reclaim")
+        outer.rollback()
+    assert [tuple(row) for row in kept] == [("disclosure_sends", uncertain)]
+    assert {tuple(row) for row in markers} == {
+        ("disclosure_sends", settled),
+        *(("disclosure_decisions", str(identifier)) for identifier in decisions),
+    }
+    assert [e.sender.read(identifier) for identifier in decisions] == views
 
 
 def _request_with_pending_history(

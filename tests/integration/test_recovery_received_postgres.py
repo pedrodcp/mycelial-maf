@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg.sql
 import pytest
@@ -220,30 +220,48 @@ def test_received_relays_go_only_after_their_content_is_removed(
             ).one()
         return int(received), int(staging)
 
+    def peer_charge() -> tuple[int, int]:
+        """Return the sender's total, and the part that these two relays hold in it."""
+        with e.operator.begin() as connection:
+            total, held = connection.execute(
+                text("""
+                    SELECT (SELECT u.control_bytes FROM control.publication_usage u
+                            JOIN control.principals p USING(principal_id)
+                            WHERE p.agent_id=:agent),
+                        (SELECT coalesce(sum(c.control_bytes),0)
+                            FROM control.recovery_relay_charges c
+                            JOIN control.principals p ON p.principal_id=c.publisher_id
+                            WHERE p.agent_id=:agent
+                                AND c.relay_kind IN ('received_collection','file_staging'))
+                """),
+                {"agent": UUID(request["binding"]["senderAgentId"])},
+            ).one()
+        return int(total), int(held)
+
     with file_collection_volume(journal) as files:
         received = received_call(journal, e.container, files, request)
         assert received.get("readable") is True, received
         reclaim = {"operation": "reclaim_content"}
         assert received_call(journal, e.container, files, reclaim) == {"reclaimed": True}
         assert relays() == (1, 1)
+        # The sender caused both relays, so they count against its own limit.
+        total, held = peer_charge()
+        assert held == 65536 - 12288 + 24576
         due = datetime.fromisoformat(received["retention"]["deleteBy"])
         wait = (due - datetime.now(UTC)).total_seconds() + 1
         assert wait < 240
         time.sleep(max(0.0, wait))
-        # A poll deletes the expired content first. It then refuses to report success
-        # while the proof of any removal is open, also one of the running service. Only
-        # the separate publication closes that proof.
         polled = received_call(journal, e.container, files, {"operation": "poll"})
-        assert polled.get("error") in {None, "journal_capture_pending"}, polled
-        until = time.monotonic() + 30
-        while (
-            published := received_call(journal, e.container, files, {"operation": "publish"})
-        ) != {"pending": False}:
-            assert time.monotonic() < until, published
+        # The file is gone now. A poll reports 503 until its removal proof is published.
+        assert polled.get("status") in {None, 503}, polled
+        assert received_call(journal, e.container, files, {"operation": "publish"}) == {
+            "pending": False
+        }
         polled = received_call(journal, e.container, files, {"operation": "poll"})
         assert "error" not in polled, polled
         assert received_call(journal, e.container, files, reclaim) == {"reclaimed": True}
         assert relays() == (0, 0)
+        assert peer_charge() == (total - held, 0)
         assert "error" in received_call(journal, e.container, files, request)
         assert relays() == (0, 0)
         assert len(_records(e, "received_collection_planned")) == 1

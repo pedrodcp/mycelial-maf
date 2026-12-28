@@ -131,6 +131,15 @@ class _Refused(Exception):
     """Report a batch that broke a reclaim rule, never a custody or storage outage."""
 
 
+def marker_subject(family: str, subject: UUID) -> UUID:
+    """Name the marker of one family's subject, as ``control.relay_marker_subject`` does.
+
+    Families of one relay kind can share a subject, and a marker is unique by
+    kind and subject.
+    """
+    return UUID(hashlib.sha256(f"{family}/{subject}".encode()).hexdigest()[:32])
+
+
 def retained_head(
     connection: Connection,
     kind: RelayKind,

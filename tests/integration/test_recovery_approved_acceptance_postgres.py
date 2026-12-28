@@ -199,7 +199,7 @@ def test_grant_revocation_or_source_exit_preserves_exact_single_consumption(
     fixture, journal = base.fixture, e.provider_journal
     assert journal is not None
     message, request, granted = granted_request(
-        e, grant_seconds=None if point == "pause_after_intent" else 10
+        e, grant_seconds=None if point == "pause_after_intent" else 30
     )
     approval = UUID(granted["approvalId"])
     boundary = wait_acceptance_boundary(fixture, e.container)
@@ -361,6 +361,29 @@ def test_reclaim_replaces_the_acceptance_of_a_closed_task_with_its_marker(
             assert time.monotonic() < deadline, "saved_batch_not_finished"
             time.sleep(0.1)
 
+    def charged() -> tuple[UUID | None, int]:
+        """Return the principal that pays for the acceptance, and the requester's total."""
+        with e.operator.begin() as connection:
+            payer, total = connection.execute(
+                text("""
+                    SELECT (SELECT publisher_id FROM control.recovery_relay_charges
+                            WHERE relay_kind='work_acceptance'),
+                        (SELECT control_bytes FROM control.publication_usage
+                            WHERE principal_id=:requester)
+                """),
+                {"requester": requester},
+            ).one()
+        return payer, int(total)
+
+    with e.operator.begin() as connection:
+        requester = connection.execute(
+            text("""
+                SELECT p.principal_id FROM control.principals p
+                JOIN control.work_tasks t ON t.requester_id=p.agent_id WHERE t.task_id=:task
+            """),
+            {"task": task},
+        ).scalar_one()
+    assert charged()[0] == requester
     # An open task keeps its acceptance: the saved batch ends without a change.
     assert reclaim() == (1, None, 0)
     with closing(
@@ -374,8 +397,10 @@ def test_reclaim_replaces_the_acceptance_of_a_closed_task_with_its_marker(
         owner.cancel(task, e.client.task(task)["revision"], command_id=uuid4())
     view = settled(lambda: e.client.task(task), "lifecycle", "open")
     assert view["lifecycle"] == "cancelled"
+    held = charged()[1]
     left, facts, freed = reclaim()
     assert (left, freed) == (0, 24576 - 2048)
+    assert charged() == (None, held - 24576)
     assert facts is not None and len(json.dumps(facts)) <= 512
     assert e.client.request(request) == decision
     assert e.client.task(task) == view

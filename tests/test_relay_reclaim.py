@@ -97,6 +97,9 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         control_backup_v97,
         control_backup_v98,
         control_backup_v99,
+        control_backup_v100,
+        control_backup_v101,
+        control_backup_v102,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
@@ -117,6 +120,9 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0097_content_reclaim,
         v0098_finished_job_reclaim,
         v0099_acceptance_reclaim,
+        v0100_closed_item_markers,
+        v0101_session_markers,
+        v0102_goal_markers,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -125,6 +131,9 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0102_goal_markers", "0101_session_markers"),
+        ("0101_session_markers", "0100_closed_item_markers"),
+        ("0100_closed_item_markers", "0099_acceptance_reclaim"),
         ("0099_acceptance_reclaim", "0098_finished_job_reclaim"),
         ("0098_finished_job_reclaim", "0097_content_reclaim"),
         ("0097_content_reclaim", "0096_consent_reclaim"),
@@ -186,6 +195,12 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     assert control_backup_v98.SOURCE_COLUMNS == control_backup_v97.SOURCE_COLUMNS
     assert control_backup_v99.TABLES == control_backup_v98.TABLES
     assert control_backup_v99.SOURCE_COLUMNS == control_backup_v98.SOURCE_COLUMNS
+    assert control_backup_v100.TABLES == control_backup_v99.TABLES
+    assert control_backup_v100.SOURCE_COLUMNS == control_backup_v99.SOURCE_COLUMNS
+    assert control_backup_v101.TABLES == control_backup_v100.TABLES
+    assert control_backup_v101.SOURCE_COLUMNS == control_backup_v100.SOURCE_COLUMNS
+    assert control_backup_v102.TABLES == control_backup_v101.TABLES
+    assert control_backup_v102.SOURCE_COLUMNS == control_backup_v101.SOURCE_COLUMNS
     for migration in (
         v0082_relay_reclaim,
         v0083_delivery_reclaim,
@@ -203,6 +218,9 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0097_content_reclaim,
         v0098_finished_job_reclaim,
         v0099_acceptance_reclaim,
+        v0100_closed_item_markers,
+        v0101_session_markers,
+        v0102_goal_markers,
     ):
         with pytest.raises(RuntimeError):
             migration.downgrade()
@@ -416,7 +434,7 @@ def test_a_few_superseded_accounting_relays_wait(monkeypatch: pytest.MonkeyPatch
 
     def page(count: int) -> RelayPage:
         rows = [
-            {"change_id": uuid4(), "ordinal": index + 1, "family": "storage_usage"}
+            {"change_id": uuid4(), "ordinal": index + 1, "family": "storage_usage", "seals": False}
             for index in range(count)
         ]
         result = SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: rows))
@@ -486,6 +504,7 @@ def test_a_goal_relay_waits_for_its_earlier_relays() -> None:
             "family": "goals",
             "subject": subject,
             "earlier": index + offset,
+            "seals": False,
         }
         for index in range(20)
         for offset, subject in ((0, whole), (1, middle))

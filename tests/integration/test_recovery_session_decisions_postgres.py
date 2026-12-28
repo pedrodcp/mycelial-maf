@@ -25,10 +25,12 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import DBAPIError
 
 from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.database import create_pool
 from tests.integration.record_removal_fixtures import all_records
+from tests.integration.test_recovery_relay_reclaim_postgres import RECLAIM, SAVE, _refused
 from tests.test_decisions import installed
 from tools.recovery_capture_fixture import run_captured_source_sdk, source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
@@ -45,7 +47,7 @@ pytestmark = [
 
 _DECISION_SESSION_SDK = """
 import json,os,sys
-from datetime import datetime
+from datetime import datetime,timedelta
 from pathlib import Path
 from uuid import UUID,uuid4
 import rfc8785
@@ -110,8 +112,20 @@ try:
             JournalClient.reserve_session_change=unavailable_launch
         runtime=DecisionStore(policy,catalog,guard)
         deadline=datetime.fromisoformat(value['deadline'])
-        effects=[runtime.evaluate_policy('share.input',{'/data/classification':'internal'},
-            value['context'],deadline).effect for _ in range(value.get('repeat',1))]
+        effects=[]
+        for _ in range(value.get('repeat',1)):
+            effects.append(runtime.evaluate_policy('share.input',
+                {'/data/classification':'internal'},value['context'],deadline).effect)
+            if value.get('reclaim') and len(effects)==1:
+                # One marker alone frees less than the reclaim costs, so close a second job.
+                runtime.evaluate_policy('share.input',{'/data/classification':'internal'},
+                    value['context'],deadline-timedelta(seconds=1))
+                from mycelial.services import recovery_session_changes as sessions
+                from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+                sessions.MIN_RECLAIM_RELAYS=1
+                # The close goes first; the launch goes when its marker is there.
+                for _ in range(2):
+                    RelayReclaimer(store,[sessions.SessionRelays(store.session)]).reclaim_due()
         print(json.dumps({'effect':effects[0]} if 'repeat' not in value else {'effects':effects}))
 finally:
     pools.close()
@@ -333,3 +347,64 @@ def test_a_published_decision_close_is_reused_only_by_its_live_runtime(
             for item in all_records(journal)[len(published) :]
             if item["record"]["data"].get("plan", {}).get("operation", "").startswith("decision_")
         ] == []
+
+
+def test_one_marker_replaces_the_relays_of_a_finished_decision(tmp_path: Path) -> None:
+    """The marker still proves the close for a reuse, and an open slot keeps its relays."""
+    with captured_decisions(tmp_path, ("accounting", "session")) as decisions:
+        operator = decisions.operator
+        deadline = (datetime.now(UTC) + timedelta(minutes=3)).isoformat()
+        assert decisions.evaluate(accounting=True, repeat=2, deadline=deadline, reclaim=True) == {
+            "effects": ["allow", "allow"]
+        }
+        jobs = _decision_rows(operator)
+        assert [(job["relays"], job["occupied"], job["outcome"]) for job in jobs] == [
+            ([], False, "valid")
+        ] * 2
+        job = jobs[0]
+        with operator.begin() as connection:
+            facts = connection.execute(
+                text("""
+                    SELECT facts FROM control.recovery_relay_tombstones
+                    WHERE relay_kind='session_change' AND subject=:job
+                """),
+                {"job": job["job_id"]},
+            ).scalar_one()
+            assert facts["operation"] == "decision_closed"
+            # The marker describes this exact row, so the row can't change any more.
+            nested = connection.begin_nested()
+            with pytest.raises(DBAPIError, match="captured_decision_job_retained"):
+                connection.execute(
+                    text("UPDATE control.decision_jobs SET outcome='deny' WHERE job_id=:job"),
+                    {"job": job["job_id"]},
+                )
+            nested.rollback()
+
+        # A close without its proof keeps the slot, its relay and its gap.
+        assert decisions.evaluate(accounting=True, fault="close_custody", repeat=1) == {
+            "effects": ["deny"]
+        }
+        lost = _decision_rows(operator)[2]
+        assert lost["occupied"] and lost["gapped"]
+        assert decisions.evaluate(accounting=True, repeat=1, reclaim=True) == {"effects": ["allow"]}
+        rows = _decision_rows(operator)
+        assert [len(row["relays"]) for row in rows] == [0, 0, 1, 0, 0]
+        with operator.begin() as connection:
+            batch = {
+                "kind": "session_change",
+                "operation": uuid4(),
+                **connection.execute(
+                    text("""
+                        SELECT array_agg(change_id) AS keys,
+                            array_agg(terminal_receipt->>'recordHash') AS hashes
+                        FROM control.recovery_session_changes WHERE subject=:job
+                    """),
+                    {"job": lost["job_id"]},
+                )
+                .mappings()
+                .one(),
+            }
+            nested = connection.begin_nested()
+            connection.execute(SAVE, batch)
+            _refused(connection, RECLAIM, batch, "premature_relay_reclaim")
+            nested.rollback()
