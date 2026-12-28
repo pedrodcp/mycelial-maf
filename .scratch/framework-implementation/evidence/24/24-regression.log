@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/outcomes/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+rootdir: /home/user.guest/mycelial-qualification/src/outcomes
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 52 items
@@ -59,5 +59,5 @@ tests/integration/test_goals_postgres.py::test_budget_increase_preserves_stopped
 tests/integration/test_goals_postgres.py::test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[achieved] PASSED [ 98%]
 tests/integration/test_goals_postgres.py::test_resume_never_reopens_closed_units_or_acceptance_during_suspension PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-regression.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/outcomes/build/24-regression.xml -
 ======================== 52 passed in 453.11s (0:07:33) ========================

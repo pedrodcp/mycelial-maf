@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 7 items
@@ -34,7 +34,7 @@ tests/integration/test_configuration_backup_identity_postgres.py::test_owner_reg
 QUALIFICATION FAILURE: tests/integration/test_configuration_backup_identity_postgres.py::test_owner_registers_separate_backup_identity_without_publication_or_membership_authority
 tests/integration/test_configuration_backup_identity_postgres.py:116: in test_owner_registers_separate_backup_identity_without_publication_or_membership_authority
     from mycelial.services.operator import register_configuration_recipient
-E   ImportError: cannot import name 'register_configuration_recipient' from 'mycelial.services.operator' (/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/operator.py)
+E   ImportError: cannot import name 'register_configuration_recipient' from 'mycelial.services.operator' (/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/operator.py)
 
 
 =================================== FAILURES ===================================
@@ -57,7 +57,7 @@ E   RuntimeError: fixture_service_start_failed
 _ test_owner_registers_separate_backup_identity_without_publication_or_membership_authority _
 tests/integration/test_configuration_backup_identity_postgres.py:116: in test_owner_registers_separate_backup_identity_without_publication_or_membership_authority
     from mycelial.services.operator import register_configuration_recipient
-E   ImportError: cannot import name 'register_configuration_recipient' from 'mycelial.services.operator' (/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/operator.py)
+E   ImportError: cannot import name 'register_configuration_recipient' from 'mycelial.services.operator' (/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/operator.py)
 ------ generated xml file: /tmp/30-gates-job-green-http-recipient-red.xml ------
 =========================== short test summary info ============================
 FAILED tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution

@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 36 items
@@ -43,5 +43,5 @@ tests/integration/test_disclosure_postgres.py::test_policy_change_and_expiry_nev
 tests/integration/test_disclosure_postgres.py::test_derived_content_preserves_all_origins_and_earliest_source_deletion PASSED [ 97%]
 tests/integration/test_disclosure_postgres.py::test_authenticated_preflight_claims_all_sources_and_binds_later_delivery PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/25-components.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/25-components.xml -
 ======================== 36 passed in 274.94s (0:04:34) ========================

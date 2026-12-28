@@ -69,7 +69,7 @@
       "sha256": "194d8ea262d1913d0f3053f2b7e811edea43dcbc6ff0d242d4f0190df4187c22"
     },
     "identity-results.xml": {
-      "sha256": "aa990fdbf045c0265db002606d8bc42ccb399a1d4ee9f926d98c0c7f1096912d",
+      "sha256": "0e33957eabd8a81e60e3dd5a75c694273f33c3fd7ab126fc995d01d86b22cb40",
       "tests": 174,
       "failures": 0,
       "errors": 0,
@@ -78,7 +78,7 @@
       "seconds": 143.696
     },
     "linux-quality-results.xml": {
-      "sha256": "7e6b21abddbd599346f49db887cd04ff068101a12f8b445f797d469b524648c0",
+      "sha256": "ed9e0c7f6e146405f3b51fc5e351702e45ed8711f8c559d2e7138629f3dbb32c",
       "tests": 340,
       "failures": 0,
       "errors": 0,
@@ -93,7 +93,7 @@
       "sha256": "bb0030246559808a34d3dc12711b3b4ce23f446c6aff7f1104699705b76c864b"
     },
     "mac-results.xml": {
-      "sha256": "e76b4678de3a2791bfdbcb7971514570127410df0754485bf66a1daee11cd50c",
+      "sha256": "6594403b5e9cdc9ca734171d7aaa807de38df777693878c6c18a98109c2260a9",
       "tests": 340,
       "failures": 0,
       "errors": 0,
@@ -114,7 +114,7 @@
       "seconds": 57.994
     },
     "process-red.xml": {
-      "sha256": "030fa0bfff85ac31beab92b55edec6dc3a477d00a824200a54a14ce45ab4bdbe",
+      "sha256": "6dfdd0fc6ec779b658f3494044a4632e87f837f6ac79f51afe33cddeeadce60e",
       "tests": 1,
       "failures": 0,
       "errors": 1,
@@ -198,7 +198,7 @@
       "seconds": 3.251
     },
     "worker-pipe-close-red.xml": {
-      "sha256": "6626f266f1b1b21376316224f64fda914aab027d73fad2e54450974921d2fbf1",
+      "sha256": "9e3b3cece42fca9e7e3c49a5bf7fba3af4ba5b4f8b8bb6f247b0011a48e804d5",
       "tests": 340,
       "failures": 1,
       "errors": 0,

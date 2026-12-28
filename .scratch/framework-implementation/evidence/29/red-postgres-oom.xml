@@ -55,45 +55,45 @@ tests/integration/test_planning_work.py:318: in test_plan_dispatch_rechecks_auth
 E   sqlalchemy.exc.OperationalError: (psycopg.OperationalError) consuming input failed: SSL error: unexpected eof while reading
 E   [SQL: SELECT singleton FROM control.storage_usage FOR UPDATE]
 E   (Background on this error at: https://sqlalche.me/e/21/e3q8)</failure></testcase><testcase classname="tests.integration.test_planning_work" name="test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]" time="1.045"><error message="failed on teardown with &quot;ExceptionGroup: errors while tearing down &lt;Function test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]&gt; (2 sub-exceptions)&quot;">+ Exception Group Traceback (most recent call last):
-  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 361, in from_call
+  |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 361, in from_call
   |     result: TResult | None = func()
   |                              ~~~~^^
-  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 250, in &lt;lambda&gt;
+  |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 250, in &lt;lambda&gt;
   |     lambda: runtest_hook(item=item, **kwds),
   |             ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_caller.py", line 197, in __call__
+  |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_caller.py", line 197, in __call__
   |     return self._hookexec(
   |            ~~~~~~~~~~~~~~^
   |         self.name, self._hookimpls.copy(), call_kwargs, firstresult
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |     )
   |     ^
-  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_manager.py", line 183, in _hookexec
+  |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_manager.py", line 183, in _hookexec
   |     return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
   |            ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/logging.py", line 886, in pytest_runtest_teardown
+  |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/logging.py", line 886, in pytest_runtest_teardown
   |     yield
-  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/capture.py", line 911, in pytest_runtest_teardown
+  |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/capture.py", line 911, in pytest_runtest_teardown
   |     return (yield)
   |             ^^^^^
-  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 199, in pytest_runtest_teardown
+  |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 199, in pytest_runtest_teardown
   |     item.session._setupstate.teardown_exact(nextitem)
   |     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
-  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 579, in teardown_exact
+  |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 579, in teardown_exact
   |     raise exceptions[0]
   | ExceptionGroup: errors while tearing down &lt;Function test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]&gt; (2 sub-exceptions)
   +-+---------------- 1 ----------------
     | Traceback (most recent call last):
-    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/tests/integration/test_goals_postgres.py", line 248, in allocation_case
+    |   File "/home/user.guest/mycelial-qualification/src/retention/tests/integration/test_goals_postgres.py", line 248, in allocation_case
     |     current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
-    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
+    |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
     |     raise ServiceFault("storage_unavailable") from None
     | mycelial.services.settings.ServiceFault: storage_unavailable
     +---------------- 2 ----------------
     | Traceback (most recent call last):
-    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/tests/integration/test_work_postgres.py", line 528, in work_environment
+    |   File "/home/user.guest/mycelial-qualification/src/retention/tests/integration/test_work_postgres.py", line 528, in work_environment
     |     current = goals.read(original_owner, UUID(long_goal["goalRef"]["goalId"]))
-    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
+    |   File "/home/user.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
     |     raise ServiceFault("storage_unavailable") from None
     | mycelial.services.settings.ServiceFault: storage_unavailable
     +------------------------------------</error></testcase></testsuite></testsuites>

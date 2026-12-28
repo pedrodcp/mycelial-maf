@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/outcomes/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+rootdir: /home/user.guest/mycelial-qualification/src/outcomes
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 13 items
@@ -29,7 +29,7 @@ tests/integration/test_standing_goals_postgres.py:210: in test_finite_goal_activ
 E   AssertionError: Regex pattern did not match.
 E     Expected regex: 'renewal_requires_standing_goal'
 E     Actual message: 'conflict'
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_standing_goals_postgres.py::test_finite_goal_activation_and_revoked_policy_are_denied
 !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!

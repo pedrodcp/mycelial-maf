@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 20 items / 18 deselected / 2 selected
@@ -9,5 +9,5 @@ collecting ... collected 20 items / 18 deselected / 2 selected
 tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment0] PASSED [ 50%]
 tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment1] PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/28-requester.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/28-requester.xml -
 ================= 2 passed, 18 deselected in 147.25s (0:02:27) =================

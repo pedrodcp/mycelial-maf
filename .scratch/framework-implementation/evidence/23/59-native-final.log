@@ -1,10 +1,10 @@
 warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
-   Building mycelial-maf @ file:///Users/pepinhei/Documents/ChatGPT/multi-agent-framework
-      Built mycelial-maf @ file:///Users/pepinhei/Documents/ChatGPT/multi-agent-framework
+   Building mycelial-maf @ file:///Users/user/Documents/ChatGPT/multi-agent-framework
+      Built mycelial-maf @ file:///Users/user/Documents/ChatGPT/multi-agent-framework
 Prepared 1 package in 412ms
 Uninstalled 1 package in 57ms
 Installed 1 package in 32ms
- ~ mycelial-maf==0.1.0.dev0 (from file:///Users/pepinhei/Documents/ChatGPT/multi-agent-framework)
+ ~ mycelial-maf==0.1.0.dev0 (from file:///Users/user/Documents/ChatGPT/multi-agent-framework)
 Checking: python -m uv lock --check --offline
 warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
 Resolved 111 packages in 46ms
@@ -33,7 +33,7 @@ Specification ready. Application implementation and all runtime/release gates re
 Checking: python -m pytest
 ============================= test session starts ==============================
 platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /Users/pepinhei/Documents/ChatGPT/multi-agent-framework
+rootdir: /Users/user/Documents/ChatGPT/multi-agent-framework
 configfile: pyproject.toml
 testpaths: tests
 plugins: platformdirs-4.14.5, anyio-4.16.0
@@ -91,7 +91,7 @@ tests/test_services.py ........                                          [ 94%]
 tests/test_work.py ...                                                   [ 95%]
 tests/test_workers.py ........................                           [100%]
 
-- generated xml file: /Users/pepinhei/Documents/ChatGPT/multi-agent-framework/.scratch/framework-implementation/evidence/23/native-quality.xml -
+- generated xml file: /Users/user/Documents/ChatGPT/multi-agent-framework/.scratch/framework-implementation/evidence/23/native-quality.xml -
 =========================== short test summary info ============================
 SKIPPED [1] tests/integration/test_approvals_postgres.py:136: requires explicit real owner/API/HTTPS approval qualification
 SKIPPED [1] tests/integration/test_approvals_postgres.py:187: requires explicit real owner/API/HTTPS approval qualification

@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 30 items
@@ -37,5 +37,5 @@ tests/integration/test_decisions_postgres.py::test_real_owner_revocation_invalid
 tests/integration/test_decisions_postgres.py::test_reconciliation_uses_independent_launcher_evidence_and_preserves_spent_id[False] PASSED [ 96%]
 tests/integration/test_decisions_postgres.py::test_reconciliation_uses_independent_launcher_evidence_and_preserves_spent_id[True] PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/27-components.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/27-components.xml -
 ======================== 30 passed in 227.76s (0:03:47) ========================

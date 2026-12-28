@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 1 item
@@ -24,7 +24,7 @@ E   AssertionError: assert 'delivered' == 'unknown'
 E
 E     - unknown
 E     + delivered
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/26-corruption.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/26-corruption.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_artifacts_postgres.py::test_complete_file_disclosure_is_verified_and_never_replays
 !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!

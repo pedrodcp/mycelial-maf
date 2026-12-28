@@ -1,7 +1,7 @@
 
 ==================================== ERRORS ====================================
 ___________________ ERROR collecting tests/test_artifacts.py ___________________
-ImportError while importing test module '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/tests/test_artifacts.py'.
+ImportError while importing test module '/Users/user/Documents/ChatGPT/multi-agent-framework/tests/test_artifacts.py'.
 Hint: make sure your test modules/packages have valid Python names.
 Traceback:
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/importlib/__init__.py:88: in import_module

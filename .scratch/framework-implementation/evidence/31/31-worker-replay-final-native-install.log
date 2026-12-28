@@ -1,7 +1,7 @@
 warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
-   Building mycelial-maf @ file:///Users/pepinhei/Documents/ChatGPT/multi-agent-framework
-      Built mycelial-maf @ file:///Users/pepinhei/Documents/ChatGPT/multi-agent-framework
+   Building mycelial-maf @ file:///Users/user/Documents/ChatGPT/multi-agent-framework
+      Built mycelial-maf @ file:///Users/user/Documents/ChatGPT/multi-agent-framework
 Prepared 1 package in 571ms
 Uninstalled 1 package in 66ms
 Installed 1 package in 9ms
- ~ mycelial-maf==0.1.0.dev0 (from file:///Users/pepinhei/Documents/ChatGPT/multi-agent-framework)
+ ~ mycelial-maf==0.1.0.dev0 (from file:///Users/user/Documents/ChatGPT/multi-agent-framework)

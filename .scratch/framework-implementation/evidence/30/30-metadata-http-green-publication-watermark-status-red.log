@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 4 items
@@ -29,7 +29,7 @@ E   AssertionError: usage: mycelial backup [-h] {create,verify} ...
 E     mycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')
 E     
 E   assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'status', '--config', '/tmp/pytest-of-pepinhei/pytest-140/test_operator_status_persists_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')\n").returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'status', '--config', '/tmp/pytest-of-user/pytest-140/test_operator_status_persists_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')\n").returncode
 
 
 =================================== FAILURES ===================================
@@ -50,7 +50,7 @@ E   AssertionError: usage: mycelial backup [-h] {create,verify} ...
 E     mycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')
 E     
 E   assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'status', '--config', '/tmp/pytest-of-pepinhei/pytest-140/test_operator_status_persists_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')\n").returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'status', '--config', '/tmp/pytest-of-user/pytest-140/test_operator_status_persists_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')\n").returncode
 - generated xml file: /tmp/30-metadata-http-green-publication-watermark-status-red.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity

@@ -26,7 +26,7 @@ Specification ready. Application implementation and all runtime/release gates re
 Checking: python -m pytest
 ============================= test session starts ==============================
 platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /Users/pepinhei/Documents/ChatGPT/multi-agent-framework
+rootdir: /Users/user/Documents/ChatGPT/multi-agent-framework
 configfile: pyproject.toml
 testpaths: tests
 plugins: platformdirs-4.14.5, anyio-4.16.0
@@ -73,7 +73,7 @@ tests/test_services.py ........                                          [ 93%]
 tests/test_work.py ...                                                   [ 94%]
 tests/test_workers.py .......................                            [100%]
 
-- generated xml file: /Users/pepinhei/Documents/ChatGPT/multi-agent-framework/build/19-macos-quality-corrected.xml -
+- generated xml file: /Users/user/Documents/ChatGPT/multi-agent-framework/build/19-macos-quality-corrected.xml -
 =========================== short test summary info ============================
 SKIPPED [1] tests/integration/test_approvals_postgres.py:136: requires explicit real owner/API/HTTPS approval qualification
 SKIPPED [1] tests/integration/test_approvals_postgres.py:187: requires explicit real owner/API/HTTPS approval qualification

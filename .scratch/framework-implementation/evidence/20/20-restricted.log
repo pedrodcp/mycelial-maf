@@ -1,6 +1,6 @@
 ============================= test session starts ==============================
 platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/decisions
+rootdir: /home/user.guest/mycelial-qualification/src/decisions
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collected 38 items
@@ -8,5 +8,5 @@ collected 38 items
 tests/integration/test_restricted_workers.py ........................... [ 71%]
 ...........                                                              [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/decisions/build/20-restricted.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/decisions/build/20-restricted.xml -
 ======================== 38 passed in 155.13s (0:02:35) ========================

@@ -1,11 +1,11 @@
 ============================= test session starts ==============================
 platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/delegation
+rootdir: /home/user.guest/mycelial-qualification/src/delegation
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collected 6 items / 4 deselected / 2 selected
 
 tests/integration/test_cancellation_postgres.py ..                       [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/delegation/build/corrected-results.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/delegation/build/corrected-results.xml -
 ================= 2 passed, 4 deselected in 151.99s (0:02:31) ==================

@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 7 items
@@ -65,7 +65,7 @@ tests/integration/test_backup_creation_postgres.py:288: in test_failed_creation_
 ../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/pathlib/__init__.py:771: in open
     return io.open(self, mode, buffering, encoding, errors, newline)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E   FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-pepinhei/pytest-138/test_failed_creation_preserves0/backups/.bcd57d6d-2ffa-40e4-b5b2-7175d17c9454.manifest.json.part'
+E   FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-user/pytest-138/test_failed_creation_preserves0/backups/.bcd57d6d-2ffa-40e4-b5b2-7175d17c9454.manifest.json.part'
 
 tests/integration/test_network_configuration_receiver.py::test_unconfigured_network_cannot_retain_publisher_asserted_configuration FAILED
 QUALIFICATION FAILURE: tests/integration/test_network_configuration_receiver.py::test_unconfigured_network_cannot_retain_publisher_asserted_configuration
@@ -82,7 +82,7 @@ E   AssertionError: usage: mycelial backup [-h] {verify} ...
 E     mycelial backup: error: argument operation: invalid choice: 'create' (choose from 'verify')
 E     
 E   assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-pepinhei/pytest-138/test_operator_job_creates_and_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {verify} ...\nmycelial backup: error: argument operation: invalid choice: 'create' (choose from 'verify')\n").returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-user/pytest-138/test_operator_job_creates_and_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {verify} ...\nmycelial backup: error: argument operation: invalid choice: 'create' (choose from 'verify')\n").returncode
 
 
 ==================================== ERRORS ====================================
@@ -138,7 +138,7 @@ tests/integration/test_backup_creation_postgres.py:288: in test_failed_creation_
 ../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/pathlib/__init__.py:771: in open
     return io.open(self, mode, buffering, encoding, errors, newline)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E   FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-pepinhei/pytest-138/test_failed_creation_preserves0/backups/.bcd57d6d-2ffa-40e4-b5b2-7175d17c9454.manifest.json.part'
+E   FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-user/pytest-138/test_failed_creation_preserves0/backups/.bcd57d6d-2ffa-40e4-b5b2-7175d17c9454.manifest.json.part'
 ___ test_unconfigured_network_cannot_retain_publisher_asserted_configuration ___
 tests/integration/test_network_configuration_receiver.py:83: in test_unconfigured_network_cannot_retain_publisher_asserted_configuration
     assert response.status_code == 503
@@ -151,7 +151,7 @@ E   AssertionError: usage: mycelial backup [-h] {verify} ...
 E     mycelial backup: error: argument operation: invalid choice: 'create' (choose from 'verify')
 E     
 E   assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-pepinhei/pytest-138/test_operator_job_creates_and_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {verify} ...\nmycelial backup: error: argument operation: invalid choice: 'create' (choose from 'verify')\n").returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-user/pytest-138/test_operator_job_creates_and_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {verify} ...\nmycelial backup: error: argument operation: invalid choice: 'create' (choose from 'verify')\n").returncode
 --- generated xml file: /tmp/30-v30-integration-green-new-boundaries-red.xml ---
 =========================== short test summary info ============================
 ERROR tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution

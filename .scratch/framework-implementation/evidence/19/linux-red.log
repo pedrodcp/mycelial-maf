@@ -1,6 +1,6 @@
 ============================= test session starts ==============================
 platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/delegation
+rootdir: /home/user.guest/mycelial-qualification/src/delegation
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collected 1 item
@@ -20,7 +20,7 @@ tests/integration/test_delegation_postgres.py:73: in test_online_parent_inherits
 .venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
     raise ServiceFault("invalid_request", 400)
 E   mycelial.services.settings.ServiceFault: invalid_request
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/delegation/build/delegation-results.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/delegation/build/delegation-results.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_delegation_postgres.py::test_online_parent_inherits_bounds_and_descendants_race_for_last_unit[60]
 ========================= 1 failed in 83.10s (0:01:23) =========================

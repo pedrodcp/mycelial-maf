@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/knowledge/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+rootdir: /home/user.guest/mycelial-qualification/src/knowledge
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 9 items
@@ -16,5 +16,5 @@ tests/integration/test_artifacts_postgres.py::test_expiry_stops_open_stream_and_
 tests/integration/test_artifacts_postgres.py::test_idle_deadline_and_owner_revocation_stop_further_bytes PASSED [ 88%]
 tests/integration/test_artifacts_postgres.py::test_file_backed_disclosure_uses_current_original_authority_and_consumed_action PASSED [100%]
 
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/26-components.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/knowledge/build/26-components.xml -
 ======================== 9 passed in 111.27s (0:01:51) =========================

@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 2 items
@@ -10,6 +10,6 @@ tests/integration/test_restore_checkpoints_postgres.py::test_checkpoint_replay_p
 
 - generated xml file: /tmp/31-closeout-linux-restore_checkpoints_postgres.xml --
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-/home/pepinhei.guest/mycelial-qualification/toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/threading.py:369: KeyboardInterrupt
+/home/user.guest/mycelial-qualification/toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/threading.py:369: KeyboardInterrupt
 (to show a full traceback on KeyboardInterrupt use --full-trace)
 ====================== no tests ran in 113.85s (0:01:53) =======================

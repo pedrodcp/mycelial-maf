@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-vm_root=/home/pepinhei.guest/mycelial-qualification/src/outcomes
+vm_root=/home/user.guest/mycelial-qualification/src/outcomes
 local_root=.scratch/framework-implementation/evidence/23/linux
 for name in \
   23-regression-tail.xml 23-closed-request.xml 23-linux-quality.xml \

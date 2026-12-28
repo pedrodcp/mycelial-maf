@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/reassessment/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+rootdir: /home/user.guest/mycelial-qualification/src/reassessment
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 11 items
@@ -48,7 +48,7 @@ tests/integration/test_planning_postgres.py:59: in goal
 .venv/lib/python3.14/site-packages/mycelial/services/goals.py:210: in mutate
     raise ServiceFault("rate_limited", 429)
 E   mycelial.services.settings.ServiceFault: rate_limited
-- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/reassessment/build/22-reassessment.xml -
+- generated xml file: /home/user.guest/mycelial-qualification/src/reassessment/build/22-reassessment.xml -
 =========================== short test summary info ============================
 FAILED tests/integration/test_reassessment_postgres.py::test_reassessment_cannot_exceed_the_owner_revision_allowance
 !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!

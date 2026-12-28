@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 7 items
@@ -28,7 +28,7 @@ tests/integration/test_network_directory.py:634: in test_native_cli_admission_pa
 tests/integration/test_network_directory.py:502: in cli
     assert result.returncode == 0
 E   AssertionError: assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-e72ldag6/cli/agent.json', '--url', 'https://localhost:59765/', '--ca-file', '/tmp/mycelial-identity-e72ldag6/tls.crt', '--json', '--body', '/tmp/mycelial-identity-e72ldag6/cli/definition.json', '--command-id', '2d0306ee-47ea-4ff4-af1f-1912f25a07a4'], returncode=2, stdout='', stderr='Network operation failed: payload_too_large.\n').returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-e72ldag6/cli/agent.json', '--url', 'https://localhost:59765/', '--ca-file', '/tmp/mycelial-identity-e72ldag6/tls.crt', '--json', '--body', '/tmp/mycelial-identity-e72ldag6/cli/definition.json', '--command-id', '2d0306ee-47ea-4ff4-af1f-1912f25a07a4'], returncode=2, stdout='', stderr='Network operation failed: payload_too_large.\n').returncode
 
 tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher FAILED
 QUALIFICATION FAILURE: tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher
@@ -60,7 +60,7 @@ tests/integration/test_network_directory.py:634: in test_native_cli_admission_pa
 tests/integration/test_network_directory.py:502: in cli
     assert result.returncode == 0
 E   AssertionError: assert 2 == 0
-E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-e72ldag6/cli/agent.json', '--url', 'https://localhost:59765/', '--ca-file', '/tmp/mycelial-identity-e72ldag6/tls.crt', '--json', '--body', '/tmp/mycelial-identity-e72ldag6/cli/definition.json', '--command-id', '2d0306ee-47ea-4ff4-af1f-1912f25a07a4'], returncode=2, stdout='', stderr='Network operation failed: payload_too_large.\n').returncode
+E    +  where 2 = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-e72ldag6/cli/agent.json', '--url', 'https://localhost:59765/', '--ca-file', '/tmp/mycelial-identity-e72ldag6/tls.crt', '--json', '--body', '/tmp/mycelial-identity-e72ldag6/cli/definition.json', '--command-id', '2d0306ee-47ea-4ff4-af1f-1912f25a07a4'], returncode=2, stdout='', stderr='Network operation failed: payload_too_large.\n').returncode
 ____________ test_publication_quota_is_per_authenticated_publisher _____________
 tests/integration/test_network_directory.py:776: in test_publication_quota_is_per_authenticated_publisher
     other_configuration = configure_directory_source(

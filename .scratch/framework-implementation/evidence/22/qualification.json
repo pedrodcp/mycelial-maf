@@ -118,7 +118,7 @@
   ],
   "rawCapture": {
     "archive": "20-linux-final.raw.log.gz",
-    "sha256": "e1fc564e641d0726d42bf28a57acde67dfae3cd41893627e085c2249242d8604",
+    "sha256": "f8e2840a3c0795f19f113436529ec2a92f036b6ee7f84cf18b84eb7a7ff95392",
     "readableCopy": "20-linux-final.log",
     "normalization": "Remove trailing spaces from two captured child pytest lines only; exact original capture preserved in gzip."
   }

@@ -13,7 +13,7 @@ ssssssssssssssssssssssssssssssssssssss........F.FF...................... [ 75%]
 =================================== FAILURES ===================================
 _ test_https_transport_checks_authority_before_sending_and_never_follows_redirects _
 
-tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-pepinhei/pytest-148/test_https_transport_checks_au0')
+tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-user/pytest-148/test_https_transport_checks_au0')
 
     def test_https_transport_checks_authority_before_sending_and_never_follows_redirects(
         tmp_path: Path,
@@ -62,7 +62,7 @@ E       PermissionError: [Errno 1] Operation not permitted
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/socketserver.py:478: PermissionError
 _____ test_transport_clamps_trickling_response_to_fresh_authority_deadline _____
 
-tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-pepinhei/pytest-148/test_transport_clamps_tricklin0')
+tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-user/pytest-148/test_transport_clamps_tricklin0')
 
     def test_transport_clamps_trickling_response_to_fresh_authority_deadline(tmp_path: Path) -> None:
         import time
@@ -110,7 +110,7 @@ E       PermissionError: [Errno 1] Operation not permitted
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/socketserver.py:478: PermissionError
 _____ test_timed_out_guards_keep_bounded_capacity_and_can_never_send_late ______
 
-tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-pepinhei/pytest-148/test_timed_out_guards_keep_bou0')
+tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-user/pytest-148/test_timed_out_guards_keep_bou0')
 
     def test_timed_out_guards_keep_bounded_capacity_and_can_never_send_late(tmp_path: Path) -> None:
         import threading
@@ -252,7 +252,7 @@ E           PermissionError: [Errno 1] Operation not permitted
 .venv/lib/python3.14/site-packages/mycelial/identity/browser.py:28: PermissionError
 ________ test_token_exchange_cancels_slow_headers_within_total_deadline ________
 
-tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-pepinhei/pytest-148/test_token_exchange_cancels_sl0')
+tmp_path = PosixPath('/private/var/folders/rf/dsvgphsj0jdcxc7m0l59b1440000gp/T/pytest-of-user/pytest-148/test_token_exchange_cancels_sl0')
 
     def test_token_exchange_cancels_slow_headers_within_total_deadline(tmp_path: Path) -> None:
         tls = create_tls_files(tmp_path)

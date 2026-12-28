@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/user.guest/mycelial-qualification/src/retention/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+rootdir: /home/user.guest/mycelial-qualification/src/retention
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5
 collecting ... collected 4 items
@@ -11,7 +11,7 @@ QUALIFICATION FAILURE: tests/integration/test_network_backup_export_postgres.py:
 tests/integration/test_network_backup_export_postgres.py:340: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
     assert "backup_approval_required" in first.stderr
 E   AssertionError: assert 'backup_approval_required' in 'Backup operation failed: backup_network_permission_unavailable.\n'
-E    +  where 'Backup operation failed: backup_network_permission_unavailable.\n' = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-pepinhei/pytest-154/test_network_export_obtains_fr0/network-backup-job.toml'], returncode=7, stdout='', stderr='Backup operation failed: backup_network_permission_unavailable.\n').stderr
+E    +  where 'Backup operation failed: backup_network_permission_unavailable.\n' = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-user/pytest-154/test_network_export_obtains_fr0/network-backup-job.toml'], returncode=7, stdout='', stderr='Backup operation failed: backup_network_permission_unavailable.\n').stderr
 
 tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening FAILED
 QUALIFICATION FAILURE: tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening
@@ -37,7 +37,7 @@ _ test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
 tests/integration/test_network_backup_export_postgres.py:340: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
     assert "backup_approval_required" in first.stderr
 E   AssertionError: assert 'backup_approval_required' in 'Backup operation failed: backup_network_permission_unavailable.\n'
-E    +  where 'Backup operation failed: backup_network_permission_unavailable.\n' = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-pepinhei/pytest-154/test_network_export_obtains_fr0/network-backup-job.toml'], returncode=7, stdout='', stderr='Backup operation failed: backup_network_permission_unavailable.\n').stderr
+E    +  where 'Backup operation failed: backup_network_permission_unavailable.\n' = CompletedProcess(args=['/home/user.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-user/pytest-154/test_network_export_obtains_fr0/network-backup-job.toml'], returncode=7, stdout='', stderr='Backup operation failed: backup_network_permission_unavailable.\n').stderr
 ___ test_configuration_backup_verification_obeys_current_operator_shortening ___
 tests/integration/test_backup_configuration_verification_postgres.py:89: in test_configuration_backup_verification_obeys_current_operator_shortening
     assert rotated["removedBackups"] == 1
