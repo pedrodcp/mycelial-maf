@@ -11,7 +11,9 @@ from __future__ import annotations
 import os
 import platform
 import time
-from datetime import UTC, datetime
+from collections.abc import Callable
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from inspect import unwrap
 from typing import Any
 from uuid import UUID, uuid4
@@ -19,7 +21,10 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
+from mycelial.policy import definition_reference
 from mycelial.services.recovery_child_change_types import provider_decision_subject
+from mycelial.services.settings import ServiceFault
+from tests.integration.test_recovery_delivery_receive_postgres import _allow_delivery
 from tests.integration.test_scheduling_postgres import task
 from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
@@ -125,3 +130,139 @@ def test_cancellation_intent_and_settlement_are_published_before_the_view(
     assert settled[-1]["after"]["cancellationState"] == "confirmed"
     assert settled[-1]["after"]["reason"] == "requester_cancelled"
     assert all(row["published"] for row in settled)
+
+
+def _require_approval(e: WorkEnvironment) -> None:
+    """Keep each new request pending until the receiving owner approves it."""
+    current = next(
+        item
+        for item in e.policies.activations()["items"]
+        if item["kind"] == "policy" and item["state"] == "active"
+    )
+    policy = e.policies.read(current["definitionRef"])["body"]
+    policy.update(name="approve-" + uuid4().hex)
+    policy["rules"][0]["effect"] = "require_approval"
+    e.policies.register("policy", policy, command_id=uuid4())
+    e.policies.change(
+        "policy", definition_reference(policy), current["revision"], command_id=uuid4()
+    )
+
+
+def _allow_inline_input(e: WorkEnvironment) -> None:
+    """Let the original owner release the input with the request, so none is missing."""
+    current = e.source_policy
+    policy = e.disclosure.policies.read(current["definitionRef"])["body"]
+    policy.update(name="inline-" + uuid4().hex, allowInlineInput=True)
+    e.disclosure.policies.register("policy", policy, command_id=uuid4())
+    e.disclosure.policies.change(
+        "policy", definition_reference(policy), current["revision"], command_id=uuid4()
+    )
+
+
+def _eventually[T](call: Callable[[], T], seconds: float = 20) -> T:
+    """Retry only the short refusal while an earlier change is still being published."""
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            return call()
+        except ServiceFault as error:
+            assert error.status == 503 and time.monotonic() < until, error
+            time.sleep(0.5)
+
+
+def _published(
+    e: WorkEnvironment, subject: UUID, seconds: float, *, busy_from: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Read only SQL while waiting, so the unattended loop finds the deadline itself.
+
+    From ``busy_from``, a few unrelated messages charge storage while the deadline passes.
+    """
+    until, sent = time.monotonic() + seconds, 0
+    while not (relays := _relays(e, subject)) or not all(row["published"] for row in relays):
+        assert time.monotonic() < until, relays
+        if busy_from is not None and datetime.now(UTC) >= busy_from and sent < 20:
+            sent += 1
+            # A refusal is a retry for the sender. Only the final state matters here.
+            with suppress(ServiceFault):
+                e.client.deliver(_control(e, "work.withdraw", {"requestId": str(uuid4())}))
+        else:
+            time.sleep(0.5)
+    return relays
+
+
+@pytest.mark.parametrize("expiry", ["input_missing", "deadline_elapsed", "never_decided"])
+@pytest.mark.parametrize(
+    "work_environment",
+    [
+        {
+            "acceptance": 60,
+            "candidates": 3,
+            "outstanding": 8,
+            "capture_provider": True,
+            "capture_provider_accounting": True,
+        }
+    ],
+    indirect=True,
+)
+def test_unattended_expiry_does_not_refuse_later_messages(
+    work_environment: WorkEnvironment, expiry: str
+) -> None:
+    """Ticket 64: an unattended expiry owns its storage charge and leaves no gap."""
+    e = work_environment
+    assert e.provider_journal is not None
+    _allow_delivery(e.provider_journal)
+    if expiry == "never_decided":
+        _require_approval(e)
+    if expiry == "deadline_elapsed":
+        _allow_inline_input(e)
+    message, permission = request_with_disclosure(
+        e,
+        accept_seconds=30,
+        complete_seconds=75 if expiry == "deadline_elapsed" else 180,
+        inline=expiry == "deadline_elapsed",
+    )
+    e.client.deliver(message, disclosure_receipt=permission)
+    request = UUID(message["payload"]["requestId"])
+    if expiry == "never_decided":
+        assert e.client.request(request)["decision"] == "pending"
+        subject = provider_decision_subject(message["senderAgentId"], request)
+        operation = "provider_decision_closed"
+    else:
+        until = time.monotonic() + 30
+        while (view := _eventually(lambda: e.client.request(request)))["decision"] == "pending":
+            assert time.monotonic() < until, view
+            time.sleep(0.2)
+        assert view["decision"] == "accepted", view
+        subject = UUID(view["taskRef"]["taskId"])
+        operation = "task_cancel_requested"
+    busy_from = None
+    if expiry == "deadline_elapsed":
+        due = datetime.fromisoformat(message["payload"]["completeBy"])
+        busy_from = due - timedelta(seconds=1)
+    relays = _published(e, subject, 120, busy_from=busy_from)
+    assert relays[0]["operation"] == operation
+    with e.operator.begin() as connection:
+        if expiry == "never_decided":
+            decision = connection.execute(
+                text(
+                    "SELECT decision->>'decision' FROM control.work_requests WHERE request_id=:id"
+                ),
+                {"id": request},
+            ).scalar_one()
+            assert decision == "expired"
+        else:
+            record = connection.execute(
+                text("SELECT record FROM control.work_tasks WHERE task_id=:id"), {"id": subject}
+            ).scalar_one()
+            assert (record["lifecycle"], record["outcomeReason"]) == ("expired", expiry)
+        gaps = connection.execute(
+            text("SELECT family,first_change_id FROM control.recovery_accounting_gaps")
+        ).all()
+    assert gaps == []
+
+    def send() -> dict[str, Any]:
+        later, granted = request_with_disclosure(e, accept_seconds=30, complete_seconds=180)
+        return e.client.deliver(later, disclosure_receipt=granted)
+
+    receipt = _eventually(send)
+    assert UUID(receipt["receiptId"])

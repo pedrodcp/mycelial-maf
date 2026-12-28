@@ -113,6 +113,22 @@ class _Profile:
         )
 
 
+def bind_child_quota(connection: Connection, receipt: AppendReceipt) -> None:
+    """Own the storage charge of a relay that no command or message owns.
+
+    An unattended expiry is mandatory. A charge without an owner leaves a permanent
+    storage gap, which refuses all later ordinary work of this agent (ticket 64).
+    An owner bound earlier in the transaction is kept.
+
+    The owner is the child intent, so a retry after a rollback joins its own
+    reservation. Custody allows one pending quota owner, so a new owner for each
+    attempt would be refused.
+    """
+    from mycelial.services.recovery_quota_accounting import bind_quota_owner
+
+    bind_quota_owner(connection, UUID(receipt.transactionId), receipt.bindingSha256)
+
+
 @dataclass(frozen=True)
 class PreparedChild:
     """Keep the authenticated intent or the explicitly unresolved mandatory change."""
@@ -619,6 +635,7 @@ class ChildCapture:
             with connection.begin_nested() if prepared.mandatory else nullcontext():
                 from mycelial.services.store import charge
 
+                bind_child_quota(connection, receipt)
                 charge(connection, RELAY_BYTES, 0, safety=prepared.mandatory, admission=False)
                 connection.execute(
                     text("""

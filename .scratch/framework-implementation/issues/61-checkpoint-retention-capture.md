@@ -84,7 +84,7 @@ restored work. Neither change relies on a written fail-closed proof instead.
   floor leaves one permanent gap row for that checkpoint.
 - **Quarantine:** the new `worker_checkpoint_quarantined` record. The custodian and
   the restore reader bind it to the one committed creation (ticket 31 or W2).
-- Schema 84 (`0084_checkpoint_limits`), table set `control-v84`.
+- Schema 86 (`0086_checkpoint_limits`), table set `control-v86`.
 
 Results on Linux x86-64, Python 3.14.7, PostgreSQL 17.11, with the service image
 built from this change:
@@ -103,7 +103,7 @@ MYCELIAL_RECOVERY_SESSION_INTEGRATION=1 python -m pytest -q \
 
 Known limits:
 
-- A checkpoint with a gap from before schema 84 can never be continued. No record can
+- A checkpoint with a gap from before schema 86 can never be continued. No record can
   prove its original policy change.
 - The new relay table is not reclaimed yet. Ticket 62 must cover it.
 - `session` and `deletion` stay uncovered, and restored work stays quarantined.

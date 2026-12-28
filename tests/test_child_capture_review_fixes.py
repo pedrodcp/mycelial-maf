@@ -93,6 +93,7 @@ class _Database:
     attempts: dict[str, dict[str, Any]] = field(default_factory=dict)
     goal_work_updates: list[dict[str, Any]] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
+    info: dict[str, Any] = field(default_factory=dict)
 
     @contextmanager
     def begin_nested(self) -> Iterator[None]:

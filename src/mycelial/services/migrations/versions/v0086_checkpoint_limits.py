@@ -2,8 +2,8 @@
 
 from alembic import op
 
-revision = "0084_checkpoint_limits"
-down_revision = "0083_delivery_reclaim"
+revision = "0086_checkpoint_limits"
+down_revision = "0085_accounting_reclaim"
 branch_labels = None
 depends_on = None
 

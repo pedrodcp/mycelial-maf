@@ -413,6 +413,8 @@ class RetentionStore:
         # deletion. Publication runs in a separate bounded maintenance task.
         result = self._poll_local()
         try:
+            # An applied refund had its relays in the same transaction, and only a
+            # published relay can be deleted (ticket 62). So absence is no gap.
             with self.store.pools.ordinary.connect() as connection:
                 capture_pending = connection.execute(
                     text("""
@@ -420,14 +422,11 @@ class RetentionStore:
                             OR quota_frozen_id IS NOT NULL
                             OR EXISTS(SELECT FROM control.retention_removals r
                                 WHERE r.quota_refund_id IS NOT NULL AND (
-                                    r.quota_applied_at IS NULL OR NOT EXISTS(
+                                    r.quota_applied_at IS NULL OR EXISTS(
                                         SELECT FROM control.recovery_accounting_changes c
-                                        WHERE c.change_id=r.quota_refund_id
-                                            AND c.terminal_receipt IS NOT NULL)
-                                    OR (r.quota_publisher_change_id IS NOT NULL AND NOT EXISTS(
-                                        SELECT FROM control.recovery_accounting_changes c
-                                        WHERE c.change_id=r.quota_publisher_change_id
-                                            AND c.terminal_receipt IS NOT NULL))))
+                                        WHERE c.change_id IN
+                                            (r.quota_refund_id,r.quota_publisher_change_id)
+                                            AND c.terminal_receipt IS NULL)))
                         FROM control.retention_health WHERE singleton
                     """)
                 ).scalar_one()

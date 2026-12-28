@@ -13,6 +13,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 from sqlalchemy import Connection
 
+from mycelial.services import recovery_accounting_changes
+from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_child_change_types import (
     CHILD_OPERATIONS,
     MAX_PLAN_BYTES,
@@ -27,7 +29,11 @@ from mycelial.services.recovery_child_change_types import (
     mandatory_rule,
     provider_decision_subject,
 )
-from mycelial.services.recovery_child_changes import ChildCapture, PreparedChild
+from mycelial.services.recovery_child_changes import (
+    ChildCapture,
+    PreparedChild,
+    bind_child_quota,
+)
 from mycelial.services.recovery_journal import (
     RECEIPT_DOMAIN,
     RECORD_DOMAIN,
@@ -46,6 +52,12 @@ from mycelial.services.recovery_journal import (
     digest,
     sign,
     unsigned,
+)
+from mycelial.services.recovery_quota_accounting import (
+    QUOTA_CAPTURE,
+    QuotaCaptureTransaction,
+    QuotaOwner,
+    bind_quota_owner,
 )
 from mycelial.services.settings import ServiceFault
 
@@ -727,3 +739,89 @@ def test_provider_decision_subject_binds_requester_and_request() -> None:
     with pytest.raises(ValidationError, match="child_subject_mismatch"):
         _plan("request_withdrawn", decision, subjectId=request)
     assert _plan("request_withdrawn", decision).subjectId == str(subject)
+
+
+def test_relay_charge_has_an_owner_and_keeps_an_earlier_owner() -> None:
+    """Ticket 64: an unattended expiry must not charge storage without an owner."""
+    receipt = cast(Any, SimpleNamespace(transactionId=str(uuid4()), bindingSha256="d" * 64))
+    store = SimpleNamespace(settings=SimpleNamespace(instance_id=str(uuid4())))
+
+    def collector() -> tuple[Connection, QuotaCaptureTransaction]:
+        quota = QuotaCaptureTransaction(cast(Any, SimpleNamespace(store=store)))
+        return cast(Connection, SimpleNamespace(info={QUOTA_CAPTURE: quota})), quota
+
+    # A retry must join its own reservation, so the owner is the exact child intent.
+    for _ in range(2):
+        connection, quota = collector()
+        bind_child_quota(connection, receipt)
+        assert quota._owner == QuotaOwner(UUID(receipt.transactionId), "d" * 64)
+    # The command or message that already owns the transaction stays its owner.
+    connection, quota = collector()
+    bind_quota_owner(connection, command := uuid4(), "e" * 64)
+    bind_child_quota(connection, receipt)
+    assert quota._owner == QuotaOwner(command, "e" * 64)
+    # Without accounting capture there is nothing to own.
+    bind_child_quota(cast(Connection, SimpleNamespace(info={})), receipt)
+
+
+@pytest.mark.parametrize(
+    ("mandatory", "code", "attempts"),
+    [
+        (True, "journal_capture_pending", 2),
+        (False, "journal_capture_pending", 1),
+        (True, "journal_conflict", 1),
+    ],
+)
+def test_only_a_mandatory_charge_finishes_the_quota_change_before_it(
+    monkeypatch: pytest.MonkeyPatch, mandatory: bool, code: str, attempts: int
+) -> None:
+    """Ticket 64: a mandatory charge that meets a committed change leaves no gap."""
+    calls: list[str] = []
+    completed: list[tuple[str, str]] = []
+
+    class Client:
+        """Refuse the reservation until the earlier relay is complete in custody."""
+
+        def __init__(self, path: str, *, deadline: float) -> None:
+            assert (path, deadline) == ("profile", 5.0)
+
+        def __enter__(self) -> Client:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def reserve_accounting_change(self, intent: str) -> str:
+            calls.append(intent)
+            if not completed:
+                raise ServiceFault(code)
+            return "receipt"
+
+        def commit_intent(self, intent: str, capsule: str) -> None:
+            completed.append((intent, capsule))
+
+    earlier = uuid4()
+
+    class Rows:
+        """Allow only the read of unpublished quota relays on the caller's connection."""
+
+        def execute(self, statement: object, parameters: dict[str, Any]) -> Any:
+            assert "terminal_receipt IS NULL" in str(statement) and parameters == {"limit": 16}
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [earlier]))
+
+    monkeypatch.setattr(recovery_accounting_changes, "JournalClient", Client)
+    # A stop command may hold the only control connection, so no pool is available here.
+    capture = AccountingCapture(cast(Any, SimpleNamespace()))
+    profile, intent = cast(Any, SimpleNamespace(path="profile")), cast(Any, "intent")
+    relay = SimpleNamespace(intent="earlier", capsule="capsule", terminal=None)
+    monkeypatch.setattr(capture, "_load_exact", lambda _, key: {earlier: (profile, relay)}[key])
+    connection = cast(Connection, Rows())
+    if attempts == 2:
+        receipt: object = capture._reserve(connection, profile, intent, 5.0, mandatory=mandatory)
+        assert receipt == "receipt"
+        assert completed == [("earlier", "capsule")]
+    else:
+        with pytest.raises(ServiceFault, match=f"^{code}$"):
+            capture._reserve(connection, profile, intent, 5.0, mandatory=mandatory)
+        assert not completed
+    assert calls == ["intent"] * attempts

@@ -534,24 +534,24 @@ def test_cleanup_leaves_a_captured_checkpoint_to_the_publisher_only_once(
     assert sweep._defer_captured(cast(Any, None), items) == set()
 
 
-def test_schema_84_is_the_single_head_and_exports_no_new_table() -> None:
+def test_schema_86_is_the_single_head_and_exports_no_new_table() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    from mycelial.services import control_backup_v83, control_backup_v84, database
+    from mycelial.services import control_backup_v85, control_backup_v86, database
     from mycelial.services.control_exports import TABLE_SET_VERSION
-    from mycelial.services.migrations.versions import v0084_checkpoint_limits as migration
+    from mycelial.services.migrations.versions import v0086_checkpoint_limits as migration
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
     config = Config()
     config.set_main_option("script_location", str(Path(database.__file__).with_name("migrations")))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0084_checkpoint_limits"]
-    revision = script.get_revision("0084_checkpoint_limits")
-    assert revision is not None and revision.down_revision == "0083_delivery_reclaim"
-    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS["0084_checkpoint_limits"] == "control-v84"
-    assert control_backup_v84.TABLES == control_backup_v83.TABLES
-    assert set(control_backup_v84.SOURCE_COLUMNS) - set(control_backup_v83.SOURCE_COLUMNS) == {
+    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0086_checkpoint_limits"]
+    revision = script.get_revision("0086_checkpoint_limits")
+    assert revision is not None and revision.down_revision == "0085_accounting_reclaim"
+    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS["0086_checkpoint_limits"] == "control-v86"
+    assert control_backup_v86.TABLES == control_backup_v85.TABLES
+    assert set(control_backup_v86.SOURCE_COLUMNS) - set(control_backup_v85.SOURCE_COLUMNS) == {
         "recovery_checkpoint_bound_gaps",
         "recovery_worker_checkpoint_quarantines",
     }

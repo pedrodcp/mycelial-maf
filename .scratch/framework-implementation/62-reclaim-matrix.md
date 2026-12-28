@@ -104,6 +104,33 @@ evidence. The database also refuses any relay for a tombstoned row.
 For WP3: `ChildCapture.delegation_rows` (ticket 60) reads each child's latest
 delegation relay. Keep that relay, or teach the query to read a tombstone.
 
+## WP2a storage totals as built (2026-12-28)
+
+Migration `0085_accounting_reclaim` enables the kind `accounting_change` for the
+families `storage_usage` and `publication_usage` only. Goal, capacity and
+allocation relays follow in WP2b, because their guards read every relay.
+Differences from the design:
+
+- **Two readers ask custody instead of using a pin (3.4).** An open goal
+  evaluation and the launch of a decision job (`decisions.py`, missing from 3.4)
+  name a storage relay by key. When that relay is gone, `require_change` reads
+  the exact committed change from the custodian. No answer means refusal.
+- **Pins that stay:** the `quotaChangeId` of an action change, and an open
+  retention refund. An applied retention refund no longer needs its relays: they
+  were committed with it, and only a published relay can be deleted.
+- **No peer charge for accounting relays (4.5).** They stay on the shared total.
+  A peer can cause them only with a message, whose own relay it does pay for, and
+  they are now freed in batches.
+- **Fewer than 32 superseded relays (1 MiB) wait.** Each reclaim adds one relay,
+  and a request that arrives before that relay is published gets a retryable 503.
+  A smaller batch would do both more often.
+  That gap between a commit and its proof exists for every storage change. A
+  traced run got the same 503 from an ordinary change with reclaim switched off.
+- **A publisher accepts that its relay is gone.** Another publisher can store the
+  terminal first, and a reclaim can then delete the relay. The slower publisher
+  holds the custodian's receipt, so it no longer reports the change as pending.
+  The delivery publisher (WP1) has the same correction.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

@@ -336,14 +336,10 @@ class GoalController:
             if operation is None:
                 continue
             key = quota_change_id(operation, instance, "storage", instance)
-            if (
-                connection.execute(
-                    text("SELECT 1 FROM control.recovery_accounting_changes WHERE change_id=:id"),
-                    {"id": key},
-                ).scalar_one_or_none()
-                is None
-            ):
-                raise ServiceFault("journal_capture_pending")
+            # The relay may already be reclaimed; then custody must hold it.
+            if self.store.accounting.absent(connection, key):
+                self.store.accounting.require_change(connection, key, required=True)
+                continue
             if publish:
                 publish_storage_quota_after_commit(self.store, connection, operation)
             else:

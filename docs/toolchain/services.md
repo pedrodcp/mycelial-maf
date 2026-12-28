@@ -559,9 +559,10 @@ stays quarantined and `coverageScopes` stays empty.
 
 Relay reclaim (issue 62) deletes a published capture relay after the custodian
 returns its exact terminal, and refunds only the bytes that the relay charged.
-Only the `delivery_change` kind is enabled. An agent with
-`recovery_journal_profile` polls for it once per second. Every other kind waits
-for its own migration and tests.
+Only the `delivery_change` and `accounting_change` kinds are enabled. A service
+with `recovery_accounting_journal_profile`, or an agent with
+`recovery_journal_profile`, polls once per second. Every other kind waits for
+its own migration and tests.
 
 - One `SECURITY DEFINER` function, `control.reclaim_relays`, is the only delete
   path. Its owner is the `NOLOGIN` role `<database>_relay_reclaim`. For a
@@ -577,6 +578,16 @@ for its own migration and tests.
   one tombstone replaces all its relays. A row with a gap or an unpublished
   relay keeps every relay. A repeated message still gets its first receipt, and
   no change can follow a tombstone.
+- **Accounting relays** (migration `0085_accounting_reclaim`): only the shared
+  storage total and the total of each publisher. A published relay with a later
+  published one may go; the latest one always stays, and no tombstone exists.
+  A relay stays while an action change or an open retention refund names it, or
+  while its total has a gap or an earlier unpublished relay. Fewer than 32
+  such relays (1 MiB) wait, because each reclaim adds one relay of its own and
+  can make a concurrent request try again. A reader that
+  needs a deleted relay reads the exact committed change from the custodian, and
+  is refused when the custodian doesn't answer. Goal, capacity and allocation
+  relays are never deleted.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -597,11 +608,11 @@ migration stops with `relay_reclaim_role_required` and changes nothing. After th
 migration, call `grant_runtime` as usual. `provision_database` creates the role
 for a new database. The migrator is a member of this one role. The restore check
 accepts exactly that membership for the database owner and refuses any other.
-Control archives use table set `control-v82`. Schema 83 uses `control-v83` with
-the same tables.
+Control archives use table set `control-v82`. Schema 83 uses `control-v83` and
+schema 85 uses `control-v85`, both with the same tables.
 
-Schema 84 (`0084_checkpoint_limits`) needs no new role. Call `grant_runtime` after
-the migration. Control archives then use table set `control-v84`.
+Schema 86 (`0086_checkpoint_limits`) needs no new role. Call `grant_runtime` after
+the migration. Control archives then use table set `control-v86`.
 
 ## Provision, migrate and bootstrap
 

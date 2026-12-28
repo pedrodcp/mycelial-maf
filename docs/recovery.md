@@ -592,7 +592,7 @@ Retention can also limit a checkpoint whose state still exists (ticket 61):
   record. The checkpoint projection applies each knowledge floor to every checkpoint
   created before the floor's terminal, and never lengthens a bound. A continuation
   waits until the floor is published. If a bound changes without a reserved floor,
-  schema 84 adds one permanent `recovery_checkpoint_bound_gaps` row for that
+  schema 86 adds one permanent `recovery_checkpoint_bound_gaps` row for that
   checkpoint, and its continuation stays denied. The migration does the same for a
   bound that an earlier schema shortened without a record.
 - **Quarantine.** The sweep quarantines a checkpoint whose source evidence is

@@ -2459,8 +2459,8 @@ class WorkStore:
                 # The cursor changes only scheduling. A short page wraps to the
                 # start, and a restart begins at the oldest due task.
                 self._due_after = due[-1]["task_id"] if len(due) == 4 else None
-                for item in due:
-                    self._expire_due(connection, item)
+            for item in due:
+                self._expire_due(item)
             try:
                 publish_pending_acceptance(self.store)
             except ServiceFault:
@@ -2511,22 +2511,32 @@ class WorkStore:
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
-    def _expire_due(self, connection: Connection, item: RowMapping) -> None:
-        """Expire or settle one due task in its own savepoint.
+    def _expire_due(self, item: RowMapping) -> None:
+        """Expire or settle one due task in its own transaction, and retry it once.
 
-        A concurrent owner change surfaces as a 409 revision conflict from the
-        child-capture lock. Only that task's savepoint rolls back; the other
-        mandatory expiries of the batch still commit and the conflicting task is
-        retried by a later poll. Any other fault still aborts the batch.
+        Each task owns its storage charge, so tasks never share a transaction. A
+        rollback can leave that task's reservation pending in custody, which allows
+        one pending quota owner. The same task must join it before the next task
+        charges storage, or that mandatory charge leaves a permanent gap.
+
+        A concurrent owner change is a 409 revision conflict from the child-capture
+        lock. It only delays that task until a later poll. Any other repeated fault
+        ends this poll.
         """
-        try:
-            with connection.begin_nested():
-                row = self._task_row(connection, item["requester_id"], item["task_id"])
-                self._advance_task(connection, row)
-                self.cancellation.settle_pending(connection, row)
-        except ServiceFault as error:
-            if error.status != 409:
-                raise
+        for final in (False, True):
+            try:
+                with self.store.pools.ordinary.begin() as connection:
+                    self.fence(connection, None)
+                    connection.execute(
+                        text("SELECT singleton FROM control.storage_usage FOR UPDATE")
+                    )
+                    row = self._task_row(connection, item["requester_id"], item["task_id"])
+                    self._advance_task(connection, row)
+                    self.cancellation.settle_pending(connection, row)
+                return
+            except ServiceFault as error:
+                if final and error.status != 409:
+                    raise
 
     def close(self) -> None:
         """Close only owned root transports; the server owns the shared peer identity."""

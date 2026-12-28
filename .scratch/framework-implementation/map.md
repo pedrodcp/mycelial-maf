@@ -117,6 +117,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [61: Capture the retention changes to saved checkpoints](issues/61-checkpoint-retention-capture.md) | M5 | [47](issues/47-recovery-session-capture.md) | done |
 | [62: Reclaim the control storage held by published capture relays](issues/62-capture-relay-storage-reclaim.md) | M5 | [48](issues/48-recovery-delivery-capture.md) | ready-for-agent |
 | [63: Add the installed delivery proofs that are unit only](issues/63-delivery-installed-fault-proofs.md) | M5 | [48](issues/48-recovery-delivery-capture.md) | ready-for-agent |
+| [64: Give every unattended task expiry an owned storage charge](issues/64-unowned-safety-charge-gap.md) | M5 | None | done |
 
 The recovery split adds no dependency edges to original32–40; the explicitly
 approved artifact/application blockers 54, 55, 58 and 59 are listed above.
