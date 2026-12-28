@@ -11,12 +11,21 @@
 
 Follow `CONTRIBUTING.md`: create `<agent>/<topic>` branches (`codex/` or `claude/`) from `develop`, target feature pull requests at `develop`, and use merge commits for releases from `develop` into `main`. Keep implementation work within the approved specification and resolve open design decisions before implementing dependent behaviour.
 
-## Validation while GitHub Actions is unavailable
+## Validation
 
-- Run validation locally. Do not dispatch GitHub Actions for validation.
+- Run validation locally before each push. The GitHub workflows run on pull requests, on standard machines only. Merge when they pass.
 - Run Linux-only checks (opt-in `MYCELIAL_*_INTEGRATION=1` cases) on the existing Ubuntu ARM64 Lima VM `mycelial-qualification` (`limactl shell mycelial-qualification`; source `$HOME/mycelial-qualification/toolchain-env.sh` inside it). Earlier PR notes in `.scratch/framework-implementation/*-pr.md` record the export, `limactl copy` and run steps.
-- Include `[skip ci]` in commits and PR titles while this block remains in effect.
+- Do not use `[skip ci]` in pull requests that change code or tests.
 - Record exact commands, configuration, results and skipped checks in the PR. Local component validation does not establish Linux sandbox, workload or release qualification.
+
+## Public repository
+
+Everyone can read this repository, its history and its workflow logs.
+
+- Never commit secrets, private data, real user names, computer names or home-directory paths. Check logs and evidence files for them before each commit.
+- Print no secrets or private data in GitHub workflows. Give pull-request workflows no secrets and only read permissions.
+- Do not describe an unfixed security problem in a commit, a pull request or a file. Follow `SECURITY.md`.
+- The licence is Apache 2.0 (`LICENSE`). Add only code and files whose licence permits this use, and keep their notices.
 
 ## Agent skills
 

@@ -5,7 +5,8 @@ and later follow-ups 51 onward are listed below. Each ticket's `Status:` line is
 the single source of truth for its state; the Status column in the tables below
 mirrors it, and `tools/check_tracker.py` (run by `tools/check.py`) fails when
 they disagree. Dated progress notes and per-ticket outcomes from earlier runs are
-kept in [history.md](history.md). No hosted Actions are used.
+kept in [history.md](history.md). The GitHub workflows run on
+pull requests since 2026-12-28.
 
 ## Source and working rules
 

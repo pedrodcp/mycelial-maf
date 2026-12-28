@@ -211,7 +211,7 @@ uses the separate [launcher guide](restricted-workers.md).
 Migration `0011_workers` is forward-only. Stop services, back up, migrate with the
 operator role, apply the explicit runtime grants, then restart matching builds.
 The worker result allowance is reserved before launch; physical cleanup/accounting
-reclamation belongs to the retention ticket. No GitHub Actions validation is used.
+reclamation belongs to the retention ticket.
 
 The local Linux compatibility fixture puts the trusted runtime, supervisor and
 worker/schema helper in one cgroup: 768 MiB, 2 CPUs, 128 PIDs and a 64 MiB noexec

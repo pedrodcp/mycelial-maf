@@ -102,4 +102,4 @@ Downgrades that discard this evidence are unsupported.
 Validation commands, environments, original failures, acceptance mapping and
 remaining gates are recorded in the ticket Answer and PR evidence. Local real
 PostgreSQL/Keycloak/TLS compatibility does not qualify full rootless deployment,
-workloads, soak, hosted CI or a release. No hosted Actions are used.
+workloads, soak, or a release.
