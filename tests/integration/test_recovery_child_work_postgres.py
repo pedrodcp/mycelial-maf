@@ -244,12 +244,10 @@ def test_unattended_expiry_does_not_refuse_later_messages(
     with e.operator.begin() as connection:
         if expiry == "never_decided":
             decision = connection.execute(
-                text(
-                    "SELECT decision->>'decision' FROM control.work_requests WHERE request_id=:id"
-                ),
+                text("SELECT decision FROM control.work_requests WHERE request_id=:id"),
                 {"id": request},
             ).scalar_one()
-            assert decision == "expired"
+            assert decision["decision"] == "expired", decision
         else:
             record = connection.execute(
                 text("SELECT record FROM control.work_tasks WHERE task_id=:id"), {"id": subject}

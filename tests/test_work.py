@@ -225,3 +225,11 @@ def test_owner_can_explicitly_register_inline_exception_through_policy_sdk() -> 
     finally:
         client.close()
         session.close()
+
+
+def test_an_approval_that_ends_with_its_request_expires_the_request() -> None:
+    from mycelial.services.work import refused_approval
+
+    now = datetime.now(UTC)
+    assert refused_approval(now) == ("expired", "deadline_elapsed")
+    assert refused_approval(now + timedelta(minutes=1)) == ("declined", "policy_denied")
