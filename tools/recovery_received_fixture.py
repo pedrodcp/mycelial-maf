@@ -49,6 +49,12 @@ try:
     operation=value.get('operation','receive')
     if operation=='publish':
         result=RetentionStore(store).publish_recovery()
+    elif operation=='reclaim_content':
+        from mycelial.services import recovery_content_reclaim as reclaim
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        reclaim.MIN_RECLAIM_RELAYS=1
+        RelayReclaimer(store,reclaim.content_relays(store)).reclaim_due()
+        result={'reclaimed':True}
     elif operation=='poll':
         result=RetentionStore(store).poll()
     elif operation=='derive':

@@ -27,6 +27,7 @@ from mycelial.policy import parse_policy_toml
 from mycelial.services.database import create_pool
 from mycelial.services.settings import DatabaseSettings, ServiceSettings
 from tests.integration.record_removal_fixtures import all_records
+from tests.integration.test_recovery_relay_reclaim_postgres import RECLAIM, SAVE, _refused
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_actor, collection_call
 from tools.recovery_file_collection_fixture import file_collection_call, file_collection_volume
@@ -241,6 +242,67 @@ def test_unpublished_grant_is_denied_and_retry_preserves_a_later_owner_revocatio
             "allowed": False,
         }
         assert h.call(request | {"allowed": False}) == {"error": "conflict", "status": 409}
+
+
+def test_reclaim_keeps_each_withdrawal_and_the_current_consent() -> None:
+    """Only a replaced grant goes; capture stays required and the answers stay the same."""
+    with _harness("consent_reclaim") as h:
+        content, _ = h.original()
+        for revision, allowed in ((1, True), (2, False), (3, True)):
+            assert h.call(h.consent(content, revision, allowed))["revision"] == revision + 1
+        waiting, _ = h.original()
+        assert h.call(h.consent(waiting, 1, True) | {"interruptBeforeTerminal": True}) == {
+            "interruptedBeforeTerminal": True
+        }
+
+        def kept(identifier: UUID) -> list[int]:
+            with h.operator.begin() as connection:
+                return list(
+                    connection.execute(
+                        text(
+                            "SELECT before_revision FROM control.recovery_consent_outbox "
+                            "WHERE content_id=:id ORDER BY before_revision"
+                        ),
+                        {"id": identifier},
+                    ).scalars()
+                )
+
+        def refused(revision: int, reason: str) -> None:
+            with h.operator.begin() as connection:
+                row = connection.execute(
+                    text(
+                        "SELECT transaction_id,terminal_receipt->>'recordHash' AS digest "
+                        "FROM control.recovery_consent_outbox "
+                        "WHERE content_id=:id AND before_revision=:revision"
+                    ),
+                    {"id": content, "revision": revision},
+                ).one()
+                batch = {
+                    "kind": "consent",
+                    "keys": [row.transaction_id],
+                    "hashes": [row.digest],
+                    "operation": uuid4(),
+                }
+                outer = connection.begin_nested()
+                connection.execute(SAVE, batch)
+                _refused(connection, RECLAIM, batch, reason)
+                outer.rollback()
+
+        refused(2, "premature_relay_reclaim")
+        refused(3, "premature_relay_reclaim")
+        assert h.call({"operation": "reclaim_consent"}) == {"reclaimed": True}
+        assert kept(content) == [2, 3]
+        assert kept(waiting) == [1]
+        assert h.call({"operation": "read_consent", "contentId": str(content)}) == {
+            "revision": 4,
+            "allowed": True,
+        }
+        # The current grant and the withdrawal still answer an exact retry.
+        assert h.call(h.consent(content, 3, True))["revision"] == 4
+        assert h.call(h.consent(content, 2, False))["revision"] == 3
+        assert h.call(h.consent(content, 1, True)) == {"error": "conflict", "status": 409}
+        assert h.call(h.consent(content, 4, False))["revision"] == 5
+        assert h.state(content) == (5, False)
 
 
 def test_forged_local_terminal_cannot_make_an_unpublished_grant_usable() -> None:
