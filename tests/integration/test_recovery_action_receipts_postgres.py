@@ -51,7 +51,7 @@ def test_unsigned_action_marker_cannot_acknowledge_execution(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         request, ca_pem = _action_request(e)

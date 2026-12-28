@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -85,6 +86,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         control_backup_v86,
         control_backup_v87,
         control_backup_v88,
+        control_backup_v89,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
@@ -94,6 +96,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0085_accounting_reclaim,
         v0087_goal_reclaim,
         v0088_child_reclaim,
+        v0089_action_reclaim,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -102,6 +105,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0089_action_reclaim", "0088_child_reclaim"),
         ("0088_child_reclaim", "0087_goal_reclaim"),
         ("0087_goal_reclaim", "0086_checkpoint_limits"),
         ("0085_accounting_reclaim", "0083_delivery_reclaim"),
@@ -130,12 +134,15 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     assert control_backup_v87.SOURCE_COLUMNS == control_backup_v86.SOURCE_COLUMNS
     assert control_backup_v88.TABLES == control_backup_v87.TABLES
     assert control_backup_v88.SOURCE_COLUMNS == control_backup_v87.SOURCE_COLUMNS
+    assert control_backup_v89.TABLES == control_backup_v88.TABLES
+    assert control_backup_v89.SOURCE_COLUMNS == control_backup_v88.SOURCE_COLUMNS
     for migration in (
         v0082_relay_reclaim,
         v0083_delivery_reclaim,
         v0085_accounting_reclaim,
         v0087_goal_reclaim,
         v0088_child_reclaim,
+        v0089_action_reclaim,
     ):
         with pytest.raises(RuntimeError):
             migration.downgrade()
@@ -307,6 +314,7 @@ def test_only_families_with_their_own_delete_code_are_registered() -> None:
         "delivery_change",
         "accounting_change",
         "child_change",
+        "action_change",
     ]
 
 
@@ -341,7 +349,7 @@ def test_a_few_superseded_accounting_relays_wait(monkeypatch: pytest.MonkeyPatch
     assert page(64).candidates == ()
 
 
-@pytest.mark.parametrize("family", ["accounting", "child", "delivery"])
+@pytest.mark.parametrize("family", ["accounting", "action", "child", "delivery"])
 def test_publish_accepts_a_reclaimed_relay_and_refuses_another_terminal(
     monkeypatch: pytest.MonkeyPatch, family: str
 ) -> None:
@@ -349,7 +357,7 @@ def test_publish_accepts_a_reclaimed_relay_and_refuses_another_terminal(
     from importlib import import_module
 
     module = import_module(f"mycelial.services.recovery_{family}_changes")
-    capture_type = f"{family.capitalize()}Capture"
+    capture_type = "ActionChanges" if family == "action" else f"{family.capitalize()}Capture"
     receipt = SimpleNamespace(model_dump_json=lambda: "{}")
     profile = SimpleNamespace(path=Path("/profile"))
     client = SimpleNamespace(commit_intent=lambda *_: receipt)
@@ -358,10 +366,19 @@ def test_publish_accepts_a_reclaimed_relay_and_refuses_another_terminal(
     pool = SimpleNamespace(begin=lambda: nullcontext(connection))
     store = SimpleNamespace(pools=SimpleNamespace(control=pool))
     capture = getattr(module, capture_type)(store)
-    pending = SimpleNamespace(terminal=None, intent=None, capsule=None)
+    pending = SimpleNamespace(
+        terminal=None, intent=None, capsule=SimpleNamespace(quotaChangeId=None)
+    )
     stored: list[Any] = [None]
-    monkeypatch.setattr(capture, "_load_exact", lambda *_: (profile, pending))
-    monkeypatch.setattr(capture, "_load", lambda *_: stored[0])
+    if family == "action":
+        # One reader serves both reads of an action relay: before and after custody.
+        reads = itertools.count()
+        monkeypatch.setattr(
+            capture, "_exact", lambda *_: stored[0] if next(reads) % 2 else (profile, pending)
+        )
+    else:
+        monkeypatch.setattr(capture, "_load_exact", lambda *_: (profile, pending))
+        monkeypatch.setattr(capture, "_load", lambda *_: stored[0])
     capture.publish(uuid4())
     stored[0] = (profile, SimpleNamespace(terminal=object()))
     with pytest.raises(ServiceFault, match="^journal_capture_pending$"):

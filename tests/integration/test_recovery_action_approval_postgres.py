@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from tests.integration.test_recovery_consent_postgres import _Harness, _harness
+from tests.integration.test_recovery_relay_reclaim_postgres import RECLAIM, SAVE, _refused
 from tools.recovery_journal_records_fixture import read_restore_prefix
 
 pytestmark = [
@@ -156,6 +157,121 @@ def test_owner_approval_retries_and_outage_revocation() -> None:
         assert harness.call(grant) == granted
         assert harness.call(ready) == {"error": "approval_unavailable", "status": 403}
         assert _terminals(harness) == terms
+
+
+RELAY_SET = "UPDATE control.recovery_action_changes SET "
+
+
+def test_reclaim_keeps_the_relay_that_an_approval_names() -> None:
+    """An old proposal goes; the state, its proof and each exact retry stay (ticket 62)."""
+    with _harness("action_approval_reclaim", captured_policy=False, capture_action=True) as harness:
+        proposed = _proposal(harness)
+        assert harness.call(proposed)["approvalId"] == proposed["approvalId"]
+        pending = _read(harness, proposed)
+        grant = _command(proposed, "grant", 1)
+        granted = harness.call(grant)
+        assert granted.get("state") == "granted", granted
+        relays = _relays(harness)
+        assert [operation for _, operation in relays] == ["approval_proposed", "approval_granted"]
+        # Custody already holds the proposal, so a late retry is a conflict.
+        repeated = harness.call(proposed)
+        assert repeated == {"error": "journal_conflict", "status": 409}
+        assert harness.call({"operation": "reclaim_actions"}) == {"reclaimed": True}
+        assert _relays(harness) == relays[1:]
+        ready = {
+            "operation": "approval_ready",
+            "approvalId": proposed["approvalId"],
+            "binding": pending["binding"],
+        }
+        assert harness.call(ready) == {"ready": True}
+        assert harness.call(grant) == granted
+        assert harness.call(proposed) == repeated
+        assert _read(harness, proposed) == granted
+        assert _relays(harness) == relays[1:]
+        revoke = _command(proposed, "revoke", granted["revision"])
+        revoked = harness.call(revoke)
+        assert revoked.get("state") == "revoked", revoked
+        kept = _relays(harness)
+        assert [operation for _, operation in kept] == ["approval_granted", "approval_revoked"]
+        _check_database_rules(harness, UUID(proposed["approvalId"]), kept)
+        assert harness.call({"operation": "reclaim_actions"}) == {"reclaimed": True}
+        assert _relays(harness) == kept[1:]
+        # Its owner no longer names the grant, so the retry needs no relay.
+        assert harness.call(grant) == granted
+        assert harness.call(revoke) == revoked
+        assert harness.call(ready) == {"error": "approval_unavailable", "status": 403}
+
+
+def _relays(harness: _Harness) -> list[tuple[UUID, str]]:
+    with harness.operator.begin() as connection:
+        return [
+            (row.change_id, row.operation)
+            for row in connection.execute(
+                text("""
+                    SELECT change_id,capsule#>>'{plan,operation}' AS operation
+                    FROM control.recovery_action_changes ORDER BY ordinal
+                """)
+            )
+        ]
+
+
+def _check_database_rules(
+    harness: _Harness, approval: UUID, relays: list[tuple[UUID, str]]
+) -> None:
+    """The delete step checks each rule itself; without a spoiled row it accepts."""
+    old, latest = (key for key, _ in relays)
+    values = {"key": old, "latest": latest, "subject": approval}
+    spoils = {
+        "none": "SELECT 1",
+        "gap": """
+            INSERT INTO control.recovery_action_change_gaps(change_id,family,subject)
+            VALUES(gen_random_uuid(),'approvals',:subject)
+        """,
+        "overflow": "UPDATE control.recovery_action_change_health SET gap_overflow=true",
+        "later-unpublished": RELAY_SET + "terminal_receipt=NULL WHERE change_id=:latest",
+        "broker": RELAY_SET + "family='broker_actions' WHERE subject=:subject",
+        "named": "UPDATE control.approvals SET recovery_change_id=:key WHERE approval_id=:subject",
+    }
+    tables = (
+        "approvals",
+        "recovery_action_changes",
+        "recovery_action_change_gaps",
+        "recovery_action_change_health",
+    )
+    with harness.operator.begin() as connection:
+        hashes: dict[UUID, str] = dict(
+            connection.execute(
+                text("""
+                    SELECT change_id,terminal_receipt->>'recordHash'
+                    FROM control.recovery_action_changes
+                """)
+            )
+            .tuples()
+            .all()
+        )
+        for name, spoil in spoils.items():
+            for key in (old, latest):
+                outer = connection.begin_nested()
+                for table in tables:
+                    connection.exec_driver_sql(f"ALTER TABLE control.{table} DISABLE TRIGGER USER")
+                statement = text(spoil)
+                connection.execute(
+                    statement, {name: values[name] for name in statement.compile().params}
+                )
+                for table in tables:
+                    connection.exec_driver_sql(f"ALTER TABLE control.{table} ENABLE TRIGGER USER")
+                batch = {
+                    "kind": "action_change",
+                    "keys": [key],
+                    "hashes": [hashes[key]],
+                    "operation": uuid4(),
+                }
+                connection.execute(SAVE, batch)
+                if name == "none" and key == old:
+                    assert [row[1] for row in connection.execute(RECLAIM, batch)] == [16384]
+                else:
+                    _refused(connection, RECLAIM, batch, "premature_relay_reclaim")
+                outer.rollback()
 
 
 def test_lazy_expiry_retains_original_grant_after_source_loss() -> None:

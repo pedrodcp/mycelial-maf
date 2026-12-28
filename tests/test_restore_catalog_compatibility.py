@@ -214,6 +214,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0086_checkpoint_limits", "agent-control-v86"),
         ("0087_goal_reclaim", "agent-control-v87"),
         ("0088_child_reclaim", "agent-control-v88"),
+        ("0089_action_reclaim", "agent-control-v89"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)
@@ -236,6 +237,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0086_checkpoint_limits", "agent-control-v85"),
         ("0087_goal_reclaim", "agent-control-v86"),
         ("0088_child_reclaim", "agent-control-v87"),
+        ("0089_action_reclaim", "agent-control-v88"),
         ("9999_unknown_archive", "agent-control-v9999"),
     ):
         metadata, stream, _ = archive(schema, table_set)
