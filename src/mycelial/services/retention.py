@@ -644,7 +644,13 @@ class RetentionStore:
                         connection.execute(
                             text(
                                 "INSERT INTO control.retention_quarantine(kind,record_key,reason) "
-                                "VALUES (:kind,:key,'source_evidence_missing') "
+                                "SELECT CAST(:kind AS text),CAST(:key AS text),"
+                                "'source_evidence_missing' "
+                                # A task that still waits for its input holds no input
+                                # to restrict. Its clock starts when the input arrives.
+                                "WHERE CAST(:kind AS text)<>'task_input' OR NOT EXISTS("
+                                "SELECT 1 FROM control.work_tasks t "
+                                "WHERE t.task_id::text=:key AND NOT t.input_received) "
                                 "ON CONFLICT(kind,record_key) DO NOTHING"
                             ),
                             {"kind": kind, "key": item["recordKey"]},
