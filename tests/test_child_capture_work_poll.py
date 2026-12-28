@@ -2,8 +2,8 @@
 
 ``WorkStore.poll`` runs mandatory expiries in a bounded batch of four due tasks.
 A task whose settlement stays deferred (for example behind a sticky custody gap)
-must not starve the others, and a revision conflict on one task must not roll
-back the other expiries committed in the same transaction.
+must not starve the others, and a revision conflict on one task must not stop the
+other expiries of the batch. Each task has its own transaction (ticket 64).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ class _Result:
 
 @dataclass
 class _Connection:
-    """Serve the due batch and model savepoints over an effect log."""
+    """Serve the due batch and model transactions over an effect log."""
 
     due: set[UUID]
     committed: list[UUID] = field(default_factory=list)
@@ -54,7 +54,7 @@ class _Connection:
         (self.frames[-1] if self.frames else self.committed).append(task)
 
     @contextmanager
-    def begin_nested(self) -> Iterator[None]:
+    def begin(self) -> Iterator[None]:
         self.frames.append([])
         try:
             yield
@@ -71,10 +71,15 @@ class _Pool:
 
     @contextmanager
     def begin(self) -> Iterator[_Connection]:
-        yield self.connection
+        with self.connection.begin():
+            yield self.connection
 
 
-def _store(connection: _Connection, deferred: set[UUID], conflict: set[UUID]) -> WorkStore:
+def _store(
+    connection: _Connection,
+    deferred: set[UUID],
+    conflict: set[UUID],
+) -> WorkStore:
     work = object.__new__(WorkStore)
     pool = _Pool(connection)
     work.store = cast(
@@ -126,7 +131,7 @@ def test_deferred_tasks_with_the_lowest_ids_cannot_starve_the_others() -> None:
     assert connection.committed[-4:] == tasks[:4]
 
 
-def test_one_conflicting_expiry_does_not_roll_back_the_batch() -> None:
+def test_one_conflicting_expiry_does_not_stop_the_batch() -> None:
     tasks = sorted(uuid4() for _ in range(4))
     connection = _Connection(due=set(tasks))
     work = _store(connection, set(), {tasks[1]})
@@ -146,3 +151,23 @@ def test_other_faults_still_abort_the_batch() -> None:
     work.cancellation = cast(Any, SimpleNamespace(settle_pending=broken))
     with pytest.raises(ServiceFault, match="^journal_invalid_request$"):
         work.poll()
+
+
+def test_a_rolled_back_expiry_is_retried_before_the_next_task() -> None:
+    """Ticket 64: the task must join its own pending reservation first."""
+    tasks = sorted(uuid4() for _ in range(3))
+    connection = _Connection(due=set(tasks))
+    work = _store(connection, set(), set())
+    attempts: list[UUID] = []
+
+    def settle(connection: _Connection, row: dict[str, Any]) -> None:
+        attempts.append(row["task_id"])
+        connection.record(row["task_id"])
+        if attempts == [tasks[0]]:
+            raise ServiceFault("temporarily_unavailable")
+        connection.due.discard(row["task_id"])
+
+    work.cancellation = cast(Any, SimpleNamespace(settle_pending=settle))
+    work.poll()
+    assert attempts == [tasks[0], tasks[0], tasks[1], tasks[2]]
+    assert connection.committed == tasks

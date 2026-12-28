@@ -645,11 +645,26 @@ def test_unexpired_checkpoint_passes_the_expiry_guard(monkeypatch: pytest.Monkey
         launch.validate(cast(Any, connection), task, cast(Any, None))
 
 
+def test_live_checkpoint_waits_for_the_record_of_its_shorter_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket 61: only a still-live checkpoint depends on that record."""
+    launch, connection, task = _launch(monkeypatch, delete_by=FUTURE, source_bound=FUTURE)
+    connection.answers["checkpoint_bound_pending"] = True
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        launch.validate(cast(Any, connection), task, cast(Any, None))
+    launch, connection, task = _launch(monkeypatch, delete_by=PAST, source_bound=FUTURE)
+    connection.answers["checkpoint_bound_pending"] = True
+    with pytest.raises(ServiceFault, match="^checkpoint_unavailable$"):
+        launch.validate(cast(Any, connection), task, cast(Any, None))
+
+
 def test_restore_keeps_the_captured_bound_and_only_shortens_it() -> None:
     replay = object.__new__(CheckpointReplay)
     identifier = _id()
     replay._removed = {identifier: LATER}
     replay._checkpoints = {}
+    replay._floors, replay._created = [], {}
     later = {"checkpoint_id": identifier, "delete_by": END}
     earlier = {"checkpoint_id": identifier, "delete_by": NOW}
     unknown = {"checkpoint_id": identifier, "delete_by": None}

@@ -7,14 +7,16 @@ import os
 import platform
 import time
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from mycelial.services.operator import configure_retention
+from mycelial.services.recovery_checkpoint_quarantine import require_recorded_bound
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
 from tests.integration.record_removal_fixtures import all_records
@@ -39,6 +41,7 @@ from tests.integration.test_work_postgres import (
     request_with_disclosure,
 )
 from tests.integration.test_workers_postgres import install_worker
+from tools.recovery_floor_fixture import reconfigure_as_operator, retention_operator_profile
 from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
 from tools.recovery_worker_session_fixture import (
     WorkerSessionMode,
@@ -471,6 +474,9 @@ def test_checkpoint_state_expiry_publishes_removal_bound_to_original_creation(
         configure_retention(
             connection, settings.model_copy(update={"knowledge_retention_seconds": 1})
         )
+        assert connection.execute(
+            text("SELECT checkpoint_id FROM control.recovery_checkpoint_bound_gaps")
+        ).scalars().all() == [checkpoint_id]
     deadline = time.monotonic() + 150
     removals: list[dict[str, Any]] = []
     while time.monotonic() < deadline:
@@ -505,3 +511,187 @@ def test_checkpoint_state_expiry_publishes_removal_bound_to_original_creation(
     assert _commits(journal, "worker_checkpoint_created") == [creation]
     view = e.client.task(task_id)
     assert view["lifecycle"] == "open" and "resultRef" not in view
+
+
+_LIMITS_ENVIRONMENT = {
+    "acceptance": 60,
+    "candidates": 3,
+    "capture_provider": True,
+    "capture_provider_worker": True,
+    "capture_provider_checkpoint": True,
+}
+
+
+def lose_source_evidence(e: WorkEnvironment) -> None:
+    """Damage the task's own input clock, which no product path may ever do."""
+    with e.operator.begin() as connection:
+        for statement in (
+            "ALTER TABLE control.work_tasks DISABLE TRIGGER pin_task_input_first_clock",
+            "UPDATE control.work_tasks SET input_delete_by=NULL",
+            "ALTER TABLE control.work_tasks ENABLE TRIGGER pin_task_input_first_clock",
+        ):
+            connection.execute(text(statement))
+
+
+def _saved_checkpoint(e: WorkEnvironment) -> tuple[Any, UUID, dict[str, Any]]:
+    """Save one real checkpoint, end its worker and run the installed service again."""
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, _ = prepared_session_driver(e, "checkpoint_created", source=RECONCILE_WORKER_SOURCE)
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert boundary["phase"] == "checkpoint_acknowledged"
+    release_session_boundary(fixture, e.container)
+    assert wait_session_driver(fixture, e.container)["status"] == "checkpointed"
+    e.container = start_service(
+        fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
+    )
+    (creation,) = _commits(journal, "worker_checkpoint_created")
+    return settings, UUID(boundary["checkpoint"]["checkpointId"]), creation
+
+
+@pytest.mark.parametrize("work_environment", [_LIMITS_ENVIRONMENT], indirect=True)
+@pytest.mark.parametrize("outage", [False, True])
+def test_checkpoint_quarantine_is_recorded_and_never_waits_for_custody(
+    work_environment: WorkEnvironment, outage: bool
+) -> None:
+    """Ticket 61: the real sweep quarantines a checkpoint whose source evidence is lost."""
+    e = work_environment
+    journal = e.provider_journal
+    assert journal is not None
+    settings, checkpoint, creation = _saved_checkpoint(e)
+
+    def relay() -> dict[str, Any] | None:
+        with e.operator.begin() as connection:
+            row = (
+                connection.execute(
+                    text(
+                        "SELECT p.*,q.recorded_at,q.reason FROM control.retention_quarantine q "
+                        "LEFT JOIN control.recovery_worker_checkpoint_quarantines p "
+                        "ON p.checkpoint_id::text=q.record_key "
+                        "WHERE q.kind='worker_checkpoints' AND q.record_key=:key"
+                    ),
+                    {"key": str(checkpoint)},
+                )
+                .mappings()
+                .one_or_none()
+            )
+        return None if row is None else dict(row)
+
+    def wait(published: bool) -> dict[str, Any]:
+        deadline = time.monotonic() + 90
+        while True:
+            row = relay()
+            if row is not None and (not published or row["terminal_receipt"] is not None):
+                return row
+            assert time.monotonic() < deadline, f"checkpoint_quarantine_missing: {row}"
+            time.sleep(0.5)
+
+    if outage:
+        journal.stop_custodian()
+    lose_source_evidence(e)
+    if outage:
+        pending = wait(published=False)
+        # The missing relay is the gap. No charge ran, so accounting has no gap.
+        assert pending["checkpoint_id"] is None
+        with e.operator.begin() as connection:
+            assert not connection.execute(
+                text("SELECT count(*) FROM control.recovery_accounting_gaps")
+            ).scalar_one()
+        journal.start_custodian()
+    row = wait(published=True)
+    assert row["capture_gap"] is outage and row["reason"] == "source_evidence_missing"
+    (record,) = _commits(journal, "worker_checkpoint_quarantined")
+    data = record["record"]["data"]
+    assert data == row["capsule"]
+    assert record["record"]["scopes"] == ["deletion"]
+    assert data["checkpointId"] == str(checkpoint)
+    assert data["providerAgentId"] == settings.instance_id
+    assert data["creationRecordHash"] == creation["recordHash"]
+    assert data["originalDeleteBy"] == creation["record"]["data"]["deleteBy"]
+    assert datetime.fromisoformat(data["quarantinedAt"]) == row["recorded_at"]
+    # The restore reader authenticates the same prefix and its creation join.
+    kinds = [item["record"]["data"].get("kind") for item in read_restore_prefix(journal)["records"]]
+    assert kinds.count("worker_checkpoint_quarantined") == 1
+    with e.operator.begin() as connection:
+        # The quarantine denies only: the state, its bound and consumption stay.
+        kept = connection.execute(
+            text(
+                "SELECT c.consumed,p.content IS NOT NULL FROM control.worker_checkpoints c "
+                "JOIN payload.worker_checkpoints p USING(checkpoint_id) WHERE checkpoint_id=:id"
+            ),
+            {"id": checkpoint},
+        ).one()
+    assert tuple(kept) == (False, True)
+    for statement in (
+        "UPDATE control.recovery_worker_checkpoint_quarantines SET capture_gap=NOT capture_gap",
+        "UPDATE control.recovery_worker_checkpoint_quarantines SET terminal_receipt=NULL",
+        "DELETE FROM control.recovery_worker_checkpoint_quarantines",
+        "TRUNCATE control.recovery_worker_checkpoint_quarantines",
+    ):
+        with pytest.raises(DBAPIError, match="immutable_worker_checkpoint_quarantine"):
+            with e.operator.begin() as connection:
+                connection.execute(text(statement))
+
+
+@pytest.mark.parametrize("work_environment", [_LIMITS_ENVIRONMENT], indirect=True)
+def test_shorter_checkpoint_bound_needs_its_published_floor(
+    work_environment: WorkEnvironment,
+) -> None:
+    """Ticket 61: the real v0025 trigger runs with a floor, then without custody."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, checkpoint, creation = _saved_checkpoint(e)
+    created = datetime.fromisoformat(creation["record"]["data"]["createdAt"])
+    # Both decreases must be shorter than the bound inherited from the task input.
+    original = datetime.fromisoformat(creation["record"]["data"]["deleteBy"])
+    assert original > created + timedelta(seconds=400)
+
+    def state() -> tuple[datetime, int]:
+        with e.operator.begin() as connection:
+            row = connection.execute(
+                text(
+                    "SELECT delete_by,(SELECT count(*) FROM control.recovery_checkpoint_bound_gaps "
+                    "WHERE checkpoint_id=:id) FROM control.worker_checkpoints "
+                    "WHERE checkpoint_id=:id"
+                ),
+                {"id": checkpoint},
+            ).one()
+        return row[0], row[1]
+
+    suffix = settings.database.name.removeprefix("service_")
+    migrator = fixture.operator_settings().model_copy(
+        update={
+            "name": settings.database.name,
+            "role": f"migrator_{suffix}",
+            "password_file": str(fixture.directory / f"{suffix}.migrator.password"),
+        }
+    )
+    with retention_operator_profile(journal, settings, migrator) as (admin, _):
+        result = reconfigure_as_operator(
+            journal, admin, operation_id=str(uuid4()), knowledge_seconds=400
+        )
+        assert result.get("publicationState") == "published", result
+        assert state() == (created + timedelta(seconds=400), 0)
+        with e.operator.begin() as connection:
+            require_recorded_bound(connection, checkpoint)
+        (floor,) = _commits(journal, "original_retention_floor")
+        assert floor["record"]["data"]["floors"] == [
+            {"contentClass": "knowledge", "maximumSeconds": 400}
+        ]
+        journal.stop_custodian()
+        try:
+            lost = reconfigure_as_operator(
+                journal, admin, operation_id=str(uuid4()), knowledge_seconds=300
+            )
+            # The decrease is mandatory, so it applies; its missing record is permanent.
+            assert lost.get("error") == "journal_capture_gap", lost
+            assert state() == (created + timedelta(seconds=300), 1)
+        finally:
+            journal.start_custodian()
+    with e.operator.begin() as connection:
+        with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+            require_recorded_bound(connection, checkpoint)
+    with pytest.raises(DBAPIError, match="immutable_checkpoint_bound_gap"):
+        with e.operator.begin() as connection:
+            connection.execute(text("DELETE FROM control.recovery_checkpoint_bound_gaps"))

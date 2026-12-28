@@ -72,7 +72,7 @@ def _reclaimer(
     return RelayReclaimer(cast(Any, store), cast(Any, families))
 
 
-def test_schema_85_is_the_single_head_and_exports_no_reclaim_table() -> None:
+def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     """The reclaim tables are known to the exporter and never exported."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
@@ -95,7 +95,7 @@ def test_schema_85_is_the_single_head_and_exports_no_reclaim_table() -> None:
     config = Config()
     config.set_main_option("script_location", str(Path(database.__file__).with_name("migrations")))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0085_accounting_reclaim"]
+    assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
         ("0085_accounting_reclaim", "0083_delivery_reclaim"),
         ("0083_delivery_reclaim", "0082_relay_reclaim"),
@@ -105,7 +105,8 @@ def test_schema_85_is_the_single_head_and_exports_no_reclaim_table() -> None:
         assert revision is not None and revision.down_revision == parent
     assert SUPPORTED_CATALOGS["0082_relay_reclaim"] == "control-v82"
     assert SUPPORTED_CATALOGS["0083_delivery_reclaim"] == "control-v83"
-    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS["0085_accounting_reclaim"] == "control-v85"
+    assert SUPPORTED_CATALOGS["0085_accounting_reclaim"] == "control-v85"
+    assert TABLE_SET_VERSION == SUPPORTED_CATALOGS[database.SCHEMA_REVISION]
     added = set(control_backup_v82.SOURCE_COLUMNS) - set(control_backup_v81.SOURCE_COLUMNS)
     assert added == {
         "recovery_relay_charges",

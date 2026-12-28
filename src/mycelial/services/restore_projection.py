@@ -26,6 +26,7 @@ from mycelial.services.recovery_journal import (
     IdentityRevokedCapsule,
     MembershipChangedCapsule,
     WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointQuarantinedCapsule,
     WorkerCheckpointStateRemovedCapsule,
     WorkerLaunchClaimedCapsule,
 )
@@ -188,6 +189,7 @@ def _store_projection(
                 MembershipChangedCapsule,
                 WorkerCheckpointCreatedCapsule,
                 WorkerCheckpointStateRemovedCapsule,
+                WorkerCheckpointQuarantinedCapsule,
             ),
         ):
             continue  # The separate reducer joins full history, clocks and lineage.

@@ -405,6 +405,9 @@ class ControlStore:
                         ('control.recovery_work_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_worker_checkpoints',ARRAY['SELECT','INSERT']),
                         ('control.recovery_worker_checkpoint_removals',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_worker_checkpoint_quarantines',
+                            ARRAY['SELECT','INSERT']),
+                        ('control.recovery_checkpoint_bound_gaps',ARRAY['SELECT']),
                         ('control.recovery_worker_stops',ARRAY['SELECT','INSERT']),
                         ('control.recovery_worker_sessions',ARRAY['SELECT','INSERT']),
                         ('control.recovery_worker_launches',ARRAY['SELECT','INSERT']),
@@ -725,6 +728,15 @@ class ControlStore:
                     or connection.execute(
                         text(
                             "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_worker_checkpoint_quarantines',"
+                            "'terminal_receipt','UPDATE') AND has_function_privilege("
+                            "current_user,'control.checkpoint_bound_pending(uuid)','EXECUTE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
                             "'control.recovery_worker_sessions','terminal_receipt','UPDATE')"
                         )
                     ).scalar_one()
@@ -768,6 +780,7 @@ class ControlStore:
                                 ('control.configuration_recipients'),
                                 ('control.recovery_retention_floor_enrollment'),
                                 ('control.recovery_file_floor_health'),
+                                ('control.recovery_checkpoint_bound_gaps'),
                                 ('control.recovery_retention_floor_operations'))
                                 AS t(name)
                             CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))

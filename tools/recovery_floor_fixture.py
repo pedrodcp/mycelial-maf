@@ -37,7 +37,9 @@ from mycelial.services.operator import reconfigure_retention
 from mycelial.services.settings import ServiceSettings,ServiceFault
 value=json.loads(sys.stdin.read(65537))
 settings=ServiceSettings.model_validate(json.loads(Path('/operator/settings.json').read_text()))
-settings=settings.model_copy(update={'input_retention_seconds':value['inputSeconds']})
+periods={'input_retention_seconds':value['inputSeconds'],
+    'knowledge_retention_seconds':value['knowledgeSeconds']}
+settings=settings.model_copy(update={k:v for k,v in periods.items() if v is not None})
 engine=create_pool(settings.database,2,control=False)
 try:
     result=reconfigure_retention(engine,settings,operation_id=UUID(value['operationId']),
@@ -147,7 +149,12 @@ def retention_operator_profile(
 
 
 def reconfigure_as_operator(
-    journal: RecoveryJournalFixture, volume: str, *, operation_id: str, input_seconds: int
+    journal: RecoveryJournalFixture,
+    volume: str,
+    *,
+    operation_id: str,
+    input_seconds: int | None = None,
+    knowledge_seconds: int | None = None,
 ) -> dict[str, Any]:
     """Run the real protected SDK without mounting runtime credentials or custody keys."""
     result = journal._run(
@@ -181,7 +188,13 @@ def reconfigure_as_operator(
         "-I",
         "-c",
         _CALL,
-        content=json.dumps({"operationId": operation_id, "inputSeconds": input_seconds}),
+        content=json.dumps(
+            {
+                "operationId": operation_id,
+                "inputSeconds": input_seconds,
+                "knowledgeSeconds": knowledge_seconds,
+            }
+        ),
         check=False,
     )
     if result.returncode not in {0, 7}:

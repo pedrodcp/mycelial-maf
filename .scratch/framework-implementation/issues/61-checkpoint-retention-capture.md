@@ -1,9 +1,10 @@
 # 61: Capture the retention changes to saved checkpoints
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 47
 Milestone: M5
+PR: [#73](https://github.com/pedrodcp/mycelial-maf/pull/73)
 Updated: 2026-12-28
 
 **What to build:** Two retention paths change saved checkpoint control state, and
@@ -47,21 +48,21 @@ restored work. Neither change relies on a written fail-closed proof instead.
   have a written proof that restore stays fail-closed without it: a restored
   checkpoint can't be continued past the shortened bound, and a quarantined
   checkpoint stays quarantined.
-- [ ] For each change that needs a record: a closed, typed, bounded capture
+- [x] For each change that needs a record: a closed, typed, bounded capture
   with intent before the SQL, the SQL and an immutable relay in one
   transaction, and terminal publication before any dependent fresh use. A
   retention restriction is mandatory: during custody outage it still commits,
   with a sticky gap, and dependents stay denied. Records hold only IDs, digests,
   closed states and the original clocks. Shortening never lengthens a bound.
-- [ ] The custodian and the restore reader authenticate the new records (exact
+- [x] The custodian and the restore reader authenticate the new records (exact
   checkpoint, ticket 31 or W2 creation, producer and original bound), and the
   checkpoint projection applies only the shorter bound or the quarantine.
-- [ ] Tests: unit tests for normal behaviour, custody outage, interrupted SQL
+- [x] Tests: unit tests for normal behaviour, custody outage, interrupted SQL
   or publication, exact retry, and a forged or lengthened bound. Each security
   test must fail before its code exists. Add PostgreSQL integration cases that
   run the real v0025 trigger and the retention sweep, gated like the other
   ticket 47 cases.
-- [ ] Run the native checks listed in `AGENTS.md`, and record the exact
+- [x] Run the native checks listed in `AGENTS.md`, and record the exact
   commands and results. `session` and `deletion` stay uncovered, and restored
   work stays quarantined (tickets 49 and 50).
 
@@ -72,3 +73,37 @@ restored work. Neither change relies on a written fail-closed proof instead.
 - 2026-12-28: Triaged with the user (see Triage decision). Status
   `ready-for-agent`. The new records add relay bytes, so ticket 62 must cover
   this family if this ticket lands first.
+- 2026-12-28: Implemented. An independent review found four faults in the first
+  version; all are fixed (see "As built" in [61-design.md](../61-design.md)).
+
+## Answer
+
+- **Shorter bound:** no new record. The published `original_retention_floor` already
+  proves the policy decrease. The checkpoint projection now applies it, and a
+  continuation waits for its publication. A bound that changed without a reserved
+  floor leaves one permanent gap row for that checkpoint.
+- **Quarantine:** the new `worker_checkpoint_quarantined` record. The custodian and
+  the restore reader bind it to the one committed creation (ticket 31 or W2).
+- Schema 86 (`0086_checkpoint_limits`), table set `control-v86`.
+
+Results on Linux x86-64, Python 3.14.7, PostgreSQL 17.11, with the service image
+built from this change:
+
+```sh
+python -m pytest -q -n 4 tests --ignore=tests/integration          # 1128 passed
+MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 python -m pytest -q \
+  tests/integration/test_recovery_worker_checkpoint_postgres.py \
+  -k "shorter or quarantine or original_expiry or state_expiry"    # 5 passed
+MYCELIAL_RECOVERY_SESSION_INTEGRATION=1 python -m pytest -q \
+  tests/integration/test_recovery_session_continuation_postgres.py \
+  -k "w2_creation or removal"                                      # 2 passed
+```
+
+`tools/check.py` passed. The other gated PostgreSQL cases were not run.
+
+Known limits:
+
+- A checkpoint with a gap from before schema 86 can never be continued. No record can
+  prove its original policy change.
+- The new relay table is not reclaimed yet. Ticket 62 must cover it.
+- `session` and `deletion` stay uncovered, and restored work stays quarantined.

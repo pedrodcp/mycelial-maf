@@ -32,6 +32,7 @@ from sqlalchemy import text
 
 from mycelial.services.operator import configure_retention
 from tests.integration.record_removal_fixtures import all_records
+from tests.integration.test_recovery_worker_checkpoint_postgres import lose_source_evidence
 from tests.integration.test_recovery_worker_session_postgres import (
     allocation_case as allocation_case,
 )
@@ -299,6 +300,38 @@ def test_a_continued_jobs_checkpoint_removal_binds_its_w2_creation(
             text("SELECT count(*) FROM payload.worker_checkpoints")
         ).scalar_one()
     assert markers == 3 and remaining == 0
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_a_continued_jobs_checkpoint_quarantine_binds_its_w2_creation(
+    work_environment: WorkEnvironment,
+) -> None:
+    """Ticket 61: one ticket 31 and two W2 checkpoints lose their source evidence."""
+    e = work_environment
+    prepared_session_driver(e, "continuation_quarantine")
+    boundary = wait_session_driver(e.disclosure.case[0].fixture, e.container, boundary=True)
+    assert boundary["phase"] == "checkpoints_saved", boundary
+    lose_source_evidence(e)
+    release_session_boundary(e.disclosure.case[0].fixture, e.container)
+    result = driver_result(e)
+    assert result["pendingBeforePublication"] is True
+    assert result["pendingAfterPublication"] is False
+    assert result["removedContinue"][0] in {"content_quarantined", "source_evidence_missing"}
+    records = assert_restore_replays(e)
+    creations = {
+        item["record"]["data"]["plan"]["subjectId"]: item["recordHash"]
+        for item in session_items(records, "checkpoint_saved")
+    } | {
+        item["record"]["data"]["checkpointId"]: item["recordHash"]
+        for item in kind_items(records, "worker_checkpoint_created")
+    }
+    quarantines = kind_items(records, "worker_checkpoint_quarantined")
+    # Once each, despite the driver's exact retry.
+    assert len(quarantines) == 3
+    assert {
+        item["record"]["data"]["checkpointId"]: item["record"]["data"]["creationRecordHash"]
+        for item in quarantines
+    } == {str(boundary[name]): creations[boundary[name]] for name in ("first", "consumed", "kept")}
 
 
 def wait_exit(e: WorkEnvironment) -> int:

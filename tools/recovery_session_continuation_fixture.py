@@ -15,6 +15,8 @@ Modes:
 - ``continuation_again``: K1, W2, W4, then a second K1 from the W2 checkpoint.
 - ``continuation_removal``: K4 for consumed and unconsumed W2 checkpoints. It
   gates after the checkpoints are saved, so the host can shorten retention.
+- ``continuation_quarantine``: the same checkpoints. The host damages the source
+  evidence at the gate, and the driver captures the quarantines (ticket 61).
 - ``continuation_custody_outage``: it gates before K1. The host arms the
   custodian to exit on the first session-change reservation. The driver then
   retries the same continuation until custody returns.
@@ -49,6 +51,7 @@ ContinuationMode = Literal[
     "continuation_chain",
     "continuation_again",
     "continuation_removal",
+    "continuation_quarantine",
     "continuation_custody_outage",
     "continuation_before_terminal",
     "continuation_concurrent",
@@ -64,6 +67,7 @@ CONTINUATION_MODES: frozenset[str] = frozenset(
         "continuation_chain",
         "continuation_again",
         "continuation_removal",
+        "continuation_quarantine",
         "continuation_custody_outage",
         "continuation_before_terminal",
         "continuation_concurrent",
@@ -84,6 +88,9 @@ from mycelial.services.recovery_continued_jobs import continuation_identities
 from mycelial.services.recovery_session_changes import SessionCapture
 from mycelial.services.recovery_worker_checkpoint import (
     checkpoint_removals_pending,publish_checkpoint_removals,
+)
+from mycelial.services.recovery_checkpoint_quarantine import (
+    capture_checkpoint_quarantines,checkpoint_limits_pending,
 )
 mode=sys.argv[2]
 task_id=UUID(sys.argv[1])
@@ -306,7 +313,7 @@ try:
         workers.run_prepared(replaced,handler,current_job,continued_value)
         result['lifecycle']=workers.owner_read(identity,task_id)['lifecycle']
         result['recoveryMode']=recovery.read(identity,task_id)['mode']
-    elif mode in {'continuation_again','continuation_removal'}:
+    elif mode in {'continuation_again','continuation_removal','continuation_quarantine'}:
         phase='continue'
         second_session,_,second_job,second_value=recovery.continue_checkpoint(
             task_id,first,profile)
@@ -341,15 +348,22 @@ try:
             result['keptCheckpointId']=str(kept)
             gate({'phase':'checkpoints_saved','first':str(first),'consumed':str(second),
                 'kept':str(kept)})
-            phase='cleanup'
-            with pools.ordinary.begin() as connection:
-                connection.execute(text(
-                    'SELECT * FROM control.cleanup_expired_payloads(64)')).all()
-            result['pendingBeforePublication']=checkpoint_removals_pending(store)
-            phase='publish_removals'
-            publish_checkpoint_removals(store)
-            result['pendingAfterPublication']=checkpoint_removals_pending(store)
-            publish_checkpoint_removals(store)
+            if mode=='continuation_quarantine':
+                phase='quarantine'
+                result['pendingBeforePublication']=checkpoint_limits_pending(store)
+                capture_checkpoint_quarantines(store)
+                result['pendingAfterPublication']=checkpoint_limits_pending(store)
+                capture_checkpoint_quarantines(store)
+            else:
+                phase='cleanup'
+                with pools.ordinary.begin() as connection:
+                    connection.execute(text(
+                        'SELECT * FROM control.cleanup_expired_payloads(64)')).all()
+                result['pendingBeforePublication']=checkpoint_removals_pending(store)
+                phase='publish_removals'
+                publish_checkpoint_removals(store)
+                result['pendingAfterPublication']=checkpoint_removals_pending(store)
+                publish_checkpoint_removals(store)
             result['removedContinue']=refusal(
                 lambda:recovery.continue_checkpoint(task_id,kept,profile))
     elif mode=='continuation_custody_outage':

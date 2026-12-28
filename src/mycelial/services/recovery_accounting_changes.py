@@ -336,17 +336,63 @@ class AccountingCapture:
                 entities=[accounting_change_entity(plan)],
                 plan=plan,
             )
-            with JournalClient(profile.path, deadline=custody_deadline) as client:
-                if proposal is not None:
+            if proposal is not None:
+                with JournalClient(profile.path, deadline=custody_deadline) as client:
                     original = self._original_proposal(client, intent)
-                    if original is not None:
-                        return PreparedAccounting(original[0], profile, original[1], mandatory)
-                receipt = client.reserve_accounting_change(intent)
+                if original is not None:
+                    return PreparedAccounting(original[0], profile, original[1], mandatory)
+            receipt = self._reserve(
+                connection, profile, intent, custody_deadline, mandatory=mandatory
+            )
             return PreparedAccounting(plan, profile, receipt, mandatory)
         except ServiceFault, OSError:
             if not mandatory:
                 raise
             return PreparedAccounting(plan, None, None, True)
+
+    def _reserve(
+        self,
+        connection: Connection,
+        profile: _Profile,
+        intent: AccountingChangeIntent,
+        deadline: float,
+        *,
+        mandatory: bool,
+    ) -> AppendReceipt:
+        """Reserve once, and let a mandatory quota change finish the change before it.
+
+        Custody allows one pending quota owner. An earlier owner may have committed
+        and released the storage lock, but not published yet. An ordinary change is
+        then refused and retried. A mandatory change can't be refused: it would leave
+        a permanent gap although custody works. It completes the committed quota relays
+        in custody, within its own deadline, and reserves again.
+
+        This only reads on the caller's connection. The control pool has one
+        connection, which a stop command may already hold. The earlier owner still
+        records its receipt itself, because custody returns the same one again.
+        """
+        try:
+            with JournalClient(profile.path, deadline=deadline) as client:
+                return client.reserve_accounting_change(intent)
+        except ServiceFault as error:
+            if not mandatory or error.code != "journal_capture_pending":
+                raise
+        keys = connection.execute(
+            text("""
+                SELECT change_id FROM control.recovery_accounting_changes
+                WHERE terminal_receipt IS NULL
+                AND family IN ('storage_usage','publication_usage')
+                ORDER BY ordinal LIMIT :limit
+            """),
+            {"limit": MAX_PUBLICATION_BATCH},
+        ).scalars()
+        for key in keys.all():
+            earlier = self._load_exact(connection, key)
+            if earlier is not None and earlier[1].terminal is None:
+                with JournalClient(earlier[0].path, deadline=deadline) as client:
+                    client.commit_intent(earlier[1].intent, earlier[1].capsule)
+        with JournalClient(profile.path, deadline=deadline) as client:
+            return client.reserve_accounting_change(intent)
 
     @staticmethod
     def _original_proposal(

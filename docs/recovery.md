@@ -586,6 +586,23 @@ published independently so one failure does not block the others. Restore
 verifies the join to the one creation, and the checkpoint projection shortens the
 restored `delete_by` to the removal's bound while keeping storage holds held.
 
+Retention can also limit a checkpoint whose state still exists (ticket 61):
+
+- **Shorter bound.** A captured policy decrease is an `original_retention_floor`
+  record. The checkpoint projection applies each knowledge floor to every checkpoint
+  created before the floor's terminal, and never lengthens a bound. A continuation
+  waits until the floor is published. If a bound changes without a reserved floor,
+  schema 86 adds one permanent `recovery_checkpoint_bound_gaps` row for that
+  checkpoint, and its continuation stays denied. The migration does the same for a
+  bound that an earlier schema shortened without a record.
+- **Quarantine.** The sweep quarantines a checkpoint whose source evidence is
+  missing. The evidence task reserves a `worker_checkpoint_quarantined` intent first,
+  then commits the quarantine and its relay together. The record binds the exact
+  committed creation, producer, state digest, original bound and reason. Without
+  custody the quarantine still commits; its missing relay is the pending gap, and the
+  later relay keeps `capture_gap`. Restore verifies the one creation and adds only
+  the quarantine row.
+
 Other stopping/revocation paths, checkpoint continuation and
 other roles/generations still need their own capture. Full source coverage,
 qualified epoch activation/latest-state replay and live reconciled restored work remain
