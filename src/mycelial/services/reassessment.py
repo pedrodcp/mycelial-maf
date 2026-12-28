@@ -84,7 +84,7 @@ def _expiry_head(
     """
     try:
         with connection.begin_nested():
-            return capture.require_published(connection, "inbox", receipt)
+            return capture.head(connection, "inbox", receipt)
     except ServiceFault, OSError, SQLAlchemyError:
         return None
 
@@ -500,7 +500,7 @@ class GoalController:
         body = row["body"]
         # Dependent fresh use of the receipt needs its published V1 (or X1)
         # terminal; ``None`` means capture is inactive.
-        head = capture.require_published(connection, "inbox", receipt)
+        head = capture.head(connection, "inbox", receipt)
         require_record(self.store, connection, "inbox", str(receipt))
         operation = uuid5(receipt, "goal-event-ingest")
         targets = list(

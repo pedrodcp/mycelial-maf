@@ -82,6 +82,28 @@ For the family packages: a peer publisher must exist in `control.principals`
 (`publication_usage` has a foreign key). Use `store.charge_relay` in place of
 `store.charge` to write the ledger row.
 
+## WP1 delivery as built (2026-12-28)
+
+Migration `0083_delivery_reclaim` enables the kind `delivery_change`. One point
+differs from the design, and one narrows it:
+
+- **Only an admitted receipt (V1, V2) charges the sending agent.** The later
+  processing of that receipt (P1, P2) charges the shared budget. If it charged
+  the sender too, a sender at its 4 MiB limit could not have its receipts
+  processed. Those rows would stay open, so their relays could never be
+  reclaimed and the limit would never fall again. The shared cost is one relay
+  per receipt until that receipt closes.
+- **A row with a gap keeps every relay**, also the superseded ones, and gets no
+  tombstone. So a delivery tombstone needs no `facts`.
+
+Reader changes: `require_published` accepts an authenticated tombstone; `head`
+and `latest_state` refuse it with 409, because "no head" means "capture is
+inactive" to their callers; the adoption sweep and `_relay_exists` count it as
+evidence. The database also refuses any relay for a tombstoned row.
+
+For WP3: `ChildCapture.delegation_rows` (ticket 60) reads each child's latest
+delegation relay. Keep that relay, or teach the query to read a tombstone.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

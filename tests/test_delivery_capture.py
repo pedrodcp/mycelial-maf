@@ -1050,7 +1050,8 @@ def test_a_named_storage_change_must_be_the_transactions_own() -> None:
     wrong = after.model_copy(update={"quotaChangeId": _id()})
     with pytest.raises(ServiceFault, match="^journal_invalid_request$"):
         _capture("/profile.json").save(cast(Connection, foreign), _resolved(plan, row), wrong)
-    assert not any("INSERT" in sql for sql, _ in foreign.statements)
+    # The charge and its ledger row roll back with the owner; no relay was written.
+    assert not any("recovery_delivery_changes(" in sql for sql, _ in foreign.statements)
 
 
 def test_without_accounting_the_relay_names_no_storage_change() -> None:
@@ -1061,8 +1062,11 @@ def test_without_accounting_the_relay_names_no_storage_change() -> None:
     assert _saved_capsule(connection).after.quotaChangeId is None
 
 
-def _guarded(capture: DeliveryCapture, latest: Any, relay: Any) -> DeliveryCapture:
+def _guarded(
+    capture: DeliveryCapture, latest: Any, relay: Any, *, closed: bool = False
+) -> DeliveryCapture:
     vars(capture).update(
+        closed=lambda connection, family, row: closed,
         _profile=lambda connection, enroll=False: SimpleNamespace(),
         _latest_row=lambda connection, family, row: latest,
         _validate_relay=lambda row, profile: relay,
@@ -1103,6 +1107,51 @@ def test_dependent_use_requires_the_published_terminal_and_refuses_unadopted_row
     stop = _message("work.withdraw")
     covered = _guarded(_capture("/profile.json"), {}, _relay(stop, after_gap=str(gap)))
     assert covered.require_published(cast(Connection, gapped), "inbox", row) is not None
+
+
+def test_a_reclaimed_row_is_still_proved_but_never_extended() -> None:
+    """Ticket 62: a tombstone answers dependent reads and refuses every new change."""
+    row = uuid4()
+    clean = _Connection([("SELECT (SELECT first_change_id", (None, False))])
+    capture = _guarded(_capture("/profile.json"), None, None, closed=True)
+    assert capture.require_published(cast(Connection, clean), "inbox", row) is None
+    # ``head`` must not return None here: a caller reads that as inactive capture.
+    for extend in (capture.head, capture.latest_state):
+        with pytest.raises(ServiceFault, match="^journal_conflict$"):
+            extend(cast(Connection, clean), "inbox", row)
+    with pytest.raises(ServiceFault, match="^journal_conflict$"):
+        capture.prepare(cast(Connection, clean), "receipt_recorded", row, uuid4(), None)
+    # A gap still denies: such a row is never closed.
+    gapped = _Connection([("SELECT (SELECT first_change_id", (uuid4(), False))])
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        capture.require_published(cast(Connection, gapped), "inbox", row)
+    assert _capture(None).head(cast(Connection, _Connection()), "inbox", row) is None
+
+
+@pytest.mark.parametrize(
+    ("operation", "mandatory", "agent", "charged"),
+    [
+        ("receipt_recorded", False, True, True),
+        ("message_received", False, True, True),
+        ("message_received", False, False, False),
+        ("inbox_processed", False, True, False),
+        ("event_ingested", False, True, False),
+        ("intent_enqueued", False, True, False),
+        ("stop_received", True, True, False),
+    ],
+)
+def test_only_an_admitted_receipt_charges_its_sending_agent(
+    operation: str, mandatory: bool, agent: bool, charged: bool
+) -> None:
+    """A peer at its limit must not stop this agent from finishing the peer's events."""
+    principal = uuid4()
+    connection = _Connection([("kind='agent'", principal if agent else None)])
+    prepared = SimpleNamespace(mandatory=mandatory, plan=SimpleNamespace(operation=operation))
+    after = SimpleNamespace(principalId=str(principal))
+    peer = DeliveryCapture._peer(
+        cast(Connection, connection), cast(Any, prepared), cast(Any, after)
+    )
+    assert peer == (principal if charged else None)
 
 
 def test_ordinary_changes_must_extend_the_published_head() -> None:

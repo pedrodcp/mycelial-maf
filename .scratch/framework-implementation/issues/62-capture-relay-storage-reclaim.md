@@ -170,3 +170,6 @@ confirms each family's custody publication path in its matrix.
 - 2026-12-28: WP0 adds the shared reclaim base (schema 82). It deletes nothing
   yet: every relay kind is refused until its family package lands with its own
   tests. The matrix section "WP0 as built" lists the differences from the design.
+- 2026-12-28: WP1 enables reclaim for delivery relays (schema 83). The other
+  families still refuse. The matrix section "WP1 delivery as built" lists the
+  differences from the design.

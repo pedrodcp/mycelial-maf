@@ -714,12 +714,14 @@ class DeliveryStore:
 
     @staticmethod
     def _relay_exists(connection: Connection, receipt_id: UUID) -> bool:
-        """Report whether any delivery relay records this inbox receipt."""
+        """Report whether a delivery relay or its tombstone records this inbox receipt."""
         return bool(
             connection.execute(
                 text(
                     "SELECT EXISTS(SELECT FROM control.recovery_delivery_changes "
-                    "WHERE family='inbox' AND row_id=:id)"
+                    "WHERE family='inbox' AND row_id=:id) "
+                    "OR EXISTS(SELECT FROM control.recovery_relay_tombstones "
+                    "WHERE relay_kind='delivery_change' AND row_key=:id)"
                 ),
                 {"id": receipt_id},
             ).scalar_one()

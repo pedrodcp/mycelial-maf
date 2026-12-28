@@ -87,6 +87,12 @@ from mycelial.services.recovery_quota_accounting import (
     bind_quota_owner,
     quota_change_id,
 )
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate,
+    RelayKind,
+    RelayPage,
+    retained_head,
+)
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -115,6 +121,8 @@ MAX_PUBLICATION_PAGES = 16
 # at most 16 pages per poll, ordered by owning row, so lock holds stay short.
 MAX_ADOPTION_BATCH = 16
 MAX_ADOPTION_PAGES = 16
+# The admitted receipts (V1, V2) whose relay charges the sending peer (ticket 62).
+PEER_OPERATIONS = frozenset({"receipt_recorded", "message_received"})
 CUSTODY_SECONDS = 0.75
 PUBLICATION_SECONDS = 5.0
 _NIL = "00000000-0000-0000-0000-000000000000"
@@ -133,6 +141,10 @@ class _Profile:
 
     def transaction(self, plan: DeliveryChangePlan) -> str:
         """Return the stable custody transaction of one change under this producer."""
+        return self.transaction_of(plan.changeId)
+
+    def transaction_of(self, change_id: UUID | str) -> str:
+        """Return the custody transaction of a change known only by its key."""
         value = self.value
         return delivery_change_transaction_id(
             value.authorityRef,
@@ -140,7 +152,7 @@ class _Profile:
             value.epoch,
             value.serviceId,
             value.keyId,
-            plan.changeId,
+            str(change_id),
         )
 
 
@@ -470,6 +482,10 @@ class DeliveryCapture:
         is pending. A sticky gap denies, except the V3 gap that a later
         published ``stop_received`` names as ``afterGapChangeId`` (decision 6).
         Returns the head to extend, or ``None`` when capture is inactive.
+
+        A closed row whose relays were reclaimed (ticket 62) passes with its
+        signed tombstone and also returns ``None``: nothing can extend it. A
+        caller that will extend the row must use ``head``, which refuses it.
         """
         if not self.active(connection):
             return None
@@ -489,6 +505,8 @@ class DeliveryCapture:
         profile = self._profile(connection)
         latest = self._latest_row(connection, family, row_id)
         if latest is None:
+            if gap is None and self.closed(connection, family, row_id):
+                return None
             raise ServiceFault("journal_capture_pending")
         relay = self._validate_relay(latest, profile)
         if relay.terminal is None:
@@ -502,15 +520,38 @@ class DeliveryCapture:
     ) -> DeliveryHead | None:
         """Return the latest published change of a row to extend (``before``, ``parent_hash``).
 
-        Same denials as ``require_published``; ``None`` when capture is inactive.
+        Same denials as ``require_published``; ``None`` only when capture is
+        inactive. A closed, reclaimed row is a conflict, so a caller can never
+        mistake it for inactive capture and change it without a record.
         """
-        return self.require_published(connection, family, row_id)
+        head = self.require_published(connection, family, row_id)
+        if head is None and self.active(connection):
+            raise ServiceFault("journal_conflict", 409)
+        return head
+
+    def closed(self, connection: Connection, family: DeliveryFamily, row_id: UUID) -> bool:
+        """Report whether a row ended with an authenticated tombstone (ticket 62).
+
+        Every reader that treats "no relay" as "never captured" must ask this
+        first. A tombstone that does not authenticate denies.
+        """
+        profile = self._profile(connection)
+        return (
+            retained_head(
+                connection,
+                "delivery_change",
+                self._scope(family, row_id)["subject"],
+                profile.value,
+                profile.transaction_of,
+            )
+            is not None
+        )
 
     def latest_state(
         self, connection: Connection, family: DeliveryFamily, row_id: UUID
     ) -> DeliveryState | None:
         """Return the latest published delivery state of a row after requiring its proof."""
-        head = self.require_published(connection, family, row_id)
+        head = self.head(connection, family, row_id)
         return None if head is None else head.state
 
     # -- Reservation --------------------------------------------------------------
@@ -596,7 +637,7 @@ class DeliveryCapture:
             if plan.afterGapChangeId is not None:
                 self._require_gap_only(connection, plan, row_id)
             elif plan.parentHash is not None:
-                head = self.require_published(connection, plan.family, row_id)
+                head = self.head(connection, plan.family, row_id)
                 if head is None or (head.state, head.record_hash) != (
                     plan.before,
                     plan.parentHash,
@@ -604,6 +645,8 @@ class DeliveryCapture:
                     raise ServiceFault("journal_conflict", 409)
             else:
                 self.require(connection, plan.family, row_id)
+                if self.closed(connection, plan.family, row_id):
+                    raise ServiceFault("journal_conflict", 409)
             # Only ordinary work is refused at capacity. A mandatory change
             # skips this check so a capacity refusal can never mint a gap.
             if self._pending_count(connection) >= MAX_PENDING_RELAYS:
@@ -779,9 +822,16 @@ class DeliveryCapture:
         bind_delivery_quota(connection, prepared)
         try:
             with connection.begin_nested() if prepared.mandatory else nullcontext():
-                from mycelial.services.store import charge
+                from mycelial.services.store import charge_relay
 
-                charge(connection, RELAY_BYTES, 0, safety=prepared.mandatory, admission=False)
+                charge_relay(
+                    connection,
+                    "delivery_change",
+                    prepared.key,
+                    RELAY_BYTES,
+                    publisher=self._peer(connection, prepared, after),
+                    safety=prepared.mandatory,
+                )
                 # Decision 40: the capsule names the storage change that this
                 # relay charge joined, so it is built after the charge.
                 named = name_storage_change(connection, plan, after)
@@ -815,6 +865,28 @@ class DeliveryCapture:
             self.retain_gap(
                 connection, plan.family, prepared.row_id, prepared.key, principal=gap_principal
             )
+
+    @staticmethod
+    def _peer(
+        connection: Connection, prepared: PreparedDelivery, after: DeliveryState
+    ) -> UUID | None:
+        """Name the peer agent whose request caused this relay, or ``None``.
+
+        Only an admitted receipt (V1, V2) charges its sender. The later
+        processing (P1, P2) is this agent's own work: if it charged the peer, a
+        peer at its limit could never have its events processed, so the relays
+        that fill its limit could never be reclaimed.
+        """
+        if prepared.mandatory or prepared.plan.operation not in PEER_OPERATIONS:
+            return None
+        found = connection.execute(
+            text(
+                "SELECT principal_id FROM control.principals "
+                "WHERE principal_id=:principal AND kind='agent'"
+            ),
+            {"principal": UUID(after.principalId)},
+        ).scalar_one_or_none()
+        return None if found is None else UUID(str(found))
 
     @staticmethod
     def _validate_relay(row: Any, profile: _Profile) -> DeliveryRelay:
@@ -1111,6 +1183,8 @@ class DeliveryCapture:
                         WHERE c.family=:family AND c.row_id=r.{column})
                     AND NOT EXISTS(SELECT 1 FROM control.recovery_delivery_gaps g
                         WHERE g.family=:family AND g.row_id=r.{column})
+                    AND NOT EXISTS(SELECT 1 FROM control.recovery_relay_tombstones t
+                        WHERE t.relay_kind='delivery_change' AND t.row_key=r.{column})
                     ORDER BY r.{column} LIMIT :limit
                 """),  # noqa: S608 -- fixed module table and column names only.
                     {"cursor": cursor, "family": family, "limit": MAX_ADOPTION_BATCH},
@@ -1173,7 +1247,7 @@ class DeliveryCapture:
 
     @staticmethod
     def _has_evidence(connection: Connection, family: DeliveryFamily, row: UUID) -> bool:
-        """Report whether a row already has a relay or a gap (any origin)."""
+        """Report whether a row already has a relay, a gap or a tombstone (any origin)."""
         return bool(
             connection.execute(
                 text("""
@@ -1181,6 +1255,8 @@ class DeliveryCapture:
                     WHERE family=:family AND row_id=:row)
                 OR EXISTS(SELECT FROM control.recovery_delivery_gaps
                     WHERE family=:family AND row_id=:row)
+                OR EXISTS(SELECT FROM control.recovery_relay_tombstones
+                    WHERE relay_kind='delivery_change' AND row_key=:row)
             """),
                 {"family": family, "row": row},
             ).scalar_one()
@@ -1198,6 +1274,81 @@ class DeliveryCapture:
         if family == "inbox":
             return _adopted_inbox(connection, row, lock=lock)
         return _adopted_outbox(connection, row, lock=lock)
+
+
+class DeliveryRelays:
+    """Offer superseded and closed delivery relays to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "delivery_change"
+
+    def __init__(self, capture: DeliveryCapture) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._capture = capture
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published relays that no open row needs, in ordinal order.
+
+        A row is closed when its inbox receipt is ``processed`` or its outbox
+        intent is ``recorded``. Both are final. The head of an open row stays;
+        its earlier relays may go. A closed row's head is offered only together
+        with every relay that the row still has, because a tombstone replaces
+        them all. A row with a gap or an unpublished relay is left alone.
+        """
+        if not self._capture.active(connection):
+            return RelayPage(Path(), (), None)
+        profile = self._capture._profile(connection)
+        rows = (
+            connection.execute(
+                text(f"""
+                    SELECT {_RELAY_COLUMNS},ordinal,NOT superseded AS head,(
+                        SELECT count(*) FROM control.recovery_delivery_changes e
+                        WHERE e.family=c.family AND e.subject=c.subject
+                            AND e.ordinal<c.ordinal) AS earlier
+                    FROM control.recovery_delivery_changes c CROSS JOIN LATERAL (
+                        SELECT EXISTS(SELECT FROM control.recovery_delivery_changes n
+                            WHERE n.family=c.family AND n.subject=c.subject
+                                AND n.ordinal>c.ordinal) AS superseded) later
+                    WHERE c.ordinal>:after
+                        AND NOT EXISTS(SELECT FROM control.recovery_delivery_changes p
+                            WHERE p.family=c.family AND p.subject=c.subject
+                                AND p.terminal_receipt IS NULL)
+                        AND (superseded OR EXISTS(SELECT FROM control.inbox i
+                                WHERE c.family='inbox' AND i.receipt_id=c.row_id
+                                    AND i.state='processed')
+                            OR EXISTS(SELECT FROM control.outbox o
+                                WHERE c.family='outbox' AND o.intent_id=c.row_id
+                                    AND o.state='recorded'))
+                        AND NOT EXISTS(SELECT FROM control.recovery_delivery_gaps g
+                            WHERE g.family=c.family AND g.subject=c.subject)
+                    ORDER BY c.ordinal LIMIT :limit
+                """),  # noqa: S608 -- fixed module column list only.
+                {"after": after, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+        offered: dict[tuple[str, UUID], int] = {}
+        candidates = []
+        for row in rows:
+            subject = (row["family"], row["subject"])
+            if row["head"] and offered.get(subject, 0) != row["earlier"]:
+                continue  # An earlier relay is on another page: seal on a later scan.
+            offered[subject] = offered.get(subject, 0) + 1
+            relay = self._capture._validate_relay(row, profile)
+            if relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            candidates.append(
+                RelayCandidate(
+                    row["change_id"],
+                    row["ordinal"],
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES,
+                    bool(row["head"]),
+                )
+            )
+        cursor = int(rows[-1]["ordinal"]) if len(rows) == limit else None
+        return RelayPage(profile.path, tuple(candidates), cursor)
 
 
 def _adopted_inbox(connection: Connection, row: UUID, *, lock: bool) -> InboxReceiptState | None:

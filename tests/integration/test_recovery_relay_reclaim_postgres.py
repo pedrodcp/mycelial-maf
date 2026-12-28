@@ -169,7 +169,7 @@ def _refused(connection: Connection, statement: Any, values: dict[str, Any], rea
 
 
 def test_every_kind_is_refused_until_its_family_lands(source: Source) -> None:
-    """The shared base alone can't delete one relay of any kind."""
+    """Only a kind whose own delete code landed gets past the first check."""
     with source.runtime.begin() as connection:
         kinds = connection.execute(
             text("SELECT unnest(enum_range(NULL::control.relay_kind))::text")
@@ -178,7 +178,10 @@ def test_every_kind_is_refused_until_its_family_lands(source: Source) -> None:
             values = {"kind": kind, "keys": [uuid4()], "hashes": ["0" * 64], "operation": uuid4()}
             _refused(connection, RECLAIM, values, "unsaved_relay_reclaim_batch")
             connection.execute(SAVE, values)
-            _refused(connection, RECLAIM, values, "relay_kind_not_reclaimable")
+            # An enabled kind still refuses a key that names no relay.
+            landed = kind == "delivery_change"
+            reason = "premature_relay_reclaim" if landed else "relay_kind_not_reclaimable"
+            _refused(connection, RECLAIM, values, reason)
             connection.execute(text("DELETE FROM control.recovery_relay_reclaim_batch"))
 
 
