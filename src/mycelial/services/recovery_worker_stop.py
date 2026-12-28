@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -36,6 +37,12 @@ from mycelial.services.recovery_journal import (
     worker_stop_transaction_id,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate,
+    RelayKind,
+    RelayPage,
+    retained_head,
+)
 from mycelial.services.recovery_session_change_types import JobChannelState
 from mycelial.services.recovery_work import (
     WorkCaptureProfile,
@@ -43,7 +50,7 @@ from mycelial.services.recovery_work import (
     work_capture_profile,
 )
 from mycelial.services.recovery_worker_launch import launch_evidence
-from mycelial.services.recovery_worker_session import verify_session_history
+from mycelial.services.recovery_worker_session import MIN_RECLAIM_RELAYS, verify_session_history
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.trusted_process import ProcessOutcome
@@ -753,11 +760,77 @@ def _source(
         raise ServiceFault("worker_stop_evidence_conflict", 409)
 
 
+@dataclass(frozen=True)
+class FinishedJob:
+    """Hold the signed end of a job whose other relays a reclaim may delete."""
+
+    terminal: AppendReceipt
+    kind: str
+    worker_instance_sha256: str
+    execution: str
+
+
+def finished_job(store: ControlStore, connection: Connection, job: UUID) -> FinishedJob | None:
+    """Return the marker of a finished job, or None while its stop relay is here.
+
+    The marker (ticket 62) replaces the launch, each channel generation, the
+    stop and each removed checkpoint of a first job. The job row must still be
+    the exact stopped row that the signed stop recorded.
+    """
+    profile = work_capture_profile(store, connection).value
+    marker = retained_head(
+        connection,
+        "worker_stop",
+        job,
+        profile,
+        lambda key: worker_stop_transaction_id(profile.authorityRef, str(key)),
+    )
+    if marker is None:
+        return None
+    row = (
+        connection.execute(
+            text(
+                "SELECT j.job,j.session,j.session_active,t.record FROM control.worker_jobs j "
+                "JOIN control.work_tasks t USING(task_id) WHERE j.job_id=:id"
+            ),
+            {"id": job},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    facts = marker.facts or {}
+    if (
+        row is None
+        or row["session_active"]
+        or row["job"]["state"] != "stopped"
+        or _hash(row["job"]) != facts.get("jobSha256")
+        or _hash(row["session"]) != facts.get("sessionSha256")
+        or row["record"]["lifecycle"] == "open"
+        or row["record"]["revision"] < facts["taskRevision"]
+    ):
+        raise ServiceFault("worker_stop_evidence_conflict", 409)
+    return FinishedJob(
+        marker.terminal, facts["kind"], facts["workerInstanceSha256"], facts["executionState"]
+    )
+
+
 def authenticate_reconciled_stop(
     store: ControlStore, connection: Connection, job: UUID, outcome: ProcessOutcome
 ) -> None:
     """Authenticate an exact retry; the caller must publish before acknowledging it."""
     relay = _relay(connection, job)
+    if relay is None:
+        finished = finished_job(store, connection, job)
+        if finished is not None and (
+            finished.kind,
+            finished.worker_instance_sha256,
+            finished.execution,
+        ) == (
+            "worker_stop_reconciled",
+            hashlib.sha256((outcome.worker_instance or "").encode()).hexdigest(),
+            outcome.execution,
+        ):
+            return
     if (
         relay is None
         or not isinstance(relay.cap, WorkerStopReconciledCapsule)
@@ -776,6 +849,8 @@ def require_stop_publication(store: ControlStore, connection: Connection, job: U
         return
     relay = _relay(connection, job)
     if relay is None:
+        if finished_job(store, connection, job) is not None:
+            return
         raise ServiceFault("worker_stop_capture_required", 409)
     profile = work_capture_profile(store, connection)
     _verify(profile, relay)
@@ -786,6 +861,10 @@ def stop_record_hash(store: ControlStore, connection: Connection, job: UUID) -> 
     """Return the published ticket 31 stop terminal of a first job (K2's previous stop)."""
     require_stop_publication(store, connection, job)
     relay = _relay(connection, job)
+    if relay is None:
+        finished = finished_job(store, connection, job)
+        if finished is not None:
+            return finished.terminal.recordHash
     if relay is None or relay.terminal is None:
         raise ServiceFault("journal_capture_pending")
     return relay.terminal.recordHash
@@ -861,3 +940,81 @@ def publish_pending_stop(store: ControlStore) -> None:
         ).scalar_one_or_none()
     if job is not None:
         publish_stop(store, job)
+
+
+class WorkerStopRelays:
+    """Replace the stop of each finished job with one marker (ticket 62)."""
+
+    kind: RelayKind = "worker_stop"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return the stops of finished jobs whose other relays are all published.
+
+        The task is closed, so it can't continue or return the job, and each
+        saved checkpoint has its published removal. ``after`` is a position in a
+        fixed order. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if self._store.settings.kind != "agent" or not require_work_profile(
+            self._store, connection
+        ):
+            return RelayPage(Path(), (), None)
+        profile = work_capture_profile(self._store, connection)
+        jobs = (
+            connection.execute(
+                text("""
+                    SELECT c.job_id FROM control.recovery_worker_stops c
+                        JOIN control.worker_jobs j USING(job_id)
+                        JOIN control.work_tasks t ON t.task_id=j.task_id
+                        JOIN control.recovery_worker_launches l ON l.job_id=c.job_id
+                    WHERE c.terminal_receipt IS NOT NULL AND l.terminal_receipt IS NOT NULL
+                        AND NOT j.session_active AND j.job->>'state'='stopped'
+                        AND j.session->>'state'='revoked'
+                        AND t.record->>'lifecycle' IN
+                            ('completed','failed','cancelled','expired')
+                        AND NOT EXISTS(SELECT FROM control.work_requests r
+                            WHERE r.task_id=c.task_id AND r.reserved)
+                        AND NOT EXISTS(SELECT FROM control.recovery_worker_sessions p
+                            WHERE p.job_id=c.job_id AND p.terminal_receipt IS NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_session_changes p
+                            WHERE p.family='worker_jobs' AND p.subject=c.job_id
+                                AND p.terminal_receipt IS NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_session_gaps g
+                            WHERE g.family='worker_jobs' AND g.subject=c.job_id)
+                        AND NOT EXISTS(SELECT FROM control.recovery_worker_checkpoints k
+                            WHERE k.job_id=c.job_id AND NOT EXISTS(
+                                SELECT FROM control.recovery_worker_checkpoint_removals m
+                                WHERE m.checkpoint_id=k.checkpoint_id))
+                    ORDER BY c.job_id OFFSET :after LIMIT :limit
+                """),
+                {"after": after, "limit": limit},
+            )
+            .scalars()
+            .all()
+        )
+        if len(jobs) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for place, job in enumerate(jobs, start=after + 1):
+            relay = _relay(connection, job)
+            if relay is None or relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            _verify(profile, relay)
+            # The marker replaces every check of this source, so run them once more.
+            _source(self._store, profile, connection, relay)
+            candidates.append(
+                RelayCandidate(
+                    job,
+                    place,
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES,
+                    seals=True,
+                )
+            )
+        return RelayPage(
+            profile.path, tuple(candidates), after + limit if len(jobs) == limit else None
+        )

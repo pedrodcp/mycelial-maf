@@ -33,6 +33,11 @@ Modes:
   reclaim deletes its old generations before its checkpoint and return. Then K1,
   W1 twice, I1 and W5, with a reclaim after each step that leaves a relay between
   the root and the head (ticket 62).
+- ``finished_job_reclaim``: the first job changes its channel, saves a
+  checkpoint and completes. It gates while the host shortens the retention, then
+  the removal is published and a reclaim leaves one marker (ticket 62).
+- ``reconciled_job_reclaim``: the first job is interrupted, cancelled by its
+  owner and reconciled, then a reclaim leaves one marker (ticket 62).
 - ``continuation_finish_outage``: it gates after K1. The host arms a custody
   loss, so W3 (the continued job's finish) is refused after a real dispatch
   and falls back to a mandatory I1 gap.
@@ -61,6 +66,8 @@ ContinuationMode = Literal[
     "continuation_concurrent",
     "continuation_reconcile",
     "continuation_reclaim",
+    "finished_job_reclaim",
+    "reconciled_job_reclaim",
     "continuation_finish_outage",
     "session_interrupt_own",
     "session_interrupt_settle",
@@ -78,6 +85,8 @@ CONTINUATION_MODES: frozenset[str] = frozenset(
         "continuation_concurrent",
         "continuation_reconcile",
         "continuation_reclaim",
+        "finished_job_reclaim",
+        "reconciled_job_reclaim",
         "continuation_finish_outage",
         "session_interrupt_own",
         "session_interrupt_settle",
@@ -299,6 +308,113 @@ try:
             job=connection.execute(text(
                 'SELECT job FROM control.worker_jobs WHERE job_id=:id'
             ),{'id':old.job_id}).scalar_one()
+    if mode in {'finished_job_reclaim','reconciled_job_reclaim'}:
+        from mycelial.services import (
+            recovery_worker_checkpoint as saved_relays,recovery_worker_launch as launch_relays,
+            recovery_worker_session as channel_relays,recovery_worker_stop as stop_relays)
+        from mycelial.services.recovery_continued_jobs import continued_chain
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        for module in (saved_relays,channel_relays,stop_relays):
+            module.MIN_RECLAIM_RELAYS=1
+        launch_relays.MIN_RECLAIM_LAUNCHES=1
+        reclaimers=[RelayReclaimer(store,[family(store)]) for family in (
+            stop_relays.WorkerStopRelays,launch_relays.WorkerLaunchRelays,
+            channel_relays.WorkerSessionRelays,saved_relays.WorkerCheckpointRelays)]
+        def retained():
+            # The four relay tables, the markers and the control bytes of the job.
+            with pools.ordinary.begin() as connection:
+                return list(connection.execute(text(
+                    "SELECT (SELECT count(*) FROM control.recovery_worker_stops),"
+                    "(SELECT count(*) FROM control.recovery_worker_launches),"
+                    "(SELECT count(*) FROM control.recovery_worker_sessions),"
+                    "(SELECT count(*) FROM control.recovery_worker_checkpoints),"
+                    "(SELECT count(*) FROM control.recovery_relay_tombstones "
+                    "WHERE relay_kind='worker_stop'),"
+                    "(SELECT control_bytes FROM control.storage_usage)"
+                )).one())
+        def reclaim_each():
+            steps=[retained()]
+            for reclaimer in reclaimers:
+                reclaimer.reclaim_due()
+                steps.append(retained())
+            return steps
+        def checks():
+            # Every live guard still accepts the job from its marker alone.
+            with pools.ordinary.begin() as connection:
+                launch_relays.require_launch_publication(store,connection,task_id)
+                stop_relays.require_stop_publication(store,connection,old.job_id)
+                stop_relays.require_capacity_publication(store,connection)
+                return [stop_relays.stop_record_hash(store,connection,old.job_id),
+                    continued_chain(store,connection,old.job_id) is None]
+        phase='replace'
+        for _ in range(2):
+            old=workers.replace_session(old)
+        with pools.ordinary.begin() as connection:
+            job=connection.execute(text(
+                'SELECT job FROM control.worker_jobs WHERE job_id=:id'
+            ),{'id':old.job_id}).scalar_one()
+        result.update(jobId=str(old.job_id))
+        if mode=='finished_job_reclaim':
+            phase='checkpoint'
+            recovery.checkpoint(old,{'next':2},profile)
+            phase='run_prepared'
+            result['beforeStop']=reclaim_each()
+            workers.run_prepared(old,handler,job,value)
+            result['lifecycle']=workers.owner_read(identity,task_id)['lifecycle']
+            phase='reclaim_saved'
+            result['whileSaved']=reclaim_each()
+            gate({'phase':'finished','jobId':str(old.job_id)})
+            phase='cleanup'
+            with pools.ordinary.begin() as connection:
+                connection.execute(text(
+                    'SELECT * FROM control.cleanup_expired_payloads(64)')).all()
+            publish_checkpoint_removals(store)
+        else:
+            phase='observe_exit'
+            stopping=run_job(old,job,value)
+            phase='interrupt'
+            workers.interrupted(old.job_id)
+            phase='owner_cancel'
+            with pools.ordinary.begin() as connection:
+                revision=connection.execute(text(
+                    "SELECT (record->>'revision')::int FROM control.work_tasks "
+                    "WHERE task_id=:task"),{'task':task_id}).scalar_one()
+            work.cancellation.command(identity,task_id,rfc8785.dumps({
+                'commandId':str(uuid4()),'taskId':str(task_id),
+                'expectedRevision':revision,'command':'cancel',
+                'reasonCode':'owner_cancelled'}))
+            phase='reconcile'
+            result['beforeStop']=reclaim_each()
+            recovery.reconcile_stopped(old.job_id,stopping)
+            work.poll()
+        settled=job_facts(old.job_id)
+        phase='checks_before'
+        result.update(settled=settled,checksBefore=checks())
+        phase='reclaim'
+        result['reclaimed']=reclaim_each()
+        phase='checks_after'
+        result['checksAfter']=checks()
+        launch_relays.publish_launch(store,task_id)
+        channel_relays.publish_replacements(store,old.job_id)
+        stop_relays.publish_stop(store,old.job_id)
+        checkpoint_removals_pending(store)
+        publish_checkpoint_removals(store)
+        capture_checkpoint_quarantines(store)
+        phase='read_after'
+        result['lifecycle']=workers.owner_read(identity,task_id)['lifecycle']
+        workers.interrupted(old.job_id)
+        if mode=='reconciled_job_reclaim':
+            phase='reconcile_retry'
+            recovery.reconcile_stopped(old.job_id,stopping)
+            result['otherWorker']=refusal(lambda:recovery.reconcile_stopped(old.job_id,
+                ProcessOutcome('stopped',worker_instance='other')))
+        with pools.ordinary.begin() as connection:
+            result['jobRoot']=refusal(
+                lambda:launch_relays.job_root(store,connection,old.job_id))
+        result['guard']=refusal(lambda:workers.guard(old))
+        result['unchanged']=job_facts(old.job_id)==settled
+        print('WORKER_SESSION_DRIVER_RESULT '+json.dumps(result,default=str),flush=True)
+        raise SystemExit(0)
     phase='checkpoint'
     first=UUID(recovery.checkpoint(old,{'next':2},profile)['checkpointId'])
     # K2: no continuation before the first job's published stop.

@@ -252,12 +252,18 @@ def read_channel(
 def continued_chain(store: ControlStore, connection: Connection, job_id: UUID) -> JobChain | None:
     """Return the K1-rooted chain of a continued job, or ``None`` for any other job.
 
-    A job with a ticket 31 launch relay is a first job and keeps ticket 31's
-    capture. Otherwise the job is continued only if its first session change
-    is a K1 root (``SessionCapture.chain`` refuses a second root).
+    A job with a ticket 31 launch relay, or with the marker that replaced it
+    (ticket 62), is a first job and keeps ticket 31's capture. Otherwise the job
+    is continued only if its first session change is a K1 root
+    (``SessionCapture.chain`` refuses a second root).
     """
     first = connection.execute(
-        text("SELECT 1 FROM control.recovery_worker_launches WHERE job_id=:id"), {"id": job_id}
+        text(
+            "SELECT 1 FROM control.recovery_worker_launches WHERE job_id=:id UNION "
+            "SELECT 1 FROM control.recovery_relay_tombstones "
+            "WHERE relay_kind='worker_stop' AND subject=:id"
+        ),
+        {"id": job_id},
     ).scalar_one_or_none()
     if first is not None:
         return None
@@ -662,6 +668,8 @@ def require_continued_stops(store: ControlStore, connection: Connection, limit: 
             WHERE j.job->>'state'='stopped'
                 AND NOT EXISTS(SELECT 1 FROM control.recovery_worker_launches l
                     WHERE l.job_id=j.job_id)
+                AND NOT EXISTS(SELECT 1 FROM control.recovery_relay_tombstones s
+                    WHERE s.relay_kind='worker_stop' AND s.subject=j.job_id)
                 AND EXISTS(SELECT 1 FROM control.recovery_session_changes c
                     WHERE c.family='worker_jobs' AND c.subject=j.job_id)
             ORDER BY 1 LIMIT :limit

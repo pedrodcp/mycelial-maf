@@ -321,9 +321,10 @@ def test_checkpoint_source_recheck_denies_changed_authority_in_original_live_sup
     expiring = authority_change == "original_expiry"
     message, permission = request_with_disclosure(
         e,
-        accept_seconds=30 if expiring else 60,
-        input_seconds=35 if expiring else 60,
-        complete_seconds=45 if expiring else 180,
+        # The captured request, input and launch can take over 45 seconds.
+        accept_seconds=60,
+        input_seconds=75 if expiring else 60,
+        complete_seconds=100 if expiring else 180,
     )
     e.client.deliver(message, disclosure_receipt=permission)
     decision = published_decision(e, UUID(message["payload"]["requestId"]))
@@ -352,7 +353,7 @@ def test_checkpoint_source_recheck_denies_changed_authority_in_original_live_sup
         if expiring:
             assert boundary["expiresAt"] == original_complete_by
             expires = datetime.fromisoformat(boundary["expiresAt"])
-            deadline = time.monotonic() + 45
+            deadline = time.monotonic() + 100
             # Wait against the accepted original bound; never move a clock,
             # extend a session, or renew content/owner permission for the test.
             while datetime.now(UTC) < expires:

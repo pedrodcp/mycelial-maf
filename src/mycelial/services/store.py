@@ -294,7 +294,10 @@ class ControlStore:
         from mycelial.services.recovery_membership import MembershipRelays
         from mycelial.services.recovery_relay_reclaim import RelayReclaimer
         from mycelial.services.recovery_session_changes import SessionRelays
+        from mycelial.services.recovery_worker_checkpoint import WorkerCheckpointRelays
+        from mycelial.services.recovery_worker_launch import WorkerLaunchRelays
         from mycelial.services.recovery_worker_session import WorkerSessionRelays
+        from mycelial.services.recovery_worker_stop import WorkerStopRelays
 
         # Relay reclaim (ticket 62). A family registers with its own delete code.
         self.relays = RelayReclaimer(
@@ -314,6 +317,9 @@ class ControlStore:
                 BrokerClaimRelays(self),
                 ConsentRelays(self),
                 *content_relays(self),
+                WorkerStopRelays(self),
+                WorkerLaunchRelays(self),
+                WorkerCheckpointRelays(self),
             ),
         )
 

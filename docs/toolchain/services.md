@@ -607,8 +607,7 @@ its own migration and tests.
   relay between them may go.
 - **Worker channel generations** (migration `0091_worker_session_reclaim`): the
   oldest published generations of a job may go. The latest one stays, and so does
-  each one from the first that a checkpoint names. Launch, checkpoint and stop
-  relays are never deleted.
+  each one from the first that a checkpoint names, until the job is finished.
 - **Authority relays** (migration `0092_authority_reclaim`): membership
   observations, policy and limits. A published relay that gives authority may go
   when a later published one exists and its owning row has moved on without a gap
@@ -640,6 +639,13 @@ its own migration and tests.
   the retention rules read its first plan. No tombstone is needed: the control row
   of the content stays, and each retry then gets `content_expired` or a conflict.
   A file relay also paid for the removal proofs, so 12 KiB of it stays charged.
+- **Finished worker jobs** (migration `0098_finished_job_reclaim`): a first job is
+  finished when it stopped, its task is closed, each relay of it is published and
+  each checkpoint of it has a published removal. Then one signed 2 KiB tombstone
+  replaces its stop relay, and its launch, channel and checkpoint relays go after
+  that. The database then refuses each change of that job row. The removal and
+  quarantine proofs of a checkpoint are never deleted. A continued job keeps its
+  session relays.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -674,8 +680,9 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0093_membership_reclaim`) uses `control-v93`, schema 94
 (`0094_allocation_reclaim`) uses `control-v94`, schema 95
 (`0095_action_claim_reclaim`) uses `control-v95`, schema 96
-(`0096_consent_reclaim`) uses `control-v96`, and schema 97
-(`0097_content_reclaim`) uses `control-v97`, all also with the same tables.
+(`0096_consent_reclaim`) uses `control-v96`, schema 97
+(`0097_content_reclaim`) uses `control-v97`, and schema 98
+(`0098_finished_job_reclaim`) uses `control-v98`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 

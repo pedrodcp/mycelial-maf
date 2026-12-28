@@ -1035,8 +1035,14 @@ def test_chain_reports_the_root_and_head_only_when_every_link_is_published() -> 
     assert _chain_capture([close]).chain(connection, "decision_jobs", job) is None
 
 
-def test_job_root_reports_uncaptured_legacy_jobs_and_refuses_two_roots() -> None:
+def test_job_root_reports_uncaptured_legacy_jobs_and_refuses_two_roots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mycelial.services import recovery_worker_launch
     from mycelial.services.recovery_worker_launch import job_root
+
+    # No job in this case is finished, so none has a marker (ticket 62).
+    monkeypatch.setattr(recovery_worker_launch, "require_work_profile", lambda *_: False)
 
     @dataclass
     class _Rows:
