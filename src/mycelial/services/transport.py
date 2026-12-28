@@ -14,6 +14,7 @@ from mycelial.identity.human import HumanLogin
 from mycelial.identity.models import IdentityUnavailable, VerifiedTrust
 from mycelial.services.contracts import validate_record
 from mycelial.services.settings import ServiceFault
+from mycelial.services.wire import require_response
 
 
 def authenticated_request(
@@ -80,6 +81,7 @@ def authenticated_request(
             codes.get(response.status, "invalid_service_response"),
             response.status if response.status in codes else 503,
         )
+    require_response(response.data)
     try:
         validate_record(response_schema, response.data)
     except ServiceFault:

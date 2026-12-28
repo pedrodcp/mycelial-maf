@@ -12,7 +12,9 @@ import logging
 import signal
 import socket
 import ssl
+import sys
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -241,16 +243,38 @@ async def _serve(
             )
             listeners.append(listener)
             accepting.append(asyncio.create_task(listener.accept()))
+        reported: set[tuple[str, str]] = set()
+
+        async def attempt(step: Callable[[], Any], *, control: bool = False) -> bool:
+            """Run one bounded background step; its failure never ends the service.
+
+            Each step keeps its own durable state and denies its dependents until a
+            later attempt succeeds. An unexpected exception is a defect: name its
+            type once, because its message can hold private data.
+            """
+            try:
+                await applications[0].capacity.run(step, control=control)
+            except ServiceFault, SQLAlchemyError:
+                return False
+            except Exception as error:
+                name = getattr(step, "__qualname__", type(step).__qualname__)
+                if (name, type(error).__name__) not in reported:
+                    reported.add((name, type(error).__name__))
+                    print(
+                        f"Background step failed: {name} ({type(error).__name__}).",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                return False
+            return True
+
         if coordinator is not None:
 
             async def poll() -> None:
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(coordinator.poll, control=False)
-                    except ServiceFault:
-                        # Storage loss invalidates the lease; the next bounded poll
-                        # reconnects. No pending event is discarded or acknowledged.
-                        pass
+                    # Storage loss invalidates the lease; the next bounded poll
+                    # reconnects. No pending event is discarded or acknowledged.
+                    await attempt(coordinator.poll)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -267,13 +291,10 @@ async def _serve(
 
             async def admit_work() -> None:
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(work.poll, control=False)
-                        await applications[0].capacity.run(work.delegation.poll, control=False)
-                    except ServiceFault:
-                        # Admission independently fences the same generation. The
-                        # lease heartbeat continues while bounded peer I/O waits.
-                        pass
+                    # Admission independently fences the same generation. The
+                    # lease heartbeat continues while bounded peer I/O waits.
+                    if await attempt(work.poll):
+                        await attempt(work.delegation.poll)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -284,10 +305,7 @@ async def _serve(
             async def reconcile_goal_work() -> None:
                 # Slow or unavailable peers must not stall local work admission.
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(goal_tracker.poll, control=False)
-                    except ServiceFault:
-                        pass
+                    await attempt(goal_tracker.poll)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -298,12 +316,9 @@ async def _serve(
 
             async def observe_retention() -> None:
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(retention.poll, control=False)
-                    except ServiceFault:
-                        # Read guards remain independent; stale/unavailable status
-                        # cannot become a claim that physical cleanup succeeded.
-                        pass
+                    # Read guards remain independent; stale/unavailable status
+                    # cannot become a claim that physical cleanup succeeded.
+                    await attempt(retention.poll)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=30)
                     except TimeoutError:
@@ -316,14 +331,9 @@ async def _serve(
                     # This fixed task is independent of observe_retention: slow
                     # custody cannot delay its next batch of required cleanup.
                     while not stopped.is_set():
-                        try:
-                            await applications[0].capacity.run(
-                                retention.publish_recovery, control=False
-                            )
-                        except ServiceFault:
-                            # Durable SQL proofs and local failure status remain
-                            # available for bounded, idempotent publication retry.
-                            pass
+                        # Durable SQL proofs and local failure status remain
+                        # available for bounded, idempotent publication retry.
+                        await attempt(retention.publish_recovery)
                         try:
                             await asyncio.wait_for(stopped.wait(), timeout=1)
                         except TimeoutError:
@@ -335,12 +345,7 @@ async def _serve(
             async def publish_authority_evidence() -> None:
                 # Custody retries must not take the control slots used for denial.
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(
-                            authority_capture.publish_pending, control=False
-                        )
-                    except ServiceFault:
-                        pass
+                    await attempt(authority_capture.publish_pending)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -351,20 +356,9 @@ async def _serve(
 
             async def publish_accounting_evidence() -> None:
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(
-                            accounting_capture.publish_due, control=False
-                        )
-                    except ServiceFault, SQLAlchemyError:
-                        pass
+                    await attempt(accounting_capture.publish_due)
                     if retention is not None:
-                        try:
-                            await applications[0].capacity.run(
-                                lambda: publish_retention_quota_refund(retention.store),
-                                control=False,
-                            )
-                        except ServiceFault:
-                            pass
+                        await attempt(lambda: publish_retention_quota_refund(retention.store))
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -376,10 +370,7 @@ async def _serve(
             async def publish_child_evidence() -> None:
                 # Resume committed child relays; never repeat the owning mutation.
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(child_capture.publish_due, control=False)
-                    except ServiceFault, SQLAlchemyError:
-                        pass
+                    await attempt(child_capture.publish_due)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -392,12 +383,7 @@ async def _serve(
                 # Resume committed session relays; never repeat the owning
                 # mutation, re-issue a channel or release a hold.
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(
-                            session_capture.publish_due, control=False
-                        )
-                    except ServiceFault, SQLAlchemyError:
-                        pass
+                    await attempt(session_capture.publish_due)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -413,10 +399,7 @@ async def _serve(
                 # queue slot; a failure leaves dependents denied until a later poll.
                 while not stopped.is_set():
                     for step in (delivery_capture.publish_due, delivery_capture.adopt_due):
-                        try:
-                            await applications[0].capacity.run(step, control=False)
-                        except ServiceFault, SQLAlchemyError:
-                            pass
+                        await attempt(step)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -429,10 +412,7 @@ async def _serve(
                 # Free published relays that custody holds. A failure frees nothing;
                 # the saved batch resumes at a later poll or after a restart.
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(relays.reclaim_due, control=False)
-                    except ServiceFault, SQLAlchemyError:
-                        pass
+                    await attempt(relays.reclaim_due)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -443,10 +423,7 @@ async def _serve(
 
             async def execute_work() -> None:
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(workers.poll, control=False)
-                    except ServiceFault, SQLAlchemyError:
-                        pass
+                    await attempt(workers.poll)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:
@@ -458,10 +435,7 @@ async def _serve(
             async def reconcile() -> None:
                 while not stopped.is_set():
                     started = loop.time()
-                    try:
-                        await applications[0].capacity.run(authority.reconcile, control=True)
-                    except ServiceFault:
-                        pass
+                    await attempt(authority.reconcile, control=True)
                     try:
                         await asyncio.wait_for(
                             stopped.wait(), timeout=max(0.01, 5 - (loop.time() - started))
@@ -474,10 +448,7 @@ async def _serve(
 
             async def publish_changes() -> None:
                 while not stopped.is_set():
-                    try:
-                        await applications[0].capacity.run(publisher.poll, control=True)
-                    except ServiceFault:
-                        pass
+                    await attempt(publisher.poll, control=True)
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:

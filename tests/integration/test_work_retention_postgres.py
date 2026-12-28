@@ -203,10 +203,14 @@ def test_existing_input_cannot_run_after_owner_shortens_local_lifetime(
                         ).scalar_one_or_none()
                         is None
                     )
-                    assert connection.execute(
-                        text("SELECT input IS NULL FROM payload.work_tasks WHERE task_id=:id"),
-                        {"id": identifier},
-                    ).scalar_one()
+                    # Expiry removes the complete private row, not the input alone.
+                    assert (
+                        connection.execute(
+                            text("SELECT 1 FROM payload.work_tasks WHERE task_id=:id"),
+                            {"id": identifier},
+                        ).scalar_one_or_none()
+                        is None
+                    )
                     proofs = connection.execute(proof_sql, keys).all()
                     assert {proof.kind for proof in proofs} == {"work_request", "task_input"}
                     assert all(

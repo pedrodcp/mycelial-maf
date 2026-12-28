@@ -42,6 +42,7 @@ from mycelial.services.disclosure_broker import (
 from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.settings import ServiceFault
 from mycelial.services.transport import authenticated_request
+from mycelial.services.wire import require_response
 
 SCOPE = "peer:artifact:transfer"
 _ERRORS = {
@@ -128,6 +129,7 @@ class ArtifactTransferClient:
         if response.status != 200:
             raise ServiceFault(_ERRORS.get(response.status, "temporarily_unavailable"))
         manifest = response.data
+        require_response(manifest)
         try:
             validate_record("ArtifactManifest", manifest)
         except ServiceFault:
