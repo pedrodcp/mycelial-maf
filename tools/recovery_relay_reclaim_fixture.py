@@ -1,0 +1,173 @@
+"""Drive the installed relay reclaimer with a stand-in family over real custody.
+
+No production family can reclaim yet. The stand-in deletes superseded ticket 44
+relays, so these cases prove the shared mechanism against PostgreSQL and the
+custodian. Its SQL is installed only in disposable fixture databases, by the
+migrator, in the way that a family's own migration does it.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from sqlalchemy import Connection, text
+
+from tools.recovery_capture_fixture import run_captured_source_sdk
+from tools.recovery_journal_fixture import RecoveryJournalFixture
+
+_STAND_IN = """
+CREATE FUNCTION control.fixture_accounting_relay() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,control AS $$
+BEGIN
+    IF NOT control.is_relay_reclaim() THEN RAISE EXCEPTION 'immutable_accounting_relay'; END IF;
+    RETURN OLD;
+END $$;
+DROP TRIGGER immutable_accounting_relay ON control.recovery_accounting_changes;
+CREATE TRIGGER immutable_accounting_relay BEFORE INSERT OR UPDATE
+    ON control.recovery_accounting_changes FOR EACH ROW
+    EXECUTE FUNCTION control.pin_accounting_change();
+CREATE TRIGGER fixture_accounting_relay BEFORE DELETE
+    ON control.recovery_accounting_changes FOR EACH ROW
+    EXECUTE FUNCTION control.fixture_accounting_relay();
+CREATE OR REPLACE FUNCTION control.reclaim_relay_rows(kind control.relay_kind, keys uuid[])
+RETURNS TABLE(relay_key uuid, subject uuid, row_key uuid, relay_ordinal bigint,
+    terminal_receipt jsonb, fixed_bytes integer, sealed boolean, facts jsonb)
+LANGUAGE plpgsql SET search_path=pg_catalog,control AS $$
+#variable_conflict use_column
+BEGIN
+    IF kind<>'accounting_change' THEN RAISE EXCEPTION 'relay_kind_not_reclaimable'; END IF;
+    -- An open head is refused. A publisher's head counts as a closed subject here.
+    IF EXISTS(SELECT FROM control.recovery_accounting_changes c WHERE c.change_id=ANY(keys)
+        AND c.family<>'publication_usage' AND NOT EXISTS(
+            SELECT FROM control.recovery_accounting_changes n
+            WHERE n.family=c.family AND n.subject=c.subject AND n.ordinal>c.ordinal))
+    THEN RAISE EXCEPTION 'premature_relay_reclaim'; END IF;
+    RETURN QUERY WITH heads AS (
+        SELECT c.family,c.subject,max(c.ordinal) AS head
+        FROM control.recovery_accounting_changes c GROUP BY 1,2
+    ) DELETE FROM control.recovery_accounting_changes d USING heads h
+        WHERE d.change_id=ANY(keys) AND h.family=d.family AND h.subject=d.subject
+        RETURNING d.change_id,d.subject,d.subject,d.ordinal,d.terminal_receipt,32768,
+            d.ordinal=h.head,jsonb_build_object('fixture',true);
+END $$;
+"""
+
+_SOURCE = """
+import json, os, sys
+from pathlib import Path
+from uuid import UUID, uuid4
+from sqlalchemy import text
+from mycelial.services import recovery_accounting_changes as accounting
+from mycelial.services.database import DatabasePools
+from mycelial.services.recovery_journal import JournalClient
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate, RelayPage, RelayReclaimer, retained_head)
+from mycelial.services.settings import ServiceFault, ServiceSettings
+from mycelial.services.store import ControlStore, charge_relay
+
+request = json.load(sys.stdin)
+settings = ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
+settings = settings.model_copy(
+    update={'recovery_accounting_journal_profile': '/producer/profile.json'})
+pools = DatabasePools(settings.database, settings.kind)
+store = ControlStore(pools, settings)
+instance = UUID(settings.instance_id)
+if 'maxRelays' in request:
+    accounting.MAX_RELAYS = request['maxRelays']
+
+class StandIn:
+    kind = 'accounting_change'
+    def page(self, connection, after, limit):
+        rows = connection.execute(text('''
+            SELECT c.*,NOT EXISTS(SELECT FROM control.recovery_accounting_changes n
+                WHERE n.family=c.family AND n.subject=c.subject AND n.ordinal>c.ordinal) AS head
+            FROM control.recovery_accounting_changes c
+            WHERE c.ordinal>:after AND c.terminal_receipt IS NOT NULL ORDER BY c.ordinal
+        '''), {'after': after}).mappings().all()
+        profile = store.accounting._profile(connection)
+        chosen = []
+        for row in rows:
+            seals = row['head'] and str(row['subject']) == request.get('seal')
+            if row['head'] and not seals or len(chosen) == limit:
+                continue
+            relay = store.accounting._validate_relay(row, profile)
+            chosen.append(RelayCandidate(row['change_id'], row['ordinal'],
+                relay.intent.transactionId, relay.terminal, 32768, seals))
+        more = len(chosen) == limit
+        return RelayPage(profile.path, tuple(chosen), chosen[-1].ordinal if more else None)
+
+def interrupted(*_, **__):
+    print(json.dumps({'interrupted': True}), flush=True)
+    os._exit(8)
+
+try:
+    if request['operation'] == 'grow':
+        # One owner or peer change per transaction, each with one ledger row.
+        for _ in range(request['count']):
+            operation = uuid4()
+            with pools.ordinary.begin() as connection:
+                connection.execute(text('SELECT 1 FROM control.storage_usage FOR UPDATE'))
+                bind_quota_owner(connection, operation)
+                publisher = request.get('publisher')
+                charge_relay(connection, 'accounting_change',
+                    quota_change_id(operation, instance, 'storage', instance), 32768,
+                    publisher=UUID(publisher) if publisher else None)
+        result = {'grown': request['count']}
+    elif request['operation'] == 'publish':
+        store.accounting.publish_due()
+        result = {'published': True}
+    elif request['operation'] == 'tombstone':
+        subject = UUID(request['subject'])
+        with pools.ordinary.begin() as connection:
+            profile = store.accounting._profile(connection)
+            value = profile.value
+            head = retained_head(connection, 'accounting_change', subject, value,
+                lambda key: 'x' * 64 if request.get('wrongChange')
+                else accounting.accounting_change_transaction_id(value.authorityRef,
+                    value.streamId, value.epoch, value.serviceId, value.keyId, str(key)))
+        result = {'found': head is not None, 'facts': head.facts if head else None}
+    else:
+        fault = request.get('fault')
+        if fault == 'after_reservation':
+            save = accounting.AccountingCapture.save
+            accounting.AccountingCapture.save = interrupted
+        elif fault == 'after_commit':
+            JournalClient.commit_intent = interrupted
+        RelayReclaimer(store, [StandIn()]).reclaim_due()
+        result = {'reclaimed': True}
+    print(json.dumps(result))
+except ServiceFault as error:
+    print(json.dumps({'error': error.code}))
+finally:
+    pools.close()
+"""
+
+
+def install_stand_in(connection: Connection) -> None:
+    """Enable the stand-in family with the migrator, as a family migration would."""
+    role = connection.dialect.identifier_preparer.quote(
+        connection.execute(
+            text("SELECT database_role::text FROM control.recovery_relay_reclaim_role")
+        ).scalar_one()
+    )
+    connection.exec_driver_sql(f"GRANT CREATE ON SCHEMA control TO {role}")
+    connection.exec_driver_sql(_STAND_IN)
+    connection.exec_driver_sql(f"REVOKE CREATE ON SCHEMA control FROM {role}")
+    connection.exec_driver_sql(
+        f"GRANT SELECT,DELETE ON control.recovery_accounting_changes TO {role}"
+    )
+
+
+def relay_call(
+    journal: RecoveryJournalFixture, volume: str, operation: str, **values: Any
+) -> dict[str, Any]:
+    """Run one installed source process as the registered producer identity."""
+    return run_captured_source_sdk(
+        journal,
+        volume,
+        _SOURCE,
+        content=json.dumps({"operation": operation, **values}),
+        timeout=60,
+    )

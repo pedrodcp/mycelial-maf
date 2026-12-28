@@ -1411,24 +1411,23 @@ def test_adoption_resumes_at_the_row_where_custody_failed() -> None:
 # -- Schema, grants and backup classification (X2) ------------------------------------
 
 
-def test_schema_81_is_the_single_head_and_classifies_only_the_new_relay_tables() -> None:
+def test_schema_81_classifies_only_the_new_relay_tables() -> None:
     from pathlib import Path
 
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     from mycelial.services import control_backup_v80, control_backup_v81, database
-    from mycelial.services.control_exports import TABLE_SET_VERSION
     from mycelial.services.migrations.versions import v0081_delivery_changes as migration
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
     config = Config()
     config.set_main_option("script_location", str(Path(database.__file__).with_name("migrations")))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [database.SCHEMA_REVISION] == ["0081_delivery_changes"]
+    # Later schemas (ticket 62's 0082) build on 81; it stays a single linear chain.
+    assert script.get_heads() == [database.SCHEMA_REVISION]
     revision = script.get_revision("0081_delivery_changes")
     assert revision is not None and revision.down_revision == "0080_session_changes"
-    assert TABLE_SET_VERSION == "control-v81"
     assert SUPPORTED_CATALOGS["0081_delivery_changes"] == "control-v81"
     added = set(control_backup_v81.SOURCE_COLUMNS) - set(control_backup_v80.SOURCE_COLUMNS)
     assert added == {

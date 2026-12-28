@@ -117,6 +117,19 @@ class QuotaCaptureTransaction:
         self._deadline: float | None = None
         self._has_fresh_charge = False
         self._gap = False
+        self._release = False
+
+    def begin_release(self) -> None:
+        """Let a net release use the safety reserve while still requiring custody.
+
+        Reclaim must run when storage is full. Unlike a mandatory stop it must
+        fail, and never commit with a gap, when custody can't record it.
+        """
+        self._release = True
+
+    def settle(self, connection: Connection, kind: QuotaKind, subject: UUID) -> None:
+        """Join an interrupted reservation, to record that it released nothing."""
+        self._reserve(connection, kind, subject, _read(connection, kind, subject), mandatory=False)
 
     def bind(self, owner: QuotaOwner) -> None:
         """Keep the first owning operation across nested charges in the same SQL transaction."""
@@ -203,15 +216,30 @@ class QuotaCaptureTransaction:
             and 0 <= before.payloadBytes + payload <= payload_bytes
         ):
             raise ServiceFault("rate_limited", 429)
+        self._reserve(connection, kind, subject, before, mandatory=safety)
+
+    def _reserve(
+        self,
+        connection: Connection,
+        kind: QuotaKind,
+        subject: UUID,
+        before: QuotaAccountingState,
+        *,
+        mandatory: bool,
+    ) -> None:
+        owner = self._owner
+        if owner is None:
+            raise ServiceFault("journal_capture_pending")
         prepared = self.capture.prepare(
             connection,
             "storage_adjustment" if kind == "storage" else "publisher_adjustment",
             subject,
             quota_change_id(owner.operation, self.instance, kind, subject),
             before,
-            mandatory=safety,
+            mandatory=mandatory,
             request_sha256=owner.request_digest,
             owner_operation=owner.operation,
+            release=self._release,
         )
         if prepared is not None:
             self._changes[(kind, subject)] = prepared
@@ -254,12 +282,12 @@ class QuotaCaptureTransaction:
                     connection,
                     prepaid,
                     0,
-                    safety=not self._has_fresh_charge,
+                    safety=self._release or not self._has_fresh_charge,
                     admission=False,
                     capture=False,
                 )
             except ServiceFault:
-                if self._has_fresh_charge:
+                if self._release or self._has_fresh_charge:
                     raise
                 lost_capacity = True
         keys = []

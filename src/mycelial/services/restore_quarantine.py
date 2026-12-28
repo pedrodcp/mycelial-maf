@@ -26,7 +26,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.backup_decryption import QuarantineArchive
 from mycelial.services.backup_settings import BackupSettings
-from mycelial.services.database import create_pool
+from mycelial.services.database import create_pool, relay_reclaim_role
 from mycelial.services.restore_records import (
     SUPPORTED_FAMILIES,
     ControlRecordReader,
@@ -220,17 +220,27 @@ def _new_marker(settings: RestoreSettings, backup_id: UUID) -> Iterator[_Marker]
 
 
 def _role(connection: Connection, expected: DatabaseSettings, *, owner: bool) -> None:
-    """Reject privilege-bearing or substituted roles on both database entry points."""
+    """Reject privilege-bearing or substituted roles on both database entry points.
+
+    ``provision_database`` makes the database owner a member of that database's
+    own NOLOGIN relay reclaim role (ticket 62). Only that exact membership is
+    accepted, only for the owner, and only while the role itself holds nothing.
+    """
     row = (
         connection.execute(
             text(
                 "SELECT current_database() AS database,current_user AS role,r.rolsuper,"
                 "r.rolcreatedb,r.rolcreaterole,r.rolinherit,r.rolreplication,r.rolbypassrls,"
-                "EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) "
+                "EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid=m.roleid "
+                "WHERE m.member=r.oid AND NOT (:owner AND g.rolname=:reclaim "
+                "AND NOT m.admin_option AND NOT (g.rolcanlogin OR g.rolsuper OR g.rolcreatedb "
+                "OR g.rolcreaterole OR g.rolinherit OR g.rolreplication OR g.rolbypassrls) "
+                "AND NOT EXISTS(SELECT 1 FROM pg_auth_members n WHERE n.member=g.oid))) "
                 "AS has_memberships,"
                 "pg_get_userbyid(d.datdba) AS owner FROM pg_roles r CROSS JOIN pg_database d "
                 "WHERE r.rolname=current_user AND d.datname=current_database()"
-            )
+            ),
+            {"owner": owner, "reclaim": relay_reclaim_role(expected.name)},
         )
         .mappings()
         .one()

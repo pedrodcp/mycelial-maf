@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,8 +21,16 @@ if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture
     from mycelial.services.recovery_action_changes import ActionChanges
 
-SCHEMA_REVISION = "0081_delivery_changes"
+SCHEMA_REVISION = "0082_relay_reclaim"
 _DENIED_APPROVALS = "mycelial_denied_approvals"
+
+
+def relay_reclaim_role(database: str) -> str:
+    """Name the NOLOGIN owner of the relay reclaim function within PostgreSQL's 63 bytes."""
+    name = f"{database}_relay_reclaim"
+    if len(name) <= 63:
+        return name
+    return "relay_reclaim_" + hashlib.sha256(database.encode()).hexdigest()[:32]
 
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:
