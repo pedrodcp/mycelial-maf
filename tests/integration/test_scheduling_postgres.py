@@ -76,8 +76,16 @@ def limits(e: WorkEnvironment, **changes: int) -> dict[str, Any]:
     return profile
 
 
-def task(e: WorkEnvironment, *, ready: bool = True, spoof_priority: bool = False) -> UUID:
-    message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=180)
+def task(
+    e: WorkEnvironment,
+    *,
+    ready: bool = True,
+    spoof_priority: bool = False,
+    input_seconds: int = 60,
+) -> UUID:
+    message, permission = request_with_disclosure(
+        e, accept_seconds=60, input_seconds=input_seconds, complete_seconds=180
+    )
     if spoof_priority:
         message["payload"]["priority"] = 3
         with pytest.raises(ServiceFault, match="invalid_request"):
