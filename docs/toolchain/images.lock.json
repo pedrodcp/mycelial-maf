@@ -3,18 +3,18 @@
   "verifiedDate": "2026-12-28",
   "qualification": "Registry manifests verified; execution and isolation qualification pending.",
   "images": {
-    "python:3.14.11-slim-bookworm": [
+    "python:3.14.7-slim-bookworm": [
       {
-        "reference": "docker.io/library/python:3.14.11-slim-bookworm@sha256:e08165d28f0b838b25aba0a791cbea74e5d7e1136c20b45652d70ce0e0663e2a",
-        "digest": "sha256:e08165d28f0b838b25aba0a791cbea74e5d7e1136c20b45652d70ce0e0663e2a",
+        "reference": "docker.io/library/python:3.14.7-slim-bookworm@sha256:998acd06f485adfd6890e3e15a4b542543e0cf22ff904310095da328a5e3e561",
+        "digest": "sha256:998acd06f485adfd6890e3e15a4b542543e0cf22ff904310095da328a5e3e561",
         "platform": {
           "architecture": "amd64",
           "os": "linux"
         }
       },
       {
-        "reference": "docker.io/library/python:3.14.11-slim-bookworm@sha256:424829d39445ded40211563e5d53fa5d492660fd3921e8e6deeb5202e78069ba",
-        "digest": "sha256:424829d39445ded40211563e5d53fa5d492660fd3921e8e6deeb5202e78069ba",
+        "reference": "docker.io/library/python:3.14.7-slim-bookworm@sha256:af1cafd27effb3b1c7c4ad8b459f118371b5d216d4659a3e68a7b5aae65b517f",
+        "digest": "sha256:af1cafd27effb3b1c7c4ad8b459f118371b5d216d4659a3e68a7b5aae65b517f",
         "platform": {
           "architecture": "arm64",
           "os": "linux",

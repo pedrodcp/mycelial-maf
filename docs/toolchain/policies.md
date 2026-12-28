@@ -189,7 +189,7 @@ MYCELIAL_POLICY_INTEGRATION=1 MYCELIAL_SERVICE_IMAGE=mycelial-service-compat:loc
 
 The service workflow includes an independent `policy` matrix job and safe JUnit
 artifact. For a local run, qualify in the separately
-provisioned local Ubuntu 24.04 Linux VM with the same frozen CPython 3.14.11,
+provisioned local Ubuntu 24.04 Linux VM with the same frozen CPython 3.14.7,
 PostgreSQL/Keycloak images, assertion provider and service image. The VM's Docker
 daemon is a fixture operator capability, never a socket available to agent code.
 Record commands, source identity and results in

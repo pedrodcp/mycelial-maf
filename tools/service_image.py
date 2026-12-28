@@ -75,14 +75,14 @@ def prepare_image(*, image: str = "mycelial-service-compat:local") -> str:
             "build",
             "--network=none",
             "--build-arg",
-            f"PYTHON_IMAGE={pinned_image('python:3.14.11-slim-bookworm')}",
+            f"PYTHON_IMAGE={pinned_image('python:3.14.7-slim-bookworm')}",
             "--tag",
             image,
             str(directory),
         ]
     )
     manifest = {
-        "pythonImage": pinned_image("python:3.14.11-slim-bookworm"),
+        "pythonImage": pinned_image("python:3.14.7-slim-bookworm"),
         "wheelSha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
         "requirementsSha256": hashlib.sha256(requirements.read_bytes()).hexdigest(),
         "seccompSha256": hashlib.sha256(
