@@ -50,6 +50,7 @@ from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_authority import AuthorityCapture
 from mycelial.services.recovery_child_changes import ChildCapture
 from mycelial.services.recovery_delivery_changes import DeliveryCapture
+from mycelial.services.recovery_relay_reclaim import RelayReclaimer
 from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
 from mycelial.services.recovery_session_changes import SessionCapture
 from mycelial.services.retention import RetentionStore
@@ -201,6 +202,7 @@ async def _serve(
     child_capture: ChildCapture | None = None,
     session_capture: SessionCapture | None = None,
     delivery_capture: DeliveryCapture | None = None,
+    relays: RelayReclaimer | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -402,6 +404,22 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(publish_delivery_evidence()))
+        if relays is not None:
+
+            async def reclaim_relays() -> None:
+                # Free published relays that custody holds. A failure frees nothing;
+                # the saved batch resumes at a later poll or after a restart.
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(relays.reclaim_due, control=False)
+                    except ServiceFault, SQLAlchemyError:
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(reclaim_relays()))
         if workers is not None:
 
             async def execute_work() -> None:
@@ -682,6 +700,8 @@ def serve(settings: ServiceSettings) -> None:
                 store.delivery_changes
                 if settings.kind == "agent" and settings.recovery_journal_profile
                 else None,
+                # No family is registered yet (ticket 62 WP0), so no loop starts.
+                store.relays if store.relays.families else None,
             )
         )
     finally:

@@ -16,7 +16,7 @@ from psycopg import sql
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.services.database import require_schema
+from mycelial.services.database import relay_reclaim_role, require_schema
 from mycelial.services.event_configuration_retention import (
     EventSourceRetention,
     event_source_digest,
@@ -63,6 +63,7 @@ def provision_database(
                         "NOINHERIT NOBYPASSRLS PASSWORD {}"
                     ).format(sql.Identifier(name), sql.Literal(password))
                 )
+            _create_relay_reclaim_role(connection, runtime.name, migrator.role)
             connection.execute(
                 sql.SQL("CREATE DATABASE {} OWNER {}").format(
                     sql.Identifier(runtime.name), sql.Identifier(migrator.role)
@@ -106,6 +107,51 @@ def provision_database(
                     sql.Identifier(runtime.name), sql.Identifier(runtime.role)
                 )
             )
+    except psycopg.Error:
+        raise ServiceFault("operator_provisioning_failed") from None
+
+
+def _create_relay_reclaim_role(
+    connection: psycopg.Connection[Any], database: str, migrator: str
+) -> None:
+    """Create the function owner without a login; only the migrator may act as it."""
+    owner = sql.Identifier(relay_reclaim_role(database))
+    connection.execute(
+        sql.SQL(
+            "CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
+        ).format(owner)
+    )
+    # The migrator owns every control table already, so this adds no data access.
+    # It lets a forward migration replace and grant the functions of this owner.
+    connection.execute(
+        sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET TRUE").format(
+            owner, sql.Identifier(migrator)
+        )
+    )
+
+
+def provision_relay_reclaim_role(operator: DatabaseSettings, migrator: DatabaseSettings) -> None:
+    """Prepare an existing database for migration ``0082_relay_reclaim``.
+
+    New databases get this role from ``provision_database``. An existing role is
+    refused, never adopted, because its members could delete capture relays.
+    """
+    try:
+        url = operator.url()
+        with (
+            psycopg.connect(
+                host=url.host,
+                port=url.port,
+                dbname=url.database,
+                user=url.username,
+                password=url.password,
+                sslmode="verify-full",
+                sslrootcert=operator.ca_file,
+                connect_timeout=2,
+            ) as connection,
+            connection.transaction(),
+        ):
+            _create_relay_reclaim_role(connection, migrator.name, migrator.role)
     except psycopg.Error:
         raise ServiceFault("operator_provisioning_failed") from None
 
@@ -342,6 +388,14 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT SELECT,INSERT ON control.recovery_delivery_enrollment,"
         f"control.recovery_delivery_changes,control.recovery_delivery_gaps TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_delivery_changes TO {role}",
+        # Ticket 62: the runtime role never deletes a relay or writes a tombstone.
+        # It can only ask the reclaim function, whose NOLOGIN owner holds DELETE.
+        "GRANT SELECT ON control.recovery_relay_reclaim_role,"
+        f"control.recovery_relay_tombstones TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_relay_charges TO {role}",
+        f"GRANT SELECT,INSERT,DELETE ON control.recovery_relay_reclaim_batch TO {role}",
+        "GRANT EXECUTE ON FUNCTION "
+        f"control.reclaim_relays(control.relay_kind,uuid[],text[],uuid) TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_allocation_closures TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_closures TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_allocation_claims TO {role}",

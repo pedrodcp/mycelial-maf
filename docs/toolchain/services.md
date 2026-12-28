@@ -518,8 +518,9 @@ and sent but can't be recorded stays `uncertain`; it is never treated as not
 delivered and never resent. Mandatory stop receipts (V3) and event expiries
 (P3) may use the last 4 MiB safety reserve (about 128 more relays). Past that
 they still commit, with a sticky gap. Monitor `control_bytes` in
-`control.storage_usage`. No release reclaims relay storage yet: issue 62
-tracks compaction and reclaim, and ticket 49 does not cover it.
+`control.storage_usage`. No release reclaims relay storage yet. Issue 62 has
+added the shared mechanism (see [Relay reclaim](#relay-reclaim)), but every
+relay kind is still refused until its own delete code lands.
 
 Known risk: relay bytes are charged to the one shared control budget, never
 per publisher. An authenticated peer that stays within its own delivery
@@ -557,6 +558,37 @@ Delivery capture is producer evidence only. The custodian and the restore
 reader authenticate delivery records and count them as deferred; they never
 project them positively. The `delivery` scope stays uncovered, restored work
 stays quarantined and `coverageScopes` stays empty.
+
+### Relay reclaim
+
+Relay reclaim (issue 62) deletes a published capture relay after the custodian
+returns its exact terminal, and refunds only the bytes that the relay charged.
+**No relay kind is enabled yet**, so the service starts no reclaim loop.
+
+- One `SECURITY DEFINER` function, `control.reclaim_relays`, is the only delete
+  path. Its owner is the `NOLOGIN` role `<database>_relay_reclaim`. For a
+  database name over 49 characters, the role is `relay_reclaim_` and 32 hex
+  digits of the name's SHA-256. The runtime role can only execute the function.
+  Startup refuses any wider grant.
+- `control.reclaim_relay_rows` is the per-kind step. Migration
+  `0082_relay_reclaim` refuses every kind there. A family's own migration adds
+  its static statement and its `DELETE` grant together with its tests.
+- `control.recovery_relay_charges` records what each relay charged, and to which
+  peer. `control.recovery_relay_tombstones` keeps the signed end of a closed
+  subject and costs 2 KiB. Neither table is exported.
+- The custodian accepts one open quota reservation at a time. So a batch is
+  saved in `control.recovery_relay_reclaim_batch` before its reservation, and a
+  restart finishes that batch first. If the saved batch breaks a rule later, it
+  deletes nothing and its reservation is completed as a change that freed
+  nothing.
+- During a custody outage nothing is deleted or refunded.
+
+The migrator can't create roles. **Before you migrate an existing database to
+schema 82**, call `mycelial.services.operator.provision_relay_reclaim_role(operator,
+migrator)` once with the cluster operator's settings. Without the role the
+migration stops with `relay_reclaim_role_required` and changes nothing. After the
+migration, call `grant_runtime` as usual. `provision_database` creates the role
+for a new database. Control archives use table set `control-v82`.
 
 ## Provision, migrate and bootstrap
 

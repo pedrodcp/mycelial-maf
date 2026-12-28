@@ -48,6 +48,37 @@ delegation proofs must keep passing when the head relay is retained, and must
 read a tombstone when it is not. Confirm each cited reader again before the
 deletion code of its family lands.
 
+## WP0 as built (2026-12-28)
+
+The shared base follows sections 4 and 8, with these differences. Each one makes
+the approved design stricter or safer; none changes an approved point.
+
+- **No kind can be deleted yet.** The approval asks for each family's tests
+  before its delete code. So `control.reclaim_relay_rows` refuses every kind, no
+  relay trigger is relaxed and the reclaim role has no `DELETE` on a relay table.
+  Each family package adds its own small migration: one static statement in that
+  function, its grant and its trigger change. This replaces "only WP0 adds a
+  migration" (section 8, decision 13).
+- **The batch is saved first.** The custodian refuses every other quota
+  reservation while one is open. If a source stopped after its reservation and
+  then chose other relays, all storage work would stay refused. So the batch is
+  saved in `recovery_relay_reclaim_batch` before the reservation and is always
+  finished first. If it breaks a rule by then, its reservation is completed as a
+  change that freed nothing.
+- **The operation ID is random and saved**, not `uuid5(kind, keys)`. After a
+  settled empty batch, the same keys must be able to use a new operation.
+- **The release may pass the row cap** of ticket 44 by 16 relays. Otherwise a
+  full table could never be reclaimed.
+- **The reclaim role also has** `SELECT`, `INSERT` on tombstones, `DELETE` on the
+  charge ledger and the saved batch, and `UPDATE` on the `singleton` column of
+  `storage_usage`, which PostgreSQL needs for the storage lock.
+- **An existing database needs the role first**, because the migrator can't
+  create roles: `operator.provision_relay_reclaim_role`.
+
+For the family packages: a peer publisher must exist in `control.principals`
+(`publication_usage` has a foreign key). Use `store.charge_relay` in place of
+`store.charge` to write the ledger row.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is
