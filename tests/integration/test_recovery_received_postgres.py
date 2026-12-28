@@ -201,6 +201,48 @@ def test_received_collection_has_prior_intent_and_available_proof_before_acknowl
 
 
 @pytest.mark.parametrize("work_environment", [CAPTURED_PROVIDER], indirect=True)
+def test_received_relays_go_only_after_their_content_is_removed(
+    work_environment: WorkEnvironment,
+) -> None:
+    """The plan stays for the life of the content, and a late copy cannot start again."""
+    e = work_environment
+    journal = e.provider_journal
+    assert journal is not None
+    _task, request = _request(e)
+
+    def relays() -> tuple[int, int]:
+        with e.operator.begin() as connection:
+            received, staging = connection.execute(
+                text(
+                    "SELECT (SELECT count(*) FROM control.recovery_received_collections),"
+                    "(SELECT count(*) FROM control.recovery_file_staging)"
+                )
+            ).one()
+        return int(received), int(staging)
+
+    with file_collection_volume(journal) as files:
+        received = received_call(journal, e.container, files, request)
+        assert received.get("readable") is True, received
+        reclaim = {"operation": "reclaim_content"}
+        assert received_call(journal, e.container, files, reclaim) == {"reclaimed": True}
+        assert relays() == (1, 1)
+        due = datetime.fromisoformat(received["retention"]["deleteBy"])
+        wait = (due - datetime.now(UTC)).total_seconds() + 1
+        assert wait < 240
+        time.sleep(max(0.0, wait))
+        polled = received_call(journal, e.container, files, {"operation": "poll"})
+        assert "error" not in polled, polled
+        assert received_call(journal, e.container, files, {"operation": "publish"}) == {
+            "pending": False
+        }
+        assert received_call(journal, e.container, files, reclaim) == {"reclaimed": True}
+        assert relays() == (0, 0)
+        assert "error" in received_call(journal, e.container, files, request)
+        assert relays() == (0, 0)
+        assert len(_records(e, "received_collection_planned")) == 1
+
+
+@pytest.mark.parametrize("work_environment", [CAPTURED_PROVIDER], indirect=True)
 def test_received_failures_keep_first_bounds_and_publication_gates_concurrent_retry(
     work_environment: WorkEnvironment,
 ) -> None:

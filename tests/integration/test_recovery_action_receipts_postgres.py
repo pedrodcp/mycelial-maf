@@ -15,10 +15,14 @@ from tests.integration.test_broker_postgres import authority_environment as _aut
 from tests.integration.test_broker_postgres import environment as _broker_environment
 from tests.integration.test_recovery_action_postgres import _action_request
 from tools.recovery_accounting_fixture import source_network_profile
-from tools.recovery_action_fixture import action_as_producer, source_action_transport
+from tools.recovery_action_fixture import (
+    action_as_producer,
+    action_records,
+    source_action_transport,
+)
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import read_record_page
+from tools.recovery_journal_records_fixture import read_restore_prefix
 
 authority_environment = _authority_environment
 broker_environment = _broker_environment
@@ -80,7 +84,7 @@ def test_unsigned_action_marker_cannot_acknowledge_execution(
             action = interrupted["actionId"]
             expected_effects = [] if terminal_kind == "action_claimed" else [{"amount": 1}]
             assert e.destination.effects == expected_effects
-            records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            records = action_records(read_restore_prefix(journal)["records"], action)
             committed = {
                 r["record"]["transactionId"] for r in records if r["record"]["phase"] == "commit"
             }
@@ -136,6 +140,6 @@ def test_unsigned_action_marker_cannot_acknowledge_execution(
                 ).one()
             assert tuple(after) == tuple(before)
             assert journal.sdk("transaction", role="reader", transactionId=transaction) == pending
-            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+            assert action_records(read_restore_prefix(journal)["records"], action) == records
     finally:
         journal.close()

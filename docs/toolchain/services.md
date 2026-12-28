@@ -620,6 +620,26 @@ its own migration and tests.
   published approval may go when a later published change of that member exists.
   A suspension, a removal and the latest relay always stay. A late retry of an
   old approval asks the custodian for its proof.
+- **Allocation relays** (migration `0094_allocation_reclaim`): an allocation has
+  ended when it holds no capacity and accepts no more work, and every relay of it
+  is published. Then one signed 2 KiB tombstone replaces its issuance relay, and
+  its claim, closure, task and observation relays go after that. An exact retry
+  still gets its first answer from the retained record.
+- **Broker action relays** (migration `0095_action_claim_reclaim`): when the claim
+  and the observation of an action are both published, one signed 2 KiB tombstone
+  replaces the observation, and the claim goes after that. The tombstone keeps
+  the adapter, parameter and receipt hashes, so later evidence for an unknown
+  effect still binds to the first send. The claim itself stays spent.
+- **Consent relays** (migration `0096_consent_reclaim`): a published grant goes
+  after a later published change of the same content replaced it. A withdrawal
+  and the latest change always stay. A late retry of a deleted grant gets
+  `conflict`.
+- **Collection relays** (migration `0097_content_reclaim`): original, derived,
+  task-derived, uploaded and received content, and each file copy. A relay goes
+  only after the removal of its content is published, because later content and
+  the retention rules read its first plan. No tombstone is needed: the control row
+  of the content stays, and each retry then gets `content_expired` or a conflict.
+  A file relay also paid for the removal proofs, so 12 KiB of it stays charged.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -650,8 +670,12 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0089_action_reclaim`) uses `control-v89`, schema 90
 (`0090_session_reclaim`) uses `control-v90`, schema 91
 (`0091_worker_session_reclaim`) uses `control-v91`, schema 92
-(`0092_authority_reclaim`) uses `control-v92`, and schema 93
-(`0093_membership_reclaim`) uses `control-v93`, all also with the same tables.
+(`0092_authority_reclaim`) uses `control-v92`, schema 93
+(`0093_membership_reclaim`) uses `control-v93`, schema 94
+(`0094_allocation_reclaim`) uses `control-v94`, schema 95
+(`0095_action_claim_reclaim`) uses `control-v95`, schema 96
+(`0096_consent_reclaim`) uses `control-v96`, and schema 97
+(`0097_content_reclaim`) uses `control-v97`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 

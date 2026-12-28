@@ -12,7 +12,6 @@ import os
 import platform
 import secrets
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -33,7 +32,10 @@ from tests.integration.test_broker_postgres import environment as original_broke
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
 from tests.integration.test_live_authority import environment as authority_environment
 from tests.integration.test_recovery_action_postgres import _action_request
-from tests.integration.test_recovery_approved_action_postgres import _separate_owner_api
+from tests.integration.test_recovery_approved_action_postgres import (
+    _captured_owner_service,
+    _separate_owner_api,
+)
 from tools.identity_fixture import write_private
 from tools.recovery_accounting_fixture import source_network_profile
 from tools.recovery_action_fixture import action_as_producer, source_action_transport
@@ -49,7 +51,6 @@ from tools.restore_snapshot_fixture import (
     fail_projection_commit,
     restore_snapshot_target,
 )
-from tools.service_fixture import start_service
 
 __all__ = ["approval_environment", "authority_environment"]
 pytestmark = [
@@ -93,27 +94,6 @@ def broker_environment(
         inspect.unwrap(original_broker_environment),
     )
     yield from factory(authority_environment, tmp_path_factory)
-
-
-@contextmanager
-def _captured_owner_service(
-    base: AuthorityEnvironment, journal: RecoveryJournalFixture
-) -> Iterator[None]:
-    """Serve the owner endpoint with a custody profile, which a grant now needs."""
-    original = base.service_container
-    base.fixture.docker("stop", "--time", "1", original)
-    captured = base.service_container = start_service(
-        base.fixture,
-        base.agent_settings,
-        os.environ["MYCELIAL_SERVICE_IMAGE"],
-        recovery_journal=journal,
-    )
-    try:
-        yield
-    finally:
-        base.fixture.docker("rm", "--force", "--volumes", captured)
-        base.fixture.containers.remove(captured)
-        base.service_container = original
 
 
 def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects(

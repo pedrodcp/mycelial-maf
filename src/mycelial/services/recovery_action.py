@@ -47,6 +47,12 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
+from mycelial.services.recovery_relay_reclaim import (
+    RelayCandidate,
+    RelayKind,
+    RelayPage,
+    retained_head,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -54,6 +60,9 @@ if TYPE_CHECKING:
     from mycelial.services.broker import ProtectedBroker
 
 RELAY_BYTES = 16384
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 512 KiB of each kind is held.
+MIN_RECLAIM_RELAYS = 32
 MAX_CLAIMS = 4096
 _CAPSULE = TypeAdapter(ActionClaimCapsule)
 
@@ -246,10 +255,72 @@ def _published_observation(
     return terminal
 
 
+@dataclass(frozen=True)
+class ObservedAction:
+    """Keep the few claim facts that a guard still needs after a reclaim."""
+
+    claimRecordHash: str
+    adapterSha256: str
+    parametersSha256: str
+
+
+def observed_action(
+    store: ControlStore, connection: Connection, action: UUID
+) -> ObservedAction | None:
+    """Return the signed end of an observed action whose relays were reclaimed.
+
+    A guard must ask this before it reads "no relay" as "never captured". The
+    owning row must still hold the exact observation that custody confirmed.
+    """
+    if not require_action_profile(store, connection):
+        return None
+    profile = _profile(store, connection).value
+    marker = retained_head(
+        connection,
+        "action_observation",
+        action,
+        profile,
+        lambda key: action_observation_transaction_id(
+            profile.authorityRef,
+            profile.streamId,
+            profile.epoch,
+            profile.serviceId,
+            profile.keyId,
+            str(key),
+        ),
+    )
+    if marker is None:
+        return None
+    actual = connection.execute(
+        text(
+            "SELECT claim_id,receipt,response_status,result_sha256 FROM control.broker_actions "
+            "WHERE action_id=:id"
+        ),
+        {"id": action},
+    ).one_or_none()
+    facts = marker.facts or {}
+    if (
+        marker.head_change_key != action
+        or actual is None
+        or actual.claim_id != action
+        or actual.receipt is None
+        or hashlib.sha256(rfc8785.dumps(actual.receipt)).hexdigest() != facts.get("receiptSha256")
+        or actual.response_status != facts.get("responseStatus")
+        or actual.result_sha256 != facts.get("resultSha256")
+    ):
+        raise ServiceFault("journal_capture_pending")
+    return ObservedAction(
+        facts["claimRecordHash"], facts["adapterSha256"], facts["parametersSha256"]
+    )
+
+
 def require_action_publication(
     store: ControlStore, connection: Connection, action: UUID
-) -> AppendReceipt | None:
-    """Deny claim/receipt acknowledgement and sending with pending terminal custody."""
+) -> str | None:
+    """Deny claim/receipt acknowledgement and sending with pending terminal custody.
+
+    Returns the record hash of the published claim.
+    """
     enrolled = require_action_profile(store, connection)
     actual = (
         connection.execute(
@@ -263,6 +334,12 @@ def require_action_publication(
     source = dict(actual)
     require_broker_proposal(store, connection, source)
     captured = _published_claim(store, connection, action)
+    ended = observed_action(store, connection, action)
+    if ended is not None:
+        if captured is not None and captured.recordHash != ended.claimRecordHash:
+            raise ServiceFault("journal_capture_pending")
+        require_broker_outcome(store, connection, source)
+        return ended.claimRecordHash
     claim = actual["claim_id"]
     legacy = claim is not None and claim != action and store.actions.active(connection)
     if captured is None and enrolled and claim is not None and not legacy:
@@ -277,7 +354,7 @@ def require_action_publication(
     ):
         raise ServiceFault("action_observation_capture_unavailable", 409)
     require_broker_outcome(store, connection, source)
-    return captured
+    return captured.recordHash if captured is not None else None
 
 
 class ActionClaimCapture:
@@ -547,8 +624,11 @@ class ActionClaimCapture:
 
     def committed_binding(
         self, connection: Connection, row: dict[str, Any]
-    ) -> ActionClaimCapsule | None:
+    ) -> ActionClaimCapsule | ObservedAction | None:
         """Authenticate source claim bindings before recovering the exact terminal."""
+        ended = observed_action(self.store, connection, row["action_id"])
+        if ended is not None:
+            return ended
         saved = connection.execute(
             text(
                 "SELECT capsule,intent_receipt FROM control.recovery_action_claims "
@@ -616,6 +696,8 @@ class ActionClaimCapture:
             )
         with self.store.pools.ordinary.begin() as connection:
             self.broker._lock(connection)
+            if observed_action(self.store, connection, UUID(prepared.capsule.actionId)) is not None:
+                return  # Another publisher finished it, and then a reclaim deleted it.
             self._assert_committed(connection, prepared)
             connection.execute(
                 text(
@@ -895,6 +977,8 @@ class ActionObservationCapture:
             )
         with self.store.pools.ordinary.begin() as connection:
             self.broker._lock(connection)
+            if observed_action(self.store, connection, UUID(prepared.capsule.actionId)) is not None:
+                return  # Another publisher finished it, and then a reclaim deleted it.
             self._assert_committed(connection, prepared)
             connection.execute(
                 text(
@@ -913,3 +997,105 @@ class ActionObservationCapture:
             ).scalar_one()
             if AppendReceipt.model_validate(saved) != terminal:
                 raise ServiceFault("journal_capture_pending")
+
+
+def _page(
+    store: ControlStore,
+    connection: Connection,
+    kind: RelayKind,
+    query: str,
+    after: int,
+    limit: int,
+) -> RelayPage:
+    if store.settings.kind != "agent" or not require_action_profile(store, connection):
+        return RelayPage(Path(), (), None)
+    profile = _profile(store, connection)
+    actions = (
+        connection.execute(
+            text(query + " ORDER BY c.action_id OFFSET :after LIMIT :limit"),
+            {"after": after, "limit": limit},
+        )
+        .scalars()
+        .all()
+    )
+    if len(actions) < MIN_RECLAIM_RELAYS:
+        return RelayPage(profile.path, (), None)
+    candidates = []
+    for place, action in enumerate(actions, start=after + 1):
+        terminal = _published_claim(store, connection, action)
+        if kind == "action_observation":
+            terminal = _published_observation(store, connection, action, terminal)
+        if terminal is None:
+            raise ServiceFault("journal_capture_pending")
+        candidates.append(
+            RelayCandidate(
+                action,
+                place,
+                terminal.transactionId,
+                terminal,
+                RELAY_BYTES,
+                kind == "action_observation",
+            )
+        )
+    return RelayPage(
+        profile.path, tuple(candidates), after + limit if len(actions) == limit else None
+    )
+
+
+class BrokerObservationRelays:
+    """Offer the published action observations; a marker replaces each one (ticket 62)."""
+
+    kind: RelayKind = "action_observation"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validators as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published observations; the receipt of an action never changes.
+
+        An unknown effect can still get evidence later. The marker keeps the
+        claim facts which that reconciliation compares, so it still works.
+        ``after`` is a position in a fixed order. A page below
+        ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        return _page(
+            self._store,
+            connection,
+            self.kind,
+            """
+                SELECT c.action_id FROM control.recovery_action_observations c
+                    JOIN control.recovery_action_claims p USING(action_id)
+                    JOIN control.broker_actions a USING(action_id)
+                WHERE c.terminal_receipt IS NOT NULL AND p.terminal_receipt IS NOT NULL
+                    AND a.receipt IS NOT NULL
+            """,
+            after,
+            limit,
+        )
+
+
+class BrokerClaimRelays:
+    """Offer the claims of actions that already have a marker (ticket 62)."""
+
+    kind: RelayKind = "action_claim"
+
+    def __init__(self, store: ControlStore) -> None:
+        """Authenticate with the same profile and validators as the live guards."""
+        self._store = store
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return the claims of marked actions, in a fixed order."""
+        return _page(
+            self._store,
+            connection,
+            self.kind,
+            """
+                SELECT c.action_id FROM control.recovery_action_claims c
+                WHERE c.terminal_receipt IS NOT NULL
+                    AND EXISTS(SELECT FROM control.recovery_relay_tombstones s
+                        WHERE s.relay_kind='action_observation' AND s.subject=c.action_id)
+            """,
+            after,
+            limit,
+        )

@@ -15,8 +15,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from mycelial.services.retention import RetentionStore
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import ControlStore
 from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
 
 _SETUP = """
@@ -249,6 +252,14 @@ try:
             'expectedRevision':value['expectedRevision'],'command':'grant'}).encode())
         print(json.dumps({'state':result['state']}))
         raise SystemExit(0)
+    if value.get('operation')=='reclaimActions':
+        from mycelial.services import recovery_action as reclaim
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        reclaim.MIN_RECLAIM_RELAYS=1
+        RelayReclaimer(store,(reclaim.BrokerObservationRelays(store),
+            reclaim.BrokerClaimRelays(store))).reclaim_due()
+        print(json.dumps({'reclaimed':True}))
+        raise SystemExit(0)
     if value.get('operation') in {'reconcileEffect','actionLedger'}:
         from types import SimpleNamespace
         from mycelial.services.recovery import ExecutionRecovery
@@ -283,13 +294,13 @@ try:
             '/effects/add',{'amount':1},parameters_ref=value['parametersRef'])
     response={'actionId':result.intent['actionId'],'state':result.intent['state'],
               'receipt':result.receipt}
-    if value.get('operation')=='inspect' and 'approvalRef' in result.intent:
-        response['approvalRef']=result.intent['approvalRef']
+    if value.get('operation')=='inspect':
+        response['dispatchedAt']=result.intent.get('dispatchedAt')
+        response['contentAvailable']=result.content_available
+        if 'approvalRef' in result.intent:
+            response['approvalRef']=result.intent['approvalRef']
     if value.get('retainResult'):
         response['resultAvailable']=result.result_available
-    if value.get('inspectDetails'):
-        response.update(contentAvailable=result.content_available,
-                        dispatchedAt=result.intent.get('dispatchedAt'))
     print(json.dumps(response))
 except ServiceFault as error:
     print(json.dumps({'error':error.code,'status':error.status}))
@@ -300,6 +311,53 @@ finally:
     network.close()
     session.close()
 """
+
+
+def inspect_as_producer(
+    journal: RecoveryJournalFixture,
+    source_volume: str,
+    network_volume: str,
+    transport: str,
+    request: dict[str, Any],
+    action: UUID,
+) -> dict[str, Any]:
+    """Read one action with the source profile, which its retained record requires."""
+    return action_as_producer(
+        journal,
+        source_volume,
+        network_volume,
+        transport,
+        {**request, "operation": "inspect", "actionId": str(action)},
+    )
+
+
+def remove_expired_content(store: ControlStore) -> None:
+    """Remove due content from a process that has no custody profile.
+
+    The local removal is done first. The poll then reports that the removal still
+    waits for its publication, which only the source itself can do.
+    """
+    try:
+        RetentionStore(store).poll()
+    except ServiceFault as error:
+        if error.code != "journal_capture_pending":
+            raise
+
+
+def action_records(records: list[dict[str, Any]], action: str) -> list[dict[str, Any]]:
+    """Select the claim and observation records of one action.
+
+    The source also captures retention, accounting and delivery records. Their
+    number does not matter to a case that counts the records of one action.
+    """
+    selected = {
+        entry["record"]["transactionId"]
+        for entry in records
+        if entry["record"]["phase"] == "intent"
+        and entry["record"]["scopes"] == ["action"]
+        and entry["record"]["entities"] == [{"family": "broker_actions", "id": action}]
+    }
+    return [entry for entry in records if entry["record"]["transactionId"] in selected]
 
 
 @contextmanager

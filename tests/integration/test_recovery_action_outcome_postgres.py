@@ -114,9 +114,15 @@ def test_observed_receipt_retry_preserves_effect_and_clock_after_real_fault(
 
     from mycelial.identity.models import AuthenticatedIdentity
     from mycelial.services.origins import OriginStore
-    from mycelial.services.retention import RetentionStore
     from mycelial.services.settings import ServiceFault
-    from tools.recovery_action_fixture import action_actor, action_gate, wait_action_gate
+    from tools.recovery_action_fixture import (
+        action_actor,
+        action_gate,
+        action_records,
+        inspect_as_producer,
+        remove_expired_content,
+        wait_action_gate,
+    )
 
     e, base = broker_environment, broker_environment.authority
     journal = RecoveryJournalFixture.start(authority_id=base.agent_settings.instance_id)
@@ -183,7 +189,7 @@ def test_observed_receipt_retry_preserves_effect_and_clock_after_real_fault(
                     assert len(claims) == 1
                     observations = [
                         entry["record"]
-                        for entry in before
+                        for entry in action_records(before, claims[0]["data"]["actionId"])
                         if entry["record"]["phase"] == "intent"
                         and entry["record"]["transactionId"] != claims[0]["transactionId"]
                     ]
@@ -229,8 +235,11 @@ def test_observed_receipt_retry_preserves_effect_and_clock_after_real_fault(
                     break
                 assert time.monotonic() < deadline
                 time.sleep(0.05)
-            RetentionStore(base.authority.store).poll()
-            assert e.broker.inspect(e.session, action).content_available is False
+            remove_expired_content(base.authority.store)
+            inspected = inspect_as_producer(
+                journal, source_volume, network_volume, transport, request, action
+            )
+            assert inspected["contentAvailable"] is False
             with base.operator.begin() as connection:
                 quota = tuple(
                     connection.execute(
@@ -287,8 +296,10 @@ def test_observed_receipt_retry_preserves_effect_and_clock_after_real_fault(
                 "state": "uncertain",
                 "receipt": committed.receipt,
             }
-            after = read_record_page(journal, after_sequence=0, limit=64)["records"]
-            assert len(after) == len(before) + (1 if fault == "outage" else 0)
+            after = action_records(read_restore_prefix(journal)["records"], str(action))
+            assert len(after) == len(action_records(before, str(action))) + (
+                1 if fault == "outage" else 0
+            )
             assert after[-1]["record"]["data"] == {
                 **committed.capsule,
                 "intentHash": committed.intent_receipt["recordHash"],
@@ -318,7 +329,7 @@ def test_observed_receipt_retry_preserves_effect_and_clock_after_real_fault(
             assert current.terminal_receipt is not None
             assert e.destination.effects == [{"amount": 1}]
             journal.restart_custodian()
-            assert read_restore_prefix(journal)["records"] == after
+            assert action_records(read_restore_prefix(journal)["records"], str(action)) == after
             assert (
                 action_as_producer(journal, source_volume, network_volume, transport, request)
                 == retried
@@ -346,7 +357,6 @@ def test_legacy_receipt_cannot_commit_after_concurrent_source_enrollment(
 
     e, base = broker_environment, broker_environment.authority
     journal = RecoveryJournalFixture.start(authority_id=base.agent_settings.instance_id)
-    stopped = False
     try:
         registry = journal.read_registry()
         registry["registryRevision"] = 2
@@ -354,8 +364,6 @@ def test_legacy_receipt_cannot_commit_after_concurrent_source_enrollment(
             producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
-        journal.stop_custodian()
-        stopped = True
         request, ca_pem = _action_request(e)
         key_hash = hashlib.sha256(request["actionKey"].encode()).hexdigest()
         with (
@@ -414,9 +422,15 @@ def test_legacy_receipt_cannot_commit_after_concurrent_source_enrollment(
                     source_volume,
                     network_volume,
                     transport,
-                    {**request, "actionKey": uuid4().hex},
+                    {
+                        **request,
+                        "actionKey": uuid4().hex,
+                        "interruptBeforeTerminal": True,
+                        "terminalKind": "action_claimed",
+                    },
                 )
-                assert new == {"error": "journal_unavailable", "status": 503}
+                # The new producer stops after its claim, so it sends nothing.
+                assert new.get("interruptedBeforeTerminal") is True, new
                 # Real configured producer enrollment must commit while the old
                 # producer is held; this also demonstrates it holds no SQL lock.
                 with base.operator.begin() as connection:
@@ -439,6 +453,4 @@ def test_legacy_receipt_cannot_commit_after_concurrent_source_enrollment(
             assert legacy == {"error": "journal_profile_required", "status": 503}
             assert e.destination.effects == [{"amount": 1}]
     finally:
-        if stopped:
-            journal.start_custodian()
         journal.close()

@@ -19,7 +19,7 @@ from sqlalchemy import Connection, RowMapping, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.authority import MembershipPermit
 from mycelial.services.contracts import validate_record
-from mycelial.services.recovery_accounting import _profile
+from mycelial.services.recovery_accounting import _profile, allocation_ended
 from mycelial.services.recovery_accounting import _relay as issue_relay
 from mycelial.services.recovery_journal import (
     AllocationClaimClosedCapsule,
@@ -193,6 +193,10 @@ class AllocationClosure:
                 {"id": UUID(closure.capsule.allocationId), "receipt": terminal.model_dump_json()},
             )
             persisted = _closure(connection, UUID(closure.capsule.allocationId))
+            if persisted is None and allocation_ended(
+                self.store, connection, UUID(closure.capsule.allocationId)
+            ):
+                return  # Another publisher finished it, and then a reclaim deleted it.
             if persisted is None or persisted.terminal != terminal:
                 raise ServiceFault("journal_capture_pending")
 
@@ -238,6 +242,8 @@ class AllocationClosure:
                 with self.store.pools.ordinary.begin() as connection:
                     self._authorize(connection, identity, binding, permits)
                     captured = _closure(connection, identifier)
+                    if captured is None and allocation_ended(self.store, connection, identifier):
+                        continue
                 if captured is None:
                     raise ServiceFault("journal_capture_pending")
                 self._publish(identity, binding, permits, client, captured)

@@ -26,7 +26,6 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import definition_reference
 from mycelial.services.database import create_pool
 from mycelial.services.origins import OriginStore
-from mycelial.services.retention import RetentionStore
 from mycelial.services.settings import ServiceFault
 from tests.integration.test_broker_postgres import Environment
 from tests.integration.test_broker_postgres import authority_environment as _authority_environment
@@ -36,6 +35,9 @@ from tools.recovery_action_fixture import (
     action_actor,
     action_as_producer,
     action_gate,
+    action_records,
+    inspect_as_producer,
+    remove_expired_content,
     source_action_transport,
     wait_action_gate,
 )
@@ -242,7 +244,11 @@ def test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry
                 source_volume,
                 network_volume,
                 transport,
-                {**request, "interruptAfterTerminal": True, "terminalKind": "action_claimed"},
+                {
+                    **request,
+                    "interruptAfterTerminal": True,
+                    "terminalKind": "action_claimed",
+                },
             )
             assert interrupted.get("interruptedAfterTerminal") is True
             action = UUID(interrupted["actionId"])
@@ -286,20 +292,11 @@ def test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry
                     break
                 assert time.monotonic() < deadline, "parameters did not reach their original expiry"
                 time.sleep(0.05)
-            # The host actor has no journal profile: it removes the expired payload,
-            # and leaves the publication of that removal to the configured source.
-            with pytest.raises(ServiceFault, match="journal_capture_pending"):
-                RetentionStore(base.authority.store).poll()
-            inspect = {
-                **request,
-                "operation": "inspect",
-                "actionId": str(action),
-                "inspectDetails": True,
-            }
-            inspected = action_as_producer(
-                journal, source_volume, network_volume, transport, inspect
+            remove_expired_content(base.authority.store)
+            inspected = inspect_as_producer(
+                journal, source_volume, network_volume, transport, request, action
             )
-            assert inspected.get("contentAvailable") is False, inspected
+            assert inspected["contentAvailable"] is False
             # Required expiry/removal can reclaim its own payload reservation.
             # Compare publication accounting only after that independent cleanup.
             with base.operator.begin() as connection:
@@ -317,7 +314,12 @@ def test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry
                     source_volume,
                     network_volume,
                     transport,
-                    {**request, "gate": "old", "gateCommit": True},
+                    {
+                        **request,
+                        "gate": "old",
+                        "gateCommit": True,
+                        "terminalKind": "action_claimed",
+                    },
                     gate_directory=gate,
                 ) as first,
                 action_actor(
@@ -325,7 +327,12 @@ def test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry
                     source_volume,
                     network_volume,
                     transport,
-                    {**request, "gate": "new", "gateCommit": True},
+                    {
+                        **request,
+                        "gate": "new",
+                        "gateCommit": True,
+                        "terminalKind": "action_claimed",
+                    },
                     gate_directory=gate,
                 ) as second,
             ):
@@ -376,8 +383,9 @@ def test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry
             assert after.claim_id == before.claim_id and after.claimed_at == before.claimed_at
             assert after.capsule == before.capsule and after.intent_receipt == before.intent_receipt
             assert after.terminal_receipt == independent["terminalReceipt"]
-            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == retained
-            assert read_restore_prefix(journal)["records"] == retained
+            assert action_records(read_restore_prefix(journal)["records"], str(action)) == (
+                action_records(retained, str(action))
+            )
             assert e.destination.effects == []
     finally:
         journal.close()
@@ -437,9 +445,8 @@ def test_legacy_broker_cannot_claim_after_concurrent_source_enrollment(
             # none of the existing five-second live-membership validity window.
             wait_action_gate(gate, "old-ready", old, new)
             wait_action_gate(gate, "new-ready", old, new)
-            # The configured producer enrolls the first retention bounds before it
-            # reads membership. Admit the legacy caller first, so only the later
-            # action enrollment can stop its claim.
+            # The old producer records its action first: the first retention bound of
+            # the new one already enrolls the source.
             (gate / "old-start").touch()
             wait_action_gate(gate, "old-membership", old, new)
             (gate / "new-start").touch()
@@ -633,19 +640,10 @@ def test_action_publication_retry_preserves_uncertain_claim_without_sending(
             assert committed.receipt is None and e.destination.effects == []
             # Approved read-only uncertainty inspection remains available. Its
             # historical claim clock never asserts that HTTPS was actually sent.
-            status = action_as_producer(
-                journal,
-                source_volume,
-                network_volume,
-                transport,
-                {
-                    **request,
-                    "operation": "inspect",
-                    "actionId": str(action),
-                    "inspectDetails": True,
-                },
+            status = inspect_as_producer(
+                journal, source_volume, network_volume, transport, request, action
             )
-            assert status.get("state") == "uncertain" and status["receipt"] is None, status
+            assert status["state"] == "uncertain" and status["receipt"] is None
             assert status["dispatchedAt"] == committed.claimed_at.isoformat().replace("+00:00", "Z")
             journal.start_custodian()
             retried = action_as_producer(journal, source_volume, network_volume, transport, request)
@@ -684,16 +682,15 @@ def test_action_publication_retry_preserves_uncertain_claim_without_sending(
             )
             assert after.terminal_receipt == completed["terminalReceipt"]
             assert e.destination.effects == []
-            retained = read_record_page(journal, after_sequence=0, limit=64)["records"]
-            assert len(retained) == len(records) + 1
-            assert read_restore_prefix(journal)["records"] == retained
+            retained = action_records(read_restore_prefix(journal)["records"], str(action))
+            assert len(retained) == len(action_records(records, str(action))) + 1
             journal.restart_custodian()
             assert (
                 action_as_producer(journal, source_volume, network_volume, transport, request)
                 == retried
             )
             assert e.destination.effects == []
-            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == retained
+            assert action_records(read_restore_prefix(journal)["records"], str(action)) == retained
     finally:
         if sql_gate is not None:
             sql_gate.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": gate_key})

@@ -220,6 +220,47 @@ differ from the design:
 - **A late retry of a deleted approval** passes when the custodian returns its
   committed transaction. Without the custodian it is refused.
 
+## WP6a allocations as built (2026-12-28)
+
+Migration `0094_allocation_reclaim` enables the five allocation kinds. Points that
+differ from the design:
+
+- **One marker per allocation, not one per kind.** The tombstone holds the signed
+  terminal of the issuance. The other four kinds go only when it exists.
+- **"Ended" is read from the owning row**: no reservation and no continuation.
+  Neither can come back. Every relay of the allocation must be published first.
+- **The task relays of one allocation go together**, before its observation,
+  because each one names the relay before it.
+
+## WP6b broker actions as built (2026-12-28)
+
+Migration `0095_action_claim_reclaim` enables the `action_claim` and
+`action_observation` kinds. Points that differ from the design:
+
+- **One marker per action.** It holds the signed terminal of the observation and
+  the claim facts that a guard still compares.
+- **An unknown effect does not block the reclaim.** Almost every HTTP answer
+  leaves the effect unknown. The receipt never changes, and a later
+  reconciliation needs only the facts in the marker.
+- **An action without a published observation keeps both relays.** Its send may
+  still be in progress, and absence without a marker still denies.
+
+## WP7 consent and content as built (2026-12-28)
+
+Migration `0096_consent_reclaim` enables the `consent` kind and migration
+`0097_content_reclaim` enables the six content kinds. Points that differ from the
+design:
+
+- **Consent needs no separate enrollment marker** (decision 6). The latest relay
+  of each content always stays, so "any relay exists" keeps its answer.
+- **A withdrawal always stays.** Only a replaced grant may go.
+- **"Content removed" is the row in `recovery_deletion_publications`.** It exists
+  only after custody holds the removal.
+- **A file or received relay refunds its charge less 12 KiB.** That part paid for
+  the two removal proofs, the publication and the report.
+- **Copies that never became content stay.** An abandoned first copy has no
+  published removal.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is

@@ -95,6 +95,13 @@ try:
                 {'id':UUID(value['allocationId'])}).rowcount
         print(json.dumps({'corrupted':changed==1}))
         raise SystemExit(0)
+    if value.get('operation')=='reclaim_allocations':
+        from mycelial.services import recovery_allocation_reclaim as reclaim
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        reclaim.MIN_RECLAIM_RELAYS=1
+        RelayReclaimer(store,reclaim.allocation_relays(store)).reclaim_due()
+        print(json.dumps({'reclaimed':True}))
+        raise SystemExit(0)
     if value.get('operation')=='activate_limits':
         from uuid import uuid4
         from mycelial.policy import definition_reference

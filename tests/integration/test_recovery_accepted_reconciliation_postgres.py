@@ -18,6 +18,10 @@ from sqlalchemy import text
 
 from mycelial.services.settings import ServiceFault
 from tests.integration.record_removal_fixtures import all_records
+from tests.integration.test_recovery_allocation_reclaim_postgres import (
+    allocation_relays,
+    check_allocation_rules,
+)
 from tests.integration.test_work_postgres import (
     WorkEnvironment,
     decided,
@@ -461,4 +465,27 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
             e, accept_seconds=60, input_seconds=90, complete_seconds=180
         )
         assert second["payload"]["requestUnitRef"]["allocationId"] != str(allocation)
+        assert goals.read(owner, UUID(goal["goalRef"]["goalId"]))["workBudget"]["requestsUsed"] == 2
+        # The settled unit now ends as one marker. The new unit keeps its relays.
+        with base.operator.begin() as connection:
+            assert allocation_relays(connection, allocation) == [
+                "allocation",
+                "allocation_claim",
+                "allocation_task",
+                "allocation_observation",
+            ]
+        check_allocation_rules(base.operator, allocation, ended=True)
+        reclaim = {**request, "operation": "reclaim_allocations"}
+        assert reconcile_as_producer(
+            journal, source_volume, network_volume, peer_volume, reclaim
+        ) == {"reclaimed": True}
+        with base.operator.begin() as connection:
+            assert allocation_relays(connection, allocation) == ["marker"]
+            assert "allocation" in allocation_relays(
+                connection, UUID(second["payload"]["requestUnitRef"]["allocationId"])
+            )
+        assert (
+            reconcile_as_producer(journal, source_volume, network_volume, peer_volume, request)
+            == changed
+        )
         assert goals.read(owner, UUID(goal["goalRef"]["goalId"]))["workBudget"]["requestsUsed"] == 2

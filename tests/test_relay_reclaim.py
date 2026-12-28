@@ -91,6 +91,10 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         control_backup_v91,
         control_backup_v92,
         control_backup_v93,
+        control_backup_v94,
+        control_backup_v95,
+        control_backup_v96,
+        control_backup_v97,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
@@ -105,6 +109,10 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0091_worker_session_reclaim,
         v0092_authority_reclaim,
         v0093_membership_reclaim,
+        v0094_allocation_reclaim,
+        v0095_action_claim_reclaim,
+        v0096_consent_reclaim,
+        v0097_content_reclaim,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -113,6 +121,10 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0097_content_reclaim", "0096_consent_reclaim"),
+        ("0096_consent_reclaim", "0095_action_claim_reclaim"),
+        ("0095_action_claim_reclaim", "0094_allocation_reclaim"),
+        ("0094_allocation_reclaim", "0093_membership_reclaim"),
         ("0093_membership_reclaim", "0092_authority_reclaim"),
         ("0092_authority_reclaim", "0091_worker_session_reclaim"),
         ("0091_worker_session_reclaim", "0090_session_reclaim"),
@@ -156,6 +168,14 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     assert control_backup_v92.SOURCE_COLUMNS == control_backup_v91.SOURCE_COLUMNS
     assert control_backup_v93.TABLES == control_backup_v92.TABLES
     assert control_backup_v93.SOURCE_COLUMNS == control_backup_v92.SOURCE_COLUMNS
+    assert control_backup_v94.TABLES == control_backup_v93.TABLES
+    assert control_backup_v94.SOURCE_COLUMNS == control_backup_v93.SOURCE_COLUMNS
+    assert control_backup_v95.TABLES == control_backup_v94.TABLES
+    assert control_backup_v95.SOURCE_COLUMNS == control_backup_v94.SOURCE_COLUMNS
+    assert control_backup_v96.TABLES == control_backup_v95.TABLES
+    assert control_backup_v96.SOURCE_COLUMNS == control_backup_v95.SOURCE_COLUMNS
+    assert control_backup_v97.TABLES == control_backup_v96.TABLES
+    assert control_backup_v97.SOURCE_COLUMNS == control_backup_v96.SOURCE_COLUMNS
     for migration in (
         v0082_relay_reclaim,
         v0083_delivery_reclaim,
@@ -167,6 +187,10 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0091_worker_session_reclaim,
         v0092_authority_reclaim,
         v0093_membership_reclaim,
+        v0094_allocation_reclaim,
+        v0095_action_claim_reclaim,
+        v0096_consent_reclaim,
+        v0097_content_reclaim,
     ):
         with pytest.raises(RuntimeError):
             migration.downgrade()
@@ -344,6 +368,20 @@ def test_only_families_with_their_own_delete_code_are_registered() -> None:
         "authority",
         "fencing",
         "membership",
+        "allocation",
+        "allocation_claim",
+        "allocation_closure",
+        "allocation_task",
+        "allocation_observation",
+        "action_observation",
+        "action_claim",
+        "consent",
+        "file_staging",
+        "collection",
+        "derived_collection",
+        "task_derivation",
+        "file_collection",
+        "received_collection",
     ]
 
 

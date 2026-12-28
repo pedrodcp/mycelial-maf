@@ -147,7 +147,8 @@ def test_inherited_issue_requires_published_parent_and_gates_provider_until_publ
     fixture, journal = base.fixture, e.recovery_journal
     assert journal is not None
     _restart_root(e, "block_inherited_allocation_terminal")
-    parent = e.client.task(task(e, ready=False))
+    # The parent waits for its input, so its deadline must outlast the restarts below.
+    parent = e.client.task(task(e, ready=False, input_seconds=120))
     terms = parent["acceptedTerms"]
     goal_id = UUID(terms["rootGoalRef"]["goalId"])
     authority = UUID(e.root_settings.instance_id)

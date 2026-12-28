@@ -564,6 +564,18 @@ def test_task_derived_content_expires_and_is_removed_while_custody_is_down() -> 
             and entry["record"]["data"]["contentId"] == request["contentId"]
         ]
         assert len(removed) == 1
+        # The removed content gives its relay back, and the first plan cannot restart.
+        assert h.call({"operation": "reclaim_content"}) == {"reclaimed": True}
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM control.recovery_task_derivation_outbox")
+                ).scalar_one()
+                == 0
+            )
+        assert h.call({**request, "operation": "read"}).get("status") == 410
+        assert "error" in h.call(request)
+        assert len(h.task_intents(request["contentId"])) == 1
 
 
 def test_malformed_retained_task_provenance_refuses_with_a_typed_fault() -> None:
