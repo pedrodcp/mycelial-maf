@@ -1,10 +1,11 @@
 # 62: Reclaim the control storage held by published capture relays
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 48
 Milestone: M5
 Updated: 2026-12-28
+PR: [#69](https://github.com/pedrodcp/mycelial-maf/pull/69), [#71](https://github.com/pedrodcp/mycelial-maf/pull/71), [#75](https://github.com/pedrodcp/mycelial-maf/pull/75), [#78](https://github.com/pedrodcp/mycelial-maf/pull/78), [#79](https://github.com/pedrodcp/mycelial-maf/pull/79), [#81](https://github.com/pedrodcp/mycelial-maf/pull/81), [#84](https://github.com/pedrodcp/mycelial-maf/pull/84), [#87](https://github.com/pedrodcp/mycelial-maf/pull/87), [#88](https://github.com/pedrodcp/mycelial-maf/pull/88), [#89](https://github.com/pedrodcp/mycelial-maf/pull/89), [#90](https://github.com/pedrodcp/mycelial-maf/pull/90), [#91](https://github.com/pedrodcp/mycelial-maf/pull/91)
 
 **What to build:** Capture relays hold control storage for the life of the
 agent, and no ticket reclaims it. The ticket 48 code review found this as a
@@ -139,20 +140,45 @@ confirms each family's custody publication path in its matrix.
   Record the decision and its reason in this issue. Restore must stay
   fail-closed: a relay is never reclaimed while it's the only proof of a
   change, while its terminal is unpublished, or while a gap names its row.
-- [ ] Reclaim through a closed, typed, bounded operation that keeps the
+- [x] Reclaim through a closed, typed, bounded operation that keeps the
   immutability triggers and grants for every other path. Refund only the bytes
   of the reclaimed relays, under the storage lock, with ticket 44 accounting
   for the release. Never refund a queue slot or a spent identity.
-- [ ] The custodian and the restore reader still authenticate every remaining
+- [x] The custodian and the restore reader still authenticate every remaining
   chain: a reclaimed prefix is replaced by authenticated baseline evidence, never
   by an unauthenticated gap in history.
-- [ ] Tests: unit tests for normal reclaim, custody outage, interrupted reclaim,
+- [x] Tests: unit tests for normal reclaim, custody outage, interrupted reclaim,
   exact retry and a forged or premature reclaim. Each security test must fail
   before its code exists. Add installed PostgreSQL cases that fill control
   storage, reclaim and admit new ordinary work, gated like the ticket 48 cases.
-- [ ] Run the native checks listed in `AGENTS.md`, and record the exact
+- [x] Run the native checks listed in `AGENTS.md`, and record the exact
   commands and results. Every capture scope stays uncovered, and restored work
   stays quarantined (tickets 49 and 50).
+
+## Answer
+
+- `RelayReclaimer` (`src/mycelial/services/recovery_relay_reclaim.py`) looks for old
+  relays every 10 seconds. It asks custody for the exact terminal of each relay, and
+  then `control.reclaim_relays` deletes one bounded batch. That function belongs to
+  a role that can't log in. The runtime role can only execute it.
+- Only the bytes of the deleted relays come back. The refund is one ticket 44 change,
+  and an interrupted batch continues with the same operation.
+- A closed item keeps one signed 2 KiB marker, not a gap. The guards and the restore
+  reader authenticate it. The custodian keeps its whole chain.
+- A relay that a peer causes counts against the 4 MiB limit of that peer until it is
+  reclaimed. An own relay counts against the shared limit only.
+- `test_recovery_delivery_reclaim_postgres.py` and `test_recovery_relay_reclaim_postgres.py`
+  fill the control storage, reclaim, and then admit new work.
+- Each pull request (69, 71, 75, 78, 79, 81, 84, 87, 88, 89 and the later ones) records
+  its own commands and results.
+
+## Known limits
+
+- Blocks, removals, revocations, consent withdrawals, retention limits and deletion
+  proofs are never deleted.
+- A continued worker job keeps its first and last channel relay. An allocation with
+  stricter limits keeps its last limit relay.
+- A kind waits for a batch of 32 relays (8 for a worker launch), so some old relays always remain.
 
 ## Comments
 
@@ -205,6 +231,8 @@ confirms each family's custody publication path in its matrix.
 - 2026-12-28: The last relay of a closed action or child item is replaced by one
   marker (schema 100). Denials and revocations keep their relay. Goals keep their
   last relay.
+- 2026-12-28: The acceptance of a peer's request, and the relays of content that a
+  peer sends, now count against that peer's own limit until they are reclaimed.
 - 2026-12-28: One marker replaces the relays of a finished decision job (schema
   101). A continued worker job keeps its root and its head.
 - 2026-12-28: One marker replaces the last relay of a finished goal without a held

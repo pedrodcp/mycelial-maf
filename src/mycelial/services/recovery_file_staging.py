@@ -37,7 +37,7 @@ from mycelial.services.recovery_journal import (
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge
+from mycelial.services.store import ControlStore, charge_relay, peer_publisher
 
 if TYPE_CHECKING:
     from mycelial.services.artifacts import ArtifactStore
@@ -321,6 +321,8 @@ class FileStagingCapture:
             content,
         )
         self.relay: _Relay | None = None
+        # The agent that sent received content. Its limit pays for the relay.
+        self.sender: UUID | None = None
 
     def _authorize(self, connection: Connection) -> None:
         """Require owner authority unless a task-bound installed subclass supplies its guard."""
@@ -402,8 +404,17 @@ class FileStagingCapture:
                     values["received"] = True
                 plan = STAGING_PLAN.validate_python(values)
                 bind_quota_owner(connection, operation, parent.recordHash)
-                charge(connection, STAGING_RELAY_BYTES, 0)
                 key = UUID(plan.stagingId)
+                charge_relay(
+                    connection,
+                    "file_staging",
+                    key,
+                    STAGING_RELAY_BYTES,
+                    publisher=None
+                    if self.sender is None
+                    else peer_publisher(connection, self.store.settings.instance_id, self.sender),
+                    admission=True,
+                )
                 connection.execute(
                     text(
                         "INSERT INTO control.recovery_file_staging(staging_id,content_id,"
