@@ -27,6 +27,7 @@ import time
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
@@ -47,6 +48,7 @@ from mycelial.services.recovery_journal import (
     verify_append_receipt,
 )
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.recovery_session_change_types import (
     CapacityFacts,
     ContinuationFacts,
@@ -89,6 +91,9 @@ MAX_PUBLICATION_BATCH = 16
 MAX_PUBLICATION_PAGES = 16
 CUSTODY_SECONDS = 0.75
 PUBLICATION_SECONDS = 5.0
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 1 MiB is held.
+MIN_RECLAIM_RELAYS = 32
 
 
 def _transaction(profile: WorkCaptureProfile, plan: SessionChangePlan) -> str:
@@ -303,7 +308,10 @@ class SessionCapture:
     def relays(
         self, connection: Connection, family: SessionFamily, subject: UUID
     ) -> list[SessionRelay]:
-        """Return every authenticated relay of one row in commit order (bounded).
+        """Return every retained, authenticated relay of one row in commit order (bounded).
+
+        A reclaim keeps the first relay (the root) and the latest one, and may
+        delete published relays between them (ticket 62).
 
         Pending relays are returned with ``terminal=None``; a relay that does not
         authenticate denies. More than ``MAX_HISTORY_RELAYS`` rows deny rather
@@ -756,7 +764,9 @@ class SessionCapture:
                 {"change": key, "receipt": receipt.model_dump_json()},
             )
             stored = self._load(connection, key)
-            if stored is None or stored[0] != profile or stored[1].terminal != receipt:
+            # Another publisher may have stored this terminal first, and a reclaim
+            # may then have deleted the relay. Only a published relay can go.
+            if stored is not None and (stored[0] != profile or stored[1].terminal != receipt):
                 raise ServiceFault("journal_capture_pending")
 
     def relay(self, connection: Connection, key: UUID) -> SessionRelay | None:
@@ -857,6 +867,69 @@ class SessionCapture:
             after = int(rows[-1]["ordinal"])
         if failure is not None:
             raise failure
+
+
+class SessionRelays:
+    """Offer the relays between a root and its head to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "session_change"
+
+    def __init__(self, capture: SessionCapture) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._capture = capture
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published relays with an earlier relay and a later published one.
+
+        The first relay of a row is the root that each later plan names, and the
+        latest proves the current state. Both stay, also after a job ends, so
+        nothing seals. A row with a gap keeps every relay. A page below
+        ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if not self._capture.active(connection):
+            return RelayPage(Path(), (), None)
+        profile = self._capture._profile(connection)
+        rows = (
+            connection.execute(
+                text(f"""
+                    SELECT {_RELAY_COLUMNS},ordinal FROM control.recovery_session_changes c
+                    WHERE c.ordinal>:after AND c.terminal_receipt IS NOT NULL
+                        AND EXISTS(SELECT FROM control.recovery_session_changes r
+                            WHERE r.family=c.family AND r.subject=c.subject
+                                AND r.ordinal<c.ordinal)
+                        AND EXISTS(SELECT FROM control.recovery_session_changes n
+                            WHERE n.family=c.family AND n.subject=c.subject
+                                AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_session_changes p
+                            WHERE p.family=c.family AND p.subject=c.subject
+                                AND p.ordinal<c.ordinal AND p.terminal_receipt IS NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_session_gaps g
+                            WHERE g.family=c.family AND g.subject=c.subject)
+                    ORDER BY c.ordinal LIMIT :limit
+                """),  # noqa: S608 -- fixed module column list only.
+                {"after": after, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for row in rows:
+            relay = self._capture._validate_relay(row, profile)
+            if relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            candidates.append(
+                RelayCandidate(
+                    row["change_id"],
+                    row["ordinal"],
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES,
+                )
+            )
+        cursor = int(rows[-1]["ordinal"]) if len(rows) == limit else None
+        return RelayPage(profile.path, tuple(candidates), cursor)
 
 
 def _observed_capacity(plan: SessionChangePlan) -> CapacityFacts | None:

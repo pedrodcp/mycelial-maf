@@ -184,3 +184,7 @@ confirms each family's custody publication path in its matrix.
 - 2026-12-28: WP3b enables reclaim for approval, claim, disclosure and work
   attempt relays (schema 89). A relay that its owner names stays, and so does each
   broker action relay.
+- 2026-12-28: WP4a enables reclaim for session relays between the root and the
+  head of a job (schema 90).
+- 2026-12-28: WP4b enables reclaim for old channel generations of a worker job
+  (schema 91). Launch, checkpoint and stop relays stay.

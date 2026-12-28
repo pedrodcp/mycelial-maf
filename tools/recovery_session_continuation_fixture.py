@@ -29,6 +29,10 @@ Modes:
   interrupts the job, then the job gates. The host arms a custody loss at the
   next session-change reservation, and W5 (``reconcile_stopped``) is retried
   until custody returns.
+- ``continuation_reclaim``: the first job changes its channel, and a relay
+  reclaim deletes its old generations before its checkpoint and return. Then K1,
+  W1 twice, I1 and W5, with a reclaim after each step that leaves a relay between
+  the root and the head (ticket 62).
 - ``continuation_finish_outage``: it gates after K1. The host arms a custody
   loss, so W3 (the continued job's finish) is refused after a real dispatch
   and falls back to a mandatory I1 gap.
@@ -56,6 +60,7 @@ ContinuationMode = Literal[
     "continuation_before_terminal",
     "continuation_concurrent",
     "continuation_reconcile",
+    "continuation_reclaim",
     "continuation_finish_outage",
     "session_interrupt_own",
     "session_interrupt_settle",
@@ -72,6 +77,7 @@ CONTINUATION_MODES: frozenset[str] = frozenset(
         "continuation_before_terminal",
         "continuation_concurrent",
         "continuation_reconcile",
+        "continuation_reclaim",
         "continuation_finish_outage",
         "session_interrupt_own",
         "session_interrupt_settle",
@@ -269,6 +275,30 @@ try:
                 result['settleAfterPublication']=job_facts(old.job_id)
         print('WORKER_SESSION_DRIVER_RESULT '+json.dumps(result,default=str),flush=True)
         raise SystemExit(0)
+    if mode=='continuation_reclaim':
+        from mycelial.services import recovery_worker_session as worker_session
+        from mycelial.services.recovery_relay_reclaim import RelayReclaimer
+        worker_session.MIN_RECLAIM_RELAYS=1
+        def generations():
+            with pools.ordinary.begin() as connection:
+                return list(connection.execute(text(
+                    'SELECT before_generation FROM control.recovery_worker_sessions '
+                    'WHERE job_id=:job ORDER BY before_generation'
+                ),{'job':old.job_id}).scalars())
+        phase='replace_first'
+        for _ in range(3):
+            old=workers.replace_session(old)
+        result['firstReplaced']=generations()
+        RelayReclaimer(store,[worker_session.WorkerSessionRelays(store)]).reclaim_due()
+        result['firstRetained']=generations()
+        phase='replace_after_reclaim'
+        workers.guard(old)
+        old=workers.replace_session(old)
+        result['firstLater']=generations()
+        with pools.ordinary.begin() as connection:
+            job=connection.execute(text(
+                'SELECT job FROM control.worker_jobs WHERE job_id=:id'
+            ),{'id':old.job_id}).scalar_one()
     phase='checkpoint'
     first=UUID(recovery.checkpoint(old,{'next':2},profile)['checkpointId'])
     # K2: no continuation before the first job's published stop.
@@ -456,6 +486,45 @@ try:
         recovery.reconcile_stopped(second_session.job_id,second_stopping)
         result['afterRetry']=job_facts(second_session.job_id)
         result['continuedGuard']=refusal(lambda:workers.guard(second_session))
+    elif mode=='continuation_reclaim':
+        from mycelial.services import recovery_session_changes as session_changes
+        session_changes.MIN_RECLAIM_RELAYS=1
+        reclaimer=RelayReclaimer(store,[session_changes.SessionRelays(store.session)])
+        def reclaimed(job_id):
+            # The relay operations of one job before and after a reclaim.
+            def operations():
+                with pools.ordinary.begin() as connection:
+                    return [relay.capsule.plan.operation for relay in
+                        store.session.relays(connection,'worker_jobs',job_id)]
+            before=operations()
+            reclaimer.reclaim_due()
+            return [before,operations()]
+        phase='continue'
+        current,_,_,continued_value=recovery.continue_checkpoint(task_id,first,profile)
+        phase='replace'
+        current=workers.replace_session(workers.replace_session(current))
+        result['replaced']=reclaimed(current.job_id)
+        phase='checkpoint_continued'
+        workers.guard(current)
+        recovery.checkpoint(current,{'next':3},profile)
+        phase='observe_continued_exit'
+        with pools.ordinary.begin() as connection:
+            current_job=connection.execute(text(
+                'SELECT job FROM control.worker_jobs WHERE job_id=:id'
+            ),{'id':current.job_id}).scalar_one()
+        stopping=run_job(current,current_job,continued_value)
+        phase='interrupt_continued'
+        workers.interrupted(current.job_id)
+        result['interrupted']=reclaimed(current.job_id)
+        phase='reconcile'
+        recovery.reconcile_stopped(current.job_id,stopping)
+        result['reconciled']=reclaimed(current.job_id)
+        settled=job_facts(current.job_id)
+        phase='reconcile_retry'
+        recovery.reconcile_stopped(current.job_id,stopping)
+        result.update(jobId=str(current.job_id),settled=settled,
+            retryUnchanged=job_facts(current.job_id)==settled,
+            continuedGuard=refusal(lambda:workers.guard(current)))
     elif mode=='continuation_finish_outage':
         phase='continue'
         continued,continued_handler,continued_job,continued_value=(
