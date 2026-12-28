@@ -154,8 +154,7 @@ MYCELIAL_BROKER_INTEGRATION=1 MYCELIAL_SERVICE_IMAGE=mycelial-service-compat:loc
 ```
 
 The ticket answer and PR record exact-source results. MacOS skips are not Linux
-evidence. Hosted Actions remain unused while quota is exhausted; source/evidence
-and squash-merge commits use `[skip ci]`. This slice contributes A06/A53/A66/A67;
+evidence. This slice contributes A06/A53/A66/A67;
 worker isolation, recovery reconciliation, workload/soak and whole release
 gates remain in their owning tickets.
 

@@ -116,7 +116,6 @@ MYCELIAL_APPROVAL_INTEGRATION=1 MYCELIAL_SERVICE_IMAGE=mycelial-service-compat:l
 ```
 
 The PR records exact-source commands and results, plus all affected component
-regressions. Hosted Actions remain unused; commits and squash subjects carry
-`[skip ci]`. This slice contributes A08/A18/A30/A66/A80. It does not qualify
+regressions. This slice contributes A08/A18/A30/A66/A80. It does not qualify
 production workers, data sharing, task admission, workload/soak or release gates.
 Tickets 38/39 still require the unavailable reference host; 40 remains blocked.

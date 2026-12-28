@@ -188,12 +188,11 @@ MYCELIAL_POLICY_INTEGRATION=1 MYCELIAL_SERVICE_IMAGE=mycelial-service-compat:loc
 ```
 
 The service workflow includes an independent `policy` matrix job and safe JUnit
-artifact. While hosted Actions quota is exhausted, qualify in the separately
+artifact. For a local run, qualify in the separately
 provisioned local Ubuntu 24.04 Linux VM with the same frozen CPython 3.14.7,
 PostgreSQL/Keycloak images, assertion provider and service image. The VM's Docker
 daemon is a fixture operator capability, never a socket available to agent code.
-Use `[skip ci]` on source, evidence and squash-merge commits so publishing a PR
-does not consume hosted Actions. Record commands, source identity and results in
+Record commands, source identity and results in
 the PR description before merging.
 
 Each native-CLI suite must get a **fresh** private `XDG_DATA_HOME` before starting
