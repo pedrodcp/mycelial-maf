@@ -59,6 +59,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_relay_reclaim import RelayCandidate, RelayKind, RelayPage
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -93,6 +94,9 @@ MAX_PUBLICATION_BATCH = 16
 MAX_PROVEN_DELEGATIONS = 2 * MAX_HISTORY_SUBJECTS
 CUSTODY_SECONDS = 0.75
 PUBLICATION_SECONDS = 5.0
+# Each reclaim makes a concurrent request try again for a moment, so wait for a
+# full batch: at most 1 MiB is held.
+MIN_RECLAIM_RELAYS = 32
 
 
 @dataclass(frozen=True)
@@ -743,7 +747,9 @@ class ChildCapture:
                 {"change": key, "receipt": receipt.model_dump_json()},
             )
             stored = self._load(connection, key)
-            if stored is None or stored[0] != profile or stored[1].terminal != receipt:
+            # Another publisher may have stored this terminal first, and a reclaim
+            # may then have deleted the relay. Only a published relay can go.
+            if stored is not None and (stored[0] != profile or stored[1].terminal != receipt):
                 raise ServiceFault("journal_capture_pending")
 
     def require_change(self, connection: Connection, key: UUID, *, required: bool = False) -> None:
@@ -808,3 +814,68 @@ class ChildCapture:
                 .all()
             )
         self._publish_each(keys)
+
+
+class ChildRelays:
+    """Offer superseded child-task relays to the reclaimer (ticket 62)."""
+
+    kind: RelayKind = "child_change"
+
+    def __init__(self, capture: ChildCapture) -> None:
+        """Authenticate with the same profile and validator as the live guards."""
+        self._capture = capture
+
+    def page(self, connection: Connection, after: int, limit: int) -> RelayPage:
+        """Return published relays that a later published relay replaced.
+
+        The latest relay of each row stays, also after the row ends, so nothing
+        seals. The latest delegation of an attempt stays too: later relays of
+        the attempt don't repeat its provider revision. A row with a gap keeps
+        every relay. A page below ``MIN_RECLAIM_RELAYS`` waits for more.
+        """
+        if not self._capture.active(connection):
+            return RelayPage(Path(), (), None)
+        profile = self._capture._profile(connection)
+        rows = (
+            connection.execute(
+                text(f"""
+                    SELECT {_RELAY_COLUMNS},ordinal FROM control.recovery_child_changes c
+                    WHERE c.ordinal>:after AND c.terminal_receipt IS NOT NULL
+                        AND EXISTS(SELECT FROM control.recovery_child_changes n
+                            WHERE n.family=c.family AND n.subject=c.subject
+                                AND n.ordinal>c.ordinal AND n.terminal_receipt IS NOT NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_child_changes p
+                            WHERE p.family=c.family AND p.subject=c.subject
+                                AND p.ordinal<c.ordinal AND p.terminal_receipt IS NULL)
+                        AND NOT EXISTS(SELECT FROM control.recovery_child_gaps g
+                            WHERE g.family=c.family AND g.subject=c.subject)
+                        AND (c.capsule#>>'{{after,kind}}'<>'delegation' OR EXISTS(
+                            SELECT FROM control.recovery_child_changes d
+                            WHERE d.family=c.family AND d.subject=c.subject
+                                AND d.ordinal>c.ordinal AND d.terminal_receipt IS NOT NULL
+                                AND d.capsule#>>'{{after,kind}}'='delegation'))
+                    ORDER BY c.ordinal LIMIT :limit
+                """),  # noqa: S608 -- fixed module column list only.
+                {"after": after, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) < MIN_RECLAIM_RELAYS:
+            return RelayPage(profile.path, (), None)
+        candidates = []
+        for row in rows:
+            relay = self._capture._validate_relay(row, profile)
+            if relay.terminal is None:
+                raise ServiceFault("journal_capture_pending")
+            candidates.append(
+                RelayCandidate(
+                    row["change_id"],
+                    row["ordinal"],
+                    relay.intent.transactionId,
+                    relay.terminal,
+                    RELAY_BYTES,
+                )
+            )
+        cursor = int(rows[-1]["ordinal"]) if len(rows) == limit else None
+        return RelayPage(profile.path, tuple(candidates), cursor)

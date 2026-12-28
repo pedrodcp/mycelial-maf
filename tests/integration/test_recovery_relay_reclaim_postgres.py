@@ -128,7 +128,7 @@ def source() -> Iterator[Source]:
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
-            registration["scopes"] = ["accounting", "fencing"]
+            registration["scopes"] = ["accounting", "child", "fencing"]
         journal.replace_registry(registry)
         started = RestoreDrillDatabase.start()
         assert isinstance(started, RestoreDrillDatabase)
@@ -179,7 +179,7 @@ def test_every_kind_is_refused_until_its_family_lands(source: Source) -> None:
             _refused(connection, RECLAIM, values, "unsaved_relay_reclaim_batch")
             connection.execute(SAVE, values)
             # An enabled kind still refuses a key that names no relay.
-            landed = kind in {"accounting_change", "delivery_change"}
+            landed = kind in {"accounting_change", "child_change", "delivery_change"}
             reason = "premature_relay_reclaim" if landed else "relay_kind_not_reclaimable"
             _refused(connection, RECLAIM, values, reason)
             connection.execute(text("DELETE FROM control.recovery_relay_reclaim_batch"))

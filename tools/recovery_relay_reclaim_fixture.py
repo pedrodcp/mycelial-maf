@@ -57,6 +57,8 @@ from pathlib import Path
 from uuid import UUID, uuid4
 from sqlalchemy import text
 from mycelial.services import recovery_accounting_changes as accounting
+from mycelial.services import recovery_child_change_types as changes
+from mycelial.services import recovery_child_changes as child
 from mycelial.services.database import DatabasePools
 from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
@@ -68,7 +70,8 @@ from mycelial.services.store import ControlStore, charge_relay
 request = json.load(sys.stdin)
 settings = ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings = settings.model_copy(
-    update={'recovery_accounting_journal_profile': '/producer/profile.json'})
+    update={'recovery_accounting_journal_profile': '/producer/profile.json',
+        'recovery_journal_profile': '/producer/profile.json'})
 pools = DatabasePools(settings.database, settings.kind)
 store = ControlStore(pools, settings)
 instance = UUID(settings.instance_id)
@@ -109,6 +112,32 @@ def grow(count, publisher=None):
                 publisher=UUID(publisher) if publisher else None)
     return keys
 
+def child_state(family, subject, revision):
+    clock = '2026-01-01T00:00:00Z'
+    if family == 'work_tasks':
+        return changes.TaskCancellationState(taskId=subject, requesterId=str(instance),
+            requestId=str(instance), revision=revision, lifecycle='open',
+            cancellationState='requested', reason='owner_cancelled',
+            cancellationUpdatedAt=clock, childrenStopState='unconfirmed', updatedAt=clock)
+    return changes.DelegationState(parentTaskId=str(instance), actionId=subject,
+        requestId=str(instance), providerId=str(instance), claimed=True, stopKind='none',
+        providerRevision=revision, providerSha256=f'{revision:064x}')
+
+def grow_child(family, subject, count):
+    # Synthetic but valid changes of one row, each captured and published for real.
+    operation = {'work_tasks': 'task_cancel_requested', 'work_attempts': 'child_observed'}[family]
+    keys = []
+    for revision in range(1, count + 1):
+        keys.append(uuid4())
+        with pools.ordinary.begin() as connection:
+            connection.execute(text('SELECT 1 FROM control.storage_usage FOR UPDATE'))
+            bind_quota_owner(connection, keys[-1])
+            prepared = store.child.prepare(connection, operation, UUID(subject), keys[-1],
+                child_state(family, subject, revision))
+            store.child.save(connection, prepared, child_state(family, subject, revision + 1))
+        store.child.publish(keys[-1])
+    return [str(key) for key in keys]
+
 def interrupted(*_, **__):
     print(json.dumps({'interrupted': True}), flush=True)
     os._exit(8)
@@ -133,6 +162,20 @@ try:
     elif request['operation'] == 'reclaim_accounting':
         RelayReclaimer(store, [accounting.AccountingRelays(store.accounting)]).reclaim_due()
         result = {'reclaimed': True}
+    elif request['operation'] == 'grow_child':
+        result = {'keys': grow_child(request['family'], request['subject'], request['count'])}
+    elif request['operation'] == 'reclaim_child':
+        RelayReclaimer(store, [child.ChildRelays(store.child)]).reclaim_due()
+        result = {'reclaimed': True}
+    elif request['operation'] == 'read_child':
+        subject = UUID(request['subject'])
+        with pools.ordinary.begin() as connection:
+            store.child.require_child_history(connection, [(request['family'], subject)])
+            state = store.child.latest_state(connection, request['family'], subject)
+            proven = store.child.prove_delegations(
+                store.child.delegation_rows(connection, [subject]))
+        result = {'state': state.model_dump(mode='json') if state else None,
+            'delegation': proven[subject].after.providerRevision if subject in proven else None}
     elif request['operation'] == 'late_publisher':
         # Custody confirms a change, but its own publisher stops before SQL. Another
         # publisher stores the terminal, and a reclaim then deletes the relay.
