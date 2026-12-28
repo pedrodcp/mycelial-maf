@@ -186,3 +186,5 @@ confirms each family's custody publication path in its matrix.
   broker action relay.
 - 2026-12-28: WP4a enables reclaim for session relays between the root and the
   head of a job (schema 90).
+- 2026-12-28: WP4b enables reclaim for old channel generations of a worker job
+  (schema 91). Launch, checkpoint and stop relays stay.

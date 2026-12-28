@@ -584,6 +584,10 @@ def test_reclaim_keeps_the_root_and_the_head_of_a_continued_job(
     e = work_environment
     prepared_session_driver(e, "continuation_reclaim")
     result = driver_result(e)
+    # The first job keeps only its latest generation, and still changes its
+    # channel, saves a checkpoint, returns and continues without the others.
+    assert result["firstReplaced"] == [1, 2, 3]
+    assert result["firstRetained"] == [3] and result["firstLater"] == [3, 4]
     root = "job_continued"
     assert result["replaced"] == [
         [root, "session_replaced", "session_replaced"],
@@ -616,6 +620,60 @@ def test_reclaim_keeps_the_root_and_the_head_of_a_continued_job(
         "job_stop_reconciled": 1,
     }
     _check_database_rules(e, UUID(result["jobId"]))
+    _check_generation_rules(e, UUID(result["firstJobId"]))
+
+
+def _check_generation_rules(e: WorkEnvironment, job: UUID) -> None:
+    """The delete step keeps the head, a checkpoint's generation and a whole chain."""
+    spoils = {
+        "none": "SELECT 1",
+        "head-unpublished": """
+            UPDATE control.recovery_worker_sessions SET terminal_receipt=NULL
+            WHERE job_id=:job AND before_generation=4
+        """,
+        "older-kept": """
+            INSERT INTO control.recovery_worker_sessions
+                (job_id,task_id,before_generation,next_session_id,transaction_id,
+                 capsule,intent_receipt,terminal_receipt)
+            SELECT job_id,task_id,2,gen_random_uuid(),gen_random_uuid(),
+                capsule,intent_receipt,terminal_receipt
+            FROM control.recovery_worker_sessions WHERE job_id=:job AND before_generation=3
+        """,
+        "checkpoint": """
+            UPDATE control.recovery_worker_checkpoints
+            SET capsule=jsonb_set(capsule,'{generation}','4') WHERE job_id=:job
+        """,
+    }
+    tables = ("recovery_worker_sessions", "recovery_worker_checkpoints")
+    with e.operator.begin() as connection:
+        rows = connection.execute(
+            text("""
+                SELECT transaction_id,terminal_receipt->>'recordHash' AS record_hash
+                FROM control.recovery_worker_sessions WHERE job_id=:job ORDER BY before_generation
+            """),
+            {"job": job},
+        ).all()
+        assert len(rows) == 2
+        for name, spoil in spoils.items():
+            for index, row in enumerate(rows):
+                outer = connection.begin_nested()
+                for table in tables:
+                    connection.exec_driver_sql(f"ALTER TABLE control.{table} DISABLE TRIGGER USER")
+                connection.execute(text(spoil), {"job": job} if ":job" in spoil else {})
+                for table in tables:
+                    connection.exec_driver_sql(f"ALTER TABLE control.{table} ENABLE TRIGGER USER")
+                batch = {
+                    "kind": "worker_session",
+                    "keys": [row.transaction_id],
+                    "hashes": [row.record_hash],
+                    "operation": uuid4(),
+                }
+                connection.execute(SAVE, batch)
+                if name == "none" and index == 0:
+                    assert [item[1] for item in connection.execute(RECLAIM, batch)] == [24576]
+                else:
+                    _refused(connection, RECLAIM, batch, "premature_relay_reclaim")
+                outer.rollback()
 
 
 def _check_database_rules(e: WorkEnvironment, job: UUID) -> None:

@@ -605,6 +605,10 @@ its own migration and tests.
 - **Session relays** (migration `0090_session_reclaim`): worker jobs and decision
   jobs. The first relay (the root) and the latest one always stay. A published
   relay between them may go.
+- **Worker channel generations** (migration `0091_worker_session_reclaim`): the
+  oldest published generations of a job may go. The latest one stays, and so does
+  each one from the first that a checkpoint names. Launch, checkpoint and stop
+  relays are never deleted.
 - A receipt that another agent sends charges its relay to that agent's 4 MiB
   limit until the relay is deleted. The later processing charges only this
   agent. Otherwise an agent at its limit could block the work that frees it.
@@ -632,8 +636,9 @@ Schema 86 (`0086_checkpoint_limits`) needs no new role. Call `grant_runtime` aft
 the migration. Control archives then use table set `control-v86`.
 Schema 87 (`0087_goal_reclaim`) uses `control-v87` with the same tables.
 Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
-(`0089_action_reclaim`) uses `control-v89`, and schema 90
-(`0090_session_reclaim`) uses `control-v90`, all also with the same tables.
+(`0089_action_reclaim`) uses `control-v89`, schema 90
+(`0090_session_reclaim`) uses `control-v90`, and schema 91
+(`0091_worker_session_reclaim`) uses `control-v91`, all also with the same tables.
 
 ## Provision, migrate and bootstrap
 

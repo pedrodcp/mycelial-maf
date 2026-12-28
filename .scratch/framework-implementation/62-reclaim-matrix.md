@@ -190,6 +190,20 @@ the design:
   A checkpoint has one relay, so none of its relays go.
 - **Fewer than 32 such relays wait**, as for accounting.
 
+## WP4b worker channel generations as built (2026-12-28)
+
+Migration `0091_worker_session_reclaim` enables the `worker_session` kind. A
+published channel generation of a job goes when a later published one exists, and
+only from the oldest up. Points that differ from the design:
+
+- **A generation that a checkpoint names stays**, with each later one. The
+  checkpoint proof reads the relay that made its generation.
+- **The guard accepts a missing start of the chain.** The oldest generation left
+  must have a signed terminal and the links to its launch. The custodian compared
+  the parent with its own copy before it signed.
+- **Launch, checkpoint and stop relays all stay.** Each job has only one launch
+  and one stop. They wait for the marker of a finished job.
+
 ## Legend
 
 **Verdict.** `SAFE`: custody alone proves the change once its terminal is
