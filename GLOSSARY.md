@@ -173,3 +173,12 @@ An owner's single-use, time-limited permission for one proposed action, bound to
 
 **Allowance renewal**:
 An explicitly authorised replenishment of a standing goal's available work allowance that preserves cumulative usage. It is distinct from freeing concurrency capacity or resuming a suspended goal.
+
+**Capture relay**:
+An agent's local, signed copy of one recorded change, kept until independent custody confirms that change and no open work needs the copy.
+
+**Relay reclaim**:
+The deletion of capture relays that custody confirms and nothing needs any more, with an exact refund of the storage they used. It never deletes the custody record.
+
+**Tombstone**:
+A small signed record that replaces all capture relays of closed work. It proves how the work ended and refuses any later change to it.
