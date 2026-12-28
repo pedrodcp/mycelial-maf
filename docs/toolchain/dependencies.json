@@ -460,14 +460,14 @@
     },
     {
       "name": "filelock",
-      "version": "4.2.9",
+      "version": "4.3.0",
       "license": "MIT",
-      "metadataUrl": "https://pypi.org/pypi/filelock/4.2.9/json",
+      "metadataUrl": "https://pypi.org/pypi/filelock/4.3.0/json",
       "requiresPython": ">=3.11",
-      "sourceHash": "sha256:96530b7c538d4ea08493ab067247aab7948c54d8cd622cce711c97cccc5d9896",
+      "sourceHash": "sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1",
       "artifactHashes": [
-        "sha256:96530b7c538d4ea08493ab067247aab7948c54d8cd622cce711c97cccc5d9896",
-        "sha256:a379c50a729e5b68c8519a4d26489f755d9769960a236ecd838190e2a78db2e9"
+        "sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1",
+        "sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979"
       ]
     },
     {
