@@ -46,8 +46,15 @@ jobs:
           uv sync --frozen --all-groups --no-editable --no-build-isolation
       - name: Start a rootless engine with delegated cgroup v2 controllers
         run: |
+          # The machine has the engine, but not Docker's package with the rootless tools.
+          curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$RUNNER_TEMP/docker.asc"
+          gpg --batch --show-keys --with-colons "$RUNNER_TEMP/docker.asc" |
+            grep -qx 'fpr:::::::::9DC858229FC7DD38854AE2D88D81803C0EBFCD88:'
+          sudo install -m 0644 "$RUNNER_TEMP/docker.asc" /etc/apt/keyrings/docker.asc
+          echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable' |
+            sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends uidmap dbus-user-session docker-ce-rootless-extras gnome-keyring dbus-x11
+          sudo apt-get install -y --no-install-recommends uidmap slirp4netns dbus-user-session docker-ce-rootless-extras gnome-keyring dbus-x11
           # Ubuntu 24.04 denies user namespaces to programs without an AppArmor profile.
           printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
             '/usr/bin/rootlesskit flags=(unconfined) {' '  userns,' '}' |
