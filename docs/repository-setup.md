@@ -23,11 +23,19 @@ GitHub enforces one ruleset for each long-lived branch. Both were read back on
 | Pull request required | yes, 0 approvals | yes, 0 approvals |
 | Deletion blocked | yes | yes |
 | Force push blocked | yes | yes |
-| Required status checks | none | none |
+| Required status checks | six | seven |
 
-Start with zero approvals while there is one maintainer. No rule makes GitHub wait
-for the workflows, so contributors must merge only when they pass. Do not require
-linear history on `main`: a release uses a merge commit to keep shared ancestry.
+Start with zero approvals while there is one maintainer. Do not require linear
+history on `main`: a release uses a merge commit to keep shared ancestry.
+
+`develop` requires `checks (ubuntu-24.04)`, `service-identity` and the four
+`service-foundation` checks: `authority`, `delivery`, `policy` and `services`.
+`main` requires these six and `checks (macos-15)`. The macOS check also runs on
+pull requests into `develop`, but it does not block them, because GitHub has few
+free macOS machines. Look at its result before a release.
+
+GitHub finds a required check by its name. Change the rules when you rename a job
+or a matrix entry, or no pull request can merge.
 
 ## Merging
 
@@ -53,6 +61,7 @@ linear history on `main`: a release uses a merge commit to keep shared ancestry.
 - Private vulnerability reporting is enabled. [SECURITY.md](../SECURITY.md) tells
   reporters how to use it.
 - Dependabot security updates are enabled.
+- Code scanning uses the default CodeQL setup for Python, Java and the workflows.
 - Everyone can read the history and the workflow logs. Keep secrets, private data,
   real user names and computer names out of them. Older evidence files were
   redacted before the switch; `.scratch/framework-implementation/evidence/redaction.json`

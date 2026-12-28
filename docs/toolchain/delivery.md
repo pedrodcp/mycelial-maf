@@ -184,8 +184,7 @@ schema-helper launches; admission/race/rollback remain real runtime transactions
 
 The [service workflow](../../.github/workflows/service-foundation.yml) runs the
 existing service/directory suite and enables `MYCELIAL_DELIVERY_INTEGRATION=1`.
-Quality and service checks also run on `codex/**` pushes so qualification can
-finish before a PR is opened. Only safe JUnit/public manifests are uploaded.
+The checks run on pull requests and on pushes to `develop` and `main`. Only safe JUnit/public manifests are uploaded.
 Exact results and acceptance contributions belong in the ticket Answer. This
 harness does not establish production topology, cancellation/execution,
 retention/restore, benchmark or whole-release qualification.
