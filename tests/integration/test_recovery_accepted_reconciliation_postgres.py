@@ -162,7 +162,7 @@ def assert_task_parent_conflicts_rejected(e: WorkEnvironment, current: dict[str,
         assert journal.sdk("reserve_task", request=intent.model_dump()) == {
             "error": "journal_conflict"
         }
-    assert all_records(journal) == records
+    assert_only_retention_added(records, all_records(journal))
 
 
 @pytest.mark.parametrize(

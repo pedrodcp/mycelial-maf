@@ -26,7 +26,11 @@ from mycelial.services.recovery_child_change_types import provider_decision_subj
 from mycelial.services.settings import ServiceFault
 from tests.integration.test_recovery_delivery_receive_postgres import _allow_delivery
 from tests.integration.test_scheduling_postgres import task
-from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
+from tests.integration.test_work_postgres import (
+    WorkEnvironment,
+    request_with_disclosure,
+    wait_available,
+)
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
 from tests.integration.test_work_postgres import authority_environment as _authority_environment
 from tests.integration.test_work_postgres import disclosure_environment as _disclosure_environment
@@ -114,7 +118,10 @@ def test_cancellation_intent_and_settlement_are_published_before_the_view(
     e = work_environment
     task_id = task(e, ready=False)
     original = e.client.task(task_id)
-    e.client.deliver(_control(e, "task.cancel", {"taskRef": original["taskRef"]}))
+    cancel = _control(e, "task.cancel", {"taskRef": original["taskRef"]})
+    # While another record waits for its proof, the service answers 503. The requester
+    # then sends the same message again.
+    wait_available(lambda: e.client.deliver(cancel))
     requested = _relays(e, task_id)
     assert requested[0]["operation"] == "task_cancel_requested" and requested[0]["published"]
     assert requested[0]["after"]["reason"] == "requester_cancelled"
