@@ -7,6 +7,7 @@ import os
 import platform
 import secrets
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -179,6 +180,10 @@ def test_live_membership_confirms_only_a_current_approval(tmp_path: Path) -> Non
                     own: ("contradicted", "member_not_approved"),
                     stranger: ("contradicted", "member_unknown"),
                 }
+                started = time.monotonic()
+                reconcile_memberships(settings, client)
+                # Kept apart from the recovery time, which needs no live service.
+                print(json.dumps({"liveMembershipSeconds": round(time.monotonic() - started, 3)}))
                 approved = client.approve(UUID(own), 1, "restore_check", command_id=uuid4())
                 report = reconcile_memberships(settings, client)
                 assert _outcomes(report)[own] == ("confirmed", "member_approved")

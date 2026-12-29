@@ -1,0 +1,257 @@
+"""Lose a source in its second epoch, and rebuild read-only state from linked custody."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import secrets
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from mycelial.services.backup_exporter_operator import provision_backup_exporter
+from mycelial.services.recovery_baseline import FencedBaseline, capture_fenced_baseline
+from mycelial.services.recovery_epoch_operator import (
+    activate_source,
+    propose_rollover,
+    settle_open_intents,
+)
+from mycelial.services.recovery_journal import (
+    AuthorityRef,
+    JournalCheckpoint,
+    OperatorRegistry,
+)
+from mycelial.services.restore_projection import restore_projection_status
+from mycelial.services.restore_quarantine import RestoreSettings
+from mycelial.services.settings import DatabaseSettings
+from tools.identity_fixture import write_private
+from tools.recovery_baseline_fixture import (
+    grant_reader_scopes,
+    install_captured_baseline,
+    link_client_profiles,
+    read_client_profile,
+    read_verified_evidence,
+)
+from tools.recovery_capture_fixture import acquire_as_producer, source_profile
+from tools.recovery_journal_fixture import CUSTODIAN_UID, PRODUCER_UID, RecoveryJournalFixture
+from tools.restore_drill_fixture import RestoreDrillDatabase
+from tools.restore_overlay_fixture import RestoreOverlayClient, overlay_client
+from tools.restore_snapshot_fixture import (
+    create_snapshot_archive,
+    fail_projection_commit,
+    restore_snapshot_target,
+)
+
+pytestmark = [
+    pytest.mark.acceptance("A55", "A77", "A82"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_RECOVERY_BASELINE_INTEGRATION") != "1"
+        or platform.system() != "Linux",
+        reason="requires real TLS PostgreSQL, an age archive and independent custody",
+    ),
+]
+
+_READER_PIN = """
+import json,sys
+changes=json.load(sys.stdin)
+with open('/reader/profile.json','r+',encoding='utf-8') as target:
+    value=json.load(target)
+    target.seek(0)
+    target.truncate()
+    json.dump({**value,**changes},target)
+"""
+
+
+def _checkpoint(journal: RecoveryJournalFixture) -> JournalCheckpoint:
+    return JournalCheckpoint.model_validate(
+        journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    )
+
+
+def _planned_stop(
+    journal: RecoveryJournalFixture,
+    operator: DatabaseSettings,
+    exporter: DatabaseSettings,
+    directory: Path,
+) -> FencedBaseline:
+    """Run the steps of a planned stop; another test covers each refusal in them."""
+    directory.mkdir(mode=0o700)
+    captured = capture_fenced_baseline(
+        operator=operator,
+        exporter=exporter,
+        authority=AuthorityRef(kind="agent", id=journal.authority_id),
+        checkpoint=_checkpoint(journal),
+        directory=directory,
+        enrollment_id=uuid4(),
+    )
+    journal.stop_custodian()
+    install_captured_baseline(journal, captured)
+    grant_reader_scopes(journal)
+    journal.start_custodian()
+    settlement = settle_open_intents(
+        operator, exporter.name, captured, read_verified_evidence(journal)
+    )
+    before = read_client_profile(journal, "producer")
+    registry = OperatorRegistry.model_validate(journal.read_registry())
+    journal.replace_registry(
+        propose_rollover(registry, captured, settlement).model_dump(mode="json")
+    )
+    link_client_profiles(journal, captured)
+    activate_source(operator, exporter.name, captured, read_verified_evidence(journal), [before])
+    return captured
+
+
+def _acquire_later(journal: RecoveryJournalFixture, volume: str) -> dict[str, Any]:
+    """Wait for the short lease of the earlier holder, then fence the next generation."""
+    deadline = time.monotonic() + 40
+    while True:
+        result = acquire_as_producer(journal, volume)
+        if result.get("acquired") is True or time.monotonic() > deadline:
+            assert result.get("acquired") is True, result
+            return result
+        time.sleep(1)
+
+
+def _pin_reader(journal: RecoveryJournalFixture, changes: dict[str, Any]) -> None:
+    """Change only the reader's protected profile, as its operator."""
+    journal._run(
+        *("run", "--rm", "--interactive", "--pull", "never", "--network", "none"),
+        *("--user", "0:0", "--read-only", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE"),
+        *("--security-opt", "no-new-privileges", "--volume", f"{journal.volumes[4]}:/reader"),
+        *("--entrypoint", "python", journal.image, "-I", "-c", _READER_PIN),
+        content=json.dumps(changes),
+    )
+
+
+def _custody(journal: RecoveryJournalFixture, *command: str) -> None:
+    journal._run(
+        *("exec", "--user", f"{CUSTODIAN_UID}:{PRODUCER_UID}", journal.container), *command
+    )
+
+
+def _wrong_evidence_changes_nothing(
+    journal: RecoveryJournalFixture,
+    client: RestoreOverlayClient,
+    restore: RestoreSettings,
+    captured: FencedBaseline,
+) -> None:
+    """Offer old, foreign, future, missing and corrupt evidence of the linked epoch."""
+    accepted = restore_projection_status(restore)
+    profile = read_client_profile(journal, "reader").model_dump(mode="json")
+    pins: list[dict[str, Any]] = [
+        # The profile of the first epoch is old after the rollover.
+        {"epoch": 1, "firstEpoch": None},
+        {"epoch": 3},
+        {"minimumHeadHash": "0" * 64},
+        {"minimumHeadSequence": profile["minimumHeadSequence"] + 1000},
+        {"authorityRef": {"kind": "agent", "id": str(uuid4())}},
+    ]
+    refusals = []
+    for change in pins:
+        _pin_reader(journal, change)
+        refusals.append(client.snapshot().get("error"))
+        _pin_reader(journal, profile)
+    stored = f"/custodian/baselines/{captured.file_sha256}.baseline.jsonl"
+    _custody(journal, "cp", "-p", stored, "/custodian/kept")
+    corrupt = "f=open(__import__('sys').argv[1],'r+b');f.seek(200);f.write(b'x');f.close()"
+    for damage in (("rm", stored), ("python", "-I", "-c", corrupt, stored)):
+        _custody(journal, *damage)
+        refusals.append(client.snapshot().get("error"))
+        _custody(journal, "cp", "-p", "/custodian/kept", stored)
+    # The target accepts only the exact profile of its first projection.
+    changed = ["restore_journal_identity_mismatch"] * len(pins)
+    assert refusals == [*changed, "restore_journal_unavailable", "restore_journal_unavailable"]
+    _custody(journal, "rm", "/custodian/kept")
+    assert restore_projection_status(restore) == accepted
+
+
+def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
+    journal = RecoveryJournalFixture.start()
+    source = target = None
+    try:
+        journal.start_custodian()
+        source = RestoreDrillDatabase.start()
+        assert isinstance(source, RestoreDrillDatabase)
+        settings, _ = source.provision(
+            "epoch_loss",
+            owner=uuid4().int,
+            agent=UUID(journal.authority_id).int,
+            network=uuid4().int,
+        )
+        password = source.directory / "baseline-exporter.password"
+        write_private(password, secrets.token_urlsafe(32))
+        exporter = settings.database.model_copy(
+            update={"role": "baseline_exporter", "password_file": str(password)}
+        )
+        operator = source.operator_settings()
+        provision_backup_exporter(operator.model_copy(update={"name": exporter.name}), exporter)
+        with source_profile(journal, settings) as volume:
+            first = acquire_as_producer(journal, volume)
+            assert first.get("acquired") is True, first
+            # The archive is older than the rollover, so only custody knows epoch 2.
+            archive = create_snapshot_archive(settings, exporter, tmp_path / "archive")
+            captured = _planned_stop(journal, operator, exporter, tmp_path / "baseline")
+            second = _acquire_later(journal, volume)
+            assert second["generation"] == first["generation"] + 1
+
+            target = RestoreDrillDatabase.start()
+            assert isinstance(target, RestoreDrillDatabase)
+            root = tmp_path / "target"
+            restore = restore_snapshot_target(target, archive, root)
+            with overlay_client(journal, restore, root) as client:
+                before = client.snapshot()
+                assert "error" not in before, before
+                # The source still writes while a second projection reads custody.
+                with ThreadPoolExecutor(1) as pool:
+                    replay = pool.submit(client.snapshot)
+                    third = _acquire_later(journal, volume)
+                    during = replay.result(timeout=120)
+                generation = during["projectedCoordinator"]["items"][0]["generation"]
+                assert generation in {second["generation"], third["generation"]}
+        committed_at = time.monotonic()
+        source.destroy_database_volume()
+        captured.path.unlink()
+        lost_at = time.monotonic()
+        # Custody restarts from its own files, with both epochs.
+        journal.restart_custodian()
+        # A new target imports the archive too, so the time covers the full read-only recovery.
+        fresh = tmp_path / "fresh"
+        restore = restore_snapshot_target(target, archive, fresh)
+        with overlay_client(journal, restore, fresh) as client:
+            projected = client.snapshot()
+            recovered_at = time.monotonic()
+            assert "error" not in projected, projected
+            status = projected["projectionStatus"]
+            assert status["baselineHash"] == captured.file_sha256
+            (coordinator,) = projected["projectedCoordinator"]["items"]
+            # The last acknowledged fence is present, so custody lost no record.
+            assert coordinator["generation"] == third["generation"] == first["generation"] + 2
+            assert projected["rawCoordinator"]["items"][0]["generation"] == first["generation"]
+            assert status["ready"] is status["dispatchAllowed"] is status["egressAllowed"] is False
+            with fail_projection_commit(restore):
+                assert client.snapshot().get("error") == "restore_projection_unavailable"
+            _wrong_evidence_changes_nothing(journal, client, restore, captured)
+            again = client.snapshot()
+            assert again["projectionStatus"]["projectionRoot"] == status["projectionRoot"]
+        checkpoint = _checkpoint(journal)
+        assert (checkpoint.epoch, checkpoint.coverageScopes) == (2, ["fencing"])
+        print(
+            json.dumps(
+                {
+                    "controlRpoSeconds": round(lost_at - committed_at, 3),
+                    "controlRecordsLost": 0,
+                    "readOnlyRtoSeconds": round(recovered_at - lost_at, 3),
+                }
+            )
+        )
+        assert recovered_at - lost_at < 3600
+    finally:
+        for database in (target, source):
+            if database is not None:
+                database.close()
+        journal.close()
