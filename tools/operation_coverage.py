@@ -6,7 +6,7 @@ status and the use of a page cursor: no address, identifier, header or body.
 
 ``python -m tools.operation_coverage build/operations-*.json`` merges the records of all
 groups. It fails when an operation has no accepted or no refused real answer. A temporary server
-error (5xx) is not a refusal.
+error (5xx) or a full allowance (429) is not a refusal.
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ def report(answers: Iterable[Answer]) -> tuple[list[str], list[str]]:
     for name in operations():
         statuses = sorted({status for found, status, _ in seen if found == name})
         accepted = [str(status) for status in statuses if status < 400]
-        refused = [str(status) for status in statuses if 400 <= status < 500]
+        refused = [str(status) for status in statuses if 400 <= status < 500 and status != 429]
         paged = any(found == name and page and status < 400 for found, status, page in seen)
         lines.append(
             f"{name}: accepted {' '.join(accepted) or 'none'}; "
