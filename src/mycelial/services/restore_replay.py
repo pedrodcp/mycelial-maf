@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from mycelial.services.recovery_journal import SignedRecord
+from mycelial.services.recovery_journal import EpochSealData, SignedRecord, aborted_transactions
 from mycelial.services.restore_baseline import BaselineEvidence, fetch_current_baseline
 from mycelial.services.restore_journal import (
     ZERO_HASH,
@@ -95,7 +95,12 @@ def read_recovery_snapshot(
             if record.transactionId is None:
                 raise ServiceFault("restore_journal_unavailable")
             pending[record.transactionId] = signed
-        elif record.phase in {"commit", "abort"}:
+        elif isinstance(record.data, EpochSealData):
+            for aborted in aborted_transactions(
+                record.data.abortedIntents, record.epoch, pending.values()
+            ):
+                del pending[aborted]
+        elif record.phase == "commit":
             if record.transactionId is None or record.transactionId not in pending:
                 raise ServiceFault("restore_journal_unavailable")
             del pending[record.transactionId]

@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from mycelial.services.recovery_journal import (
+    CAPSULE_TYPES,
     CollectionPlanIntent,
     ContentConsentCapsule,
     DeletionObligationCapsule,
@@ -132,14 +133,17 @@ class RetentionReplay:
         self._record_retention = RecordRetentionReplay(snapshot)
         self.deferred_count = self._record_retention.deferred_count
         records = snapshot.journal.records
+        # A rolled-back intent can have the same transaction as a later committed one.
         committed = {
-            signed.record.transactionId for signed in records if signed.record.phase == "commit"
+            signed.record.data.intentHash
+            for signed in records
+            if isinstance(signed.record.data, CAPSULE_TYPES)
         }
         task_contents = {
             signed.record.data.inputs.contentId
             for signed in records
             if isinstance(signed.record.data, TaskDerivationPlanIntent)
-            and signed.record.transactionId in committed
+            and signed.recordHash in committed
         }
         file_completions = {
             signed.record.transactionId: signed.record.data
@@ -191,7 +195,7 @@ class RetentionReplay:
                     data,
                     (CollectionPlanIntent, DerivedCollectionPlanIntent, FileCollectionPlanIntent),
                 )
-                and record.transactionId in committed
+                and signed.recordHash in committed
             ):
                 content = data.collectionPlan.contentId
                 if content in plans:

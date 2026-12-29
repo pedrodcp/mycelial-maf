@@ -15,7 +15,7 @@ import socket
 import stat
 import struct
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import TracebackType
@@ -93,6 +93,8 @@ TransactionId = Annotated[
     str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 ]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+MAX_ABORTED_INTENTS = 256
+AbortedIntents = Annotated[list[Digest], Field(max_length=MAX_ABORTED_INTENTS)]
 KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Scope = Literal[
     "deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"
@@ -305,6 +307,9 @@ class AuthorityRegistration(JournalModel):
     # Set at the first rollover and never changed again. Epochs from this one up
     # to the active one form one linked history. Absent means a single epoch.
     firstEpoch: PositiveInt | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The operator names each intent of the closing epoch whose source transaction
+    # definitely rolled back. The seal of that epoch signs the list.
+    abortedIntents: AbortedIntents = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -330,6 +335,10 @@ class AuthorityRegistration(JournalModel):
             or self.baseline.manifest.epoch != self.activeEpoch - int(linked)
         ):
             raise ValueError("baseline_identity_mismatch")
+        if self.abortedIntents and (
+            not linked or self.abortedIntents != sorted(set(self.abortedIntents))
+        ):
+            raise ValueError("journal_invalid_aborted_intents")
         return self
 
 
@@ -582,12 +591,23 @@ class EpochOpenData(JournalModel):
 
 
 class EpochSealData(JournalModel):
-    """Close an epoch; a seal settles no intent and proves no stopped work."""
+    """Close an epoch and name the intents that definitely never committed.
+
+    Each other open intent stays unresolved. A seal proves no stopped work.
+    """
 
     kind: Literal["epoch_seal"] = "epoch_seal"
     registryRevision: PositiveInt
     attestedBaselineHash: Digest | None
     link: EpochLink
+    abortedIntents: AbortedIntents = Field(default_factory=list, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep one canonical list."""
+        if self.abortedIntents != sorted(set(self.abortedIntents)):
+            raise ValueError("journal_invalid_aborted_intents")
+        return self
 
 
 class IdentityRevokedCapsule(JournalModel):
@@ -7707,6 +7727,27 @@ def validate_epoch_step(record: JournalRecord, previous: JournalRecord | None) -
         )
     if not valid:
         raise ValueError("journal_invalid_epoch_link")
+
+
+def aborted_transactions(
+    hashes: Sequence[str], epoch: int, unresolved: Iterable[SignedRecord]
+) -> set[str]:
+    """Join each aborted hash to an open intent of the closing epoch.
+
+    An intent of an earlier epoch was already carried once. Its gap can be closed
+    since then, so the source has no evidence of a rollback any more.
+    """
+    if not hashes:
+        return set()
+    wanted = set(hashes)
+    found = {
+        str(signed.record.transactionId)
+        for signed in unresolved
+        if signed.recordHash in wanted and signed.record.epoch == epoch
+    }
+    if len(found) != len(wanted):
+        raise ValueError("journal_invalid_aborted_intents")
+    return found
 
 
 def _registered_key(keys: list[KeyRegistration], identifier: str) -> KeyRegistration:

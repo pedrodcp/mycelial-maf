@@ -649,9 +649,26 @@ local copy. Private configuration/work bodies are excluded. Partial downloads
 are not accepted. The original database and capture file are not needed after
 independent registration.
 
-Baseline capture and post-loss retrieval are implemented. Qualified source epoch
-activation, complete mutation coverage, baseline-plus-suffix replay, a current
-state root and live reconciliation still gate fresh restored work.
+A planned stop can also move the source to the next capture epoch. The operator SDK
+`recovery_epoch_operator` has one function for each step. Stop the agent after its last
+relay is published, then use them in this order:
+
+1. `settle_open_intents` reads the fenced source and names the intents that never
+   committed. All others stay unresolved. It refuses while a relay is not published.
+2. `propose_rollover` returns the next registry revision with the baseline and that
+   list. Install it as the custodian operator; the custodian signs the seal of the old
+   epoch and the opening of the new one.
+3. `activate_source` needs fresh evidence of that opening and every enrolled profile. It
+   changes all profile pins in one transaction and then allows connections. Install the
+   returned profiles before you start the agent.
+
+The operator role must be a superuser of the dedicated cluster. Each step leaves the
+source fenced when it fails. `release_source_fence` lets the source start again without
+a new epoch.
+
+Baseline capture and post-loss retrieval are implemented. A new epoch
+still attests no coverage. Complete mutation coverage, a current state root and live
+reconciliation still gate fresh restored work.
 
 
 The operator SDK `restore_replay.read_recovery_snapshot(profile, directory)`

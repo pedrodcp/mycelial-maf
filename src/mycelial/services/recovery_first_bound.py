@@ -65,7 +65,7 @@ def record_id(kind: RetentionRecordKind, authority: str, key: Any) -> UUID:
     )
 
 
-def _trust(profile: ClientProfile) -> str:
+def receipt_trust(profile: ClientProfile) -> str:
     """Separate public receipt trust from the independently registered producer key."""
     return digest(
         [
@@ -230,7 +230,7 @@ def require_first_bound(
         else None
     )
     profile = _profile(path, connection)
-    if enrolled is None or enrolled["trust_sha256"] != _trust(profile):
+    if enrolled is None or enrolled["trust_sha256"] != receipt_trust(profile):
         raise ServiceFault("journal_identity_mismatch", 403)
     if enrolled["capture_gap"]:
         raise ServiceFault("journal_capture_pending")
@@ -355,14 +355,14 @@ class FirstBoundCapture:
                 {
                     "kind": kind,
                     "profile": profile_hash,
-                    "trust": _trust(profile),
+                    "trust": receipt_trust(profile),
                     "service": UUID(profile.serviceId),
                     "key": profile.keyId,
                 },
             )
         elif (
             row["profile_sha256"] != profile_hash
-            or row["trust_sha256"] != _trust(profile)
+            or row["trust_sha256"] != receipt_trust(profile)
             or str(row["producer_service_id"]) != profile.serviceId
             or row["producer_key_id"] != profile.keyId
         ):

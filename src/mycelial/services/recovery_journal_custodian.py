@@ -173,6 +173,7 @@ from mycelial.services.recovery_journal import (
     WorkerStopIntents,
     WorkerStoppedCapsules,
     WorkerStopPlan,
+    aborted_transactions,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -249,7 +250,7 @@ COLLECTION_INTENTS = (
 MAX_RECORDS = 100000
 MAX_FILES = 100000
 # Two signed boundary frames, a new anchor and its replacement at one rollover.
-EPOCH_LINK_BYTES = 16384
+EPOCH_LINK_BYTES = 40960
 REGISTRY_DOMAIN = b"mycelial-recovery-journal-registry-v1\x00"
 REGISTRY_INTENT_DOMAIN = b"mycelial-recovery-registry-intent-v1\x00"
 REGISTRY_TERMINAL_DOMAIN = b"mycelial-recovery-registry-terminal-v1\x00"
@@ -853,6 +854,10 @@ class JournalCustodian:
                 key = registration.streamId
                 if key in previous_streams and key not in self._ledgers:
                     self._load(registration, self._floor.registryRevision, allow_genesis=False)
+        for registration in registry.authorities:
+            if registration.streamId in advancing:
+                # Refuse a wrong list before the protected floor names the new epoch.
+                self._aborted(self._ledgers[registration.streamId], registration.abortedIntents)
         updated = _RegistryFloor(
             registryRevision=registry.registryRevision,
             registrySha256=registry_hash,
@@ -942,13 +947,26 @@ class JournalCustodian:
         ):
             raise ServiceFault("journal_unavailable")
 
+    @staticmethod
+    def _aborted(ledger: _Ledger, hashes: list[str]) -> set[str]:
+        """Name the transactions that a seal of this epoch may settle as never committed."""
+        try:
+            return aborted_transactions(
+                hashes,
+                ledger.anchor.epoch,
+                (tx.intent.signed for tx in ledger.transactions.values() if tx.terminal is None),
+            )
+        except ValueError:
+            raise ServiceFault("journal_unavailable") from None
+
     def _roll_over(self, ledger: _Ledger, registry_revision: int) -> None:
         """Seal the closed epoch, then open the next one from its registered baseline.
 
         The protected floor already names the new epoch, and no request is served
         before both signed boundary records are durable. A restart continues after
         the last durable one. Unresolved intents stay in the linked ledger with
-        their terminal reservation; a seal is no evidence of their outcome.
+        their terminal reservation, except the ones that the operator proved to be
+        rolled back. A seal is no evidence of the outcome of the others.
         """
         registration = ledger.registration
         if registration.baseline is None or registration.activeEpoch != ledger.anchor.epoch + 1:
@@ -956,17 +974,21 @@ class JournalCustodian:
         manifest = registration.baseline.manifest
         sealed = ledger.entries[-1].signed.record.data
         head = ledger.anchor.headSequence - int(isinstance(sealed, EpochSealData))
+        aborted = self._aborted(ledger, registration.abortedIntents)
         link = EpochLink(
             baselineHash=registration.baseline.fileSha256,
             baselineHeadSequence=manifest.headSequence,
             schemaRevision=manifest.schemaRevision,
             tableSetVersion=manifest.tableSetVersion,
-            unresolvedCount=ledger.unresolved,
+            unresolvedCount=ledger.unresolved - len(aborted),
         )
         if (
             manifest.headSequence != head
             or ledger.entries[head - 1].signed.recordHash != manifest.headHash
-            or (isinstance(sealed, EpochSealData) and sealed.link != link)
+            or (
+                isinstance(sealed, EpochSealData)
+                and (sealed.link, sealed.abortedIntents) != (link, registration.abortedIntents)
+            )
         ):
             raise ServiceFault("journal_unavailable")
         self._capacity(EPOCH_LINK_BYTES, additional_records=2, additional_files=3)
@@ -977,6 +999,7 @@ class JournalCustodian:
                     registryRevision=registry_revision,
                     attestedBaselineHash=checkpoint.baselineHash if checkpoint else None,
                     link=link,
+                    abortedIntents=registration.abortedIntents,
                 )
                 self._append(ledger, self._boundary(ledger, sealed), pending_delta=0)
             self._start_epoch(ledger, ledger.anchor.epoch + 1)
@@ -1065,6 +1088,8 @@ class JournalCustodian:
         if isinstance(record.data, (EpochOpenData, EpochSealData)):
             if entry.receipt or record.bindingSha256 != digest(RECORD_DOMAIN, record.data):
                 raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, EpochSealData):
+                self._aborted(ledger, record.data.abortedIntents)
             return
         receipt = entry.receipt
         if receipt is None or record.transactionId is None:
@@ -1785,6 +1810,19 @@ class JournalCustodian:
         ledger.scopes.update(record.scopes)
         if isinstance(record.data, EpochOpenData):
             ledger.link = record.data.link
+            sealed = ledger.entries[-2].signed.record.data if len(ledger.entries) > 1 else None
+            if isinstance(sealed, EpochSealData):
+                # The source kept nothing of these, so a later attempt may use the same
+                # stable identity with a new intent. The checkpoints of the closed
+                # epoch still count them.
+                hashes = set(sealed.abortedIntents)
+                for identifier in [
+                    identifier
+                    for identifier, value in ledger.transactions.items()
+                    if value.intent.signed.recordHash in hashes
+                ]:
+                    del ledger.transactions[identifier]
+                    ledger.pending_quota.pop(identifier, None)
         if record.phase == "intent" and record.transactionId is not None:
             ledger.transactions[record.transactionId] = _Transaction(entry)
             if isinstance(record.data, AccountingChangeIntent) and record.data.plan.family in {

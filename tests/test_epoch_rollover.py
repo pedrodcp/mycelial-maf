@@ -7,7 +7,10 @@ import hashlib
 import json
 import os
 from collections.abc import Callable
+from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -16,7 +19,13 @@ import rfc8785
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
+from mycelial.services import restore_journal, restore_replay
 from mycelial.services.recovery_baseline import STATE_DOMAIN, read_fenced_baseline
+from mycelial.services.recovery_epoch_operator import (
+    Settlement,
+    linked_profile,
+    propose_rollover,
+)
 from mycelial.services.recovery_journal import (
     TERMINAL_RESERVE,
     AppendReceipt,
@@ -35,6 +44,7 @@ from mycelial.services.recovery_journal import (
     RecordPage,
     RpcRequest,
     TransactionState,
+    canonical,
     child_change_transaction_id,
     verify_append_receipt,
 )
@@ -307,6 +317,102 @@ def test_a_baseline_of_the_closed_epoch_can_open_the_next_one(custody: _Custody)
         OperatorRegistry.model_validate(custody.registry)
 
 
+def _aborting(custody: _Custody, *hashes: str) -> None:
+    custody.propose_next_epoch()
+    custody.registration["abortedIntents"] = sorted(hashes)
+    custody.save()
+
+
+def test_a_rolled_back_intent_is_settled_and_its_identity_can_be_used_again(
+    custody: _Custody,
+) -> None:
+    (first, pending), _ = _pending_and_committed(custody)
+    carried = custody.reserve(custody.fence(4)[0])
+    before = custody.call("checkpoint", role="reader", challenge="b" * 64)
+    _aborting(custody, pending.recordHash)
+    after = custody.call("checkpoint", role="reader", challenge="c" * 64)
+    seal = custody.records()[-2]
+    assert seal.data.abortedIntents == [pending.recordHash]
+    assert (before.unresolvedCount, seal.data.link.unresolvedCount) == (2, 1)
+    assert (after.unresolvedCount, after.completeThrough) == (1, carried.sequence - 1)
+    # The old receipt can never commit. A new attempt needs a new intent.
+    with pytest.raises(ServiceFault, match="journal_not_found"):
+        custody.commit(pending, first[1])
+    again = custody.reserve(first[0])
+    assert again.transactionId == pending.transactionId and again.sequence > seal.sequence
+    with pytest.raises(ServiceFault, match="journal_conflict"):
+        custody.commit(pending, first[1])
+    terminal = custody.commit(again, first[1])
+    custody.restart()
+    assert custody.commit(again, first[1]) == terminal
+    assert custody.call("checkpoint", role="reader", challenge="d" * 64).unresolvedCount == 1
+
+
+def test_only_an_open_intent_of_the_closing_epoch_can_be_settled(custody: _Custody) -> None:
+    (_, pending), (_, committed, _) = _pending_and_committed(custody)
+    _aborting(custody, committed.recordHash)
+    for wrong in ("f" * 64, None):
+        with pytest.raises(ServiceFault, match="journal_unavailable"):
+            custody.custodian._registry()
+        assert all(record.phase != "epoch_seal" for record in custody.records())
+        custody.registration["abortedIntents"] = [wrong] if wrong else []
+        custody.save()
+    # The refusals changed no floor, so the same revision can be corrected.
+    assert custody.call("checkpoint", role="reader", challenge="c" * 64).unresolvedCount == 1
+    # This intent is carried now. Its gap can be closed, so no proof remains.
+    _aborting(custody, pending.recordHash)
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        custody.custodian._registry()
+
+
+def test_the_restore_reader_agrees_with_the_settled_intents(
+    custody: _Custody, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (first, pending), _ = _pending_and_committed(custody)
+    carried = custody.reserve(custody.fence(4)[0])
+    at_baseline = [pending.recordHash, carried.recordHash]
+    _aborting(custody, pending.recordHash)
+    read = partial(custody.call, role="reader")
+    client = SimpleNamespace(
+        read_checkpoint=lambda challenge: read("checkpoint", challenge=challenge),
+        iter_records=lambda after_sequence, limit: iter(
+            read("records", afterSequence=after_sequence, limit=limit).records
+        ),
+    )
+    again = None
+    for _ in range(2):
+        # The second round has a new intent with the identity of the settled one.
+        checkpoint = client.read_checkpoint("a" * 64)
+        registration = OperatorRegistry.model_validate(custody.registry).authorities[0]
+        assert registration.baseline is not None
+        baseline = SimpleNamespace(
+            manifest=registration.baseline.manifest, file_sha256=registration.baseline.fileSha256
+        )
+        profile = _profile(
+            custody,
+            epoch=2,
+            firstEpoch=1,
+            minimumHeadSequence=baseline.manifest.headSequence,
+            minimumHeadHash=baseline.manifest.headHash,
+        )
+        custody._write("profile.json", canonical(profile))
+        monkeypatch.setattr(restore_journal, "JournalClient", lambda *_: nullcontext(client))
+        monkeypatch.setattr(
+            restore_replay,
+            "fetch_current_baseline",
+            lambda *_, found=(checkpoint, baseline), **__: SimpleNamespace(
+                checkpoint=found[0], baseline=found[1]
+            ),
+        )
+        snapshot = restore_replay.read_recovery_snapshot(
+            custody.root / "profile.json", custody.root
+        )
+        assert [signed.recordHash for signed in snapshot.pending_at_baseline] == at_baseline
+        open_now = [signed.recordHash for signed in snapshot.pending_now]
+        assert open_now == [carried.recordHash, *([again.recordHash] if again else [])]
+        again = again or custody.reserve(first[0])
+
+
 def test_a_second_rollover_keeps_the_first_epoch(custody: _Custody) -> None:
     (first, pending), _ = _pending_and_committed(custody)
     for epoch in (2, 3):
@@ -500,3 +606,26 @@ def test_transaction_identity_is_the_same_after_a_rollover(custody: _Custody) ->
 
     linked = _profile(custody, epoch=4, firstEpoch=1, minimumHeadSequence=9)
     assert identity(_profile(custody)) == identity(linked)
+
+
+def test_the_operator_steps_name_one_exact_epoch(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    registry = OperatorRegistry.model_validate(custody.registry)
+    before = _profile(custody)
+    custody.register_baseline()
+    pinned = custody.registration["baseline"]["fileSha256"]
+    baseline = read_fenced_baseline(custody.root / f"baselines/{pinned}.baseline.jsonl")
+    proposed = propose_rollover(registry, baseline, Settlement((), ()))
+    custody.registry = proposed.model_dump()
+    custody.save()
+    # The custodian accepts the proposal as it is, and the same epoch only once.
+    assert custody.call("checkpoint", role="reader", challenge="c" * 64).epoch == 2
+    with pytest.raises(ServiceFault, match="epoch_registry_mismatch"):
+        propose_rollover(proposed, baseline, Settlement((), ()))
+    after = linked_profile(before, baseline, proposed.registryRevision)
+    assert (after.epoch, after.identity_epoch) == (2, 1)
+    assert (after.serviceId, after.keyId) == (before.serviceId, before.keyId)
+    assert after.minimumHeadSequence == baseline.manifest.headSequence
+    for wrong, revision in ((after, 9), (before, before.registryRevision)):
+        with pytest.raises(ServiceFault, match="epoch_profile_mismatch"):
+            linked_profile(wrong, baseline, revision)

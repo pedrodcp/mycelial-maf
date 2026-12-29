@@ -36,7 +36,9 @@ def _replay(changes: list[tuple[Any, Any]], rows: Rows, *, cut: int = 0) -> tupl
             if data is not None:
                 fields = {"sequence": sequence, "phase": phase, "data": data}
                 records.append(
-                    SimpleNamespace(record=SimpleNamespace(**fields, transactionId=str(index)))
+                    SimpleNamespace(
+                        record=SimpleNamespace(**fields, transactionId=str(index)), recordHash=SHA
+                    )
                 )
     baseline = SimpleNamespace(
         iter_records=lambda: iter(copy.deepcopy(rows)),
@@ -116,6 +118,7 @@ def _artifact(delete_by: str | None) -> Rows:
 
 def test_a_finished_staging_step_only_makes_a_deadline_earlier() -> None:
     step = FileStagingCompletionCapsule.model_construct(
+        intentHash=SHA,
         stagingPlan=cast(Any, SimpleNamespace(stagingId=TOKEN, contentId=CONTENT)),
         outcome="failed",
         effectiveDueBy=AT[6],
@@ -148,6 +151,7 @@ def _received() -> tuple[ReceivedCollectionIntent, ReceivedCollectionCompletionC
     return (
         ReceivedCollectionIntent.model_construct(collectionPlan=cast(Any, plan)),
         ReceivedCollectionCompletionCapsule.model_construct(
+            intentHash=SHA,
             collectionPlan=cast(Any, plan),
             sizeBytes=10,
             metadataSha256=SHA,

@@ -216,9 +216,10 @@ def read_fenced_baseline(path: Path) -> FencedBaseline:
         raise ServiceFault("baseline_invalid_stream", 400) from None
 
 
-def _database_fingerprint(
+def database_fingerprint(
     admin: Connection, database: str, authority: AuthorityRef
 ) -> tuple[int, bool, str]:
+    """Name the exact cluster, database and authority without storing their names."""
     row = admin.execute(
         text("SELECT oid,datallowconn FROM pg_database WHERE datname=:name"), {"name": database}
     ).one_or_none()
@@ -383,7 +384,7 @@ def capture_fenced_baseline(
     path = directory / filename
     try:
         with admin_pool.connect().execution_options(isolation_level="AUTOCOMMIT") as admin:
-            oid, allowed, fingerprint = _database_fingerprint(admin, exporter.name, authority)
+            oid, allowed, fingerprint = database_fingerprint(admin, exporter.name, authority)
             if path.exists():
                 prior = read_fenced_baseline(path)
                 if (

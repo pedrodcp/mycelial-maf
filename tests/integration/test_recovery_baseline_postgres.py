@@ -19,6 +19,7 @@ from mycelial.policy import parse_policy_toml
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.database import create_pool
 from mycelial.services.recovery_journal import AuthorityRef, JournalCheckpoint
+from mycelial.services.settings import ServiceFault
 from tools.human_fixture import AUTOMATION_SUBJECT, HUMAN_CLIENT, HUMAN_SUBJECT
 from tools.identity_fixture import write_private
 from tools.recovery_capture_fixture import acquire_as_producer, source_profile
@@ -54,11 +55,13 @@ pytestmark = [
 def test_operator_fence_keeps_independent_baseline_after_source_loss(tmp_path: Path) -> None:
     """Fence the source during custody outage and retain its unresolved generation."""
     from mycelial.services.recovery_baseline import capture_fenced_baseline, read_fenced_baseline
+    from mycelial.services.recovery_epoch_operator import settle_open_intents
     from tools.recovery_baseline_fixture import (
         fetch_baseline_as,
         install_captured_baseline,
         link_client_profiles,
         open_linked_epoch,
+        read_verified_evidence,
     )
 
     journal = RecoveryJournalFixture.start()
@@ -141,6 +144,16 @@ def test_operator_fence_keeps_independent_baseline_after_source_loss(tmp_path: P
         pinned = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert pinned["baselineHash"] == captured.file_sha256
         assert pinned["headHash"] == checkpoint.headHash
+        # The generation committed and its relay is not published. It is no abort, and
+        # the check leaves the source fenced.
+        with pytest.raises(ServiceFault, match="epoch_relay_pending"):
+            settle_open_intents(
+                operator, settings.database.name, captured, read_verified_evidence(journal)
+            )
+        runtime_pool = create_pool(settings.database, 1, control=False)
+        with pytest.raises(DBAPIError), runtime_pool.connect():
+            pytest.fail("The settlement opened the fenced source")
+        runtime_pool.dispose()
 
         source.destroy_database_volume()
         captured.path.unlink()
