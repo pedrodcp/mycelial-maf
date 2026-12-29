@@ -145,6 +145,10 @@ case is still to do). A replayed observation can add a block and never removes o
 replaced policy ends, also when the body of its replacement is not in the baseline;
 that change stays in the deferred count.
 
+Done in part: `accounting`. Signed storage and publisher totals are floors
+(`restore_quota_projection.py`): the projection keeps the highest one and ignores each
+release. Goal, plan and capacity changes are still deferred.
+
 An unknown record kind makes its scope incomplete. `stateRoot` is the root of the
 complete projection, and publication replaces the old projection in one SQL
 transaction. An accepted head never moves back.
