@@ -1,11 +1,11 @@
 # 44: Complete the remaining accounting capture
 
 Type: task
-Status: in-progress
+Status: done
 Blocked by: 31
 Milestone: M5
 PR: [#46](https://github.com/pedrodcp/mycelial-maf/pull/46)
-Updated: 2026-11-23
+Updated: 2026-12-29
 
 **What to build:** Complete the finite missing `accounting` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -30,11 +30,11 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 ## Finite exit criteria
 
-- [ ] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
-- [ ] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
-- [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
-- [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
-- [ ] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
+- [x] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
+- [x] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
+- [x] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
+- [x] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
+- [x] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
 - [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
 
 ## Verification scope
@@ -81,5 +81,9 @@ Tickets 49 and 50 own epoch linkage, reconciliation and restore enablement.
 Native quality passes with 525 tests and 819 opt-in skips at `7957116`.
 All 16 selected serial Linux cases pass across `4549048` and `7957116`.
 Standards and Spec pass the runtime changes and both corrected fixtures.
-The results verify Q1, Q2 and Q3 in the matrix. The full transition fault
-matrix and worst-case aggregate lock timing remain open.
+The results verify Q1, Q2 and Q3 in the matrix.
+
+On 2026-12-29 installed tests close the last two parts. The
+[fault coverage table](../44-accounting-matrix.md#fault-coverage) names a test for each
+row and fault. The locked aggregate recheck holds the lock for at most 0.40 seconds
+with the 4,096-relay limit reached; the safety lock wait is one second.

@@ -416,7 +416,7 @@ try:
                 'selected':len(selections),'jobsPrepared':decisions,
                 'interruptedOwner':interrupted[0]}
     elif value['operation'] in {'plan','activate_plan','begin_plan','plan_ready','prepare_step',
-                              'abandon_step'}:
+                              'abandon_step','abandon_plan','check_subgoal'}:
         from mycelial.services.goals import GoalStore
         from mycelial.services.planning import PlanStepSession,PlanningStore
         planner=PlanningStore(GoalStore(store))
@@ -444,6 +444,30 @@ try:
             run=planner.begin(identity,UUID(value['goalId']))
             result={'attemptId':str(run['attempt_id']),'planId':str(run['plan_id']),
                     'revision':run['revision']}
+        elif value['operation']=='check_subgoal':
+            from mycelial.services.worker_catalog import WorkerCatalog,WorkerHandler
+            from mycelial.trusted_process import InstalledProcess
+            store.session.enroll()
+            handler=value['handler']
+            catalog=WorkerCatalog(None)
+            catalog.decisions[handler['handlerRef']['sha256']]=WorkerHandler(handler,
+                InstalledProcess(Path('/source/planning-condition.py'),
+                    handler['imageDigest'].removeprefix('sha256:')),())
+            planner=PlanningStore(GoalStore(store),catalog=catalog)
+            # Fixed requester evidence stands in for the accepted child tasks. The spent
+            # check, its worker, its SQL and its custody calls stay the installed ones.
+            steps=value['evidence']
+            real_outcomes=planner._outcomes
+            def outcomes(connection,run,graph,**options):
+                checked,outputs,occupied=real_outcomes(connection,run,graph,**options)
+                return ({**dict.fromkeys(steps,'application'),**checked},
+                        {**{name:{} for name in steps},**outputs},occupied)
+            planner._outcomes=outcomes
+            result={'state':planner.check_subgoal(identity,UUID(value['goalId']),
+                                                 value['stepId'])}
+        elif value['operation']=='abandon_plan':
+            planner.abandon(identity,UUID(value['attemptId']))
+            result={'abandoned':True}
         elif value['operation']=='plan_ready':
             result={'steps':planner.ready(identity,UUID(value['goalId']))}
         elif value['operation']=='prepare_step':
@@ -495,6 +519,51 @@ try:
         from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
         publish_retention_quota_refund(store)
         result={'completed':True}
+    elif value['operation']=='measure_capacity_lock':
+        # Time the real locked recheck, and the wait of a safety change behind it. The
+        # rows are synthetic, so take their digest here and not from signed proofs.
+        import hashlib,threading,time
+        from sqlalchemy import text
+        from mycelial.services import goals as goal_module,planning,recovery_accounting_changes
+        from mycelial.services.goals import GoalStore
+        capture=store.accounting
+        goals=GoalStore(store)
+        selection={'goals':goal_module._RELEASED_GOAL_SELECTION,
+                   'steps':planning._RELEASED_STEP_SELECTION}[value['selection']]
+        with pools.ordinary.begin() as connection:
+            digest,rows,size=hashlib.sha256(),0,0
+            for row in connection.execute(text(
+                    'SELECT '+recovery_accounting_changes._RELAY_FINGERPRINT+' AS sha,'
+                    'octet_length(to_jsonb(retained)::text) AS size FROM ('+selection+
+                    ') AS retained ORDER BY retained.ordinal'),
+                    {'limit':recovery_accounting_changes.MAX_RELAYS+1}):
+                digest.update(row.sha.encode('ascii'))
+                rows,size=rows+1,max(size,row.size)
+            proof=recovery_accounting_changes.AggregateProof(
+                capture._profile(connection).digest,digest.hexdigest())
+        held,waited=[],[]
+        def wait(ready):
+            with pools.control.begin() as connection:
+                ready.wait()
+                started=time.monotonic()
+                connection.execute(text(
+                    'SELECT singleton FROM control.storage_usage FOR UPDATE'))
+                waited.append(time.monotonic()-started)
+        for _ in range(value['repeats']):
+            ready=threading.Event()
+            waiter=threading.Thread(target=wait,args=(ready,))
+            waiter.start()
+            with pools.ordinary.begin() as connection:
+                goals.lock(connection)
+                ready.set()
+                started=time.monotonic()
+                if value['selection']=='goals':
+                    goals._pursued_count(connection,proof)
+                else:
+                    capture.require_aggregate(connection,selection,proof)
+                held.append(time.monotonic()-started)
+            waiter.join()
+        result={'rows':rows,'largestRowBytes':size,'held':held,'waited':waited}
     elif value['operation']=='reclaim_accounting':
         from mycelial.services import recovery_accounting_changes as accounting
         from mycelial.services.recovery_relay_reclaim import RelayReclaimer
@@ -655,6 +724,10 @@ finally:
 """
 
 
+# These operations start one trusted decision worker inside the source sandbox.
+_DECISION_OPERATIONS = frozenset({"retry_planning_condition", "check_subgoal"})
+
+
 def _arguments(
     journal: RecoveryJournalFixture, volume: str, *, condition_worker: bool = False
 ) -> list[str]:
@@ -720,7 +793,7 @@ def collection_call(
         request = {**request, "diagnosePlanningFault": True}
     result = journal._run(
         *_arguments(
-            journal, volume, condition_worker=request.get("operation") == "retry_planning_condition"
+            journal, volume, condition_worker=request.get("operation") in _DECISION_OPERATIONS
         ),
         content=json.dumps(request),
         check=False,

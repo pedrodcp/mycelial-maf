@@ -44,6 +44,9 @@ from mycelial.services.store import ControlStore
 value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json'})
+if value.get('captureAccounting'):
+    settings=settings.model_copy(update={
+        'recovery_accounting_journal_profile':'/producer/profile.json'})
 profile=json.loads(Path('/network/profile.json').read_text())
 tls=ssl.create_default_context(cafile='/network/ca.crt')
 session=ServiceTokenClient(profile['clientId'],profile['tokenEndpoint'],
@@ -70,6 +73,17 @@ if value.get('interruptBeforeTerminal'):
             os._exit(8)
         return real_commit(client,receipt,capsule)
     JournalClient.commit_intent=interrupted_commit
+if value.get('interruptAfterIntent'):
+    from mycelial.services.recovery_journal import JournalClient
+    intents={'allocation_claimed':'reserve_allocation_claim',
+             'allocation_claim_closed':'reserve_allocation_close'}
+    method=intents[value['interruptAfterIntent']]
+    real_reserve=getattr(JournalClient,method)
+    def interrupted_reserve(client,request):
+        real_reserve(client,request)
+        print(json.dumps({'interruptedAfterIntent':True}),flush=True)
+        os._exit(8)
+    setattr(JournalClient,method,interrupted_reserve)
 def identity(source):
     return AuthenticatedIdentity(UUID(source['principalId']),UUID(source['receiverId']),
                                  source['tokenId'],source['proofId'])
@@ -132,6 +146,9 @@ try:
     elif value.get('operation') == 'outstanding':
         issued={'outstanding':allocations.outstanding(owner,
             UUID(value['binding']['rootGoalRef']['goalId']))}
+    elif value.get('operation') == 'cancel_goal':
+        issued=goals.change(owner,UUID(value['binding']['rootGoalRef']['goalId']),
+                            rfc8785.dumps(value['command']))
     elif value.get('operation') == 'abandon_step':
         PlanningStore(goals).abandon_step(owner,
             PlanStepSession(UUID(value['attemptId']),value['stepId']))
