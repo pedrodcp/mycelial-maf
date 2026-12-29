@@ -670,12 +670,13 @@ transaction as the pins. These gaps close:
 - accounting gaps, when the goal, allocation, publisher or instance exists;
 - action gaps and the action overflow mark. A row whose signed change is missing stays
   denied, but it no longer blocks other actions;
+- child work gaps, when the task, attempt or goal work exists. A stop of a child still
+  needs a signed record that agrees with the live row;
 - shortened checkpoint bounds, when the checkpoint exists;
 - the marks for first records, consent, file staging and the file floor. The mark for
   first records stays while a content removal has no record.
 
-Gaps of child work, sessions and messages stay open for now, and so does each gap with no
-source row. A closed gap releases no capacity, confirms no stop and refunds no usage.
+Gaps of sessions and messages stay open for now, and so does each gap with no source row. A closed gap releases no capacity, confirms no stop and refunds no usage.
 Steps 1 and 3 also compare the full safe control state with the baseline. They refuse
 with `epoch_source_changed` when the source ran after its baseline.
 

@@ -23,6 +23,7 @@ from mycelial.services.recovery_epoch_operator import (
     release_source_fence,
     settle_open_intents,
 )
+from mycelial.services.recovery_gap_closure import closable_gaps, close_gaps
 from mycelial.services.recovery_journal import (
     AuthorityRef,
     JournalCheckpoint,
@@ -60,6 +61,93 @@ def _refuses_the_runtime(database: DatabaseSettings) -> bool:
         return True
     finally:
         pool.dispose()
+
+
+def test_each_gap_closes_only_with_its_own_source_row() -> None:
+    """Give every gap rule one subject with a source row and one without."""
+    owned = {
+        "recovery_accounting_gaps": [
+            ("goals", "goals", "goal_id"),
+            ("publication_usage", "publication_usage", "principal_id"),
+            ("request_allocations", "request_allocations", "allocation_id"),
+        ],
+        "recovery_action_change_gaps": [
+            ("approvals", "approvals", "approval_id"),
+            ("broker_actions", "broker_actions", "action_id"),
+            ("configuration_claims", "configuration_claims", "claim_id"),
+            ("disclosure_decisions", "disclosure_decisions", "disclosure_id"),
+            ("disclosure_sends", "disclosure_sends", "action_id"),
+            ("work_attempts", "work_attempts", "action_id"),
+        ],
+        "recovery_child_gaps": [
+            ("goal_work", "goal_work", "action_id"),
+            ("work_attempts", "work_attempts", "action_id"),
+            ("work_tasks", "work_tasks", "task_id"),
+        ],
+    }
+    source = RestoreDrillDatabase.start()
+    try:
+        settings, _ = source.provision(
+            "gap_rules", owner=uuid4().int, agent=uuid4().int, network=uuid4().int
+        )
+        operator = source.operator_settings().model_copy(update={"name": settings.database.name})
+        pool = create_pool(operator, 1, control=False)
+        with pool.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role='replica'"))
+            keys = connection.execute(
+                text(
+                    "SELECT c.relname::text,a.attname::text FROM pg_class c JOIN pg_attribute a "
+                    "ON a.attrelid=c.oid WHERE c.relnamespace='control'::regnamespace "
+                    "AND a.attnum>0 AND a.attnotnull AND NOT a.atthasdef AND NOT a.attisdropped"
+                )
+            ).all()
+            # The rules read only the key of a source row, so the other columns stay empty.
+            rows = {(table, key) for rules in owned.values() for _, table, key in rules}
+            rows.add(("worker_checkpoints", "checkpoint_id"))
+            subjects = {table: uuid4() for table, _ in rows}
+            for table, key in rows:
+                for name, column in keys:
+                    if name == table and column != key:
+                        connection.execute(
+                            text(f'ALTER TABLE control.{table} ALTER "{column}" DROP NOT NULL')
+                        )
+                connection.execute(
+                    text(f"INSERT INTO control.{table}({key}) VALUES(:id)"),  # noqa: S608
+                    {"id": subjects[table]},
+                )
+            for table, rules in owned.items():
+                change = "change_id" if "action" in table else "first_change_id"
+                for family, owner, _ in rules:
+                    for subject in (subjects[owner], uuid4()):
+                        connection.execute(
+                            text(
+                                f"INSERT INTO control.{table}(family,subject,{change}) "  # noqa: S608
+                                "VALUES(:family,:subject,:change)"
+                            ),
+                            {"family": family, "subject": subject, "change": uuid4()},
+                        )
+            for subject in (subjects["worker_checkpoints"], uuid4()):
+                connection.execute(
+                    text("INSERT INTO control.recovery_checkpoint_bound_gaps VALUES(:id)"),
+                    {"id": subject},
+                )
+            signed = closable_gaps(connection)
+            assert signed is not None and signed.count == 13
+            assert closable_gaps(connection) == signed
+            # Another set with the same size is refused before a change.
+            with pytest.raises(ServiceFault, match="epoch_gap_mismatch"):
+                close_gaps(connection, signed.model_copy(update={"sha256": "0" * 64}))
+            assert closable_gaps(connection) == signed
+            close_gaps(connection, signed)
+            assert closable_gaps(connection) is None
+            left = [
+                connection.execute(text(f"SELECT count(*) FROM control.{table}")).scalar_one()  # noqa: S608
+                for table in (*owned, "recovery_checkpoint_bound_gaps")
+            ]
+            assert left == [3, 6, 3, 1]
+        pool.dispose()
+    finally:
+        source.close()
 
 
 def _checkpoint(journal: RecoveryJournalFixture) -> JournalCheckpoint:
