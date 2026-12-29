@@ -15,12 +15,15 @@ from typing import Any
 
 import rfc8785
 
-from mycelial.services.recovery_action_change_base import action_clock
+from mycelial.services.recovery_action_change_base import (
+    RequesterActionChangePlan,
+    action_clock,
+)
 from mycelial.services.recovery_approval_change_types import ApprovalChangePlan
 from mycelial.services.recovery_approval_consumption_types import ApprovalConsumption
 from mycelial.services.recovery_broker_change_types import BrokerActionChangePlan
 from mycelial.services.recovery_disclosure_change_types import DisclosureActionChangePlan
-from mycelial.services.recovery_journal import ActionChangeCapsule
+from mycelial.services.recovery_journal import ActionChangeCapsule, ApprovedTaskAcceptedCapsule
 from mycelial.services.restore_action_projection import ActionReplay
 from mycelial.services.restore_replay import RecoverySnapshot
 from mycelial.services.settings import ServiceFault
@@ -279,13 +282,20 @@ class ActionChangeReplay:
         for signed in snapshot.suffix:
             guard()
             capsule = signed.record.data
-            if signed.record.phase != "commit" or not isinstance(capsule, ActionChangeCapsule):
+            if signed.record.phase != "commit" or not isinstance(
+                capsule, (ActionChangeCapsule, ApprovedTaskAcceptedCapsule)
+            ):
                 continue
             if authority.kind != "agent":
                 raise _conflict()
-            plan = capsule.plan
+            claim: str | None
+            if isinstance(capsule, ApprovedTaskAcceptedCapsule):
+                # An accepted task spends its approval with the task ID as the claim.
+                plan, claim = None, capsule.taskRef.taskId
+            else:
+                plan, claim = capsule.plan, getattr(capsule.plan, "claimId", None)
             if capsule.approval is not None:
-                grant, claim = capsule.approval, getattr(plan, "claimId", None)
+                grant = capsule.approval
                 add(
                     "approvals",
                     grant.approvalId,
@@ -313,10 +323,10 @@ class ActionChangeReplay:
                     int(plan.operation != "broker_proposed"),
                     partial(_broker, plan=plan, agent=authority.id),
                 )
-            else:
-                # A reconciled effect needs the private evidence of its adapter.
-                # A requester attempt belongs to the child replay, and a copied
-                # configuration has its own claim row.
+            elif plan is not None and not isinstance(plan, RequesterActionChangePlan):
+                # A reconciled effect needs the private evidence of its adapter, and a
+                # copied configuration has its own claim row. The child replay owns
+                # requester attempts.
                 self.deferred_count += 1
         if not steps:
             return

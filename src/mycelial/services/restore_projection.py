@@ -43,6 +43,7 @@ from mycelial.services.restore_authority_projection import (
     AuthorityReplay,
 )
 from mycelial.services.restore_checkpoint_projection import CheckpointReplay
+from mycelial.services.restore_child_projection import CHILD_CAPSULE_TYPES, ChildReplay
 from mycelial.services.restore_denials import (
     _persist,
     apply_restore_denials,
@@ -148,6 +149,7 @@ def _store_projection(
     authority: AuthorityReplay,
     quotas: QuotaReplay,
     changes: ActionChangeReplay,
+    children: ChildReplay,
 ) -> None:
     """Publish rows, their root and the accepted prefix in the caller's one transaction."""
     started = time.monotonic()
@@ -202,6 +204,7 @@ def _store_projection(
                     *RETENTION_CAPSULE_TYPES,
                     *ACTION_CAPSULE_TYPES,
                     ActionChangeCapsule,
+                    *CHILD_CAPSULE_TYPES,
                     *AUTHORITY_CAPSULE_TYPES,
                     MembershipChangedCapsule,
                     WorkerCheckpointCreatedCapsule,
@@ -260,10 +263,8 @@ def _store_projection(
             # Preserve the original known clock rather than replacing a denial
             # already present at the baseline with a later or invented clock.
             revocations.pop((record["issuer"], record["kind"], record["reference"]), None)
-        record = checkpoints.project(
-            family,
-            workers.project(family, actions.project(family, changes.project(family, record))),
-        )
+        record = workers.project(family, actions.project(family, changes.project(family, record)))
+        record = checkpoints.project(family, children.project(family, record))
         emit(
             family,
             retention.project(
@@ -290,6 +291,8 @@ def _store_projection(
         emit(family, record)
     for family, record in actions.additions():
         emit(family, record)
+    for family, record in children.additions():
+        emit(family, record)
     for family, record in checkpoints.additions():
         emit(family, record)
     for family, record in workers.additions():
@@ -300,6 +303,7 @@ def _store_projection(
         + authority.deferred_count
         + allocations.deferred_count
         + changes.deferred_count
+        + children.deferred_count
     )
     if fences and coordinators != 1:
         raise ServiceFault("restore_projection_conflict", 409)
@@ -386,6 +390,7 @@ def apply_restore_snapshot(
         quotas = QuotaReplay(snapshot, storage)
         checkpoints = CheckpointReplay(snapshot, storage)
         workers = WorkerLaunchReplay(snapshot, storage)
+        children = ChildReplay(snapshot, workers)
         storage.finish()
         with open_restore_target(settings, write=True) as (connection, metadata):
             # Reuse the owning durable prefix/floor guard; a projection must not
@@ -406,6 +411,7 @@ def apply_restore_snapshot(
                 authority,
                 quotas,
                 changes,
+                children,
             )
         return restore_projection_status(settings)
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError, ValidationError:
