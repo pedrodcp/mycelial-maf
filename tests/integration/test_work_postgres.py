@@ -126,7 +126,16 @@ def realm_session(
 def profile(
     e: DisclosureEnvironment, agent: str, principal: str, credentials: ServiceTokenClient
 ) -> str:
-    directory = e.case[0].fixture.directory
+    base = e.case[0]
+    return write_agent_profile(
+        base.fixture.directory, base.agent_settings.network_id, agent, principal, credentials
+    )
+
+
+def write_agent_profile(
+    directory: Path, network: str, agent: str, principal: str, credentials: ServiceTokenClient
+) -> str:
+    """Write one agent profile and its two private keys for a service of this owner."""
     name = uuid4().hex
     assertion, proof, document = (
         directory / f"work-{name}-{suffix}"
@@ -139,7 +148,7 @@ def profile(
         json.dumps(
             {
                 "version": 1,
-                "networkId": e.case[0].agent_settings.network_id,
+                "networkId": network,
                 "agentId": agent,
                 "principalId": principal,
                 "clientId": credentials.client_id,
@@ -161,6 +170,31 @@ def register_peer(
     credentials: ServiceTokenClient,
     subject: str,
 ) -> None:
+    base = e.case[0]
+    register_agent_principal(
+        engine,
+        issuer=base.fixture.issuer,
+        network=base.agent_settings.network_id,
+        principal=principal,
+        agent=agent,
+        owner=owner,
+        client=credentials.client_id,
+        subject=subject,
+    )
+
+
+def register_agent_principal(
+    engine: Engine,
+    *,
+    issuer: str,
+    network: str,
+    principal: str,
+    agent: str,
+    owner: str,
+    client: str,
+    subject: str,
+) -> None:
+    """Register one agent of the network as a known peer in an owner's database."""
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -173,22 +207,94 @@ def register_peer(
             ),
             {
                 "id": UUID(principal),
-                "issuer": e.case[0].fixture.issuer,
+                "issuer": issuer,
                 "subject": subject,
-                "client": credentials.client_id,
+                "client": client,
                 "scopes": list(PEER_SCOPES),
                 "owner": UUID(owner),
                 "agent": UUID(agent),
-                "network": UUID(e.case[0].agent_settings.network_id),
+                "network": UUID(network),
             },
         )
+
+
+def configure_work_configuration_source(
+    engine: Engine, source: ServiceSettings, agent_principal: str, issuer: str
+) -> None:
+    """Let the network service claim the configuration of one owner database."""
+    from mycelial.services.operator import configure_retention, register_membership_publisher
+    from tools.authority_fixture import PUBLISHER_CLIENT, PUBLISHER_SUBJECT
+    from tools.network_fixture import NETWORK_SERVICE_ID
+
+    network = UUID(source.network_id)
+    with engine.begin() as connection:
+        configure_retention(connection, source)
+        principal = (
+            connection.execute(
+                text("SELECT * FROM control.principals WHERE principal_id=:id"),
+                {"id": UUID(NETWORK_SERVICE_ID)},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if principal is None:
+            connection.execute(
+                text(
+                    "INSERT INTO control.principals(principal_id,issuer,subject,client_id,kind,"
+                    "scopes,enabled,network_id) VALUES (:id,:issuer,:subject,:client,"
+                    "'network_service',ARRAY['network:membership:publish',"
+                    "'network:configuration:claim'],true,:network)"
+                ),
+                {
+                    "id": UUID(NETWORK_SERVICE_ID),
+                    "issuer": issuer,
+                    "subject": PUBLISHER_SUBJECT,
+                    "client": PUBLISHER_CLIENT,
+                    "network": network,
+                },
+            )
+        else:
+            if (
+                principal["issuer"] != issuer
+                or principal["subject"] != PUBLISHER_SUBJECT
+                or principal["client_id"] != PUBLISHER_CLIENT
+                or principal["kind"] != "network_service"
+                or not principal["enabled"]
+                or principal["network_id"] != network
+                or principal["owner_id"] is not None
+                or principal["agent_id"] is not None
+            ):
+                raise AssertionError("unexpected_fixture_network_principal")
+            if "network:configuration:claim" not in principal["scopes"]:
+                connection.execute(
+                    text(
+                        "UPDATE control.principals SET scopes=array_append(scopes,"
+                        "'network:configuration:claim') WHERE principal_id=:id"
+                    ),
+                    {"id": UUID(NETWORK_SERVICE_ID)},
+                )
+        anchor = connection.execute(
+            text(
+                "SELECT principal_id,agent_principal_id FROM control.membership_publishers "
+                "WHERE network_id=:network"
+            ),
+            {"network": network},
+        ).one_or_none()
+    if anchor is None:
+        register_membership_publisher(
+            engine, network, UUID(NETWORK_SERVICE_ID), UUID(agent_principal)
+        )
+    elif anchor.principal_id != UUID(NETWORK_SERVICE_ID) or anchor.agent_principal_id != UUID(
+        agent_principal
+    ):
+        raise AssertionError("unexpected_fixture_membership_publisher")
 
 
 def configure_work_configuration_sources(
     e: DisclosureEnvironment,
     root: ServiceSettings,
     provider: ServiceSettings,
-    operator: Engine,
+    operator: Engine | None,
     *,
     provider_principal: str | None = None,
     ca_file: str | None = None,
@@ -198,12 +304,9 @@ def configure_work_configuration_sources(
     Owner data and first-collection clocks stay in their existing databases. The
     separately keyed network service receives only its explicit configuration
     claim scope at each source; it never borrows a requesting agent's identity.
+    Without ``operator`` the provider's owner configures its own database.
     """
-    from mycelial.services.operator import (
-        configure_retention,
-        register_membership_publisher,
-        register_membership_receiver,
-    )
+    from mycelial.services.operator import configure_retention, register_membership_receiver
     from tools.authority_fixture import PUBLISHER_CLIENT, PUBLISHER_SUBJECT
     from tools.network_fixture import NETWORK_SERVICE_ID
 
@@ -213,67 +316,8 @@ def configure_work_configuration_sources(
         (root, base.operator, fixture.agent_principal_id),
         (provider, operator, provider_principal or fixture.second_principal_id),
     ):
-        with engine.begin() as connection:
-            configure_retention(connection, source)
-            principal = (
-                connection.execute(
-                    text("SELECT * FROM control.principals WHERE principal_id=:id"),
-                    {"id": UUID(NETWORK_SERVICE_ID)},
-                )
-                .mappings()
-                .one_or_none()
-            )
-            if principal is None:
-                connection.execute(
-                    text(
-                        "INSERT INTO control.principals(principal_id,issuer,subject,client_id,kind,"
-                        "scopes,enabled,network_id) VALUES (:id,:issuer,:subject,:client,"
-                        "'network_service',ARRAY['network:membership:publish',"
-                        "'network:configuration:claim'],true,:network)"
-                    ),
-                    {
-                        "id": UUID(NETWORK_SERVICE_ID),
-                        "issuer": fixture.issuer,
-                        "subject": PUBLISHER_SUBJECT,
-                        "client": PUBLISHER_CLIENT,
-                        "network": network,
-                    },
-                )
-            else:
-                if (
-                    principal["issuer"] != fixture.issuer
-                    or principal["subject"] != PUBLISHER_SUBJECT
-                    or principal["client_id"] != PUBLISHER_CLIENT
-                    or principal["kind"] != "network_service"
-                    or not principal["enabled"]
-                    or principal["network_id"] != network
-                    or principal["owner_id"] is not None
-                    or principal["agent_id"] is not None
-                ):
-                    raise AssertionError("unexpected_fixture_network_principal")
-                if "network:configuration:claim" not in principal["scopes"]:
-                    connection.execute(
-                        text(
-                            "UPDATE control.principals SET scopes=array_append(scopes,"
-                            "'network:configuration:claim') WHERE principal_id=:id"
-                        ),
-                        {"id": UUID(NETWORK_SERVICE_ID)},
-                    )
-            anchor = connection.execute(
-                text(
-                    "SELECT principal_id,agent_principal_id FROM control.membership_publishers "
-                    "WHERE network_id=:network"
-                ),
-                {"network": network},
-            ).one_or_none()
-        if anchor is None:
-            register_membership_publisher(
-                engine, network, UUID(NETWORK_SERVICE_ID), UUID(agent_principal)
-            )
-        elif anchor.principal_id != UUID(NETWORK_SERVICE_ID) or anchor.agent_principal_id != UUID(
-            agent_principal
-        ):
-            raise AssertionError("unexpected_fixture_membership_publisher")
+        if engine is not None:
+            configure_work_configuration_source(engine, source, agent_principal, fixture.issuer)
 
     suffix = uuid4().hex
     assertion = fixture.directory / f"work-network-publisher-key-{suffix}.json"

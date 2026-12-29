@@ -26,7 +26,15 @@ from mycelial.services.operator import bootstrap, provision_database
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceSettings
 from tools.human_fixture import HUMAN_CLIENT, HUMAN_SUBJECT, BrowserFlow
-from tools.identity_fixture import CLIENT_ID, SUBJECT, available_port, client_config, write_private
+from tools.identity_fixture import (
+    CLIENT_ID,
+    SUBJECT,
+    client_config,
+    fixture_host,
+    listen_address,
+    origin_port,
+    write_private,
+)
 from tools.service_fixture import ServiceFixture, start_service
 
 NETWORK_AUDIENCE = "mycelial:network:compat"
@@ -116,17 +124,18 @@ class NetworkFixture(ServiceFixture):
         provision_database(self.operator_settings(), runtime, migrator)
         migrate(migrator)
         write_private(self.directory / f"{suffix}.key", (self.directory / "tls.key").read_bytes())
-        public, control = available_port(), available_port()
+        public, control = origin_port(), origin_port()
         while control == public:
-            control = available_port()
+            control = origin_port()
         settings = ServiceSettings.model_validate(
             {
                 "version": 1,
                 "kind": "network",
                 "instance_id": NETWORK_ID,
                 "network_id": NETWORK_ID,
-                "public_origin": f"https://localhost:{public}/",
-                "control_origin": f"https://localhost:{control}/",
+                "public_origin": f"https://{fixture_host()}:{public}/",
+                "control_origin": f"https://{fixture_host()}:{control}/",
+                "listen_host": listen_address(),
                 "listen_port": public,
                 "control_port": control,
                 "tls_certificate": str(self.directory / "tls.crt"),

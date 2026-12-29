@@ -131,6 +131,13 @@ wrong sign-in.
 
 This is one host. It does not replace the two-host part.
 
+## Two hosts (prepared, not run on two computers)
+
+`test_two_hosts.py` puts the checksum owner on a second computer. The
+[two-host guide](../../docs/toolchain/two-hosts.md) gives the steps. The test passed here with
+two network namespaces and two Docker engines on **one** kernel. That run is marked
+`SIMULATED` and does not close this part.
+
 ## Operator states
 
 Each state has a real-service test in `tests/integration/`:
@@ -156,5 +163,5 @@ schema version, or without the issuer's keys, a start is refused before the serv
 | Part | Where it can run |
 | --- | --- |
 | Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
-| Two-host TLS integration | Two computers that reach each other |
+| Two-host TLS integration | The test and its [guide](../../docs/toolchain/two-hosts.md) are ready. A run on two computers is left: an ARM64 Linux machine on a Mac, and WSL 2 on Windows 10 |
 | A record of each SDK method and command line operation, as for the API | A GitHub Linux machine |
