@@ -147,7 +147,10 @@ that change stays in the deferred count.
 
 Done in part: `accounting`. Signed storage and publisher totals are floors
 (`restore_quota_projection.py`): the projection keeps the highest one and ignores each
-release. Goal, plan and capacity changes are still deferred.
+release. Signed goal states now join the allocation history
+(`restore_allocation_projection.py`), so a goal change between two allocations no longer
+stops the restore. A goal that started after the baseline gets a row with its signed
+facts only. Plan, renewal and capacity rows are still deferred.
 
 An unknown record kind makes its scope incomplete. `stateRoot` is the root of the
 complete projection, and publication replaces the old projection in one SQL

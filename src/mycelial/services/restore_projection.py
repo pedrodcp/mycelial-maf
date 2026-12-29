@@ -34,6 +34,7 @@ from mycelial.services.restore_action_projection import ACTION_CAPSULE_TYPES, Ac
 from mycelial.services.restore_allocation_projection import (
     AllocationReplay,
     allocation_subject,
+    goal_state,
 )
 from mycelial.services.restore_authority_projection import (
     AUTHORITY_CAPSULE_TYPES,
@@ -191,6 +192,7 @@ def _store_projection(
         elif (
             allocation_subject(capsule) is not None
             or quota_total(capsule) is not None
+            or goal_state(capsule) is not None
             or isinstance(
                 capsule,
                 (
@@ -285,7 +287,12 @@ def _store_projection(
         emit(family, record)
     for family, record in workers.additions():
         emit(family, record)
-    deferred += retention.deferred_count + memberships.deferred_count + authority.deferred_count
+    deferred += (
+        retention.deferred_count
+        + memberships.deferred_count
+        + authority.deferred_count
+        + allocations.deferred_count
+    )
     if fences and coordinators != 1:
         raise ServiceFault("restore_projection_conflict", 409)
     checkpoint = snapshot.journal.checkpoint
