@@ -121,6 +121,7 @@ def _propose(args: argparse.Namespace) -> dict[str, Any]:
         "abortedIntents": len(settlement.aborted),
         "unresolvedIntents": len(settlement.carried),
         "closedGaps": 0 if gaps is None else gaps.count,
+        "coveredScopes": list(settlement.covered),
     }
 
 

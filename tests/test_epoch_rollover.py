@@ -19,7 +19,7 @@ import rfc8785
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
-from mycelial.services import restore_journal, restore_replay
+from mycelial.services import recovery_journal_custodian, restore_journal, restore_replay
 from mycelial.services.recovery_baseline import STATE_DOMAIN, read_fenced_baseline
 from mycelial.services.recovery_epoch_operator import (
     Settlement,
@@ -34,21 +34,25 @@ from mycelial.services.recovery_journal import (
     BaselineHeader,
     BaselineManifest,
     ClientProfile,
+    CoverageLostRpcRequest,
+    CoverageState,
     CustodianSettings,
     EntityRef,
     EpochOpenData,
     EpochSealData,
     FenceCapsule,
     IntentRequest,
+    JournalCheckpoint,
     OperatorRegistry,
     RecordPage,
     RpcRequest,
     TransactionState,
     canonical,
     child_change_transaction_id,
+    covered_by,
     verify_append_receipt,
 )
-from mycelial.services.recovery_journal_custodian import JournalCustodian
+from mycelial.services.recovery_journal_custodian import COVERAGE_LOST_BYTES, JournalCustodian
 from mycelial.services.restore_records import SUPPORTED_CATALOGS, SUPPORTED_FAMILIES
 from mycelial.services.settings import ServiceFault
 
@@ -647,3 +651,124 @@ def test_the_operator_steps_name_one_exact_epoch(custody: _Custody) -> None:
     for wrong, revision in ((after, 9), (before, before.registryRevision)):
         with pytest.raises(ServiceFault, match="epoch_profile_mismatch"):
             linked_profile(wrong, baseline, revision)
+
+
+def _covering(custody: _Custody, *scopes: str) -> str:
+    custody.propose_next_epoch()
+    root = str(custody.registration["baseline"]["manifest"]["stateRoot"])
+    custody.registration["coverage"] = {"scopes": list(scopes), "stateRoot": root}
+    custody.save()
+    return root
+
+
+def _lose(custody: _Custody, *scopes: str, role: str = "producer") -> CoverageState:
+    registry = custody.custodian._registry()
+    registration = registry.authorities[0]
+    source = next(value for value in registration.sources if value.role == role)
+    request = CoverageLostRpcRequest(
+        authorityRef=registration.authorityRef,
+        streamId=custody.stream,
+        epoch=registration.activeEpoch,
+        registryRevision=registry.registryRevision,
+        serviceId=source.serviceId,
+        keyId=source.keyId,
+        operation="coverage_lost",
+        lostScopes=cast(Any, list(scopes)),
+    )
+    ledger = custody.custodian._ledgers[custody.stream]
+    result = custody.custodian._execute(request, source, ledger)
+    assert isinstance(result, CoverageState)
+    return result
+
+
+def test_coverage_lasts_until_the_source_reports_a_gap(custody: _Custody) -> None:
+    read = partial(custody.call, "checkpoint", role="reader")
+    _pending_and_committed(custody)
+    # Without a linked baseline there is no claim, and a report changes nothing.
+    before = len(custody.records())
+    assert _lose(custody, "fencing").coverageScopes == []
+    assert len(custody.records()) == before
+
+    root = _covering(custody, "accounting", "action", "fencing")
+    opened = read(challenge="a" * 64)
+    assert opened.coverageScopes == ["accounting", "action", "fencing"]
+    assert opened.stateRoot == root and opened.unresolvedCount == 1
+    with pytest.raises(ServiceFault, match="journal_forbidden"):
+        _lose(custody, "action", role="reader")
+
+    # The report names only what it ends. A repeat writes no second record.
+    for _ in range(2):
+        assert _lose(custody, "action", "child").coverageScopes == ["accounting", "fencing"]
+        lost = custody.records()[-1]
+        assert (lost.phase, lost.data.scopes, lost.epoch) == ("coverage_lost", ["action"], 2)
+    assert len(canonical(custody.custodian._ledgers[custody.stream].entries[-1])) < (
+        COVERAGE_LOST_BYTES
+    )
+    custody.restart()
+    custody.reserve(custody.fence(7)[0])
+    partly = read(challenge="b" * 64)
+    assert (partly.coverageScopes, partly.stateRoot) == (["accounting", "fencing"], root)
+    assert _lose(custody, "accounting", "fencing").coverageScopes == []
+    # A custodian that stops before its next checkpoint still knows the old one was right.
+    custody.restart()
+    empty = read(challenge="c" * 64)
+    assert (empty.coverageScopes, empty.stateRoot) == ([], None)
+
+    # Only the next baseline can start a new claim.
+    second = _covering(custody, "action")
+    renewed = read(challenge="d" * 64)
+    assert (renewed.epoch, renewed.coverageScopes, renewed.stateRoot) == (3, ["action"], second)
+
+
+def test_the_readers_compute_the_same_coverage(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    root = _covering(custody, "action", "fencing")
+    custody.call("checkpoint", role="reader", challenge="a" * 64)
+    records = custody.records()
+    assert covered_by(records) == (["action", "fencing"], root)
+    _lose(custody, "fencing")
+    assert covered_by(custody.records()) == (["action"], root)
+    # A shorter history cannot show a loss, so the signed head decides.
+    assert covered_by(records) == (["action", "fencing"], root)
+
+
+def test_coverage_needs_the_state_root_of_its_own_baseline(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    root = _covering(custody, "fencing")
+    valid = json.loads(json.dumps(custody.registry))
+    changes: tuple[dict[str, Any], ...] = (
+        {"coverage": {"scopes": ["fencing"], "stateRoot": "f" * 64}},
+        {"coverage": {"scopes": [], "stateRoot": root}},
+        {"coverage": {"scopes": ["fencing", "action"], "stateRoot": root}},
+        {"baseline": None},
+    )
+    for change in changes:
+        wrong = json.loads(json.dumps(valid))
+        wrong["authorities"][0].update(change)
+        with pytest.raises(ValidationError):
+            OperatorRegistry.model_validate(wrong)
+    checkpoint = custody.call("checkpoint", role="reader", challenge="a" * 64)
+    partial_claims: tuple[dict[str, Any], ...] = (
+        {"coverageScopes": []},
+        {"stateRoot": None},
+        {"baselineHash": None},
+    )
+    for update in partial_claims:
+        with pytest.raises(ValidationError):
+            JournalCheckpoint.model_validate(checkpoint.model_dump() | update)
+
+
+def test_a_full_journal_still_accepts_the_end_of_coverage(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    _covering(custody, "action", "child", "fencing")
+    custody.call("checkpoint", role="reader", challenge="a" * 64)
+    ledger = custody.custodian._ledgers[custody.stream]
+    present = len(ledger.entries)
+    # One open intent and three covered scopes keep their places.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(recovery_journal_custodian, "MAX_RECORDS", present + 4)
+        with pytest.raises(ServiceFault, match="journal_capacity_exceeded"):
+            custody.reserve(custody.fence(8)[0])
+        for scope in ("action", "child", "fencing"):
+            _lose(custody, scope)
+        assert len(ledger.entries) == present + 3

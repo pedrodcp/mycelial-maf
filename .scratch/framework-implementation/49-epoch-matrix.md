@@ -159,6 +159,12 @@ A checkpoint may list a scope only when all these conditions agree:
 A gap that occurs just before source loss cannot be reported. So coverage always
 means "covered up to this head", and restore still checks live state (section 8).
 
+Built rules (`recovery_coverage.py`): one gap store can hold a record of several scopes,
+so a child gap ends `accounting`, `action`, `child` and `session`, a session gap ends
+`accounting`, `child` and `session`, and a delivery gap ends `accounting` and `delivery`.
+`deletion` stays uncovered. The runtime role cannot read the gap of a retention floor
+operation, and that needs a schema change.
+
 ## 7. Replay
 
 Replay starts at the baseline and applies each later terminal. Each family uses

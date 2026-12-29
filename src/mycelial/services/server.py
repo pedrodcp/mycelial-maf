@@ -60,6 +60,7 @@ from mycelial.services.received_transfer import ReceivedTransfers
 from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_authority import AuthorityCapture
 from mycelial.services.recovery_child_changes import ChildCapture
+from mycelial.services.recovery_coverage import COVERAGE_POLL_SECONDS, CoverageReporter
 from mycelial.services.recovery_delivery_changes import DeliveryCapture
 from mycelial.services.recovery_relay_reclaim import RECLAIM_POLL_SECONDS, RelayReclaimer
 from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
@@ -248,6 +249,7 @@ async def _serve(
     session_capture: SessionCapture | None = None,
     delivery_capture: DeliveryCapture | None = None,
     relays: RelayReclaimer | None = None,
+    coverage: CoverageReporter | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -443,6 +445,18 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(reclaim_relays()))
+        if coverage is not None:
+
+            async def report_coverage() -> None:
+                # Custody can be away. The gap stays local until a later report succeeds.
+                while not stopped.is_set():
+                    await attempt(coverage.report_due)
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=COVERAGE_POLL_SECONDS)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(report_coverage()))
         if workers is not None:
 
             async def execute_work() -> None:
@@ -726,6 +740,7 @@ def serve(settings: ServiceSettings) -> None:
                 or settings.recovery_authority_journal_profile
                 or settings.recovery_journal_profile
                 else None,
+                CoverageReporter(store) if settings.kind == "agent" else None,
             )
         )
     finally:

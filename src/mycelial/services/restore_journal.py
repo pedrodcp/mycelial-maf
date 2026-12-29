@@ -45,11 +45,11 @@ from mycelial.services.recovery_journal import (
     ChildChangeIntent,
     ClientProfile,
     CollectionPlanIntent,
+    CustodyData,
     DeletionRemovalCapsule,
     DeliveryChangeCapsule,
     DeliveryChangeIntent,
     DerivedCollectionPlanIntent,
-    EpochOpenData,
     EpochSealData,
     FileCollectionCompletionCapsule,
     FileCollectionPlanIntent,
@@ -102,6 +102,7 @@ from mycelial.services.recovery_journal import (
     checkpoint_creation_id,
     collection_capsule,
     collection_transaction_id,
+    covered_by,
     derived_collection_capsule,
     derived_collection_transaction_id,
     digest,
@@ -757,7 +758,7 @@ def _read(
                 ):
                     raise ServiceFault("restore_journal_unavailable")
                 validate_epoch_step(record, records[-1].record if records else None)
-                if isinstance(record.data, (EpochOpenData, EpochSealData)):
+                if isinstance(record.data, CustodyData):
                     # The step above joins each opening to the exact seal before it.
                     sealed = records[-1].record if records else None
                     if sealed is not None and isinstance(sealed.data, EpochSealData):
@@ -1107,6 +1108,9 @@ def _read(
                 terminal is None or terminal.record.sequence >= cut
             ):
                 cut = intent.record.sequence
+        covered, state_root = covered_by(signed.record for signed in records)
+        if (checkpoint.coverageScopes, checkpoint.stateRoot) != (covered, state_root):
+            raise ServiceFault("restore_journal_unavailable")
         if checkpoint.unresolvedCount != unresolved or checkpoint.completeThrough != cut - 1:
             raise ServiceFault("restore_journal_unavailable")
         guard()
