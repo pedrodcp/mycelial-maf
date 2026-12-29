@@ -15,6 +15,10 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from mycelial.services.recovery_allocation_limit_types import AllocationLimitsState
+from mycelial.services.recovery_goal_accounting_types import (
+    GoalAccountingState,
+    PlanAccountingState,
+)
 from mycelial.services.recovery_journal import (
     AccountingChangeCapsule,
     AllocationClaimClosedCapsule,
@@ -53,6 +57,70 @@ def allocation_subject(data: object) -> tuple[str, str] | None:
     if isinstance(data, AccountingChangeCapsule) and isinstance(data.after, AllocationLimitsState):
         return data.after.goalId, data.after.allocationId
     return None
+
+
+def goal_state(data: object) -> GoalAccountingState | None:
+    """Return the complete goal budget and gate that a signed change left behind."""
+    if isinstance(data, AccountingChangeCapsule):
+        if isinstance(data.after, GoalAccountingState):
+            return data.after
+        if isinstance(data.after, PlanAccountingState):
+            return data.after.goal
+    return None
+
+
+def _new_goal(state: GoalAccountingState, agent: str, owner: str) -> dict[str, Any]:
+    """Keep only signed facts; the goal type, input, priority and checks stay absent."""
+    record = {
+        "goalRef": {"agentId": agent, "goalId": state.goalId},
+        "ownerId": owner,
+        "kind": state.goalKind,
+        "revision": 0,
+        "updatedAt": state.updatedAt,
+        "lifecycle": state.lifecycle,
+        "satisfaction": {"state": "unknown"},
+        "workBudget": state.budget.model_dump(),
+    }
+    if state.deadline is not None:
+        record["deadline"] = state.deadline
+    return {
+        "goal_id": state.goalId,
+        "input_id": None,
+        "scope_closed_at": None,
+        "record": record,
+        "inherited_limits": state.inheritedLimits.model_dump(),
+    }
+
+
+def _advance_goal(goal: dict[str, Any], state: GoalAccountingState) -> None:
+    """Apply one signed goal state; an older one only confirms what is already spent."""
+    record = goal["record"]
+    budget = record["workBudget"]
+    if record["kind"] != state.goalKind:
+        raise _conflict()
+    if state.goalRevision <= record["revision"]:
+        if (
+            state.budget.requestsUsed > budget["requestsUsed"]
+            or state.budget.revisionsUsed > budget["revisionsUsed"]
+            or (state.goalRevision == record["revision"] and state.lifecycle != record["lifecycle"])
+        ):
+            raise _conflict()
+        return
+    if (
+        state.budget.requestsUsed < budget["requestsUsed"]
+        or state.budget.revisionsUsed < budget["revisionsUsed"]
+    ):
+        raise _conflict()
+    if record["satisfaction"]["state"] != state.satisfactionState:
+        # The evidence of the earlier result does not belong to the new one.
+        record["satisfaction"] = {"state": state.satisfactionState}
+    record.update(
+        revision=state.goalRevision,
+        updatedAt=state.updatedAt,
+        lifecycle=state.lifecycle,
+        workBudget=state.budget.model_dump(),
+    )
+    goal["scope_closed_at"] = state.scopeClosedAt
 
 
 def _initial(issue: RecoverableAllocationIssuedCapsule) -> dict[str, Any]:
@@ -196,6 +264,8 @@ class AllocationReplay:
         self._goals: dict[str, dict[str, Any]] = {}
         self._allocations: dict[str, dict[str, Any]] = {}
         self._new: set[str] = set()
+        self._new_goals: set[str] = set()
+        self.deferred_count = 0
         deadline = time.monotonic() + 300
 
         def guard() -> None:
@@ -203,15 +273,36 @@ class AllocationReplay:
                 raise ServiceFault("restore_projection_limit")
 
         affected: set[str] = set()
-        suffix_issues: dict[str, list[AllocationIssuedCapsule]] = {}
+        # One entry for each change of a goal: revision, usage and the signed fact.
+        changes: dict[
+            str, list[tuple[int, int, AllocationIssuedCapsule | GoalAccountingState]]
+        ] = {}
+        submitted: dict[str, GoalAccountingState] = {}
         for signed in snapshot.suffix:
             guard()
             data = signed.record.data
-            subject = allocation_subject(data)
-            if signed.record.phase == "commit" and subject is not None:
+            if signed.record.phase != "commit":
+                continue
+            subject, state = allocation_subject(data), goal_state(data)
+            if state is not None and isinstance(data, AccountingChangeCapsule):
+                affected.add(state.goalId)
+                changes.setdefault(state.goalId, []).append(
+                    (state.goalRevision, state.budget.requestsUsed, state)
+                )
+                if data.plan.before is None:
+                    submitted[state.goalId] = state
+                if data.plan.operation == "goal_renewal" or not isinstance(
+                    data.after, GoalAccountingState
+                ):
+                    # The goal advances. Its plan or renewal row has private or
+                    # missing facts, so that part of the change stays deferred.
+                    self.deferred_count += 1
+            elif subject is not None:
                 affected.add(subject[0])
                 if isinstance(data, AllocationIssuedCapsule):
-                    suffix_issues.setdefault(data.goalId, []).append(data)
+                    changes.setdefault(data.goalId, []).append(
+                        (data.afterGoalRevision, data.afterRequestsUsed, data)
+                    )
         if not affected:
             return
         authority = snapshot.journal.checkpoint.authorityRef
@@ -255,9 +346,19 @@ class AllocationReplay:
         for goal_id in sorted(affected):
             guard()
             try:
-                if goal_id not in goals:
+                history = changes.get(goal_id, [])
+                if goal_id in goals:
+                    goal = copy.deepcopy(goals[goal_id])
+                elif goal_id in submitted and isinstance(instance.get("owner_id"), str):
+                    goal = _new_goal(submitted[goal_id], authority.id, instance["owner_id"])
+                    self._new_goals.add(goal_id)
+                elif goal_id not in by_goal and not any(
+                    isinstance(fact, AllocationIssuedCapsule) for _, _, fact in history
+                ):
+                    self.deferred_count += len(history)
+                    continue
+                else:
                     raise _Deferred()
-                goal = copy.deepcopy(goals[goal_id])
                 record = goal.get("record")
                 if (
                     not isinstance(record, dict)
@@ -276,10 +377,11 @@ class AllocationReplay:
                 } or goal["record"]["ownerId"] != instance.get("owner_id"):
                     raise _conflict()
                 spent: set[int] = set()
-                for issue in sorted(
-                    suffix_issues.get(goal_id, []), key=lambda cap: cap.afterRequestsUsed
-                ):
+                for _, _, issue in sorted(history, key=lambda change: change[:2]):
                     guard()
+                    if isinstance(issue, GoalAccountingState):
+                        _advance_goal(goal, issue)
+                        continue
                     if issue.afterRequestsUsed in spent:
                         raise _conflict()
                     spent.add(issue.afterRequestsUsed)
@@ -349,5 +451,7 @@ class AllocationReplay:
 
     def additions(self) -> Iterator[tuple[str, dict[str, Any]]]:
         """Yield confirmed post-baseline creations, never proposed or uncertain records."""
+        for goal in sorted(self._new_goals):
+            yield "goals", self._goals[goal]
         for allocation in sorted(self._new):
             yield "request_allocations", self._allocations[allocation]
