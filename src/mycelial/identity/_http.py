@@ -21,7 +21,7 @@ import httpx2
 from mycelial.identity._wire import load_object
 from mycelial.identity.models import IdentityUnavailable
 
-# Streamed artifact uploads (ticket 58): one artifact object within one transfer.
+# Streamed artifacts (tickets 34 and 58): one artifact object within one transfer.
 UPLOAD_BYTES = 67108864
 UPLOAD_SECONDS = 120
 
@@ -117,19 +117,22 @@ class IdentityHttp:
         *,
         headers: dict[str, str],
         deadline_seconds: float = UPLOAD_SECONDS,
+        stall_seconds: float = 30,
     ) -> IdentityResponse:
         """Stream one bounded ``PUT`` body pulled chunk by chunk from ``next_chunk``.
 
         Each chunk is produced on demand, so a sender-side guard runs before every
         byte leaves. The body must be exactly ``length`` bytes. The same TLS, address
         and no-redirect rules apply as ``request``, with one total deadline (at most
-        120 seconds) instead of the short JSON deadline. An uncertain upload is never
+        120 seconds) instead of the short JSON deadline. ``stall_seconds`` is the longest
+        time that the receiver may take no byte and give no answer. An uncertain upload is never
         retried here.
         """
         if (
             type(length) is not int
             or not 0 <= length <= UPLOAD_BYTES
             or not 0 < deadline_seconds <= UPLOAD_SECONDS
+            or not 0 < stall_seconds <= UPLOAD_SECONDS
         ):
             raise ValueError("invalid_transport_upload")
         deadline = time.monotonic() + deadline_seconds
@@ -140,7 +143,9 @@ class IdentityHttp:
                 if self._closed:
                     raise IdentityUnavailable("identity_transport_closed")
                 result = self._workers.submit(
-                    lambda: asyncio.run(self._upload(uri, next_chunk, length, headers, deadline))
+                    lambda: asyncio.run(
+                        self._upload(uri, next_chunk, length, headers, deadline, stall_seconds)
+                    )
                 )
             return result.result()
         except CancelledError:
@@ -155,6 +160,7 @@ class IdentityHttp:
         length: int,
         headers: dict[str, str],
         deadline: float,
+        stall: float,
     ) -> IdentityResponse:
         sent, requested = 0, False
 
@@ -187,7 +193,7 @@ class IdentityHttp:
                     transport=self._transport,
                     trust_env=False,
                     follow_redirects=False,
-                    timeout=httpx2.Timeout(10, pool=1, read=30, write=30),
+                    timeout=httpx2.Timeout(10, pool=1, read=stall, write=stall),
                     limits=httpx2.Limits(max_connections=1, max_keepalive_connections=0),
                 ) as client:
                     for address in addresses:
@@ -211,6 +217,100 @@ class IdentityHttp:
                             # safe only while the source was never asked for a byte.
                             if requested:
                                 raise
+                    raise IdentityUnavailable("identity_endpoint_unavailable")
+        except TimeoutError, OSError, httpx2.HTTPError, ValueError, UnicodeError, RecursionError:
+            raise IdentityUnavailable("identity_endpoint_unavailable") from None
+
+    def download(
+        self,
+        uri: str,
+        write: Callable[[bytes], object],
+        length: int,
+        *,
+        headers: dict[str, str],
+        deadline_seconds: float = UPLOAD_SECONDS,
+    ) -> IdentityResponse:
+        """Stream one ``GET`` body of exactly ``length`` bytes to a local ``write``.
+
+        The bytes stay untrusted until the caller checks their digest. A body that is
+        shorter or longer than ``length`` fails. An error answer is a normal short JSON
+        response and writes nothing.
+        """
+        if (
+            type(length) is not int
+            or not 0 <= length <= UPLOAD_BYTES
+            or not 0 < deadline_seconds <= UPLOAD_SECONDS
+        ):
+            raise ValueError("invalid_transport_download")
+        deadline = time.monotonic() + deadline_seconds
+        if not self._slots.acquire(timeout=min(1, deadline_seconds)):
+            raise IdentityUnavailable("identity_connection_capacity")
+        try:
+            with self._state_lock:
+                if self._closed:
+                    raise IdentityUnavailable("identity_transport_closed")
+                result = self._workers.submit(
+                    lambda: asyncio.run(self._download(uri, write, length, headers, deadline))
+                )
+            return result.result()
+        except CancelledError:
+            raise IdentityUnavailable("identity_transport_closed") from None
+        finally:
+            self._slots.release()
+
+    async def _download(
+        self,
+        uri: str,
+        write: Callable[[bytes], object],
+        length: int,
+        headers: dict[str, str],
+        deadline: float,
+    ) -> IdentityResponse:
+        try:
+            async with asyncio.timeout(max(0, deadline - time.monotonic())):
+                original = httpx2.URL(uri)
+                addresses = (
+                    [original.host]
+                    if self._transport is not None
+                    else await _resolve_addresses(original.host, original.port or 443)
+                )
+                async with httpx2.AsyncClient(
+                    verify=self._tls,
+                    transport=self._transport,
+                    trust_env=False,
+                    follow_redirects=False,
+                    timeout=httpx2.Timeout(10, pool=1, read=30),
+                    limits=httpx2.Limits(max_connections=1, max_keepalive_connections=0),
+                ) as client:
+                    for address in addresses:
+                        try:
+                            async with client.stream(
+                                "GET",
+                                original.copy_with(host=address),
+                                headers={
+                                    "Accept-Encoding": "identity",
+                                    **headers,
+                                    "Host": original.netloc.decode("ascii"),
+                                },
+                                extensions={"sni_hostname": original.host},
+                            ) as response:
+                                if response.status_code != 200:
+                                    return await _read_response(response)
+                                if response.headers.get("content-encoding", "identity") != (
+                                    "identity"
+                                ):
+                                    raise ValueError("download_encoding_invalid")
+                                received = 0
+                                async for chunk in response.aiter_bytes():
+                                    received += len(chunk)
+                                    if received > length:
+                                        raise ValueError("download_exceeds_length")
+                                    write(chunk)
+                                if received != length:
+                                    raise ValueError("download_shorter_than_length")
+                                return IdentityResponse(200, response.headers, {})
+                        except httpx2.ConnectError, httpx2.ConnectTimeout:
+                            continue
                     raise IdentityUnavailable("identity_endpoint_unavailable")
         except TimeoutError, OSError, httpx2.HTTPError, ValueError, UnicodeError, RecursionError:
             raise IdentityUnavailable("identity_endpoint_unavailable") from None

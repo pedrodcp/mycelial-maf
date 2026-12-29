@@ -19,6 +19,7 @@ from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
 from mycelial.services import (
     approval_cli,
+    artifact_cli,
     backup_cli,
     goal_cli,
     knowledge_cli,
@@ -31,6 +32,7 @@ from mycelial.services import (
     worker_cli,
 )
 from mycelial.services.approval_client import ApprovalClient
+from mycelial.services.artifact_client import ArtifactClient
 from mycelial.services.client import DiagnosticsClient
 from mycelial.services.database import migrate
 from mycelial.services.delivery_client import DeliveryClient
@@ -118,6 +120,7 @@ def main() -> int:
     validation_cli.register(commands)
     retention_cli.register(commands)
     worker_cli.register(commands)
+    artifact_cli.register(commands)
     backup_cli.register(commands)
     upgrade_cli.register(commands)
     args = parser.parse_args()
@@ -215,6 +218,17 @@ def main() -> int:
                 print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
             finally:
                 policy_client.close()
+        elif args.command == "artifact":
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            artifact_client = ArtifactClient(args.url, args.agent_id, login, tls=tls)
+            policy_client = PolicyClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                value = artifact_cli.execute_remote(args, artifact_client, policy_client)
+                print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
+            finally:
+                policy_client.close()
+                artifact_client.close()
         elif args.command == "performance":
             if isinstance(credentials, EphemeralCredentials):
                 browser_login(login)

@@ -14,6 +14,8 @@ import pytest
 import uvicorn
 from uvicorn.server import ServerState
 
+from mycelial.services import server
+from mycelial.services.http import TRANSFER_EXTENSION
 from mycelial.services.server import TLSListener
 from tools.identity_fixture import available_port, create_tls_files
 
@@ -21,6 +23,10 @@ REQUEST = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
 
 
 async def _application(scope: Any, receive: Any, send: Any) -> None:
+    if scope["path"] != "/":
+        if scope["path"] == "/transfer":
+            scope["extensions"][TRANSFER_EXTENSION]()
+        await asyncio.sleep(0.4)
     await send(
         {"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2")]}
     )
@@ -130,5 +136,24 @@ def test_one_silent_address_cannot_lock_out_another(tmp_path: Path) -> None:
                 except ConnectionError:
                     pass
                 writer.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("path", "answered"), [("/slow", False), ("/transfer", True)])
+def test_only_an_admitted_transfer_outlives_the_request_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, answered: bool
+) -> None:
+    monkeypatch.setattr(server, "REQUEST_SECONDS", 0.2)
+
+    async def run() -> None:
+        async with _listener(tmp_path, 4) as (_, port, trust), asyncio.timeout(3):
+            reader, writer = await asyncio.open_connection(
+                "127.0.0.1", port, ssl=trust, server_hostname="localhost"
+            )
+            writer.write(f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
+            await writer.drain()
+            assert bool(await reader.read(64)) is answered
+            writer.close()
 
     asyncio.run(run())

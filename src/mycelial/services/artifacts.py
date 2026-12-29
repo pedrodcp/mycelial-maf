@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -762,3 +763,24 @@ class ArtifactReader:
     def __exit__(self, *_: object) -> None:
         """Close without treating partial handoff as delivery."""
         self.close()
+
+
+class FileDownload:
+    """Give one bounded reader to an HTTP response; never close it during a read."""
+
+    def __init__(self, reader: ArtifactReader) -> None:
+        """Hold the first checked chunk, so a refusal is still an error answer."""
+        self._reader = reader
+        self._lock = threading.Lock()
+        self.size = int(reader.row["size_bytes"])
+        self.first = reader.read()
+
+    def read(self) -> bytes:
+        """Return the next chunk after new authority and expiry checks."""
+        with self._lock:
+            return self._reader.read()
+
+    def close(self) -> None:
+        """Free the stream place after a read that still runs has ended."""
+        with self._lock:
+            self._reader.close()

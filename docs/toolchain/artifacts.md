@@ -3,10 +3,9 @@
 Ticket [26](../../.scratch/framework-implementation/issues/26-bounded-artifact-streaming.md)
 implements an installed storage/transfer compatibility seam. An application must
 explicitly install `ArtifactStore` for one private agent volume and database.
-The original ticket 26 slice has no artifact HTTP routes. The task-bound peer
-input and bounded result routes added by tickets 58–59 are described below;
-there are no public artifact URLs, remote URL fetching or native-login artifact
-transport. The installed `artifact_cli.execute`
+The task-bound peer input and bounded result routes added by tickets 58–59, and the
+owner file routes added by ticket 34, are described below; there are no public
+artifact URLs and no remote URL fetching. The installed `artifact_cli.execute`
 adapter exercises explicit owner `put/get` file operations without exporting or
 forwarding agent credentials. Production adapters and integrated deployments
 remain qualification work.
@@ -51,6 +50,39 @@ loading bytes. Inline consumers still use `OriginStore.load`, which refuses
 file-backed objects rather than substituting empty input. Manifests and origin
 provenance remain in excluded payload tables; control tables retain only safe
 identity, digest, quota and lifecycle markers.
+
+## Owner files over HTTPS
+
+An owner can send and get an original file through the control listener. Set
+`artifact_volume` on the agent service; without it the routes answer 503. The sign-in
+needs `owner:artifact:manage`, and `put` also needs `owner:records:read` to find the
+active policy.
+
+```text
+mycelial artifact put --profile <owner-profile> --url <control-origin> --agent-id <id> \
+  --artifact-id <new-uuid4> --goal-id <id> --file <file> --classification internal \
+  --delete-by 2030-01-31T12:00:00+00:00
+mycelial artifact get --profile <owner-profile> --url <control-origin> --agent-id <id> \
+  --artifact-id <id> --file <new-private-file>
+```
+
+The SDK has the same steps in `ArtifactClient`: `declare`, `upload`, `read` and `download`.
+
+- **Declaration.** It describes one original file of this owner under the active policy.
+  Another owner, a derived source or another policy is refused. The service holds it in
+  memory for at most 120 seconds; it reserves no storage. The service sets the collection
+  time and can make the deletion time earlier, never later.
+- **Upload.** `ArtifactStore.put` does the same checks as for a local file. Send the same
+  file with the same identifier again after an uncertain result. Other bytes for that
+  identifier are a conflict.
+- **Download.** Each chunk has new authority and expiry checks. If a check fails after the
+  first chunk, the connection ends before the announced length, so the SDK and the command
+  refuse the file. The content type is always `application/octet-stream`; the media type in
+  the manifest is only a label. `get` writes a new private file and never replaces a file.
+- **Limits.** The bounds in the table below apply. Peer and owner transfers share the two
+  stream places. File work uses the ordinary workers, so it does not hold owner control.
+- **Not included.** A file that is sent this way has no control-retention consent, so it
+  cannot be disclosed to another agent. Received task inputs are not readable here.
 
 ## Disclosure
 
