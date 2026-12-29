@@ -31,6 +31,7 @@ class ReferenceClaims:
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._futures: list[Future[None]] = []
         self._enabled = False
+        self._durations: list[float] = []
 
     def add(self, artifact: UUID) -> None:
         """Require an initial live observation before admitting this result to any guard."""
@@ -49,7 +50,7 @@ class ReferenceClaims:
             artifacts = tuple(self._permissions)
             self._permissions = dict.fromkeys(artifacts)
         # One observer takes the results in turn. Two at once compete for the same
-        # processors, so each is slower and the older one can pass five seconds.
+        # processors: a check then took 2.8 seconds in the middle, not 1.6.
         self._futures.append(self._pool.submit(self._refresh, artifacts))
         self.wait_ready()
 
@@ -61,9 +62,7 @@ class ReferenceClaims:
                 now = time.monotonic()
                 if self._enabled and all(
                     permission is not None
-                    # The product refuses an observation of five seconds. On a slow
-                    # machine two observations in turn take more than three seconds.
-                    and now - permission.checked_at < 4
+                    and now - permission.checked_at < 3
                     and datetime.now(UTC) < permission.ends_at
                     for permission in self._permissions.values()
                 ):
@@ -82,11 +81,13 @@ class ReferenceClaims:
         while not self._stop.is_set():
             started = time.monotonic()
             for artifact in artifacts:
+                asked = time.monotonic()
                 try:
                     permission: ResultPermission | None = self.receiver.permission(artifact)
                 except ServiceFault as error:
                     print(f"reference: original refresh refused ({error.code})", flush=True)
                     permission = None
+                self._durations.append(time.monotonic() - asked)
                 with self._changed:
                     self._permissions[artifact] = permission
                     self._changed.notify_all()
@@ -122,5 +123,12 @@ class ReferenceClaims:
         """Stop refresh workers before their peer clients and database pools close."""
         self._stop.set()
         self._pool.shutdown(wait=True)
+        if self._durations:
+            taken = sorted(self._durations)
+            print(
+                f"reference: {len(taken)} observations, median={taken[len(taken) // 2]:.2f}s, "
+                f"longest={taken[-1]:.2f}s",
+                flush=True,
+            )
         for future in self._futures:
             future.result()

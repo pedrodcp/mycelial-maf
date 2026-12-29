@@ -6,5 +6,8 @@ COPY wheels/ /wheels/
 COPY requirements.txt /requirements.txt
 RUN python -m pip install --no-index --find-links=/wheels --require-hashes --no-cache-dir -r /requirements.txt \
     && rm -rf /wheels /requirements.txt
+# The base image has no compiled standard library, and the service has a read-only
+# filesystem. Without this step each short-lived helper process compiles it again.
+RUN python -m compileall -q -j 0 -x "site-packages|/test/" /usr/local/lib/python3.14
 USER 10001:10001
 ENTRYPOINT ["python", "-I", "-m", "mycelial"]

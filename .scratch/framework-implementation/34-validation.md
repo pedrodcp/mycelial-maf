@@ -75,8 +75,12 @@ one-time failures:
 
 - `test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task`: the request
   expired after its 15 seconds, before the slow machine decided. The test now gives 60 seconds.
-- `test_reference_collaboration.py`: two observations in turn took more than the three seconds
-  that the test accepted. The test now accepts four; the product's limit of five is unchanged.
+- `test_reference_collaboration.py`: the online checks of the two results took too long for the
+  product's limit of five seconds. It then failed three times locally too. Cause: the service
+  image had no compiled standard library, so each short helper process compiled it again. Each
+  network request starts one such process to find an address: 113 ms, now 24 ms. The image now
+  contains the compiled library. An online check took 1.6 seconds in the middle, now 1.1, and
+  the test passes. The test also repeats each check that a late observation left unverified.
 - `test_dispatch_releases_staging_after_owner_cancel_or_input_deadline`, expiry case: the
   service correctly kept the job as uncertain after an internal fault. The log does not show
   which fault. It passed locally under processor load, and a lost coordinator lease gives
