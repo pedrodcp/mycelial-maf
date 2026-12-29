@@ -193,6 +193,13 @@ provider:  declaration matched to the sender's stored offer (same task context a
   claims before bytes and again immediately before commit, quota, length and
   SHA-256. The final local commit refuses an authority observation older than
   five seconds; online claims run outside the storage transaction.
+- **Read back.** The sender can read the stored file's manifest (`GET .../artifacts/{id}`)
+  and get the bytes (`GET .../artifacts/{id}/content`), with the provider's identifier from
+  the manifest. This works only for the agent that sent the file and only while its task is
+  open. Everybody else gets the answer for an unknown file. The bytes are refused (403) if
+  another agent is also an original authority of the file: that agent did not approve a
+  new recipient. Each chunk has these checks again. One peer download runs at a time.
+  Received results are not readable here.
 - **Outcomes.** A retry after commit returns the same manifest without reading bytes.
   Changed, short or oversized bodies commit nothing. Errors reach the peer as the API's
   allowlisted categories with a meaningful HTTP status; internal reason codes, content,

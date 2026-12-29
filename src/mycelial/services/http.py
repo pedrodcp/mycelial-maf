@@ -1184,6 +1184,38 @@ def create_app(
                 status_code=201,
             )
 
+        @app.get("/v1/agents/{agent_id}/artifacts/{artifact_id}")
+        async def read_sent_artifact(
+            request: Request, agent_id: str, artifact_id: str
+        ) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:artifact:transfer")
+            if received_transfers is None:
+                raise ServiceFault("artifact_transfer_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    received_transfers.sent_manifest,
+                    identity,
+                    approval_identifier(artifact_id),
+                    control=False,
+                )
+            )
+
+        @app.get("/v1/agents/{agent_id}/artifacts/{artifact_id}/content")
+        async def download_sent_artifact(
+            request: Request, agent_id: str, artifact_id: str
+        ) -> Response:
+            identity = await peer_identity(request, agent_id, "peer:artifact:transfer")
+            if received_transfers is None:
+                raise ServiceFault("artifact_transfer_unavailable")
+            return FileResponse(
+                await shared.run(
+                    received_transfers.sent_content,
+                    identity,
+                    approval_identifier(artifact_id),
+                    control=False,
+                )
+            )
+
         @app.put("/v1/agents/{agent_id}/artifacts/{artifact_id}/content")
         async def upload_artifact(
             request: Request, agent_id: str, artifact_id: UUID

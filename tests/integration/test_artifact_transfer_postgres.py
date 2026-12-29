@@ -70,11 +70,18 @@ def private_directory(path: Path) -> Path:
     return path
 
 
-def install_provider(e: WorkEnvironment) -> ServiceSettings:
+def install_provider(e: WorkEnvironment, *, delay: int = 0) -> ServiceSettings:
     """Install the unchanged checksum module for the harness contract, with transfer wiring."""
     fixture = e.disclosure.case[0].fixture
     script = fixture.directory / f"byte-checksum-{uuid4().hex}.py"
-    write_private(script, (ROOT / "examples/reference_apps/byte_checksum.py").read_bytes())
+    source = (ROOT / "examples/reference_apps/byte_checksum.py").read_bytes()
+    if delay:
+        # Keep the task open for some time, without a change to its answer.
+        source = source.replace(
+            b"\n\ndef main(", b"\n\nimport time\n\ntime.sleep(%d)\n\n\ndef main(" % delay, 1
+        )
+        assert b"time.sleep" in source
+    write_private(script, source)
     contract = e.contract.publication()
     registration: dict[str, Any] = {
         "handlerRef": {"name": "reference-checksum", "version": "1", "sha256": "0" * 64},
@@ -393,3 +400,53 @@ def test_unconfigured_provider_refuses_artifact_transfer(
     with pytest.raises(ServiceFault) as refused:
         transfer_client(e, e.settings).declare(declaration(task, content))
     assert refused.value.code == "temporarily_unavailable"
+
+
+@pytest.mark.parametrize("work_environment", [ARTIFACT], indirect=True)
+def test_only_the_sender_reads_its_file_back_while_the_task_is_open(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    fixture = e.disclosure.case[0].fixture
+    settings = install_provider(e, delay=25)
+    fixture.docker("stop", "--time", "1", e.container)
+    e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+    data = os.urandom(200_000)
+    task, content = accepted_artifact_task(e, data)
+    client = transfer_client(e, settings)
+    offer(e, task, content, str(uuid4()), task["acceptedTerms"]["completeBy"])
+    declared = declaration(task, content)
+    client.declare(declared)
+    manifest = client.upload(declared, chunks(data))
+    stored = UUID(manifest["artifactRef"]["artifactId"])
+
+    received: list[bytes] = []
+    assert client.read(stored) == manifest
+    assert client.download(stored, received.append) == manifest
+    assert b"".join(received) == data
+    # Another member of the network, and the sender's own file name, find nothing.
+    other = ArtifactTransferClient(
+        settings.public_origin, UUID(settings.instance_id), e.provider, tls=fixture.tls
+    )
+    for reader, name in (
+        (other, stored),
+        (client, UUID(content.origin_ref["artifactId"])),
+        (client, uuid4()),
+    ):
+        for call in (reader.read, lambda file, use=reader: use.download(file, received.append)):
+            with pytest.raises(ServiceFault) as refused:
+                call(name)
+            assert refused.value.code == "not_found"
+    other.close()
+
+    # After the task the file is for nobody outside the provider.
+    workers = WorkerClient(
+        settings.control_origin, UUID(settings.instance_id), e.policies.session, tls=fixture.tls
+    )
+    finished = wait_result(workers, UUID(task["taskRef"]["taskId"]))
+    assert finished["lifecycle"] == "completed", finished
+    workers.close()
+    with pytest.raises(ServiceFault) as ended:
+        client.read(stored)
+    assert ended.value.code == "not_found"
+    client.close()
