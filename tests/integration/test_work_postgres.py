@@ -1000,12 +1000,17 @@ def work_environment(
             and restore_limits is not None
             and long_limit_revision is not None
         ):
-            command = uuid4()
-            wait_available(
-                lambda: e.policies.change(
-                    "limits", restore_limits, long_limit_revision, command_id=command
-                )
-            )
+            with base.operator.begin() as connection:
+                enrolled = connection.execute(
+                    text(
+                        "SELECT EXISTS(SELECT FROM control.recovery_accounting_enrollment) "
+                        "OR EXISTS(SELECT FROM control.recovery_retention_enrollment)"
+                    )
+                ).scalar_one()
+            # A case that enrolled this source has closed its custody by now, so the
+            # source refuses each new activation. No later case can use its database.
+            if not enrolled:
+                e.policies.change("limits", restore_limits, long_limit_revision, command_id=uuid4())
         for sdk in (policies, approvals, network, source, preflight, units, client):
             sdk.close()
         for credentials in (requester, provider, owner, provider_network_session):
