@@ -981,6 +981,7 @@ class JournalCustodian:
             schemaRevision=manifest.schemaRevision,
             tableSetVersion=manifest.tableSetVersion,
             unresolvedCount=ledger.unresolved - len(aborted),
+            closedGaps=registration.closedGaps,
         )
         if (
             manifest.headSequence != head

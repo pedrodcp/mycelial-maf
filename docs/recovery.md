@@ -662,6 +662,23 @@ relay is published, then use them in this order:
    changes all profile pins in one transaction and then allows connections. Install the
    returned profiles before you start the agent.
 
+The first step also reads the capture gaps. The baseline holds the state of each source
+row, so it replaces the missing proof of some gaps. The seal and the opening name that
+exact set by count and digest, and `activate_source` removes the set in the same
+transaction as the pins. These gaps close:
+
+- accounting gaps, when the goal, allocation, publisher or instance exists;
+- action gaps and the action overflow mark. A row whose signed change is missing stays
+  denied, but it no longer blocks other actions;
+- shortened checkpoint bounds, when the checkpoint exists;
+- the marks for first records, consent, file staging and the file floor. The mark for
+  first records stays while a content removal has no record.
+
+Gaps of child work, sessions and messages stay open for now, and so does each gap with no
+source row. A closed gap releases no capacity, confirms no stop and refunds no usage.
+Steps 1 and 3 also compare the full safe control state with the baseline. They refuse
+with `epoch_source_changed` when the source ran after its baseline.
+
 The operator role must be a superuser of the dedicated cluster. Each step leaves the
 source fenced when it fails. `release_source_fence` lets the source start again without
 a new epoch.

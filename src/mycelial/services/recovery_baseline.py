@@ -274,6 +274,36 @@ def _freeze(admin: Connection, database: str, oid: int, exporter_pid: int) -> da
     return observed_at.astimezone(UTC)
 
 
+def _frames(connection: Connection) -> Iterator[tuple[str, bytes]]:
+    """Read each safe control row once, in the fixed order of the table set."""
+    for family, columns, order in _TABLES:
+        result = connection.execute(
+            text(f"SELECT {columns} FROM backup.{family} ORDER BY {order}"),  # noqa: S608 -- fixed catalogue only.
+            execution_options={"yield_per": 64},
+        )
+        try:
+            for row in result.mappings():
+                record = validate_control_record(family, control_json_value(dict(row)))
+                frame = rfc8785.dumps({"family": family, "record": record}) + b"\n"
+                if len(frame) > MAX_ROW_BYTES:
+                    raise ServiceFault("baseline_capacity_exceeded")
+                yield family, frame
+        finally:
+            result.close()
+
+
+def require_unchanged_source(connection: Connection, baseline: FencedBaseline) -> None:
+    """Refuse a source that ran after this baseline, even without a new record."""
+    started = time.monotonic()
+    state = hashlib.sha256(STATE_DOMAIN)
+    for rows, (_, frame) in enumerate(_frames(connection)):
+        if rows >= baseline.manifest.rows or time.monotonic() - started > MAX_SECONDS:
+            raise ServiceFault("epoch_source_changed", 409)
+        state.update(frame)
+    if state.hexdigest() != baseline.manifest.stateRoot:
+        raise ServiceFault("epoch_source_changed", 409)
+
+
 def _write_snapshot(
     connection: Connection, directory: int, filename: str, header: BaselineHeader
 ) -> None:
@@ -293,29 +323,19 @@ def _write_snapshot(
             output.write(prefix)
             record_bytes += len(prefix)
             record_hash.update(prefix)
-            for family, columns, order in _TABLES:
-                result = connection.execution_options(yield_per=64).execute(
-                    text(f"SELECT {columns} FROM backup.{family} ORDER BY {order}")  # noqa: S608 -- fixed catalogue only.
-                )
-                try:
-                    for row in result.mappings():
-                        record = validate_control_record(family, control_json_value(dict(row)))
-                        frame = rfc8785.dumps({"family": family, "record": record}) + b"\n"
-                        rows += 1
-                        record_bytes += len(frame)
-                        if (
-                            rows > MAX_ROWS
-                            or len(frame) > MAX_ROW_BYTES
-                            or record_bytes > MAX_BYTES
-                            or time.monotonic() - started > MAX_SECONDS
-                        ):
-                            raise ServiceFault("baseline_capacity_exceeded")
-                        counts[family] += 1
-                        record_hash.update(frame)
-                        state_hash.update(frame)
-                        output.write(frame)
-                finally:
-                    result.close()
+            for family, frame in _frames(connection):
+                rows += 1
+                record_bytes += len(frame)
+                if (
+                    rows > MAX_ROWS
+                    or record_bytes > MAX_BYTES
+                    or time.monotonic() - started > MAX_SECONDS
+                ):
+                    raise ServiceFault("baseline_capacity_exceeded")
+                counts[family] += 1
+                record_hash.update(frame)
+                state_hash.update(frame)
+                output.write(frame)
             manifest = BaselineManifest(
                 **header.model_dump(),
                 rows=rows,
