@@ -1696,6 +1696,7 @@ def test_requester_separates_own_work_permission_and_restores_same_acceptance(
     assert goals.read(owner, scope.goal_id)["workBudget"]["requestsUsed"] == 1
 
 
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
 def test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task(
     work_environment: WorkEnvironment,
 ) -> None:

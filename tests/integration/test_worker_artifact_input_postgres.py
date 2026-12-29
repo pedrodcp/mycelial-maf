@@ -329,7 +329,8 @@ def test_dispatch_releases_staging_after_owner_cancel_or_input_deadline(
                 )
             future.result(timeout=150)
         stopped = workers.owner_read(identity, identifier)
-        assert stopped["lifecycle"] == ("cancelled" if ending == "cancel" else "failed")
+        expected = "cancelled" if ending == "cancel" else "failed"
+        assert stopped["lifecycle"] == expected, stopped
         if ending == "cancel":
             assert stopped["cancellation"]["state"] == "confirmed"
         assert stopped["externalEffectState"] == "none"

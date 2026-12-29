@@ -335,16 +335,16 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
         claims.wait_ready()
         assert outcomes.evaluate(owner, identifier)["lifecycle"] == "blocked"
         for name in ("profile.csv", "checksum.bytes"):
-            for _ in range(4):
+            for _ in range(6):
                 claims.wait_ready()
                 checked = validations.execute(UUID(pins[name]["validationId"]))
                 if checked["attempts"][-1]["retryable"]:
                     # The checker did not finish in time. The same check can run again.
                     claims.wait_ready()
                     checked = validations.execute(UUID(pins[name]["validationId"]))
-                if checked["attempts"][-1]["reason"] != "authority_or_evidence_changed":
+                if checked["attempts"][-1]["state"] != "unverified":
                     break
-                # The last online observation was more than five seconds old, so the
+                # An online observation was more than five seconds old at a guard, so the
                 # check stays unverified and spent. The owner asks for a new check and
                 # binds the goal's evidence to it.
                 pins[name] = validations.pin(owner, uuid4(), **pinned[name])

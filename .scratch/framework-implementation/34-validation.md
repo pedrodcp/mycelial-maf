@@ -35,6 +35,7 @@ trusted-process profile. The machine, Python and services are the same as above,
 | 5 | `0387ce9` | 899 | 23 | 9 groups complete; repairs in the next commit |
 | 6 | `6e41925` | 903 | 19 | 13 groups complete |
 | 52464670852 | `5b0c636` | 902 | 20 | 11 groups complete; see below |
+| 52486959298 | `3edd8ed` | 907 | 19 | 12 groups complete; see below |
 
 The earlier runs found tests that no longer agreed with the product, because no required
 check ran them. They are repaired, and none is removed. The runs also found product faults:
@@ -69,6 +70,22 @@ Known limits of this evidence:
 Run 52464670852 had the 16 known failures and four one-time failures, each in a different
 group. Two were the temporary `forbidden` above. PR 95 and PR 96 repair the other two.
 
+Run 52486959298 had the 16 known failures, which PR 100 repairs after this commit, and three
+one-time failures:
+
+- `test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task`: the request
+  expired after its 15 seconds, before the slow machine decided. The test now gives 60 seconds.
+- `test_reference_collaboration.py`: the online checks of the two results took too long for the
+  product's limit of five seconds. It then failed four times locally too. Cause: the service
+  image had no compiled standard library, so each short helper process compiled it again. Each
+  network request starts one such process to find an address: 113 ms, now 24 ms. The image now
+  contains the compiled library. An online check took 1.6 seconds in the middle, now 1.1, and
+  the test passes. The test also repeats each check that a late observation left unverified.
+- `test_dispatch_releases_staging_after_owner_cancel_or_input_deadline`, expiry case: the
+  service correctly kept the job as uncertain after an internal fault. The log does not show
+  which fault. It passed locally under processor load, and a lost coordinator lease gives
+  another result, so the cause is not known. The test log now shows the fault.
+
 ## Published operations
 
 The contract publishes 65 operations. `python -m tools.operation_coverage` reads the records
@@ -92,7 +109,8 @@ a larger file, also one between agents, could not arrive. An admitted transfer n
 limit of 120 seconds. A 60 MB file was sent, sent again, and received with the correct digest
 on a local machine.
 
-The complete record of all operations needs one more run after these changes.
+Run 52486959298 has the complete record: each of the 65 operations has an accepted and a
+refused answer of a real service.
 
 ## Separate owners on one host
 
@@ -139,4 +157,4 @@ schema version, or without the issuer's keys, a start is refused before the serv
 | --- | --- |
 | Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
 | Two-host TLS integration | Two computers that reach each other |
-| Every API, SDK and command line operation | A GitHub Linux machine |
+| A record of each SDK method and command line operation, as for the API | A GitHub Linux machine |
