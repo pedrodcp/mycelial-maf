@@ -525,8 +525,10 @@ def test_recovery_journal_profile_fails_closed(environment: Environment, tmp_pat
     settings = e.settings.model_copy(update={"recovery_journal_profile": str(tmp_path / "j")})
     store = ControlStore(e.pools, settings)
     received = ReceivedArtifacts(ArtifactStore(store, root), Claims(), TaskAuthority())
-    with pytest.raises(ServiceFault, match="received_capture_unavailable"):
+    # The named profile does not exist. Receiving must not go on without capture.
+    with pytest.raises(ServiceFault, match="unsafe_configuration_file"):
         received.receive(offer(e, case), stream(case))
+    assert not list(root.glob("*.blob"))
 
 
 def owner_identity(e: Environment) -> AuthenticatedIdentity:

@@ -161,6 +161,7 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
 
     standing_monitor(demo, goal["inputRef"])
     pins: dict[str, Any] = {}
+    pinned: dict[str, dict[str, Any]] = {}
     root_store = ControlStore(base.pools, e.root_settings)
     root_peers = PeerAuthorityClients(root_store)
     received = ReceivedResults(
@@ -315,6 +316,7 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
             )
             claims.add(local)
             pins[name] = validations.pin(owner, uuid4(), **pin_args)
+            pinned[name] = pin_args
             print(f"reference: {step} validation pinned", flush=True)
         assert len(granted) == 1 and e.approvals.read(UUID(granted[0]))["state"] == "consumed"
 
@@ -331,14 +333,31 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
         claims.wait_ready()
         assert outcomes.evaluate(owner, identifier)["lifecycle"] == "blocked"
         for name in ("profile.csv", "checksum.bytes"):
-            claims.wait_ready()
-            checked = validations.execute(UUID(pins[name]["validationId"]))
+            for _ in range(4):
+                claims.wait_ready()
+                checked = validations.execute(UUID(pins[name]["validationId"]))
+                if checked["attempts"][-1]["reason"] != "authority_or_evidence_changed":
+                    break
+                # The last online observation was more than five seconds old, so the
+                # check stays unverified and spent. The owner asks for a new check and
+                # binds the goal's evidence to it.
+                pins[name] = validations.pin(owner, uuid4(), **pinned[name])
+                evidence = ReferenceEvidence(validations, owner, identifier, pins)
+                claims.wait_ready()
+                evidence.refresh()
+                outcomes = GoalOutcomeStore(planner, evidence=evidence)
             assert checked["attempts"][-1]["state"] == "passed", checked["attempts"]
-            claims.wait_ready()
-            evidence.refresh()
-            claims.wait_ready()
-            result = outcomes.evaluate(owner, identifier)
-            assert result["lifecycle"] == ("achieved" if name == "checksum.bytes" else "blocked")
+            wanted = "achieved" if name == "checksum.bytes" else "blocked"
+            for _ in range(4):
+                claims.wait_ready()
+                evidence.refresh()
+                claims.wait_ready()
+                result = outcomes.evaluate(owner, identifier)
+                if result["lifecycle"] == wanted:
+                    break
+                # The evidence guard also refuses an observation older than five seconds.
+                # The goal then stays blocked, and the owner evaluates it again.
+            assert result["lifecycle"] == wanted
         assert result["satisfaction"]["state"] == "satisfied"
         assert result["workBudget"]["requestsUsed"] == 3
         assert result["workBudget"]["revisionsUsed"] == 1

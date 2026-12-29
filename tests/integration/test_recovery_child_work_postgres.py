@@ -26,7 +26,11 @@ from mycelial.services.recovery_child_change_types import provider_decision_subj
 from mycelial.services.settings import ServiceFault
 from tests.integration.test_recovery_delivery_receive_postgres import _allow_delivery
 from tests.integration.test_scheduling_postgres import task
-from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
+from tests.integration.test_work_postgres import (
+    WorkEnvironment,
+    request_with_disclosure,
+    wait_available,
+)
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
 from tests.integration.test_work_postgres import authority_environment as _authority_environment
 from tests.integration.test_work_postgres import disclosure_environment as _disclosure_environment
@@ -114,7 +118,10 @@ def test_cancellation_intent_and_settlement_are_published_before_the_view(
     e = work_environment
     task_id = task(e, ready=False)
     original = e.client.task(task_id)
-    e.client.deliver(_control(e, "task.cancel", {"taskRef": original["taskRef"]}))
+    cancel = _control(e, "task.cancel", {"taskRef": original["taskRef"]})
+    # While another record waits for its proof, the service answers 503. The requester
+    # then sends the same message again.
+    wait_available(lambda: e.client.deliver(cancel))
     requested = _relays(e, task_id)
     assert requested[0]["operation"] == "task_cancel_requested" and requested[0]["published"]
     assert requested[0]["after"]["reason"] == "requester_cancelled"
@@ -244,12 +251,10 @@ def test_unattended_expiry_does_not_refuse_later_messages(
     with e.operator.begin() as connection:
         if expiry == "never_decided":
             decision = connection.execute(
-                text(
-                    "SELECT decision->>'decision' FROM control.work_requests WHERE request_id=:id"
-                ),
+                text("SELECT decision FROM control.work_requests WHERE request_id=:id"),
                 {"id": request},
             ).scalar_one()
-            assert decision == "expired"
+            assert decision["decision"] == "expired", decision
         else:
             record = connection.execute(
                 text("SELECT record FROM control.work_tasks WHERE task_id=:id"), {"id": subject}
@@ -260,9 +265,9 @@ def test_unattended_expiry_does_not_refuse_later_messages(
         ).all()
     assert gaps == []
 
-    def send() -> dict[str, Any]:
-        later, granted = request_with_disclosure(e, accept_seconds=30, complete_seconds=180)
-        return e.client.deliver(later, disclosure_receipt=granted)
-
-    receipt = _eventually(send)
+    # Repeat the same steps, not a new request: each new request uses one more unit.
+    later, granted = request_with_disclosure(
+        e, accept_seconds=30, complete_seconds=180, patient=True
+    )
+    receipt = _eventually(lambda: e.client.deliver(later, disclosure_receipt=granted))
     assert UUID(receipt["receiptId"])

@@ -23,6 +23,7 @@ from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.worker_client import WorkerClient
 from mycelial.services.workers import WorkerStore
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_work_postgres import (
     WorkEnvironment,
     decided,
@@ -229,7 +230,9 @@ def test_runtime_loss_retains_interrupted_work_without_relaunch(
         assert client.task(task_id)["executionObservation"]["state"] == "running"
         fixture.docker("kill", e.container)
         e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
-        deadline = time.monotonic() + 15
+        # The killed service still owns a 10-second lease. The new service can only
+        # mark the task after that lease ends and its first sweep has run.
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             task = client.task(task_id)
             if task.get("progress") == "recovering":
@@ -374,9 +377,18 @@ def worker_destination(tmp_path: Path) -> Iterator[EffectLedger]:
         yield destination
 
 
+# Each case needs its own source database. A source that turns custody on after use has
+# older records without a first proof. When one of them expires, it keeps a permanent
+# capture gap and correctly refuses all new work.
 @pytest.mark.parametrize(
-    "work_environment",
-    [60, {"acceptance": 60, "candidates": 3, "outstanding": 1, "capture_root": True}],
+    "authority_environment,work_environment",
+    [
+        ("worker-action", 60),
+        (
+            "worker-action-captured",
+            {"acceptance": 60, "candidates": 3, "outstanding": 1, "capture_root": True},
+        ),
+    ],
     indirect=True,
 )
 def test_worker_action_uses_durable_broker_with_current_session(
@@ -455,7 +467,8 @@ def test_worker_action_uses_durable_broker_with_current_session(
     e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
     message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=150)
     e.client.deliver(message, disclosure_receipt=permission)
-    decision = decided(e, UUID(message["payload"]["requestId"]))
+    decision = decided(e, UUID(message["payload"]["requestId"]), seconds=40)
+    assert decision["decision"] == "accepted", decision
     task_id = UUID(decision["taskRef"]["taskId"])
     allocation = UUID(message["payload"]["requestUnitRef"]["allocationId"])
     if e.recovery_journal is not None:
@@ -537,7 +550,7 @@ def test_worker_action_uses_durable_broker_with_current_session(
         if e.recovery_journal is not None:
             from mycelial.services.recovery import ExecutionRecovery
             from mycelial.services.work import timestamp
-            from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+            from tools.recovery_journal_records_fixture import read_restore_prefix
 
             base, goals, root_owner, _, _, goal = e.disclosure.case
             uncertain = reconcile_root_allocation(e, allocation)
@@ -607,7 +620,7 @@ def test_worker_action_uses_durable_broker_with_current_session(
             journal = e.recovery_journal
             journal.restart_custodian()
             assert reconcile_root_allocation(e, allocation) == settled
-            records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            records = all_records(journal)
             transitions = [
                 item
                 for item in records

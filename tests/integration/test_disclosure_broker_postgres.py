@@ -302,10 +302,10 @@ def test_slow_later_authority_cannot_hide_an_earlier_origin_revocation(
 
         async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
             self.reads += 1
-            # Dispatch, target entry and the target's first read each check all
-            # three originals. Revoke the first while the final check of the
-            # second is delayed; the last two originals remain valid.
-            if self.reads == 8:
+            # Dispatch and target entry each check all three originals with one
+            # request. Revoke the first while a check at target entry is delayed;
+            # the last two originals remain valid.
+            if self.reads == 5:
                 e.origins.set_consent(
                     e.case[2], first.artifact_id, expected_revision=1, allowed=False
                 )

@@ -107,7 +107,12 @@ def _setup(
 
 
 def test_live_planning_holder_retries_original_condition_before_dispatch() -> None:
-    with _harness("condition_retry", custody_bytes=67108864, capture_accounting=True) as h:
+    with _harness(
+        "condition_retry",
+        custody_bytes=67108864,
+        capture_accounting=True,
+        capture_session=True,
+    ) as h:
         template = installed(
             h.source.directory, "planning_condition", "{'outcome':'matched','reasonCode':'ok'}"
         )

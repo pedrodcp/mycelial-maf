@@ -273,7 +273,9 @@ def test_busy_workers_leave_owner_control_available_and_capacity_reductions_drai
         settings.control_origin, UUID(settings.instance_id), e.policies.session, tls=fixture.tls
     )
     try:
-        deadline = time.monotonic() + 20
+        # The restarted service can first wait for the end of the old ten-second lease.
+        # Each worker runs for 30 s, so the two runs overlap.
+        deadline = time.monotonic() + 40
         while time.monotonic() < deadline and client.capacity()["runningUsed"] != 2:
             time.sleep(0.2)
         uri = f"{settings.control_origin}v1/owner/agents/{settings.instance_id}/capacity"
@@ -283,7 +285,8 @@ def test_busy_workers_leave_owner_control_available_and_capacity_reductions_drai
             denied = peer.get(uri, headers={"Authorization": f"DPoP {token.value}", "DPoP": proof})
         assert denied.status_code in {401, 403}
         before = client.capacity()
-        assert before["runningUsed"] == 2
+        # On a failure, show why each job waits.
+        assert before["runningUsed"] == 2, [client.task(item) for item in identifiers]
         assert before["returnReservations"] == 2
         limits(e, runningTaskLimit=1, pendingTaskLimit=1, priorityDefault=3)
         reduced = client.capacity()

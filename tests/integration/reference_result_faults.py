@@ -62,6 +62,15 @@ class ResultTransferProbe:
         with pytest.raises(ServiceFault, match="not_found"):
             self.demo.work.disclosure.origins.read(self.demo.work.disclosure.case[2], local)
 
+    def fresh(self) -> UUID:
+        """Prepare a new action with new original decisions; a spent action never runs again."""
+        action = uuid4()
+        offer = self.broker.prepare(
+            self.session, action, action, self.content.artifact_id, purpose="task.result"
+        )
+        self.offers.offer({"binding": offer.binding, "decisions": offer.decisions})
+        return action
+
     def run(
         self, action: UUID, offer: DisclosureOffer, *, revoke: bool
     ) -> tuple[UUID, dict[str, Any] | None]:
@@ -187,13 +196,7 @@ class ResultTransferProbe:
         self.origins.set_consent(
             self.owner, current.artifact_id, expected_revision=current.revision, allowed=True
         )
-        # A rejected action is never silently revived. Explicitly prepare a fresh
-        # action with fresh original decisions; the old offer remains retained.
-        action = uuid4()
-        offer = self.broker.prepare(
-            self.session, action, action, self.content.artifact_id, purpose="task.result"
-        )
-        self.offers.offer({"binding": offer.binding, "decisions": offer.decisions})
+        action = self.fresh()
         print(
             "reference: mid-stream original revocation refused, fresh action prepared", flush=True
         )

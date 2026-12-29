@@ -111,7 +111,15 @@ def _safe_allocation(record: dict[str, Any]) -> dict[str, Any]:
     ("authority_environment", "claim_mode"),
     [
         pytest.param("restore-accounting-known", "known", id="known"),
-        pytest.param("restore-accounting-legacy", "legacy-changed", id="legacy-changed-limits"),
+        pytest.param(
+            "restore-accounting-legacy",
+            "legacy-changed",
+            id="legacy-changed-limits",
+            marks=pytest.mark.skipif(
+                not os.environ.get("MYCELIAL_RECOVERY_LEGACY_CLAIM_IMAGE"),
+                reason="requires the exact released image from before captured claim limits",
+            ),
+        ),
         pytest.param("restore-accounting-changed", "changed", id="changed-limits"),
     ],
     indirect=["authority_environment"],

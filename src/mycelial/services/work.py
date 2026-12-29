@@ -150,6 +150,17 @@ class _AcceptancePublicationPending(Exception):
         self.sender = sender
 
 
+def refused_approval(accept_ends_at: datetime) -> tuple[str, str]:
+    """Name the outcome of a request whose approval is no longer usable.
+
+    The approval ends together with the request. When that moment passes between the
+    two checks, the request expired; nobody declined it.
+    """
+    if datetime.now(UTC) >= accept_ends_at:
+        return "expired", "deadline_elapsed"
+    return "declined", "policy_denied"
+
+
 class WorkStore:
     """Own durable admission and pending reservations; this module launches no worker."""
 
@@ -2006,7 +2017,7 @@ class WorkStore:
                     except ServiceFault as error:
                         if error.code.startswith("journal_"):
                             raise
-                        self._close(connection, row, "declined", "policy_denied")
+                        self._close(connection, row, *refused_approval(row["accept_ends_at"]))
                         return None
                 else:
                     self.policy.assert_current(connection, snapshot)

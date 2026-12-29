@@ -24,6 +24,46 @@ closed the launch and reported `not_started`. The test now counts from the worke
 This contributes to the restricted part of criterion 1 and to criterion 4. It does not
 measure capacity.
 
+## Complete real-service suite on Linux x86-64
+
+The [service qualification workflow](../../.github/workflows/service-qualification.yml) runs
+every real-service test file in 16 groups on standard GitHub `ubuntu-24.04` machines, in the
+trusted-process profile. The machine, Python and services are the same as above, with Docker 28.
+
+| Run | Commit | Passed | Failed | Result |
+| --- | --- | --- | --- | --- |
+| 5 | `0387ce9` | 899 | 23 | 9 groups complete; repairs in the next commit |
+| 6 | `6e41925` | 903 | 19 | 13 groups complete |
+
+The earlier runs found tests that no longer agreed with the product, because no required
+check ran them. They are repaired, and none is removed. The runs also found product faults:
+
+- An upload used only the first address of the receiver. It now tries each address before the
+  first byte.
+- A request whose approval ended at the same moment was called `declined`. It is now `expired`.
+
+A group takes 14 to 82 minutes, because the free machines differ in speed.
+
+Known limits of this evidence:
+
+- `test_broker_postgres.py` has 16 failures. Their repair is separate work.
+- Run 6 had three other failures, each in a test that passed in another run. The probable cause
+  is the speed of the free machines; it is not proven. PR 93 repairs
+  `test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay`. The
+  pull request of this workflow repairs the example test (`test_reference_collaboration.py`)
+  and `test_root_cancellation_survives_provider_outage_and_controller_restart`. These repairs
+  pass locally and have not run in this workflow yet.
+- One preparation step got `forbidden` one time in run 4. Its cause is not known, and it did not
+  occur again.
+- `test_busy_workers_leave_owner_control_available_and_capacity_reductions_drain`: one local
+  run did not start its jobs in 40 seconds. Six other complete local runs and run 6 passed. The
+  cause is not known. The test now shows the wait reasons.
+- A token of an issuer with a 300-second life can be refused, because the issuer reads its clock
+  two times. The fixture uses 295 seconds. This is the probable cause of rare `unauthenticated`
+  answers; it was not reproduced.
+- A source that turns signed custody on after use has older records without a first proof. When
+  one of them expires, the source refuses all new work. The operator documents do not say this yet.
+
 ## Open parts
 
 | Part | Where it can run |

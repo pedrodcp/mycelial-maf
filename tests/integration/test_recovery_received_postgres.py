@@ -530,8 +530,19 @@ def test_received_planning_locks_storage_before_task_and_allows_concurrent_owner
             finally:
                 journal._run("kill", "--signal", "CONT", actor.name, check=False)
             finished = file_collection_actor_result(actor)
-            assert finished.get("status") in {403, 410}, finished
+            # The receiver refuses the cancelled task, or refuses while the proof of the
+            # cancellation is not published yet. Neither answer keeps a file.
+            assert finished.get("status") in {403, 410} or finished == {
+                "error": "journal_capture_pending",
+                "status": 503,
+            }, finished
             with e.operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.artifacts WHERE state='available'")
+                    ).scalar_one()
+                    == 0
+                )
                 assert (
                     connection.execute(
                         text(

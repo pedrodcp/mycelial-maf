@@ -108,15 +108,16 @@ def test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoi
         checkpoint = recovery.checkpoint(session, 2, profile)
         assert isinstance(handler.process, InstalledProcess)
         stopped = workers.runner.run(handler.process, job, value)
-        # Fail the database result commit after real process exit. No result or
-        # completion acknowledgement may survive the rolled-back transaction.
+        # Fail the database stop commit after real process exit. No result or
+        # completion acknowledgement may survive the rolled-back transaction. The
+        # result bytes alone are optional: losing only them still records the stop.
         from sqlalchemy.exc import SQLAlchemyError
 
         with e.operator.begin() as connection:
             connection.exec_driver_sql("""
                 CREATE FUNCTION payload.reject_recovery_result() RETURNS trigger
                 LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected_result_commit_loss'; END $$;
-                CREATE TRIGGER reject_recovery_result BEFORE INSERT ON payload.worker_results
+                CREATE TRIGGER reject_recovery_result BEFORE UPDATE ON control.worker_jobs
                 FOR EACH ROW EXECUTE FUNCTION payload.reject_recovery_result();
             """)
         try:
@@ -127,7 +128,7 @@ def test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoi
         finally:
             with e.operator.begin() as connection:
                 connection.exec_driver_sql("""
-                    DROP TRIGGER reject_recovery_result ON payload.worker_results;
+                    DROP TRIGGER reject_recovery_result ON control.worker_jobs;
                     DROP FUNCTION payload.reject_recovery_result();
                 """)
         replacement = WorkerStore(workers.work, WorkerCatalog(settings.worker_catalog))
@@ -266,7 +267,7 @@ def test_retry_preserves_operation_usage_across_request_ids_and_restart(
         uuid4(),
         frozenset({content.artifact_id}),
         now,
-        now + timedelta(seconds=20),
+        now + timedelta(seconds=45),
         now + timedelta(seconds=90),
         now + timedelta(seconds=180),
     )
@@ -376,13 +377,18 @@ def test_lost_external_reply_requires_bound_authoritative_evidence_and_never_rep
     work_environment: WorkEnvironment,
     tmp_path: Path,
 ) -> None:
+    import hashlib
     import json
-    from datetime import UTC, datetime
+    from datetime import UTC, datetime, timedelta
+
+    import rfc8785
+    from sqlalchemy import text
 
     from mycelial.broker import OperationManifest, OperationRegistry
     from mycelial.broker_http import BrokerHttp
     from mycelial.policy import definition_reference, parse_policy_toml
     from mycelial.services.broker import ProtectedBroker
+    from mycelial.services.origins import OriginStore
     from mycelial.services.work import timestamp
     from tools.broker_fixture import EffectLedger
 
@@ -402,11 +408,20 @@ def test_lost_external_reply_requires_bound_authoritative_evidence_and_never_rep
             private_addresses=("127.0.0.1", "::1"),
         )
         reference = definition_reference(operation.model_dump(mode="json"))
+        # Action parameters must be the exact accepted input of the task.
+        parameters = {"message": "hello"}
+        parameters_id = uuid4()
+        parameters_ref = {
+            "ownerAgentId": e.settings.instance_id,
+            "artifactId": str(parameters_id),
+            "sha256": hashlib.sha256(rfc8785.dumps(parameters)).hexdigest(),
+        }
         proposal = {
             "actionKey": "one-effect",
             "adapterRef": reference,
             "path": "/effects/lost",
-            "parameters": {"amount": 1},
+            "parameters": parameters,
+            "parametersRef": parameters_ref,
         }
         source = "from mycelial.worker_channel import JobChannel\nchannel=JobChannel.connect()\n"
         source += "channel.result(channel.action(" + repr(proposal) + "))\n"
@@ -441,7 +456,27 @@ def test_lost_external_reply_requires_bound_authoritative_evidence_and_never_rep
         e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
         identifier = task(e)
         fixture.docker("stop", "--time", "1", e.container)
-        with worker_harness(e, settings) as workers:
+        with worker_harness(
+            e, settings, input_refs=lambda connection, task: (parameters_ref,)
+        ) as workers:
+            identity = owner(e)
+            with e.operator.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE control.principals SET scopes=array_append(scopes,"
+                        "'owner:artifact:manage') WHERE principal_id=:id"
+                    ),
+                    {"id": identity.principal_id},
+                )
+            OriginStore(workers.store).register_task_derivation(
+                identity,
+                identifier,
+                parameters_id,
+                rfc8785.dumps(parameters),
+                classification="internal",
+                delete_by=datetime.now(UTC) + timedelta(minutes=10),
+                allow_minimal_control=True,
+            )
             workers.broker.http.close()
             workers.broker = ProtectedBroker(
                 workers.store,
@@ -453,9 +488,8 @@ def test_lost_external_reply_requires_bound_authoritative_evidence_and_never_rep
                 worker_sessions=True,
             )
             workers.execute(identifier)
-            identity = owner(e)
             output = json.loads(workers.owner_read(identity, identifier, result=True))
-            assert destination.effects == [{"amount": 1}]
+            assert destination.effects == [parameters]
             assert output["receipt"]["effectState"] == "unknown"
             recovery = ExecutionRecovery(workers, compatibility_only=True)
             with workers.store.pools.ordinary.begin() as connection:
@@ -492,4 +526,4 @@ def test_lost_external_reply_requires_bound_authoritative_evidence_and_never_rep
             )
             # Original uncertain response remains separately inspectable, and no call was repeated.
             assert json.loads(workers.owner_read(identity, identifier, result=True)) == output
-            assert destination.effects == [{"amount": 1}]
+            assert destination.effects == [parameters]

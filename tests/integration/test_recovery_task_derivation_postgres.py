@@ -125,8 +125,8 @@ class _Harness:
 
 
 @contextmanager
-def _harness(name: str) -> Iterator[_Harness]:
-    """Start custody, one source database and an active owner policy."""
+def _harness(name: str, *, captured: bool = True) -> Iterator[_Harness]:
+    """Start custody, one source database and an active owner policy, captured or legacy."""
     journal = RecoveryJournalFixture.start()
     source = None
     operator = None
@@ -165,7 +165,8 @@ def _harness(name: str) -> Iterator[_Harness]:
                 principal,
                 "task-private-classification-" + uuid4().hex,
             )
-            assert "error" not in harness.call({"operation": "setup", "policy": policy})
+            setup = {"operation": "setup", "policy": policy, "omitProfile": not captured}
+            assert "error" not in harness.call(setup)
             yield harness
     finally:
         if operator is not None:
@@ -380,7 +381,7 @@ def test_unpublished_task_derivation_is_unreadable_until_its_terminal_is_publish
 
 def test_task_derivation_explicit_sources_must_be_captured_parents() -> None:
     """An uncaptured legacy source is refused before custody or SQL, leaving no plan."""
-    with _harness("task_derivation_sources") as h:
+    with _harness("task_derivation_sources", captured=False) as h:
         now = datetime.now(UTC)
         legacy, _ = h.original(now + timedelta(minutes=10), captured=False)
         task, _ = seed_accepted_task(

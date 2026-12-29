@@ -51,6 +51,10 @@ or a matrix entry, or no pull request can merge.
   which are free for public repositories.
 - A fourth workflow, restricted workers, runs only when a pull request changes the
   restricted worker code, its tests or its image. It is not a required check.
+- A fifth workflow, service qualification, runs the complete real-service suite in 16
+  groups. Each group takes 15 to 80 minutes, and all groups together take about 100 minutes.
+  It starts only by hand (Actions, "Service qualification", "Run workflow"), and it is not
+  a required check.
 - The two settings below were recorded on 2026-11-05 and not read back since.
 - Actions are enabled with external actions limited to GitHub-owned actions;
   Marketplace verified publishers are not broadly allowed, and the additional

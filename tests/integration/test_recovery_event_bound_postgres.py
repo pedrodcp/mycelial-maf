@@ -165,6 +165,17 @@ def test_interrupted_event_requires_operator_publication_and_blocks_runtime_impe
         ) == {"refused": True}
 
 
+def _first_bounds(entries: list[dict[str, Any]], phase: str) -> list[dict[str, Any]]:
+    """Return each event configuration bound that custody holds in one phase."""
+    return [
+        entry["record"]["data"]["boundPlan"]
+        for entry in entries
+        if entry["record"]["phase"] == phase
+        and entry["record"]["data"]["kind"].startswith("first_retention_bound")
+        and entry["record"]["data"]["boundPlan"]["recordRef"]["recordKind"] == "event_configuration"
+    ]
+
+
 def test_event_sql_abort_and_concurrency_keep_first_proposal() -> None:
     with (
         _event_harness("event_bound_abort") as h,
@@ -205,11 +216,11 @@ def test_event_sql_abort_and_concurrency_keep_first_proposal() -> None:
             )
         assert all(result.get("registered") for result in results), results
         assert results[0] == results[1]
-        assert h.records()[:-1] == before
-        assert (
-            h.records()[-1]["record"]["data"]["boundPlan"]
-            == before[-1]["record"]["data"]["boundPlan"]
-        )
+        after = h.records()
+        assert after[: len(before)] == before
+        proposed = _first_bounds(before, "intent")
+        assert proposed and _first_bounds(after, "intent") == proposed
+        assert _first_bounds(after, "commit") == proposed
 
 
 def test_event_outage_quota_omission_and_unknown_principal_cannot_admit_schema() -> None:

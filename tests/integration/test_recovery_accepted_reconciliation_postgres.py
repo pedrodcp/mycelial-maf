@@ -17,6 +17,7 @@ import rfc8785
 from sqlalchemy import text
 
 from mycelial.services.settings import ServiceFault
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_allocation_reclaim_postgres import (
     allocation_relays,
     check_allocation_rules,
@@ -36,7 +37,7 @@ from tools.recovery_allocation_reconciliation_fixture import (
     source_reconciliation_profile,
 )
 from tools.recovery_capture_fixture import source_profile
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 
 allocation_case = _allocation_case
 # Capture enrollment is durable and its source UID/volumes belong to one case;
@@ -53,6 +54,17 @@ pytestmark = [
         reason="requires real captured root HTTPS, provider/disclosure, membership and custody",
     ),
 ]
+
+
+def assert_only_retention_added(before: list[Any], after: list[Any]) -> None:
+    """Allow the service's own collection of expiring inputs, and no other new record."""
+    assert after[: len(before)] == before
+    assert {item["record"]["data"]["kind"] for item in after[len(before) :]} <= {
+        "original_collection_planned",
+        "content_expiry_obligated",
+        "record_removal_planned",
+        "record_local_removed",
+    }
 
 
 def reconcile_root_allocation(e: WorkEnvironment, allocation: UUID) -> dict[str, Any]:
@@ -102,7 +114,7 @@ def assert_task_parent_conflicts_rejected(e: WorkEnvironment, current: dict[str,
 
     journal = e.recovery_journal
     assert journal is not None
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     parent = next(
         item
         for item in reversed(records)
@@ -150,7 +162,7 @@ def assert_task_parent_conflicts_rejected(e: WorkEnvironment, current: dict[str,
         assert journal.sdk("reserve_task", request=intent.model_dump()) == {
             "error": "journal_conflict"
         }
-    assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+    assert_only_retention_added(records, all_records(journal))
 
 
 @pytest.mark.parametrize(
@@ -247,7 +259,7 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
                 ).scalar_one()
                 is True
             )
-        committed_records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        committed_records = all_records(journal)
         committed = [
             entry
             for entry in committed_records
@@ -293,7 +305,7 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
             "revision": before["revision"] + 1,
         }
         assert reconciled == {"allocation": expected}
-        records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        records = all_records(journal)
         assert records == committed_records
         commits = [
             entry
@@ -324,7 +336,7 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
             reconcile_as_producer(journal, source_volume, network_volume, peer_volume, request)
             == reconciled
         )
-        assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+        assert all_records(journal) == records
         assert e.client.request(request_id) == decision
         e.client.deliver(
             {
@@ -380,7 +392,7 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
             503,
         )
         if forged_progress:
-            before_forgery = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            before_forgery = all_records(journal)
             assert reconcile_as_producer(
                 journal,
                 source_volume,
@@ -397,9 +409,7 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
             assert reconcile_as_producer(
                 journal, source_volume, network_volume, peer_volume, request
             ) == {"error": "journal_identity_mismatch", "status": 403}
-            assert (
-                read_record_page(journal, after_sequence=0, limit=64)["records"] == before_forgery
-            )
+            assert_only_retention_added(before_forgery, all_records(journal))
             return
         journal.restart_custodian()
         changed = reconcile_as_producer(
@@ -420,7 +430,7 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
                 {"id": allocation},
             ).one()
         assert tuple(still_held) == (settled, False, False)
-        lifecycle_records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        lifecycle_records = all_records(journal)
         transitions = [
             entry
             for entry in lifecycle_records
@@ -444,9 +454,9 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
             reconcile_as_producer(journal, source_volume, network_volume, peer_volume, request)
             == changed
         )
-        assert read_record_page(journal, after_sequence=0, limit=64)["records"] == lifecycle_records
+        assert_only_retention_added(lifecycle_records, all_records(journal))
         replay = read_restore_prefix(journal)
-        assert replay["records"] == lifecycle_records
+        assert_only_retention_added(lifecycle_records, replay["records"])
         assert replay["checkpoint"]["coverageScopes"] == []
         assert replay["checkpoint"]["baselineHash"] is replay["checkpoint"]["stateRoot"] is None
         # A second genuine issuance proves the one-slot reservation was released;

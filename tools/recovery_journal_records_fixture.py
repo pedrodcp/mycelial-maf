@@ -98,3 +98,25 @@ def read_record_page(
     if not isinstance(value, dict):
         raise RuntimeError("journal_records_fixture_invalid_response")
     return value
+
+
+def prepaid_removals(journal: RecoveryJournalFixture) -> set[str]:
+    """Identify the open removal intents that every retained record holds until deletion."""
+    records: list[dict[str, Any]] = []
+    while True:
+        page = read_record_page(
+            journal,
+            after_sequence=records[-1]["sequence"] if records else 0,
+            limit=64,
+        )["records"]
+        records.extend(item["record"] for item in page)
+        if len(page) < 64:
+            break
+    closed = {record["transactionId"] for record in records if record["phase"] != "intent"}
+    return {
+        record["transactionId"]
+        for record in records
+        if record["phase"] == "intent"
+        and record["data"].get("kind") == "record_removal_planned"
+        and record["transactionId"] not in closed
+    }

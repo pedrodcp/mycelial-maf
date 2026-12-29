@@ -1,0 +1,85 @@
+name: Service qualification
+
+# The complete real-service suite: 16 groups of 15 to 80 minutes each, about 100 minutes
+# in total. It starts only by hand, and it is not a required check.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  service-qualification:
+    name: service-qualification (${{ matrix.group }})
+    strategy:
+      fail-fast: false
+      # Leave machines for the required checks of other pull requests.
+      max-parallel: 8
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.11'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9.0.LTS'
+      - name: Prepare real storage headroom on the disposable runner
+        run: |
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -P /
+      - name: Install frozen environment
+        run: |
+          python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
+          uv sync --frozen --all-groups --no-install-project --no-build
+          uv sync --frozen --all-groups --no-editable --no-build-isolation
+      - name: Install the backup encryption and credential tools
+        run: |
+          curl -fsSL https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz -o "$RUNNER_TEMP/age.tgz"
+          echo "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10  $RUNNER_TEMP/age.tgz" | sha256sum --check --strict
+          sudo tar -xzf "$RUNNER_TEMP/age.tgz" -C /opt --no-same-owner
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
+      - name: Build frozen service compatibility image
+        run: uv run --frozen --no-sync python -m tools.service_image
+      - name: Qualify one group of real-service tests
+        env:
+          MYCELIAL_AGE_BINARY: /opt/age/age
+          MYCELIAL_FIXTURE_AGENT_CPUS: '2'
+          MYCELIAL_FIXTURE_DATABASE_MIB: '512'
+          MYCELIAL_SERVICE_IMAGE: mycelial-service-compat:local
+          XDG_DATA_HOME: ${{ runner.temp }}/mycelial-service-credentials
+          GROUP: ${{ matrix.group }}
+        run: |
+          mkdir -p build
+          uv run --frozen --no-sync python -m tools.integration_shard "$GROUP" 16 > build/files.txt
+          uv run --frozen --no-sync python -m tools.integration_shard --opt-ins > build/switches.txt
+          set -a
+          . build/switches.txt
+          set +a
+          dbus-run-session -- bash -e -c '
+            python -c "import secrets; print(secrets.token_urlsafe(32))" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            mapfile -t files < build/files.txt
+            uv run --frozen --no-sync python -m pytest "${files[@]}" -rs --durations=10 --tb=short --no-showlocals --junitxml="build/service-qualification-$GROUP.xml"
+          '
+      - name: Preserve safe qualification evidence
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: service-qualification-${{ matrix.group }}-evidence
+          path: |
+            build/service-qualification-*.xml
+            build/files.txt
+            build/service-image-manifest.json
+          if-no-files-found: ignore
+          retention-days: 30

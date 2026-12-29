@@ -24,6 +24,7 @@ from tools.network_fixture import ADMIN_ID, NETWORK_ID
 from tools.recovery_baseline_fixture import install_captured_baseline
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.recovery_journal_records_fixture import prepaid_removals, read_restore_prefix
 from tools.recovery_membership_fixture import RecoveryNetworkDatabase, membership_call
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.restore_overlay_fixture import overlay_client
@@ -49,13 +50,17 @@ def _safe(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_membership_replay_preserves_revisions_and_uncertain_later_removal(tmp_path: Path) -> None:
-    journal = RecoveryJournalFixture.start(authority_id=NETWORK_ID, authority_kind="network")
+    # Every retained private value keeps one removal open, and each open record
+    # reserves about 1.1 MB for its end.
+    journal = RecoveryJournalFixture.start(
+        authority_id=NETWORK_ID, authority_kind="network", total_bytes=67_108_864
+    )
     source = target = None
     try:
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
-            registration["scopes"] = ["fencing", "revocation"]
+            registration["scopes"] = ["deletion", "fencing", "revocation"]
         journal.replace_registry(registry)
         journal.start_custodian()
         source = RecoveryNetworkDatabase.start()
@@ -193,7 +198,9 @@ def test_membership_replay_preserves_revisions_and_uncertain_later_removal(tmp_p
         checkpoint = JournalCheckpoint.model_validate(
             journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         )
-        assert checkpoint.unresolvedCount == 1
+        # Each retained private value also holds one prepaid removal.
+        prepaid = prepaid_removals(journal)
+        assert prepaid and checkpoint.unresolvedCount == 1 + len(prepaid)
         journal.stop_custodian()
         directory = tmp_path / "baseline"
         directory.mkdir(mode=0o700)
@@ -303,7 +310,16 @@ def test_membership_replay_preserves_revisions_and_uncertain_later_removal(tmp_p
             projected = client.snapshot()
             assert "error" not in projected, projected
             report = projected["projectionStatus"]
-            assert report["deferredTransitions"] == 0 and report["unresolvedCount"] == 1
+            # Private values retained after the baseline have no restored body, so
+            # their first bounds stay deferred: three for each of three commands.
+            bounds = sum(
+                entry["record"]["phase"] == "commit"
+                and entry["record"]["data"].get("kind") == "first_retention_bound"
+                and entry["record"]["sequence"] > report["baselineHeadSequence"]
+                for entry in read_restore_prefix(journal)["records"]
+            )
+            assert bounds == 9 and report["deferredTransitions"] == bounds
+            assert report["unresolvedCount"] == 1 + len(prepaid_removals(journal))
             assert report["projectedRecords"] == captured.manifest.rows
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
             assert report["missingEvidenceScopes"]

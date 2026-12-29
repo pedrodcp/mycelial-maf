@@ -124,6 +124,7 @@ def _harness(
     capture_policy_authority: bool = False,
     capture_accounting: bool = False,
     capture_action: bool = False,
+    capture_session: bool = False,
 ) -> Iterator[_Harness]:
     journal = RecoveryJournalFixture.start(total_bytes=custody_bytes)
     source = None
@@ -139,6 +140,8 @@ def _harness(
             producer_scopes = {"accounting", "deletion", "delivery", "fencing"}
             if capture_action:
                 producer_scopes.add("action")
+            if capture_session:
+                producer_scopes.add("session")
             if capture_policy_authority:
                 producer_scopes.add("revocation")
                 if producer["role"] == "producer":

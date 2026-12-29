@@ -105,7 +105,9 @@ def test_suspended_peer_cannot_reserve_inbox_capture_quota(
         )
 
 
-def _setup(e: WorkEnvironment, *, require_approval: bool = False) -> dict[str, Any]:
+def _setup(
+    e: WorkEnvironment, *, require_approval: bool = False, seconds: int = 60
+) -> dict[str, Any]:
     base, _goals, owner, _peer, _provider, goal = e.disclosure.case
     policy = e.disclosure.policies.read(e.source_policy["definitionRef"])["body"]
     policy.update(name="capture-requester-" + uuid4().hex)
@@ -145,9 +147,9 @@ def _setup(e: WorkEnvironment, *, require_approval: bool = False) -> dict[str, A
         "operationId": str(uuid4()),
         "goalId": goal["goalRef"]["goalId"],
         "startedAt": now.isoformat(),
-        "acceptBy": (now + timedelta(seconds=60)).isoformat(),
-        "inputDueBy": (now + timedelta(seconds=90)).isoformat(),
-        "completeBy": (now + timedelta(seconds=180)).isoformat(),
+        "acceptBy": (now + timedelta(seconds=seconds)).isoformat(),
+        "inputDueBy": (now + timedelta(seconds=seconds + 30)).isoformat(),
+        "completeBy": (now + timedelta(seconds=seconds + 120)).isoformat(),
     }
     return request
 
@@ -320,7 +322,7 @@ def test_requester_original_decision_send_and_recipient_history_survive_source_l
 
 
 @pytest.mark.parametrize("authority_environment", ["history_requester_faults"], indirect=True)
-@pytest.mark.parametrize("work_environment", [CAPTURED], indirect=True)
+@pytest.mark.parametrize("work_environment", [dict(CAPTURED, acceptance=150)], indirect=True)
 def test_requester_sql_abort_and_custody_outage_keep_first_identity_before_request_unit(
     work_environment: WorkEnvironment,
 ) -> None:
@@ -328,7 +330,8 @@ def test_requester_sql_abort_and_custody_outage_keep_first_identity_before_reque
     journal = e.recovery_journal
     assert journal is not None
     base = e.disclosure.case[0]
-    request = _setup(e)
+    # Two refused runs come before the accepted one inside this window.
+    request = _setup(e, seconds=150)
     with base.operator.begin() as connection:
         connection.execute(
             text("""
@@ -375,5 +378,14 @@ def test_requester_sql_abort_and_custody_outage_keep_first_identity_before_reque
             ).scalar_one()
             == 0
         )
-    accepted = requester_call(base.fixture, base.service_container, request | {"advance": True})
+    # Both failed runs rolled back, so no search exists to advance. The same run starts it.
+    accepted = requester_call(base.fixture, base.service_container, request)
     assert accepted.get("state") == "accepted", accepted
+    with base.operator.begin() as connection:
+        kept = connection.execute(
+            text(
+                "SELECT record_id,bound_plan FROM control.recovery_retention_records "
+                "WHERE record_kind='work_attempt'"
+            )
+        ).one()
+    assert tuple(kept) == tuple(first)

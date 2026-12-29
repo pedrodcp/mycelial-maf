@@ -463,9 +463,17 @@ def test_policy_change_and_expiry_never_refresh_retained_disclosure(
     record = e.sender.request(request)
     expiry = datetime.fromisoformat(record["expiresAt"])
     time.sleep(max(0, (expiry - datetime.now(UTC)).total_seconds()) + 0.03)
-    expired = e.sender.request(request)
-    assert expired["state"] == "expired" and expired["expiresAt"] == record["expiresAt"]
-    with pytest.raises(ServiceFault, match="forbidden"):
+    with pytest.raises(ServiceFault, match="content_expired"):
+        e.sender.request(request)
+    with e.case[0].operator.begin() as connection:
+        retained = connection.execute(
+            text(
+                "SELECT state,expires_at FROM control.disclosure_decisions WHERE disclosure_id=:id"
+            ),
+            {"id": UUID(record["disclosureId"])},
+        ).one()
+    assert retained.state == "expired" and retained.expires_at == expiry
+    with pytest.raises(ServiceFault, match="content_expired"):
         e.recipient.claim(UUID(record["disclosureId"]), request)
     request = disclosure_request(e, content)
     permitted = e.sender.request(request)

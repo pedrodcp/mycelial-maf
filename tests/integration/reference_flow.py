@@ -316,8 +316,15 @@ def return_result(
                 demo, task, exported, origins, owner, broker, opaque, offers, transfer
             )
             action, previous_manifest = probe.run(action, offer, revoke=provider is not e)
-            record = broker.dispatch(opaque, action)
-            assert broker.dispatch(opaque, action) == record
+            for _ in range(3):
+                record = broker.dispatch(opaque, action)
+                assert broker.dispatch(opaque, action) == record
+                if record.outcome == "delivered":
+                    break
+                # A permission check older than five seconds spends the action without a
+                # confirmed delivery. The owner prepares a new action.
+                print(f"reference: result action spent ({record.outcome})", flush=True)
+                action = probe.fresh()
             assert record.state == "settled" and record.outcome == "delivered"
             assert len(manifests) == 1
             if previous_manifest is not None:

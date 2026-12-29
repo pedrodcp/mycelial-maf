@@ -383,6 +383,10 @@ def test_controller_failure_after_worker_stopping_retains_spent_attempt(
         restarted.execute(UUID(record["validationId"]))
 
 
+@pytest.mark.skipif(
+    not os.environ.get("MYCELIAL_ROOTLESS_SOCKET"),
+    reason="requires the rootless engine; the restricted-workers workflow runs it",
+)
 def test_pinned_check_runs_in_real_restricted_launcher(
     environment: Environment,
     checks: Any,

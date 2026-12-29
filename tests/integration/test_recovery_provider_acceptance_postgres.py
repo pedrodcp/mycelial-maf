@@ -17,6 +17,7 @@ from sqlalchemy import text
 from mycelial.policy import definition_reference
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
 from tests.integration.test_work_postgres import authority_environment as _authority_environment
@@ -97,7 +98,7 @@ def test_provider_acceptance_retains_original_task_before_acknowledgement(
     journal.restart_custodian()
     assert e.client.request(request) == decision
     assert e.client.task(UUID(decision["taskRef"]["taskId"]))["taskRef"] == decision["taskRef"]
-    assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+    assert all_records(journal) == records
     replay = read_restore_prefix(journal)
     assert replay["records"] == records
     assert replay["checkpoint"]["coverageScopes"] == []
@@ -201,7 +202,7 @@ def test_pending_acceptance_preserves_authority_checks_and_publication_barriers(
         assert decision["taskRef"] == boundary["taskRef"]
         assert e.client.task(task)["executionObservation"]["state"] == "not_started"
     assert goals.read(owner, UUID(goal["goalRef"]["goalId"]))["workBudget"]["requestsUsed"] == 1
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     accepted = [item for item in records if item["record"]["data"].get("kind") == "task_accepted"]
     assert len(accepted) == (0 if point == "pause_after_intent" else 1)
     replay = read_restore_prefix(journal)
@@ -269,7 +270,7 @@ def test_source_exit_recovers_first_task_without_reaccepting_or_refunding(
     transaction = journal.sdk("transaction", role="reader", transactionId=boundary["transactionId"])
     assert transaction["acceptance"]["taskRef"] == boundary["taskRef"]
     assert transaction["state"] == ("committed" if point == "after_terminal" else "pending")
-    before_records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    before_records = all_records(journal)
     first_intents = [
         entry
         for entry in before_records
@@ -289,7 +290,7 @@ def test_source_exit_recovers_first_task_without_reaccepting_or_refunding(
         e.client.task(UUID(decision["taskRef"]["taskId"]))["executionObservation"]["state"]
         == "not_started"
     )
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     assert records[: len(before_records)] == before_records
     assert [
         entry

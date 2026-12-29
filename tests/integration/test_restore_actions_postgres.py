@@ -32,14 +32,17 @@ from tests.integration.test_broker_postgres import environment as original_broke
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
 from tests.integration.test_live_authority import environment as authority_environment
 from tests.integration.test_recovery_action_postgres import _action_request
-from tests.integration.test_recovery_approved_action_postgres import _separate_owner_api
+from tests.integration.test_recovery_approved_action_postgres import (
+    _captured_owner_service,
+    _separate_owner_api,
+)
 from tools.identity_fixture import write_private
 from tools.recovery_accounting_fixture import source_network_profile
 from tools.recovery_action_fixture import action_as_producer, source_action_transport
 from tools.recovery_baseline_fixture import install_captured_baseline
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import read_restore_prefix
+from tools.recovery_journal_records_fixture import prepaid_removals, read_restore_prefix
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.restore_overlay_fixture import overlay_client
 from tools.restore_snapshot_fixture import (
@@ -101,7 +104,9 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
     e, b = approval_environment, approval_environment.broker
     base = b.authority
     archive, exporter = source_archive
-    journal = RecoveryJournalFixture.start(authority_id=base.agent_settings.instance_id)
+    journal = RecoveryJournalFixture.start(
+        authority_id=base.agent_settings.instance_id, total_bytes=64 * 1048576
+    )
     target = owner_api = owner_tokens = None
     source_fenced = False
     operator = create_pool(base.fixture.operator_settings(), 1, control=False)
@@ -131,13 +136,14 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
-            registration["scopes"] = ["action", "deletion", "fencing"]
+            registration["scopes"] = ["accounting", "action", "deletion", "delivery", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         first_request, ca_pem = _action_request(b, lifetime_seconds=600)
         second_request, _ = _action_request(b, lifetime_seconds=600)
         ungranted_request, _ = _action_request(b, lifetime_seconds=600)
         with (
+            _captured_owner_service(base, journal),
             source_profile(journal, base.agent_settings) as source,
             source_network_profile(
                 journal,
@@ -163,8 +169,8 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
                 proposed = call(request)
                 assert proposed.get("state") == "recorded", proposed
                 action = proposed["actionId"]
-                recorded = b.broker.inspect(b.session, UUID(action))
-                approval = recorded.intent["approvalRef"]
+                recorded = call(request, operation="inspect", actionId=action)
+                approval = recorded["approvalRef"]
                 pending = owner_api.read(UUID(approval))
                 if not grant:
                     return action, approval, pending
@@ -193,7 +199,9 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
             checkpoint = JournalCheckpoint.model_validate(
                 journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
             )
-            assert checkpoint.unresolvedCount == 1
+            # Each retained private value also keeps one planned removal open.
+            prepaid = prepaid_removals(journal)
+            assert prepaid and checkpoint.unresolvedCount == 1 + len(prepaid)
             journal.stop_custodian()
             directory = tmp_path / "baseline"
             directory.mkdir(mode=0o700)
@@ -264,7 +272,9 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
                 )
                 assert approvals[first_approval]["record"] == first_consumed
                 assert approvals[second_approval]["record"] == consumed
-                assert before["projectionStatus"]["unresolvedCount"] == 1
+                assert before["projectionStatus"]["unresolvedCount"] == 1 + len(
+                    prepaid_removals(journal)
+                )
                 second_done = call(second_request, operation="resume", actionId=second)
                 assert second_done.get("receipt", {}).get("effectState") == "unknown", second_done
                 assert b.destination.effects == [{"amount": 1}]
@@ -283,12 +293,16 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
                 third_done = call(third_request, operation="resume", actionId=third)
                 assert third_done.get("receipt", {}).get("effectState") == "unknown", third_done
                 third_consumed = owner_api.read(UUID(third_approval))
-                activate_policy(b, "allow")
+                # Only a service with a custody profile can read the next policy, so this
+                # process prepares its last inputs before the change.
                 fourth_request, _ = _action_request(b, lifetime_seconds=600)
+                pending_request, _ = _action_request(b, lifetime_seconds=600)
+                assert call(first_request, operation="configurePolicy", policyEffect="allow") == {
+                    "configured": True
+                }
                 fourth_done = call(fourth_request)
                 assert fourth_done.get("receipt", {}).get("effectState") == "unknown", fourth_done
                 fourth = fourth_done["actionId"]
-                pending_request, _ = _action_request(b, lifetime_seconds=600)
                 pending = call(
                     pending_request, interruptBeforeTerminal=True, terminalKind="action_claimed"
                 )
@@ -296,7 +310,8 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
                 assert b.destination.effects == [{"amount": 1}] * 4
                 prefix = read_restore_prefix(journal)
                 assert "error" not in prefix, prefix
-                assert prefix["checkpoint"]["unresolvedCount"] == 1
+                unresolved = 1 + len(prepaid_removals(journal))
+                assert prefix["checkpoint"]["unresolvedCount"] == unresolved
                 captured.path.unlink()
                 connections(False)
                 journal.restart_custodian()
@@ -353,7 +368,16 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
                 assert minimal["record"]["createdAt"] is None
                 assert minimal["record"]["expiresAt"] is None
                 report = projected["projectionStatus"]
-                assert report["deferredTransitions"] == 0 and report["unresolvedCount"] == 1
+                # Private values retained after the baseline have no restored body, so
+                # their first bounds stay deferred.
+                bounds = sum(
+                    entry["record"]["phase"] == "commit"
+                    and entry["record"]["data"].get("kind") == "first_retention_bound"
+                    and entry["record"]["sequence"] > report["baselineHeadSequence"]
+                    for entry in prefix["records"]
+                )
+                assert bounds and report["deferredTransitions"] == bounds
+                assert report["unresolvedCount"] == unresolved
                 assert (
                     report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
                 )
@@ -369,10 +393,20 @@ def test_action_replay_preserves_spent_approvals_and_never_repeats_external_effe
                     reader.inspect_snapshot()["projectedApprovals"]
                     == projected["projectedApprovals"]
                 )
-                uncertainty = reader.inspect_uncertainty()
-                assert len(uncertainty["items"]) == 1
-                assert uncertainty["items"][0]["sourceOutcome"] == "unknown"
-                assert uncertainty["items"][0]["intent"]["record"]["entities"] == [
+                page = reader.inspect_uncertainty()
+                items = list(page["items"])
+                while page.get("nextCursor") is not None:
+                    page = reader.inspect_uncertainty(cursor=page["nextCursor"])
+                    items.extend(page["items"])
+                assert len(items) == unresolved
+                uncertain = [
+                    item
+                    for item in items
+                    if item["intent"]["record"]["data"].get("kind") != "record_removal_planned"
+                ]
+                assert len(uncertain) == 1
+                assert uncertain[0]["sourceOutcome"] == "unknown"
+                assert uncertain[0]["intent"]["record"]["entities"] == [
                     {"family": "broker_actions", "id": pending["actionId"]}
                 ]
     finally:

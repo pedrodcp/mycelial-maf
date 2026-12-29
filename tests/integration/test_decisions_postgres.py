@@ -245,6 +245,10 @@ def test_real_owner_revocation_invalidates_inflight_ranker(
     assert result.process is not None and result.process.worker_instance is not None
 
 
+@pytest.mark.skipif(
+    not os.environ.get("MYCELIAL_ROOTLESS_SOCKET"),
+    reason="requires the rootless engine; the restricted-workers workflow runs it",
+)
 @pytest.mark.parametrize("started", [False, True])
 def test_reconciliation_uses_independent_launcher_evidence_and_preserves_spent_id(
     environment: Environment,

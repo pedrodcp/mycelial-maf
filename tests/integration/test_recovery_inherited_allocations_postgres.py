@@ -518,7 +518,12 @@ def test_narrowed_claim_waits_for_own_proof_and_joins_observation_and_settlement
                 text("""
                 CREATE FUNCTION control.allocation_limit_gate() RETURNS trigger
                 LANGUAGE plpgsql AS $$ BEGIN
-                    IF NEW.family='request_allocations' THEN
+                    -- The storage charge is reserved last, so custody can stop after it.
+                    -- Only this transaction can see its own uncommitted allocation change.
+                    IF NEW.family='storage_usage' AND EXISTS(
+                        SELECT FROM control.recovery_accounting_changes
+                        WHERE family='request_allocations' AND terminal_receipt IS NULL
+                    ) THEN
                         PERFORM pg_advisory_xact_lock(73203145);
                     END IF;
                     RETURN NEW;
