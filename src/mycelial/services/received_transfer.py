@@ -175,7 +175,12 @@ class ReceivedUpload:
                 max_bytes=declaration["sizeBytes"],
                 source_artifact=UUID(declaration["artifactId"]),
             )
-            return self._transfers.manifest(self._declared)
+            manifest = self._transfers.manifest(self._declared)
+            # A repeated upload is not stored again. Take its bytes from the connection,
+            # or the sender can lose this answer.
+            while self.stream.read():
+                pass
+            return manifest
         finally:
             self.stream.close()
             self._transfers.release(self._declared)
@@ -399,17 +404,16 @@ class ReceivedTransfers:
         Every other object, also one of another sender or of the owner, is ``not_found``.
         """
         sender = require_peer(self.store, connection, identity, SCOPE)
+        # Find the sender first. Until then each fault of this object is the same answer,
+        # so nobody else learns that the object exists or which state it has.
         try:
-            row = self.received.artifacts._available(connection, artifact)
-        except ServiceFault as error:
-            if error.status == 410:
-                # The end of an object is told only to its sender, and the row that
-                # names the sender can be gone. Give the same answer to everyone.
-                raise ServiceFault("not_found", 404) from None
-            raise
-        received = row["origin_metadata"].get("received")
+            stored = self.received.artifacts._row(connection, artifact)
+        except ServiceFault:
+            raise ServiceFault("not_found", 404) from None
+        received = stored["origin_metadata"].get("received")
         if received is None or received["senderAgentId"] != str(sender):
             raise ServiceFault("not_found", 404)
+        row = self.received.artifacts._available(connection, artifact)
         task = (
             connection.execute(
                 text(
@@ -449,8 +453,11 @@ class ReceivedTransfers:
         """
 
         def allowed() -> tuple[UUID, dict[str, Any]]:
-            with self.store.pools.ordinary.begin() as connection:
-                row, task, source = self._sent(connection, identity, artifact)
+            try:
+                with self.store.pools.ordinary.begin() as connection:
+                    row, task, source = self._sent(connection, identity, artifact)
+            except SQLAlchemyError:
+                raise ServiceFault("storage_unavailable") from None
             local = str(artifact)
             others = [
                 origin
@@ -466,17 +473,15 @@ class ReceivedTransfers:
         def guard() -> None:
             allowed()
 
+        # Only a real sender can learn that the one download place is in use.
+        task, source = allowed()
         if not self._download.acquire(blocking=False):
             raise ServiceFault("busy", 429)
         try:
-            task, source = allowed()
             return PeerDownload(
                 self.received.open_for_task(task, source, guard),
                 self._download.release,
             )
-        except SQLAlchemyError:
-            self._download.release()
-            raise ServiceFault("storage_unavailable") from None
         except BaseException:
             self._download.release()
             raise

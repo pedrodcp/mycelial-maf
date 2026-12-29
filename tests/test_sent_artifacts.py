@@ -65,7 +65,9 @@ def transfers(
     )
     receiver = SimpleNamespace(
         store=store,
-        artifacts=SimpleNamespace(_available=lambda connection, name: row),
+        artifacts=SimpleNamespace(
+            _row=lambda connection, name: row, _available=lambda connection, name: row
+        ),
         task_authority=lambda connection, task: None,
         open_for_task=lambda task, source, guard: Reader(guard),
     )
@@ -110,6 +112,13 @@ def test_another_member_gets_the_answer_for_an_unknown_file(
 ) -> None:
     artifact = uuid4()
     files, _ = transfers(monkeypatch, artifact, [SENDER])
+
+    def damaged(*args: Any) -> None:
+        raise ServiceFault("artifact_storage_unavailable")
+
+    # Neither a damaged file nor a download that runs gives this caller another answer.
+    cast(Any, files.received.artifacts)._available = damaged
+    assert files._download.acquire(blocking=False)
     for call in (files.sent_manifest, files.sent_content):
         with pytest.raises(ServiceFault, match="not_found"):
             call(cast(Any, caller), artifact)

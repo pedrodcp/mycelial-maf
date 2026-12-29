@@ -200,7 +200,7 @@ provider:  declaration matched to the sender's stored offer (same task context a
   another agent is also an original authority of the file: that agent did not approve a
   new recipient. Each chunk has these checks again. One peer download runs at a time.
   Received results are not readable here.
-- **Outcomes.** A retry after commit returns the same manifest without reading bytes.
+- **Outcomes.** A retry after commit returns the same manifest and stores no byte.
   Changed, short or oversized bodies commit nothing. Errors reach the peer as the API's
   allowlisted categories with a meaningful HTTP status; internal reason codes, content,
   paths and peer text are never echoed or logged. The manifest is byte custody only,

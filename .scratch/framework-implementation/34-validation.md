@@ -81,7 +81,7 @@ Run 52464670852 used 56 of the 65. The other nine:
 | `readPeerReceipt`, `listOwnerTasks` | The service did not answer them | Built and tested (PR 94) |
 | `parentDelegationAuthority` | Used only between services, which the record does not see | Direct test (PR 94) |
 | Four owner file operations | The service did not answer them | Built and tested |
-| `readArtifactPeer`, `downloadArtifactPeer` | The service does not answer them | Separate pull request |
+| `readArtifactPeer`, `downloadArtifactPeer` | The service did not answer them | Built and tested |
 
 `test_operation_refusals_postgres.py` sends each served operation without a sign-in, with a
 token for another audience and, for most operations, with a token without the scope. The real

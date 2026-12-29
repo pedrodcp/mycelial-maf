@@ -1208,11 +1208,11 @@ def create_app(
             if received_transfers is None:
                 raise ServiceFault("artifact_transfer_unavailable")
             return FileResponse(
-                await shared.run(
+                await open_download(
+                    shared,
                     received_transfers.sent_content,
                     identity,
                     approval_identifier(artifact_id),
-                    control=False,
                 )
             )
 
