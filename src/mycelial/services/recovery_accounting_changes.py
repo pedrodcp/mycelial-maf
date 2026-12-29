@@ -21,6 +21,7 @@ from mycelial.services.recovery_accounting_change_types import (
     AccountingFamily,
     AccountingOperation,
     AccountingState,
+    QuotaAccountingState,
 )
 from mycelial.services.recovery_journal import (
     AccountingChangeCapsule,
@@ -37,6 +38,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import quota_attempts
 from mycelial.services.recovery_relay_reclaim import (
     RelayCandidate,
     RelayKind,
@@ -108,6 +110,29 @@ class _Relay:
     capsule: AccountingChangeCapsule
     intent: AppendReceipt
     terminal: AppendReceipt | None
+
+
+def _closing(intent: AppendReceipt, plan: AccountingChangePlan) -> AccountingChangeCapsule:
+    """Build the one capsule that closes a quota reservation without a SQL change."""
+    if not isinstance(plan.before, QuotaAccountingState):
+        raise ServiceFault("journal_invalid_request", 400)
+    return AccountingChangeCapsule(
+        intentHash=intent.recordHash, plan=plan, after=plan.before.closing()
+    )
+
+
+def _closed(retained: Any) -> bool:
+    """Recognize a closed quota reservation by the signed hash of its completion."""
+    if not isinstance(retained, TransactionState) or retained.terminalReceipt is None:
+        return False
+    plan = retained.accountingPlan
+    return (
+        plan is not None
+        and plan.proposal is None
+        and isinstance(plan.before, QuotaAccountingState)
+        and retained.terminalReceipt.completionSha256
+        == authority_completion_hash(_closing(retained.intentReceipt, plan))
+    )
 
 
 class AccountingCapture:
@@ -183,6 +208,18 @@ class AccountingCapture:
     @staticmethod
     def _scope(family: AccountingFamily, subject: UUID) -> dict[str, Any]:
         return {"family": family, "subject": subject}
+
+    def _gap(self, connection: Connection, family: AccountingFamily, subject: UUID) -> bool:
+        """Check whether a committed change of this subject has no relay."""
+        return bool(
+            connection.execute(
+                text("""
+                    SELECT EXISTS(SELECT FROM control.recovery_accounting_gaps
+                        WHERE family=:family AND subject=:subject)
+                """),
+                self._scope(family, subject),
+            ).scalar_one()
+        )
 
     def pending(self, connection: Connection, family: AccountingFamily, subject: UUID) -> bool:
         """Check whether an owning change still needs proof or reconciliation."""
@@ -364,7 +401,7 @@ class AccountingCapture:
                     return PreparedAccounting(original[0], profile, original[1], mandatory)
             if defer:
                 return PreparedAccounting(plan, profile, None, mandatory, intent)
-            receipt = self._reserve(
+            plan, receipt = self._reserve(
                 connection, profile, intent, custody_deadline, mandatory=mandatory
             )
             return PreparedAccounting(plan, profile, receipt, mandatory)
@@ -382,7 +419,7 @@ class AccountingCapture:
         if time.monotonic() >= deadline:
             raise ServiceFault("journal_unavailable")
         try:
-            receipt = self._reserve(
+            plan, receipt = self._reserve(
                 connection,
                 prepared.profile,
                 prepared.intent,
@@ -391,7 +428,22 @@ class AccountingCapture:
             )
         except OSError:
             raise ServiceFault("journal_unavailable") from None
-        return replace(prepared, receipt=receipt, intent=None)
+        return replace(prepared, plan=plan, receipt=receipt, intent=None)
+
+    def confirm(self, prepared: PreparedAccounting, deadline: float) -> PreparedAccounting:
+        """Check that an earlier reservation is still open before SQL depends on it."""
+        if prepared.profile is None or prepared.receipt is None:
+            raise ServiceFault("journal_invalid_request", 400)
+        try:
+            with JournalClient(prepared.profile.path, deadline=deadline) as client:
+                retained = client.read_transaction(prepared.receipt.transactionId)
+            if retained.terminalReceipt is not None:
+                raise ServiceFault("journal_capture_pending")
+        except ServiceFault, OSError:
+            if not prepared.mandatory:
+                raise ServiceFault("journal_capture_pending") from None
+            return replace(prepared, profile=None, receipt=None)
+        return prepared
 
     def _reserve(
         self,
@@ -401,8 +453,8 @@ class AccountingCapture:
         deadline: float,
         *,
         mandatory: bool,
-    ) -> AppendReceipt:
-        """Reserve once, and let a mandatory quota change finish the change before it.
+    ) -> tuple[AccountingChangePlan, AppendReceipt]:
+        """Reserve once, and let a quota change finish an interrupted change before it.
 
         Custody allows one pending quota owner. An earlier owner may have committed
         and released the storage lock, but not published yet. An ordinary change is
@@ -413,13 +465,95 @@ class AccountingCapture:
         This only reads on the caller's connection. The control pool has one
         connection, which a stop command may already hold. The earlier owner still
         records its receipt itself, because custody returns the same one again.
+
+        An earlier owner may also have ended without a SQL commit. Any quota change
+        closes such a reservation, and reserves again (ticket 66).
         """
         try:
-            with JournalClient(profile.path, deadline=deadline) as client:
-                return client.reserve_accounting_change(intent)
+            return self._reserve_attempt(profile, intent, deadline)
         except ServiceFault as error:
-            if not mandatory or error.code != "journal_capture_pending":
+            if error.code != "journal_capture_pending":
                 raise
+            if mandatory:
+                self._finish_committed(connection, deadline)
+            elif not self._close_interrupted(connection, profile, intent.plan.family, deadline):
+                raise
+        try:
+            return self._reserve_attempt(profile, intent, deadline)
+        except ServiceFault as error:
+            if (
+                not mandatory
+                or error.code != "journal_capture_pending"
+                or not self._close_interrupted(connection, profile, intent.plan.family, deadline)
+            ):
+                raise
+        return self._reserve_attempt(profile, intent, deadline)
+
+    @staticmethod
+    def _reserve_attempt(
+        profile: _Profile, intent: AccountingChangeIntent, deadline: float
+    ) -> tuple[AccountingChangePlan, AppendReceipt]:
+        """Reserve with the first identity that no other change has closed."""
+        with JournalClient(profile.path, deadline=deadline) as client:
+            for change in quota_attempts(UUID(intent.plan.changeId)):
+                plan = intent.plan.model_copy(update={"changeId": str(change)})
+                current = AccountingChangeIntent(
+                    transactionId=profile.transaction(plan),
+                    bindingSha256=accounting_change_binding(plan),
+                    scopes=intent.scopes,
+                    entities=[accounting_change_entity(plan)],
+                    plan=plan,
+                )
+                try:
+                    return plan, client.reserve_accounting_change(current)
+                except ServiceFault as error:
+                    if (
+                        error.code != "journal_conflict"
+                        or not isinstance(plan.before, QuotaAccountingState)
+                        or not _closed(client.read_transaction(current.transactionId))
+                    ):
+                        raise
+        raise ServiceFault("journal_capacity_exceeded", 429)
+
+    def _close_interrupted(
+        self, connection: Connection, profile: _Profile, family: AccountingFamily, deadline: float
+    ) -> bool:
+        """Close this source's open quota reservations that have no SQL change.
+
+        Each reservation is made under the storage lock, and its relay commits in the
+        same transaction. So a reservation without a relay or a gap, seen while this
+        transaction holds that lock, belongs to a transaction that has ended. An open
+        retention refund is excluded: SQL holds its fixed identity, and its job tries
+        again until it is complete.
+        """
+        if family not in {"storage_usage", "publication_usage"}:
+            return False
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        closed = False
+        with JournalClient(profile.path, deadline=deadline) as client:
+            # One owner can hold 16 changes, as in ``QuotaCaptureTransaction``.
+            for _ in range(16):
+                try:
+                    retained = client.read_open_quota()
+                except ServiceFault as error:
+                    if error.code == "journal_not_found":
+                        break
+                    return False
+                plan = retained.accountingPlan
+                if (
+                    plan is None
+                    or plan.proposal is not None
+                    or not isinstance(plan.before, QuotaAccountingState)
+                    or self._gap(connection, plan.family, UUID(plan.subjectId))
+                    or not self.absent(connection, UUID(plan.changeId))
+                ):
+                    return False
+                client.commit_intent(retained.intentReceipt, _closing(retained.intentReceipt, plan))
+                closed = True
+        return closed
+
+    def _finish_committed(self, connection: Connection, deadline: float) -> None:
+        """Complete the committed quota relays in custody, for a mandatory change."""
         keys = connection.execute(
             text("""
                 SELECT change_id FROM control.recovery_accounting_changes
@@ -434,8 +568,6 @@ class AccountingCapture:
             if earlier is not None and earlier[1].terminal is None:
                 with JournalClient(earlier[0].path, deadline=deadline) as client:
                     client.commit_intent(earlier[1].intent, earlier[1].capsule)
-        with JournalClient(profile.path, deadline=deadline) as client:
-            return client.reserve_accounting_change(intent)
 
     @staticmethod
     def _original_proposal(
@@ -461,18 +593,31 @@ class AccountingCapture:
 
     def reserved(self, connection: Connection, key: UUID, *, deadline: float) -> bool:
         """Ask custody whether this change still has an open reservation."""
-        profile = self._profile(connection)
-        transaction = profile.transaction_of(str(key))
-        try:
-            with JournalClient(profile.path, deadline=deadline) as client:
-                retained = client.read_transaction(transaction)
-        except ServiceFault as error:
-            if error.code == "journal_not_found":
-                return False
-            raise
-        if retained.terminalReceipt is not None:
+        retained = self._last_attempt(self._profile(connection), key, deadline)
+        if retained is None:
+            return False
+        if retained[1].terminalReceipt is not None:
             raise ServiceFault("journal_conflict", 409)
         return True
+
+    @staticmethod
+    def _last_attempt(
+        profile: _Profile, key: UUID, deadline: float
+    ) -> tuple[UUID, TransactionState] | None:
+        """Read the change that custody holds for this charge, past its closed attempts."""
+        with JournalClient(profile.path, deadline=deadline) as client:
+            for change in quota_attempts(key):
+                try:
+                    retained = client.read_transaction(profile.transaction_of(str(change)))
+                except ServiceFault as error:
+                    if error.code == "journal_not_found":
+                        return None
+                    raise
+                if not isinstance(retained, TransactionState):
+                    raise ServiceFault("journal_identity_mismatch", 403)
+                if not _closed(retained):
+                    return change, retained
+        return None
 
     def retain_gap(
         self, connection: Connection, family: AccountingFamily, subject: UUID, key: UUID
@@ -579,9 +724,10 @@ class AccountingCapture:
                 text("""
                 SELECT change_id,family,subject,profile_sha256,capsule,intent_receipt,
                     terminal_receipt
-                FROM control.recovery_accounting_changes WHERE change_id=:change
+                FROM control.recovery_accounting_changes
+                WHERE change_id=ANY(CAST(:changes AS uuid[]))
             """),
-                {"change": key},
+                {"changes": quota_attempts(key)},
             )
             .mappings()
             .one_or_none()
@@ -607,7 +753,10 @@ class AccountingCapture:
                     SET terminal_receipt=CAST(:receipt AS jsonb)
                     WHERE change_id=:change AND terminal_receipt IS NULL
                 """),
-                {"change": key, "receipt": receipt.model_dump_json()},
+                {
+                    "change": UUID(relay.capsule.plan.changeId),
+                    "receipt": receipt.model_dump_json(),
+                },
             )
             stored = self._load(connection, key)
             # Another publisher may have stored this terminal first, and a reclaim
@@ -620,8 +769,11 @@ class AccountingCapture:
         if (
             result is None
             and connection.execute(
-                text("SELECT 1 FROM control.recovery_accounting_gaps WHERE first_change_id=:key"),
-                {"key": key},
+                text(
+                    "SELECT 1 FROM control.recovery_accounting_gaps "
+                    "WHERE first_change_id=ANY(CAST(:keys AS uuid[])) LIMIT 1"
+                ),
+                {"keys": quota_attempts(key)},
             ).scalar_one_or_none()
             is not None
         ):
@@ -649,26 +801,22 @@ class AccountingCapture:
         return not connection.execute(
             text(
                 "SELECT EXISTS(SELECT FROM control.recovery_accounting_changes "
-                "WHERE change_id=:change)"
+                "WHERE change_id=ANY(CAST(:changes AS uuid[])))"
             ),
-            {"change": key},
+            {"changes": quota_attempts(key)},
         ).scalar_one()
 
     def _committed(self, connection: Connection, key: UUID) -> bool:
         """Ask custody for the signed terminal of one change that has no local relay."""
         profile = self._profile(connection)
-        transaction = profile.transaction_of(str(key))
-        try:
-            with JournalClient(profile.path, deadline=time.monotonic() + CUSTODY_SECONDS) as client:
-                retained = client.read_transaction(transaction)
-        except ServiceFault as error:
-            if error.code == "journal_not_found":
-                return False
-            raise
+        found = self._last_attempt(profile, key, time.monotonic() + CUSTODY_SECONDS)
+        if found is None:
+            return False
+        change, retained = found
+        transaction = profile.transaction_of(str(change))
         if (
-            not isinstance(retained, TransactionState)
-            or retained.accountingPlan is None
-            or retained.accountingPlan.changeId != str(key)
+            retained.accountingPlan is None
+            or retained.accountingPlan.changeId != str(change)
             or retained.terminalReceipt is None
             or retained.terminalReceipt.phase != "commit"
             or retained.terminalReceipt.transactionId != transaction

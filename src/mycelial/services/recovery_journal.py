@@ -7159,7 +7159,7 @@ class RpcRequest(JournalModel):
     registryRevision: PositiveInt = Field(description="Protected client minimum registry revision")
     serviceId: Uuid
     keyId: KeyId
-    operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
+    operation: Literal["reserve", "commit", "transaction", "checkpoint", "records", "open_quota"]
     intent: (
         IntentRequest
         | AccountingChangeIntent
@@ -7211,6 +7211,7 @@ class RpcRequest(JournalModel):
             "transaction": {"transactionId"},
             "checkpoint": {"challenge"},
             "records": {"afterSequence", "limit"},
+            "open_quota": set(),
         }
         if selected != expected[self.operation]:
             raise ValueError("journal_invalid_operation_fields")
@@ -8571,6 +8572,20 @@ class JournalClient:
                 ),
             )
             or result.intentReceipt.transactionId != transaction_id
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def read_open_quota(self) -> TransactionState:
+        """Read this producer's own oldest open quota reservation."""
+        result = self._rpc("open_quota")
+        if (
+            not isinstance(result, TransactionState)
+            or result.accountingPlan is None
+            or result.accountingPlan.family not in {"storage_usage", "publication_usage"}
+            or result.terminalReceipt is not None
+            or result.intentReceipt.bindingSha256
+            != accounting_change_binding(result.accountingPlan)
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result

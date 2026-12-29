@@ -94,6 +94,20 @@ class QuotaAccountingState(BaseModel):
             raise ValueError("accounting_publisher_bounds")
         return self
 
+    def closing(self) -> QuotaAccountingState:
+        """Return the final state of a reservation whose SQL change never committed.
+
+        A SQL change records only its net effect, so it never both charges and
+        releases control bytes. The one byte in each direction keeps the total and
+        separates this state from a change that committed with no net effect.
+        """
+        return self.model_copy(update={"controlCharged": 1, "controlReleased": 1})
+
+    @property
+    def closed(self) -> bool:
+        """Report whether this state closes a reservation without a SQL change."""
+        return self.controlCharged > 0 and self.controlReleased > 0
+
 
 AccountingState = Annotated[
     GoalAccountingState
