@@ -178,7 +178,7 @@ class ReceivedUpload:
             manifest = self._transfers.manifest(self._declared)
             # A repeated upload is not stored again. Take its bytes from the connection,
             # or the sender can lose this answer.
-            while self.stream.read():
+            while not self.stream.closed.is_set() and self.stream.read():
                 pass
             return manifest
         finally:
