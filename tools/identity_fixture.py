@@ -304,7 +304,7 @@ class IdentityFixture:
     @classmethod
     def start(cls) -> IdentityFixture:
         """Create the real issuer and durable database or fail explicitly."""
-        if platform.system() != "Linux":
+        if platform.system() not in {"Linux", "Darwin"}:
             raise RuntimeError("identity_fixture_requires_linux_host_networking")
         engine = shutil.which("docker")
         if engine is None:
