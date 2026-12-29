@@ -51,6 +51,7 @@ from mycelial.services.restore_quarantine import (
     RestoreSettings,
     open_restore_target,
 )
+from mycelial.services.restore_quota_projection import QuotaReplay, quota_total
 from mycelial.services.restore_records import SUPPORTED_FAMILIES, validate_control_record
 from mycelial.services.restore_replay import RecoverySnapshot, read_recovery_snapshot
 from mycelial.services.restore_retention_projection import RETENTION_CAPSULE_TYPES, RetentionReplay
@@ -142,6 +143,7 @@ def _store_projection(
     workers: WorkerLaunchReplay,
     storage: StorageHolds,
     authority: AuthorityReplay,
+    quotas: QuotaReplay,
 ) -> None:
     """Publish rows, their root and the accepted prefix in the caller's one transaction."""
     started = time.monotonic()
@@ -186,17 +188,21 @@ def _store_projection(
             }
         elif isinstance(capsule, WorkerLaunchClaimedCapsule) and capsule.controls is not None:
             continue
-        elif allocation_subject(capsule) is not None or isinstance(
-            capsule,
-            (
-                *RETENTION_CAPSULE_TYPES,
-                *ACTION_CAPSULE_TYPES,
-                *AUTHORITY_CAPSULE_TYPES,
-                MembershipChangedCapsule,
-                WorkerCheckpointCreatedCapsule,
-                WorkerCheckpointStateRemovedCapsule,
-                WorkerCheckpointQuarantinedCapsule,
-            ),
+        elif (
+            allocation_subject(capsule) is not None
+            or quota_total(capsule) is not None
+            or isinstance(
+                capsule,
+                (
+                    *RETENTION_CAPSULE_TYPES,
+                    *ACTION_CAPSULE_TYPES,
+                    *AUTHORITY_CAPSULE_TYPES,
+                    MembershipChangedCapsule,
+                    WorkerCheckpointCreatedCapsule,
+                    WorkerCheckpointStateRemovedCapsule,
+                    WorkerCheckpointQuarantinedCapsule,
+                ),
+            )
         ):
             continue  # The separate reducer joins full history, clocks and lineage.
         else:
@@ -256,12 +262,17 @@ def _store_projection(
             retention.project(
                 family,
                 memberships.project(
-                    family, allocations.project(family, authority.project(family, record))
+                    family,
+                    allocations.project(
+                        family, authority.project(family, quotas.project(family, record))
+                    ),
                 ),
             ),
         )
     for identity in sorted(revocations):
         emit("identity_revocations", revocations[identity])
+    for family, record in quotas.additions():
+        emit(family, record)
     for family, record in authority.additions():
         emit(family, record)
     for family, record in retention.additions():
@@ -356,6 +367,7 @@ def apply_restore_snapshot(
         actions = ActionReplay(snapshot)
         authority = AuthorityReplay(snapshot)
         storage = StorageHolds(snapshot)
+        quotas = QuotaReplay(snapshot, storage)
         checkpoints = CheckpointReplay(snapshot, storage)
         workers = WorkerLaunchReplay(snapshot, storage)
         storage.finish()
@@ -376,6 +388,7 @@ def apply_restore_snapshot(
                 workers,
                 storage,
                 authority,
+                quotas,
             )
         return restore_projection_status(settings)
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError, ValidationError:

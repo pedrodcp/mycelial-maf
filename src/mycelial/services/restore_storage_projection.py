@@ -25,6 +25,7 @@ class StorageHolds:
         self._baseline = None
         self._record: dict[str, Any] | None = None
         self._seen: set[tuple[str, str]] = set()
+        self._observed = False
         self._control = self._payload = self._control_floor = self._payload_floor = 0
         deadline = time.monotonic() + 300
         for family, row in snapshot.baseline.baseline.iter_records():
@@ -58,9 +59,15 @@ class StorageHolds:
         self._control_floor = max(self._control_floor, observed_control)
         self._payload_floor = max(self._payload_floor, observed_payload)
 
+    def observe(self, control: int, payload: int) -> None:
+        """Raise the floor to a signed source total, which never lowers the hold."""
+        self._observed = True
+        self._control_floor = max(self._control_floor, control)
+        self._payload_floor = max(self._payload_floor, payload)
+
     def finish(self) -> None:
         """Validate the combined hold before entering the target write transaction."""
-        if not self._seen:
+        if not self._seen and not self._observed:
             return
         row = self._baseline
         if (
