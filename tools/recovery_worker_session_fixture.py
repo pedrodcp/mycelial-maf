@@ -241,6 +241,12 @@ def observed_commit(client,receipt,cap):
     return result
 JournalClient.reserve_worker_session_replacement=observed_reserve
 JournalClient.commit_intent=observed_commit
+observed_exit={}
+def note_exit(outcome):
+    # Fixed codes and one duration only: they say which limit stopped the worker.
+    observed_exit.update({'execution':outcome.execution,'reason':outcome.reason,
+        'secondsToCompleteBy':round((datetime.fromisoformat(job['completeBy'])
+            -datetime.now(UTC)).total_seconds(),1)})
 phase='acquire'
 try:
     deadline=time.monotonic()+15
@@ -265,6 +271,7 @@ try:
     if mode.startswith('checkpoint_'):
         phase='observe_exit'
         observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
+        note_exit(observed)
         if observed.execution!='completed' or not observed.worker_instance:
             raise RuntimeError('worker_checkpoint_fixture_exit_not_observed')
         phase='checkpoint'
@@ -349,6 +356,7 @@ try:
     if mode.startswith('reconcile_'):
         phase='observe_exit'
         observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
+        note_exit(observed)
         if observed.execution!='completed' or not observed.worker_instance:
             raise RuntimeError('worker_reconcile_fixture_exit_not_observed')
         workers.interrupted(old.job_id)
@@ -384,6 +392,7 @@ try:
     if mode.startswith('return_'):
         phase='observe_exit'
         observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
+        note_exit(observed)
         if observed.execution!='completed' or not observed.worker_instance:
             raise RuntimeError('worker_return_fixture_exit_not_observed')
         if mode=='return_after_deadline':
@@ -518,6 +527,7 @@ except Exception as error:
     print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
         'status':'driver_error','phase':phase,'errorClass':type(error).__name__,
         'checkpointReservations':checkpoint_reservations,
+        **({'workerExit':observed_exit} if observed_exit else {}),
     }),flush=True)
     raise SystemExit(9)
 finally:
@@ -585,10 +595,15 @@ def session_driver_command(
 
 
 def wait_session_driver(
-    fixture: ServiceFixture, container: str, *, ready: bool = False, boundary: bool = False
+    fixture: ServiceFixture,
+    container: str,
+    *,
+    ready: bool = False,
+    boundary: bool = False,
+    seconds: int = 45,
 ) -> dict[str, Any]:
     """Observe actual SDK output; no session token or verifier is ever returned."""
-    deadline = time.monotonic() + 45
+    deadline = time.monotonic() + seconds
     exited_at: float | None = None
     prefix = (
         "WORKER_SESSION_BOUNDARY "
@@ -627,6 +642,7 @@ def wait_session_driver(
                         "errorClass",
                         "validationCodes",
                         "checkpointReservations",
+                        "workerExit",
                         "failures",
                     )
                 }

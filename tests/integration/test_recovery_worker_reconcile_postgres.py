@@ -79,11 +79,15 @@ def test_reconciled_stop_preserves_original_job_and_one_pending_place_without_re
         e,
         mode,
         source=RECONCILE_WORKER_SOURCE,
-        accept_seconds=30 if mode == "reconcile_after_deadline" else 60,
-        input_seconds=35 if mode == "reconcile_after_deadline" else 60,
-        complete_seconds=45 if mode == "reconcile_after_deadline" else 180,
+        # The captured request, input and launch can take over 45 seconds.
+        accept_seconds=60,
+        input_seconds=75 if mode == "reconcile_after_deadline" else 60,
+        complete_seconds=100 if mode == "reconcile_after_deadline" else 180,
     )
-    result = wait_session_driver(fixture, e.container)
+    # After its worker exits, the driver waits for the original deadline.
+    result = wait_session_driver(
+        fixture, e.container, seconds=110 if mode == "reconcile_after_deadline" else 45
+    )
     assert result["status"] == "reconciled", result
     assert result["observedExecution"] == "completed" and result["oldChannelStatus"] == 403
     assert result["lostReply"] is (mode == "reconcile_lost_reply")
