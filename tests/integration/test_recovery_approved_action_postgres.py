@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import platform
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -91,6 +92,29 @@ def _separate_owner_api(e: Environment) -> tuple[ApprovalClient, ServiceTokenCli
     return owner_api, owner_tokens
 
 
+def _wait_for_coordinator_fence(base: Any) -> None:
+    """Wait until the captured service has published its own coordinator generation.
+
+    The stopped service keeps its lease for up to 10 seconds. Only then can the new
+    one take it, which adds two journal records and one storage charge. A test that
+    compares records or storage must start after that.
+    """
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        with base.operator.begin() as connection:
+            if connection.execute(
+                text("""
+                    SELECT EXISTS(SELECT FROM control.recovery_journal_outbox o
+                        JOIN control.coordinator c ON c.generation=o.after_generation
+                        WHERE o.terminal_receipt IS NOT NULL
+                            AND c.expires_at>clock_timestamp())
+                """)
+            ).scalar_one():
+                return
+        time.sleep(0.2)
+    raise AssertionError("the captured service did not take the coordinator lease")
+
+
 @contextmanager
 def _captured_owner_service(base: Any, journal: RecoveryJournalFixture) -> Iterator[None]:
     """Serve the same public owner endpoint from an independently captured service.
@@ -107,6 +131,7 @@ def _captured_owner_service(base: Any, journal: RecoveryJournalFixture) -> Itera
         recovery_journal=journal,
     )
     try:
+        _wait_for_coordinator_fence(base)
         yield
     finally:
         base.fixture.docker("rm", "--force", "--volumes", captured)
@@ -474,7 +499,6 @@ def test_withdrawn_grant_between_intent_and_claim_cannot_be_consumed(
     approval_environment: Environment, tmp_path: Path, withdrawal: str
 ) -> None:
     """A real owner withdrawal after reservation still denies the owning SQL claim."""
-    import time
     from datetime import UTC, datetime, timedelta
 
     b, base = approval_environment.broker, approval_environment.broker.authority
