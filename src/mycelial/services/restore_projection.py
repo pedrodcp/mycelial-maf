@@ -22,6 +22,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.recovery_journal import (
+    ActionChangeCapsule,
     FenceCapsule,
     IdentityRevokedCapsule,
     MembershipChangedCapsule,
@@ -30,6 +31,7 @@ from mycelial.services.recovery_journal import (
     WorkerCheckpointStateRemovedCapsule,
     WorkerLaunchClaimedCapsule,
 )
+from mycelial.services.restore_action_change_projection import ActionChangeReplay
 from mycelial.services.restore_action_projection import ACTION_CAPSULE_TYPES, ActionReplay
 from mycelial.services.restore_allocation_projection import (
     AllocationReplay,
@@ -145,6 +147,7 @@ def _store_projection(
     storage: StorageHolds,
     authority: AuthorityReplay,
     quotas: QuotaReplay,
+    changes: ActionChangeReplay,
 ) -> None:
     """Publish rows, their root and the accepted prefix in the caller's one transaction."""
     started = time.monotonic()
@@ -198,6 +201,7 @@ def _store_projection(
                 (
                     *RETENTION_CAPSULE_TYPES,
                     *ACTION_CAPSULE_TYPES,
+                    ActionChangeCapsule,
                     *AUTHORITY_CAPSULE_TYPES,
                     MembershipChangedCapsule,
                     WorkerCheckpointCreatedCapsule,
@@ -257,7 +261,8 @@ def _store_projection(
             # already present at the baseline with a later or invented clock.
             revocations.pop((record["issuer"], record["kind"], record["reference"]), None)
         record = checkpoints.project(
-            family, workers.project(family, actions.project(family, record))
+            family,
+            workers.project(family, actions.project(family, changes.project(family, record))),
         )
         emit(
             family,
@@ -281,6 +286,8 @@ def _store_projection(
         emit(family, record)
     for family, record in allocations.additions():
         emit(family, record)
+    for family, record in changes.additions(actions):
+        emit(family, record)
     for family, record in actions.additions():
         emit(family, record)
     for family, record in checkpoints.additions():
@@ -292,6 +299,7 @@ def _store_projection(
         + memberships.deferred_count
         + authority.deferred_count
         + allocations.deferred_count
+        + changes.deferred_count
     )
     if fences and coordinators != 1:
         raise ServiceFault("restore_projection_conflict", 409)
@@ -372,6 +380,7 @@ def apply_restore_snapshot(
         memberships = MembershipReplay(snapshot)
         allocations = AllocationReplay(snapshot)
         actions = ActionReplay(snapshot)
+        changes = ActionChangeReplay(snapshot)
         authority = AuthorityReplay(snapshot)
         storage = StorageHolds(snapshot)
         quotas = QuotaReplay(snapshot, storage)
@@ -396,6 +405,7 @@ def apply_restore_snapshot(
                 storage,
                 authority,
                 quotas,
+                changes,
             )
         return restore_projection_status(settings)
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError, ValidationError:
