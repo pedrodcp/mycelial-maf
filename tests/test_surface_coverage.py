@@ -54,6 +54,8 @@ def test_only_the_installed_command_has_a_command_name() -> None:
     names = commands()
     assert command_name(["/venv/bin/mycelial", "goal", "show", "--json"], names) == "goal show"
     assert command_name(["mycelial", "serve", "--config", "x"], names) == "serve"
+    container = ["/usr/bin/docker", "run", "--detach", "image", "serve", "--config", "x"]
+    assert command_name(container, names) == "serve"
     assert command_name(["mycelial", "--version"], names) is None
     assert command_name(["git", "show"], names) is None
     assert command_name("mycelial goal show", names) is None

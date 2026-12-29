@@ -274,6 +274,15 @@ def test_operator_cli_reports_settlement_and_activates_only_when_settled(
     engine, settings = database
     installed = Installation()
     plan = drained(installed)
+    sources = []
+    for name in ("contracts", "catalog", "manifest"):
+        file = write(tmp_path / f"installed-{name}.json", getattr(installed, name))
+        sources += [f"--{name}", str(file)]
+    planned = run_cli(
+        "plan", *sources, "--change", "library:csv-1", "--output", str(tmp_path / "plan")
+    )
+    assert planned.returncode == 0, planned.stderr
+    assert json.loads(planned.stdout) == plan.record
     task = insert_task(engine, installed.ref("alpha"), "open")
     reference = tmp_path / "runtime-database.toml"
     reference.write_text(
@@ -317,3 +326,49 @@ def test_operator_cli_reports_settlement_and_activates_only_when_settled(
     assert activated.returncode == 0, activated.stderr
     profile = json.loads((tmp_path / "activation" / "work-contracts.json").read_text())
     assert availability(profile)["alpha"] == ("available", False)
+
+
+def test_operator_migrates_an_empty_database_with_the_installed_command(
+    database: tuple[Engine, DatabaseSettings], tmp_path: Path
+) -> None:
+    import json
+    import subprocess
+    import sys
+
+    from mycelial.services.operator import provision_database
+    from tools.identity_fixture import write_private
+
+    first = database[1]
+    directory = Path(first.password_file).parent
+    roles = {}
+    for name in ("runtime", "migrator"):
+        password = directory / f"command.{name}.password"
+        write_private(password, secrets.token_urlsafe(32))
+        roles[name] = first.model_copy(
+            update={
+                "name": "service_command",
+                "role": f"{name}_command",
+                "password_file": str(password),
+            }
+        )
+    operator = {"name": "postgres", "role": "fixture_admin"}
+    secret = {"password_file": str(directory / "operator.password")}
+    provision_database(first.model_copy(update=operator | secret), *roles.values())
+
+    def migrate(name: str) -> tuple[int, str]:
+        reference = tmp_path / f"{name}.toml"
+        values = roles[name].model_dump().items()
+        reference.write_text("".join(f"{key}={json.dumps(value)}\n" for key, value in values))
+        done = subprocess.run(
+            [sys.executable, "-m", "mycelial", "database", "migrate", "--migrator", str(reference)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        return done.returncode, done.stdout + done.stderr
+
+    assert migrate("runtime") == (7, "Service operation failed: operator_migrator_role_required.\n")
+    # A second start finds nothing to change.
+    for _ in range(2):
+        assert migrate("migrator") == (0, "Schema migration complete.\n")

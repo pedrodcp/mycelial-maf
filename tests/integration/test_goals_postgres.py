@@ -720,6 +720,17 @@ def test_owner_goal_cli_uses_real_mfa_for_submission_and_budget(
         )
         assert increased["workBudget"]["requestLimit"] == 8
         assert run("list")["items"]
+        for operation, lifecycle in (("suspend", "suspended"), ("resume", "active")):
+            increased = run(
+                operation,
+                "--goal-id",
+                body["goalId"],
+                "--expected-revision",
+                str(increased["revision"]),
+                "--command-id",
+                str(uuid4()),
+            )
+            assert increased["lifecycle"] == lifecycle
         assert (
             run(
                 "cancel",

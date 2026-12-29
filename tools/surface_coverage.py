@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterable, Sequence
+from itertools import pairwise
 from pathlib import Path, PurePath
 from typing import Any
 from unittest.mock import patch
@@ -93,7 +94,8 @@ def command_name(arguments: object, names: Iterable[str]) -> str | None:
             rest = words[index + 1 :]
             break
     else:
-        return None
+        # A service container starts the same program without its name.
+        return "serve" if ("serve", "--config") in pairwise(words) else None
     return next((name for name in names if rest[: len(name.split())] == name.split()), None)
 
 

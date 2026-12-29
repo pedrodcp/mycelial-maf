@@ -1477,8 +1477,10 @@ def test_receiving_owner_approval_reserves_pending_until_exact_single_grant(
 
 @pytest.mark.parametrize("work_environment", [60], indirect=True)
 def test_requester_reads_its_receipt_and_owner_pages_through_its_tasks(
-    work_environment: WorkEnvironment,
+    work_environment: WorkEnvironment, tmp_path: Path
 ) -> None:
+    from tests.integration.owner_commands import owner_commands
+
     e = work_environment
     provider = UUID(e.settings.instance_id)
     tls = e.disclosure.case[0].fixture.tls
@@ -1515,6 +1517,25 @@ def test_requester_reads_its_receipt_and_owner_pages_through_its_tasks(
         assert first["items"][0] == owner.task(UUID(sorted(accepted)[0]))
         with pytest.raises(ServiceFault, match="invalid_request"):
             owner.tasks(PageRequest(1, "x" * 40))
+
+        # A person who signs in with the installed command sees the same, and can stop a task.
+        with owner_commands(
+            e.disclosure.case[0].fixture,
+            e.operator,
+            e.settings,
+            tmp_path,
+            "owner:records:read",
+            "owner:task:manage",
+        ) as person:
+            assert person.run("receipt", "--command-id", message["messageId"]) == receipt
+            listed = person.run("task list", "--limit", "1")
+            assert [item["taskRef"] for item in listed["items"]] == [first["items"][0]["taskRef"]]
+            stopped = person.run(
+                "task cancel",
+                *("--task-id", accepted[0], "--command-id", uuid4()),
+                *("--expected-revision", owner.task(UUID(accepted[0]))["revision"]),
+            )
+            assert stopped["cancellation"]["reason"] == "owner_cancelled"
     finally:
         deliveries.close()
         other.close()

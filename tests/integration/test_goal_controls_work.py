@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from inspect import unwrap
+from pathlib import Path
 from threading import Event
 from typing import Any
 from uuid import UUID, uuid4
@@ -32,6 +33,7 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.work_client import WorkClient
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.owner_commands import owner_commands
 from tests.integration.retention_fixtures import RegisteredValues
 from tests.integration.test_work_postgres import WorkEnvironment, session
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
@@ -505,6 +507,7 @@ def test_root_cancellation_survives_provider_outage_and_controller_restart(
 def test_suspension_with_lost_acceptance_reply_preserves_the_actual_task(
     work_environment: WorkEnvironment,
     owner_command: str,
+    tmp_path: Path,
 ) -> None:
     e = work_environment
     base = e.disclosure.case[0]
@@ -576,7 +579,19 @@ def test_suspension_with_lost_acceptance_reply_preserves_the_actual_task(
         assert case.client.read(case.goal)["lifecycle"] == expected
         assert case.client.read(case.goal)["workBudget"]["requestsUsed"] == 1
         # Retained owner authority can still stop this independently accepted task.
-        case.client.cancel_work(case.goal, request_id, observed["revision"], command_id=uuid4())
+        with owner_commands(
+            e.disclosure.case[0].fixture,
+            e.disclosure.case[0].operator,
+            e.root_settings,
+            tmp_path,
+            "owner:records:read",
+            "owner:task:manage",
+        ) as person:
+            person.run(
+                "goal cancel-task",
+                *("--goal-id", case.goal, "--request-id", request_id),
+                *("--expected-revision", observed["revision"], "--command-id", uuid4()),
+            )
         until = time.monotonic() + 15
         while time.monotonic() < until:
             tracker.reconcile(case.goal, request_id)
