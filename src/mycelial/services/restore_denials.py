@@ -340,7 +340,7 @@ def revoke_restored_credentials(family: str, record: dict[str, Any], revoked: da
     session/lease denial. A missing lease lifetime ends at revocation; an earlier
     one is never extended. Callers copy source/archive records before mutation.
     """
-    if family in {"worker_jobs", "worker_history"}:
+    if family in {"worker_jobs", "worker_history", "decision_jobs"}:
         if "session_active" in record:
             record["session_active"] = False
         session = record.get("session")

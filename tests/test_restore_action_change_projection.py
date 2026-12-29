@@ -114,7 +114,7 @@ def _granted() -> dict[str, Any]:
 
 
 def _use(before: str) -> ActionChangeCapsule:
-    """Spend the approval in a requester claim, whose own row stays deferred."""
+    """Spend the approval in a requester claim, whose own row belongs to the child replay."""
     plan = ApprovalConsumptionPlan(
         approvalId=APPROVAL,
         bindingSha256=SHA,
@@ -238,12 +238,12 @@ def test_a_grant_and_its_revocation_follow_the_baseline_revision() -> None:
         assert (row["record"]["state"], row["record"]["revision"]) == ("revoked", 3)
 
 
-def test_an_approval_is_spent_once_also_when_the_action_row_is_deferred() -> None:
+def test_an_approval_is_spent_once_also_when_another_replay_owns_the_action() -> None:
     use = _use(_hash(_granted()["record"]))
     grant = _approval("approval_granted", 1, "pending")
     replay, [(_, row)] = _replay([grant, use], [("approvals", _pending())])
     assert row["record"]["state"] == "consumed" and row["consumed_claim_id"] == CLAIM
-    assert replay.deferred_count == 1
+    assert replay.deferred_count == 0  # The child replay owns the attempt.
     _, again = _replay([grant, use], [("approvals", row)])
     assert again == [("approvals", row)]
     for wrong in (row | {"consumed_claim_id": OTHER}, _pending()):

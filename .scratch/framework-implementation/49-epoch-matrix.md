@@ -150,11 +150,24 @@ Done in part: `accounting`. Signed storage and publisher totals are floors
 release. Signed goal states now join the allocation history
 (`restore_allocation_projection.py`), so a goal change between two allocations no longer
 stops the restore. A goal that started after the baseline gets a row with its signed
-facts only. Plan, renewal and capacity rows are still deferred.
+facts only. Plan and renewal rows are still deferred.
 
 Done: `action` (`restore_action_change_projection.py`), except these deferred parts: a
-reconciled effect (its evidence is private), a requester attempt (it belongs to `child`)
-and the claim row of a copied configuration. An approval that one of them uses is spent.
+reconciled effect (its evidence is private) and the claim row of a copied configuration.
+An approval that one of them uses is spent.
+
+Done: `child` (`restore_child_projection.py`). It uses the intent order, because terminals
+can arrive in another order. An accepted request and a closed request stay used, also when
+they came after the baseline. A stop request stays. Two different ends of one child give
+`uncertain`. A refunded attempt is not given back.
+
+Done: `session` (`restore_session_projection.py`), except a launch record of an old
+version that has digests only. A task that was accepted and launched after the baseline now
+gets its rows. The launch replay of ticket 31 stopped the restore when one counter
+revision was missing. Now the newest signed counters are used, and a place in the queue
+stays held until a signed total of a later revision releases it. Only a signed stop makes a
+job stopped. A checkpoint that started a continued job stays used. The capacity rows of
+`accounting` are done here too.
 
 An unknown record kind makes its scope incomplete. `stateRoot` is the root of the
 complete projection, and publication replaces the old projection in one SQL
