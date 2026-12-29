@@ -337,14 +337,29 @@ def wait_hold(fixture: ServiceFixture, name: str) -> str:
 
 
 def release_hold(fixture: ServiceFixture, name: str) -> None:
-    """Open only the named driver's own fixed tmpfs gate, as its service UID."""
-    fixture.docker(
-        "exec",
-        "--user",
-        "10001:10001",
-        name,
-        "python",
-        "-I",
-        "-c",
-        "from pathlib import Path; Path('/tmp/child-gate').touch(mode=0o600)",
-    )
+    """Open only the named driver's own fixed tmpfs gate, as its service UID.
+
+    The driver may end as soon as the gate is open. Docker then kills this
+    command with its container and reports 137. That is not a failure: the
+    caller reads the driver's own exit code, which is 11 if the gate stayed shut.
+    """
+    import subprocess
+
+    code = subprocess.run(
+        [
+            fixture.engine,
+            "exec",
+            "--user",
+            "10001:10001",
+            name,
+            "python",
+            "-I",
+            "-c",
+            "from pathlib import Path; Path('/tmp/child-gate').touch(mode=0o600)",
+        ],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    ).returncode
+    if code not in {0, 137}:
+        raise AssertionError({"requester_fixture_gate_not_opened": code})
