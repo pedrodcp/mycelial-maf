@@ -140,6 +140,11 @@ missing row as evidence.
 | `session` | replacement, stop, return, continuation, decisions | sessions stay revoked; stop needs its evidence |
 | `delivery` | all delivery changes | receipt stays spent; pending send stays uncertain |
 
+Done: `revocation` (`restore_authority_projection.py`, with unit tests; the installed
+case is still to do). A replayed observation can add a block and never removes one. A
+replaced policy ends, also when the body of its replacement is not in the baseline;
+that change stays in the deferred count.
+
 An unknown record kind makes its scope incomplete. `stateRoot` is the root of the
 complete projection, and publication replaces the old projection in one SQL
 transaction. An accepted head never moves back.

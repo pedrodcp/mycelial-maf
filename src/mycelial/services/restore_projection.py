@@ -35,6 +35,10 @@ from mycelial.services.restore_allocation_projection import (
     AllocationReplay,
     allocation_subject,
 )
+from mycelial.services.restore_authority_projection import (
+    AUTHORITY_CAPSULE_TYPES,
+    AuthorityReplay,
+)
 from mycelial.services.restore_checkpoint_projection import CheckpointReplay
 from mycelial.services.restore_denials import (
     _persist,
@@ -137,6 +141,7 @@ def _store_projection(
     checkpoints: CheckpointReplay,
     workers: WorkerLaunchReplay,
     storage: StorageHolds,
+    authority: AuthorityReplay,
 ) -> None:
     """Publish rows, their root and the accepted prefix in the caller's one transaction."""
     started = time.monotonic()
@@ -186,6 +191,7 @@ def _store_projection(
             (
                 *RETENTION_CAPSULE_TYPES,
                 *ACTION_CAPSULE_TYPES,
+                *AUTHORITY_CAPSULE_TYPES,
                 MembershipChangedCapsule,
                 WorkerCheckpointCreatedCapsule,
                 WorkerCheckpointStateRemovedCapsule,
@@ -248,11 +254,16 @@ def _store_projection(
         emit(
             family,
             retention.project(
-                family, memberships.project(family, allocations.project(family, record))
+                family,
+                memberships.project(
+                    family, allocations.project(family, authority.project(family, record))
+                ),
             ),
         )
     for identity in sorted(revocations):
         emit("identity_revocations", revocations[identity])
+    for family, record in authority.additions():
+        emit(family, record)
     for family, record in retention.additions():
         emit(family, record)
     for family, record in allocations.additions():
@@ -263,7 +274,7 @@ def _store_projection(
         emit(family, record)
     for family, record in workers.additions():
         emit(family, record)
-    deferred += retention.deferred_count + memberships.deferred_count
+    deferred += retention.deferred_count + memberships.deferred_count + authority.deferred_count
     if fences and coordinators != 1:
         raise ServiceFault("restore_projection_conflict", 409)
     checkpoint = snapshot.journal.checkpoint
@@ -343,6 +354,7 @@ def apply_restore_snapshot(
         memberships = MembershipReplay(snapshot)
         allocations = AllocationReplay(snapshot)
         actions = ActionReplay(snapshot)
+        authority = AuthorityReplay(snapshot)
         storage = StorageHolds(snapshot)
         checkpoints = CheckpointReplay(snapshot, storage)
         workers = WorkerLaunchReplay(snapshot, storage)
@@ -363,6 +375,7 @@ def apply_restore_snapshot(
                 checkpoints,
                 workers,
                 storage,
+                authority,
             )
         return restore_projection_status(settings)
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError, ValidationError:
