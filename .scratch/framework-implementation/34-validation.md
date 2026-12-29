@@ -34,7 +34,7 @@ trusted-process profile. The machine, Python and services are the same as above,
 | --- | --- | --- | --- | --- |
 | 5 | `0387ce9` | 899 | 23 | 9 groups complete; repairs in the next commit |
 | 6 | `6e41925` | 903 | 19 | 13 groups complete |
-| 52464670852 | `5b0c636` | all others | 20 | 11 groups complete; see below |
+| 52464670852 | `5b0c636` | 902 | 20 | 11 groups complete; see below |
 
 The earlier runs found tests that no longer agreed with the product, because no required
 check ran them. They are repaired, and none is removed. The runs also found product faults:
@@ -84,7 +84,8 @@ Run 52464670852 used 56 of the 65. The other nine:
 | `readArtifactPeer`, `downloadArtifactPeer` | The service does not answer them | Separate pull request |
 
 `test_operation_refusals_postgres.py` sends each served operation without a sign-in, with a
-token for another audience and with a token without the scope. The real service refuses each.
+token for another audience and, for most operations, with a token without the scope. The real
+service refuses each.
 
 The file tests found a product fault: the listener closed each connection after 10 seconds, so
 a larger file, also one between agents, could not arrive. An admitted transfer now has its own
