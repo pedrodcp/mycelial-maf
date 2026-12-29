@@ -6,8 +6,7 @@ later changes. It does not prove when or why the row changed. The custodian sign
 the exact set before the source removes it.
 
 A closed gap releases no capacity, confirms no stop or effect and refunds no usage.
-A gap stays open when no source row explains it, when a later change must extend the
-last signed state of its row (continued jobs), or while it is the only mark that a row still
+A gap stays open when no source row explains it, or while it is the only mark that a row still
 holds a queue place (an expired event without the signed record of its expiry).
 """
 
@@ -91,13 +90,16 @@ _RULES = (
         ),
     ),
     # A lost job keeps its hold on its own row, and only a signed stop with evidence of the
-    # supervisor releases it. That stop names the first launch, not the missed revocation.
-    # A continued job must extend its missed revocation, so its gap never closes.
+    # supervisor releases it. That stop names the signed launch or start of the job, not the
+    # missed revocation. For a continued job it also proves that nothing else changed.
     _GapRule(
         "recovery_session_gaps",
         "g.family,g.subject::text,g.first_change_id::text",
         "(g.family='worker_jobs' AND EXISTS(SELECT FROM control.worker_jobs o "
-        "JOIN control.recovery_worker_launches l USING(job_id) WHERE o.job_id=g.subject "
+        "WHERE o.job_id=g.subject AND (EXISTS(SELECT FROM control.recovery_worker_launches l "
+        "WHERE l.job_id=o.job_id) OR EXISTS(SELECT FROM control.recovery_session_changes c "
+        "WHERE c.family='worker_jobs' AND c.subject=o.job_id AND c.terminal_receipt IS NOT NULL "
+        "AND c.capsule#>>'{plan,operation}'='job_continued')) "
         "AND NOT o.session_active AND o.job->>'state'='lost' "
         "AND o.session->>'state'='revoked')) OR "
         "(g.family='decision_jobs' AND EXISTS(SELECT FROM control.decision_jobs o "

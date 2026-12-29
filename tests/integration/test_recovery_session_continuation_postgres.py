@@ -30,7 +30,9 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from sqlalchemy import Connection, text
 
+from mycelial.services.database import create_pool
 from mycelial.services.operator import configure_retention
+from mycelial.services.recovery_gap_closure import closable_gaps, close_gaps
 from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_relay_reclaim_postgres import RECLAIM, SAVE, _refused
 from tests.integration.test_recovery_worker_checkpoint_postgres import lose_source_evidence
@@ -782,3 +784,45 @@ def test_custody_loss_at_a_continued_jobs_finish_falls_back_to_a_sticky_interrup
         for item in records
         if item["record"]["data"].get("plan", {}).get("operation") == "job_interrupted"
     ] == []
+
+
+@pytest.mark.parametrize("work_environment", [_ENVIRONMENT], indirect=True)
+def test_a_continued_job_with_a_closed_gap_still_needs_a_signed_stop(
+    work_environment: WorkEnvironment,
+) -> None:
+    """Close the gap as the operator of a planned stop, then stop from the signed start."""
+    e = work_environment
+    fixture = e.disclosure.case[0].fixture
+    settings, _ = prepared_session_driver(e, "continuation_gapped")
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert boundary["phase"] == "gapped", boundary
+    administrator = create_pool(
+        fixture.operator_settings().model_copy(update={"name": settings.database.name}),
+        1,
+        control=False,
+    )
+    try:
+        with administrator.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role='replica'"))
+            signed = closable_gaps(connection)
+            assert signed is not None and signed.count == 1
+            close_gaps(connection, signed)
+    finally:
+        administrator.dispose()
+    release_session_boundary(fixture, e.container)
+    result = driver_result(e)
+    gapped, settled = result["gapped"], result["afterReconcile"]
+    assert gapped["job_state"] == "lost" and gapped["gaps"] == 1
+    assert result["refusedReconcile"] == ["journal_capture_pending", 503]
+    # Only the signed stop releases the one running and the one return place.
+    pending, running, returned = gapped["capacity"]
+    assert settled["capacity"] == [pending + 1, running - 1, returned - 1]
+    assert settled["job_state"] == "stopped" and settled["gaps"] == 0
+    assert settled["relays"] == settled["published"] == 2
+    assert result["afterRetry"] == settled and result["continuedGuard"] == CHANNEL_DENIED
+    records = assert_restore_replays(e)
+    (start,) = session_items(records, "job_continued")
+    (stop,) = session_items(records, "job_stop_reconciled")
+    assert stop["record"]["data"]["plan"]["parentHash"] == start["recordHash"]
+    # The missed revocation is not made up afterwards.
+    assert session_items(records, "job_interrupted") == []

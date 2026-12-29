@@ -60,6 +60,8 @@ STOP_OPERATIONS: frozenset[str] = frozenset({"job_finished", "job_returned", "jo
 JobOperation = Literal[
     "session_replaced", "job_finished", "job_returned", "job_stop_reconciled", "checkpoint_saved"
 ]
+# The changes that open one channel generation of a continued job.
+_CHANNEL_STARTS = frozenset({"job_continued", "session_replaced"})
 _CONFLICT = "worker_session_evidence_conflict"
 # Source rows are SQLAlchemy mappings or plain dicts of the same columns.
 Row = Any
@@ -323,6 +325,29 @@ def verify_continued_row(latest: JobChannelState, row: Row, task: Row) -> None:
         raise _conflict()
 
 
+def verify_missed_interruption(latest: JobChannelState, row: Row, task: Row) -> None:
+    """Require a lost row to be the published active channel plus only its revocation.
+
+    Custody missed the interruption and a planned stop closed its gap. The record is
+    not made up afterwards. Instead the known edits of the revocation are undone, and
+    the result must be exactly the signed channel. Any other change denies.
+    """
+    job, session = dict(row["job"]), dict(row["session"])
+    if (
+        latest.sessionState != "active"
+        or job.get("state") != "lost"
+        or session.get("state") != "revoked"
+        or session.pop("revokedAt", None) is None
+        or row["session_active"]
+        or task["revision"] <= latest.taskRevision
+    ):
+        raise _conflict()
+    session["state"] = "active"
+    job.update(state=latest.jobState, updatedAt=session.get("issuedAt"))
+    active = {**row, "job": job, "session": session, "session_active": True}
+    verify_continued_row(latest, active, task)
+
+
 def continued_head(
     store: ControlStore, connection: Connection, chain: JobChain, job_id: UUID
 ) -> SessionRelay:
@@ -396,11 +421,16 @@ def begin_job_change(
     after-state (or its untracked W6 ``running`` projection). The plan names
     the K1 root and the head as its parent (``JobChain.link``). ``head_operations``
     restricts the head's operation and ``head_key`` names the exact head
-    record, as W5 requires this channel's published interruption (I4).
+    record, as W5 requires this channel's published interruption (I4). The only
+    other head is the signed active channel whose interruption custody missed and
+    whose gap a planned stop closed (``verify_missed_interruption``).
     Custody failure raises (ordinary rows), so the legacy row stays unchanged.
     """
     job_id = UUID(str(row["job_id"]))
     head = continued_head(store, connection, chain, job_id)
+    missed = head_key is not None and head.capsule.plan.operation in _CHANNEL_STARTS
+    if missed:
+        head_operations = head_key = None
     if head_operations is not None and head.capsule.plan.operation not in head_operations:
         raise ServiceFault("journal_capture_pending")
     if head_key is not None and head.capsule.plan.changeId != str(head_key):
@@ -414,7 +444,10 @@ def begin_job_change(
     latest = head.capsule.after
     if not isinstance(latest, JobChannelState):
         raise _conflict()
-    verify_continued_row(latest, row, task)
+    if missed:
+        verify_missed_interruption(latest, row, task)
+    else:
+        verify_continued_row(latest, row, task)
     before = channel_state(row, task, capacity, job_evidence(connection, row["job"]))
     root, parent = chain.link()
     prepared = store.session.prepare(

@@ -692,7 +692,7 @@ transaction as the pins. These gaps close:
 - the marks for first records, consent, file staging and the file floor. The mark for
   first records stays while a content removal has no record.
 
-The gap of a lost first job or a lost decision job closes too, but its hold stays until a signed stop with evidence of the supervisor. The gap of a stop receipt closes. The gap of an expired event closes after the running agent has signed the missed expiry, which also releases the queue place. Gaps of continued jobs and of expired events without that record stay open for now, and so does each gap with no source row. A closed gap releases no capacity, confirms no stop and refunds no usage.
+The gap of a lost worker or decision job closes too, but its hold stays until a signed stop with evidence of the supervisor. The gap of a stop receipt closes. The gap of an expired event closes after the running agent has signed the missed expiry, which also releases the queue place. Gaps of expired events without that record stay open for now, and so does each gap with no source row. A closed gap releases no capacity, confirms no stop and refunds no usage.
 Steps 1 and 3 also compare the full safe control state with the baseline. They refuse
 with `epoch_source_changed` when the source ran after its baseline.
 

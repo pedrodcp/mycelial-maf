@@ -173,25 +173,30 @@ def test_each_gap_closes_only_with_its_own_source_row() -> None:
 
 
 def _check_the_lost_jobs(connection: Connection, keys: Sequence[Any]) -> None:
-    """Close only the gap of a lost first job and of a lost decision job with its slot."""
+    """Close only the gap of a lost job with a signed start, or of a lost decision slot."""
     for table in ("worker_jobs", "decision_jobs", "recovery_worker_launches"):
         for name, column in keys:
             if name == table and column not in {"job_id", "task_id"}:
                 connection.execute(
                     text(f'ALTER TABLE control.{table} ALTER "{column}" DROP NOT NULL')
                 )
-    # (family, state, channel or slot, has a first launch, closes)
+    for name, column in keys:
+        if name == "recovery_session_changes" and column not in {"change_id", "ordinal"}:
+            connection.execute(text(f'ALTER TABLE control.{name} ALTER "{column}" DROP NOT NULL'))
+    # (family, state, channel or slot, signed start, closes)
     cases = [
-        ("worker_jobs", "lost", False, True, True),
-        ("worker_jobs", "lost", False, False, False),
-        ("worker_jobs", "lost", True, True, False),
-        ("worker_jobs", "running", False, True, False),
-        ("decision_jobs", "lost", True, False, True),
-        ("decision_jobs", "lost", False, False, False),
-        ("decision_jobs", "running", True, False, False),
+        ("worker_jobs", "lost", False, "launch", True),
+        ("worker_jobs", "lost", False, "job_continued", True),
+        ("worker_jobs", "lost", False, "job_interrupted", False),
+        ("worker_jobs", "lost", False, None, False),
+        ("worker_jobs", "lost", True, "launch", False),
+        ("worker_jobs", "running", False, "launch", False),
+        ("decision_jobs", "lost", True, None, True),
+        ("decision_jobs", "lost", False, None, False),
+        ("decision_jobs", "running", True, None, False),
     ]
     kept = set()
-    for family, state, flag, launched, closes in cases:
+    for family, state, flag, start, closes in cases:
         job = uuid4()
         values = {"id": job, "state": state, "flag": flag, "family": family}
         records = (
@@ -207,7 +212,17 @@ def _check_the_lost_jobs(connection: Connection, keys: Sequence[Any]) -> None:
             ),
             values,
         )
-        if launched:
+        if start is not None and start != "launch":
+            connection.execute(
+                text(
+                    "INSERT INTO control.recovery_session_changes"
+                    "(change_id,family,subject,terminal_receipt,capsule) VALUES(:id,:family,:id,"
+                    "'{}',jsonb_build_object('plan',jsonb_build_object("
+                    "'operation',CAST(:start AS text))))"
+                ),
+                values | {"start": start},
+            )
+        elif start is not None:
             connection.execute(
                 text(
                     "INSERT INTO control.recovery_worker_launches(task_id,job_id) VALUES(:id,:id)"
@@ -221,7 +236,7 @@ def _check_the_lost_jobs(connection: Connection, keys: Sequence[Any]) -> None:
         if not closes:
             kept.add(job)
     signed = closable_gaps(connection)
-    assert signed is not None and signed.count == 2
+    assert signed is not None and signed.count == 3
     close_gaps(connection, signed)
     left = connection.execute(text("SELECT subject FROM control.recovery_session_gaps")).scalars()
     assert set(left) == kept

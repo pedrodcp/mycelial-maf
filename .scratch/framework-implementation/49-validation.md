@@ -20,6 +20,7 @@ A 4-CPU cloud container with real PostgreSQL, Keycloak and custody containers, a
 | `test_recovery_epoch_postgres.py -k planned`, same switch | 1 passed, 47 s |
 | `test_recovery_session_decisions_postgres.py -k degrade`, `MYCELIAL_RECOVERY_SESSION_INTEGRATION=1` | 1 passed, 29 s |
 | `test_recovery_delivery_ingest_postgres.py -k keeps_its_slot`, `MYCELIAL_RECOVERY_DELIVERY_INTEGRATION=1` | 1 passed, 59 s |
+| `test_recovery_session_continuation_postgres.py -k "closed_gap or reconciled_stop"`, `MYCELIAL_RECOVERY_SESSION_INTEGRATION=1` | 2 passed |
 | `test_recovery_worker_reconcile_postgres.py -k closed_gap`, `MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION=1` | 1 passed, 114 s |
 | `test_restore_reconciliation_postgres.py -k current_approval`, `MYCELIAL_RESTORE_RECONCILIATION_INTEGRATION=1` | 1 passed, 59 s |
 | `test_restore_reconciliation_postgres.py -k direct`, same switch | 1 passed, 7 s |
@@ -57,6 +58,6 @@ journal reader itself have unit tests only.
   without the other steps.
 - Installed cases that assert each new replay of work package 2.
 - The answers of a peer, an adapter and an original owner in the live checks: local stand-ins.
-- Gaps of continued jobs and of expired events without a signed receipt, `deletion` coverage, the archive of closed epochs and the
+- Gaps of expired events without a signed receipt, `deletion` coverage, the archive of closed epochs and the
   allocation query, which are not built.
 - Standards and Spec review.
