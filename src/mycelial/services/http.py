@@ -379,7 +379,8 @@ class BoundedIngress:
                     raise ServiceFault("rate_limited", 429)
                 body_reservation = body_budget
             body = bytearray()
-            async with asyncio.timeout(10):
+            async with asyncio.timeout(10) as limit:
+                state["limit"] = limit
                 while True:
                     message = await receive()
                     if message["type"] == "http.disconnect":
@@ -463,6 +464,33 @@ async def receive_upload(
         await asyncio.gather(feeding, return_exceptions=True)
 
 
+async def open_download(
+    shared: IngressCapacity, function: Callable[..., FileDownload], *args: Any
+) -> FileDownload:
+    """Open one file in a worker thread; close it if the request ended before it was open."""
+    lock = threading.Lock()
+    opened: list[FileDownload] = []
+    ended = False
+
+    def run() -> FileDownload:
+        download = function(*args)
+        with lock:
+            if not ended:
+                opened.append(download)
+                return download
+        download.close()
+        raise ServiceFault("transfer_closed", 409)
+
+    try:
+        return await shared.run(run, control=False)
+    except asyncio.CancelledError:
+        with lock:
+            ended = True
+        for download in opened:
+            asyncio.get_running_loop().run_in_executor(None, download.close)
+        raise
+
+
 class FileResponse(Response):
     """Send one stored file in checked chunks; a late refusal ends the body early.
 
@@ -485,6 +513,11 @@ class FileResponse(Response):
         """Hold the stream place for at most one fixed transfer time."""
         loop = asyncio.get_running_loop()
         try:
+            # The checks and the first chunk had the short limit of every request. The
+            # rest of the file has the longer transfer limit instead.
+            limit = scope.get("state", {}).get("limit")
+            if limit is not None:
+                limit.reschedule(None)
             async with asyncio.timeout(MAX_UPLOAD_SECONDS):
                 await send(
                     {"type": "http.response.start", "status": 200, "headers": self.raw_headers}
@@ -650,8 +683,8 @@ def create_app(
         ) -> Response:
             identity, files = await file_owner(request, agent_id)
             return FileResponse(
-                await shared.run(
-                    files.download, identity, approval_identifier(artifact_id), control=False
+                await open_download(
+                    shared, files.download, identity, approval_identifier(artifact_id)
                 )
             )
 

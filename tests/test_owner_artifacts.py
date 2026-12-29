@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -18,7 +19,7 @@ from mycelial.identity import ServiceTokenClient
 from mycelial.services.artifact_cli import execute_remote
 from mycelial.services.artifact_client import ArtifactClient
 from mycelial.services.artifacts import ArtifactReader, FileDownload
-from mycelial.services.http import FileResponse
+from mycelial.services.http import FileResponse, IngressCapacity, open_download
 from mycelial.services.settings import ServiceFault
 
 POLICY = {"name": "policy", "version": "1", "sha256": "a" * 64}
@@ -203,3 +204,48 @@ def test_close_waits_for_a_read_that_still_runs() -> None:
     closing.join(2)
     assert order == ["read", "close"]
     assert download.first == b"ab"
+
+
+def test_file_that_opens_after_the_request_ended_is_closed() -> None:
+    async def exercise() -> None:
+        capacity = IngressCapacity()
+        entered, release = threading.Event(), threading.Event()
+        download = FakeDownload()
+
+        def slow() -> FileDownload:
+            entered.set()
+            release.wait(2)
+            return cast(FileDownload, download)
+
+        opening = asyncio.create_task(open_download(capacity, slow))
+        assert await asyncio.to_thread(entered.wait, 2)
+        opening.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await opening
+        assert not download.closed.is_set()
+        release.set()
+        assert await asyncio.to_thread(download.closed.wait, 2)
+        capacity.close()
+
+    asyncio.run(exercise())
+
+
+def test_file_body_replaces_the_short_limit_of_a_request() -> None:
+    class SlowDownload(FakeDownload):
+        def read(self) -> bytes:
+            time.sleep(0.2)
+            return b"def"
+
+    async def exercise() -> None:
+        sent: list[Any] = []
+
+        async def send(message: Any) -> None:
+            sent.append(message)
+
+        async with asyncio.timeout(0.05) as limit:
+            await FileResponse(cast(FileDownload, SlowDownload()))(
+                cast(Any, {"type": "http", "state": {"limit": limit}}), cast(Any, None), send
+            )
+        assert [message["body"] for message in sent[1:]] == [b"abc", b"def"]
+
+    asyncio.run(exercise())
