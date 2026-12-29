@@ -788,7 +788,16 @@ def work_environment(
         provider_network_session,
         tls=fixture.tls,
     )
-    network.publish_capability(contract, command_id=uuid4())
+    command = uuid4()
+    for attempt in range(3):
+        try:
+            network.publish_capability(contract, command_id=command)
+            break
+        except ServiceFault as error:
+            # The source refuses with 403 when its membership check changes, or becomes
+            # older than five seconds, before its commit. The same command may run again.
+            if error.code != "forbidden" or attempt == 2:
+                raise
     advertised = network.directory(filters=DirectoryFilters(agent_id=UUID(settings.instance_id)))[
         "entries"
     ][0]
