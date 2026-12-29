@@ -1900,7 +1900,8 @@ def test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
             performance.used(connection, "echo", UUID(e.settings.instance_id), expected=cursor)
         requester = restore()
         requester.start(opaque, content.artifact_id, "echo")
-        until = time.monotonic() + 25
+        # The answer of the second provider can come until the end of the acceptance time.
+        until = time.monotonic() + 60
         while True:
             result = requester.advance(opaque)
             if result["state"] in {"accepted", "unfulfilled"} or time.monotonic() >= until:

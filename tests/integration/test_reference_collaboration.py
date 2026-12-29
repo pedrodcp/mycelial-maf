@@ -336,6 +336,10 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
             for _ in range(4):
                 claims.wait_ready()
                 checked = validations.execute(UUID(pins[name]["validationId"]))
+                if checked["attempts"][-1]["retryable"]:
+                    # The checker did not finish in time. The same check can run again.
+                    claims.wait_ready()
+                    checked = validations.execute(UUID(pins[name]["validationId"]))
                 if checked["attempts"][-1]["reason"] != "authority_or_evidence_changed":
                     break
                 # The last online observation was more than five seconds old, so the
