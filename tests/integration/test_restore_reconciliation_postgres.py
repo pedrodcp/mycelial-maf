@@ -26,6 +26,7 @@ from mycelial.services.restore_projection import _create_projection
 from mycelial.services.restore_quarantine import RestoreSettings
 from mycelial.services.restore_reconciliation import (
     inspect_live_observations,
+    reconcile_children,
     reconcile_memberships,
     reconcile_worker_stops,
 )
@@ -225,6 +226,51 @@ def test_live_membership_confirms_only_a_current_approval(tmp_path: Path) -> Non
         fixture.close()
 
 
+def _check_children(settings: RestoreSettings, agent: UUID) -> None:
+    """Select the restored requests from real storage; the peers here are local answers."""
+    answered, silent, missing = uuid4(), uuid4(), uuid4()
+
+    def request(provider: UUID, **record: Any) -> tuple[str, tuple[str, dict[str, Any]]]:
+        action = str(uuid4())
+        row = {
+            "action_id": action,
+            "provider_id": str(provider),
+            "request_id": str(uuid4()),
+            "record": {"claimId": str(uuid4()), **record},
+        }
+        return action, ("work_attempts", row)
+
+    def peer(provider: UUID, read: Any) -> Any:
+        return SimpleNamespace(
+            provider=provider, requester=agent, origin="https://peer.test/", request=read
+        )
+
+    def refused(identifier: UUID) -> Any:
+        raise ServiceFault("not_found", 404)
+
+    requests = [
+        request(answered),
+        request(silent),
+        request(missing),
+        request(answered, childState="finished", childExternalEffectState="unknown"),
+        request(answered, childState="finished", childExternalEffectState="none"),
+        request(answered, childState="never_accepted"),
+    ]
+    _project(settings, ROOTS[0], [row for _, row in requests])
+    peers = {
+        answered: peer(answered, lambda identifier: {"decision": "declined"}),
+        silent: peer(silent, refused),
+    }
+    assert _outcomes(reconcile_children(settings, peers)) == {
+        requests[0][0]: ("confirmed", "never_accepted"),
+        requests[1][0]: ("unavailable", "peer_unavailable"),
+        requests[2][0]: ("unavailable", "peer_not_configured"),
+        requests[3][0]: ("confirmed", "never_accepted"),
+    }
+    with pytest.raises(ServiceFault, match="restore_reconciliation_mismatch"):
+        reconcile_children(settings, {silent: peers[answered]})
+
+
 def test_only_direct_evidence_confirms_a_restored_worker_stop(tmp_path: Path) -> None:
     database = RestoreDrillDatabase.start()
     assert isinstance(database, RestoreDrillDatabase)
@@ -285,6 +331,7 @@ def test_only_direct_evidence_confirms_a_restored_worker_stop(tmp_path: Path) ->
         assert set(_outcomes(report).values()) == {("unavailable", "supervisor_unavailable")}
         _project(settings, ROOTS[1], [rows[-1]])
         assert reconcile_worker_stops(settings, connection)["items"] == []
+        _check_children(settings, agent)
     finally:
         if server is not None:
             server.server_close()

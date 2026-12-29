@@ -747,6 +747,12 @@ launcher. `confirmed` needs direct evidence that the worker stopped or never sta
 `contradicted` means that the worker runs now. A job that the launcher does not know stays
 `unavailable`, because a missing job does not prove a stop. No result releases capacity.
 
+`reconcile_children(settings, peers)` asks each named peer about the restored requests
+that can still hold a reservation. It uses the original request and task identities, and it
+sends no message, stop or second request. `confirmed` means that the peer never accepted
+the request, or that the task, its children and its outside effects ended. An unknown
+effect keeps the reservation held.
+
 `inspect_live_observations` reads the results with the restore reader. Each result has its
 source, the time and, for a member, the live revision. A new projection makes the earlier
 results invisible. The results are evidence only and enable no restored work.

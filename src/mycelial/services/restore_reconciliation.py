@@ -10,21 +10,24 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
+import rfc8785
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied
 from mycelial.launcher_http import LauncherClient, LauncherConnection
+from mycelial.services.delegation import task_settled, task_stopped
 from mycelial.services.network_client import MemberStatus, NetworkClient
 from mycelial.services.restore_quarantine import RestoreSettings, open_restore_target
 from mycelial.services.settings import ServiceFault, _read_file
+from mycelial.services.work_client import WorkClient
 
 Outcome = Literal["confirmed", "contradicted", "unavailable"]
 MAX_SUBJECTS = 4096
@@ -305,9 +308,108 @@ def reconcile_worker_stops(
         raise ServiceFault("restore_reconciliation_unavailable") from None
 
 
+@dataclass(frozen=True)
+class _Child:
+    """Name one restored request to a peer by its original identity."""
+
+    action: UUID
+    provider: UUID
+    request: UUID
+    task: str | None
+
+
+def _open_children(settings: RestoreSettings) -> tuple[UUID, str, str, list[_Child]]:
+    """Read every restored request that may still hold a reservation at a peer."""
+    with open_restore_target(settings) as (connection, metadata):
+        if metadata.authority_kind != "agent":
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        restore = UUID(metadata.restore_id)
+        root = _projection_root(connection, restore)
+        children = []
+        for row in _records(connection, restore, "work_attempts"):
+            record = row["record"]
+            # A request without a claim was never sent. A stopped child can still have
+            # an unknown effect, and that also holds the reservation.
+            ended = record.get("childState") == "never_accepted" or (
+                record.get("childState") == "finished"
+                and record.get("childExternalEffectState", "unknown") != "unknown"
+            )
+            if "claimId" not in record or ended:
+                continue
+            reference = record.get("childTaskRef") or record.get("decision", {}).get("taskRef")
+            children.append(
+                _Child(
+                    UUID(row["action_id"]),
+                    UUID(row["provider_id"]),
+                    UUID(row["request_id"]),
+                    reference["taskId"] if reference is not None else None,
+                )
+            )
+    return restore, root, metadata.authority_id, children
+
+
+def _judge_child(client: WorkClient, child: _Child) -> tuple[Outcome, str]:
+    """Read the peer's decision and task; send no message, stop or second request."""
+    decision = client.request(child.request)
+    if decision["decision"] == "pending":
+        return "contradicted", "request_open"
+    if decision["decision"] != "accepted":
+        if child.task is not None:
+            return "contradicted", "identity_conflict"
+        return "confirmed", "never_accepted"
+    task = decision["taskRef"]["taskId"]
+    if child.task is not None and child.task != task:
+        return "contradicted", "identity_conflict"
+    view = client.task(UUID(task))
+    if not task_stopped(view):
+        return "contradicted", "child_active"
+    if not task_settled(view):
+        return "contradicted", "child_effect_unknown"
+    return "confirmed", "child_settled"
+
+
+def reconcile_children(
+    settings: RestoreSettings, peers: Mapping[UUID, WorkClient]
+) -> dict[str, Any]:
+    """Ask each named peer about the restored requests that have no recorded end.
+
+    ``peers`` has one operator-configured client for each provider. The peer accepts
+    only the requester of the original request. A peer that does not know a request
+    proves nothing, so the reservation stays held.
+    """
+    try:
+        restore, root, authority, children = _open_children(settings)
+        if any(
+            provider != client.provider or str(client.requester) != authority
+            for provider, client in peers.items()
+        ):
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        deadline = time.monotonic() + RECONCILIATION_SECONDS
+        observations = []
+        for child in children:
+            client = peers.get(child.provider)
+            outcome: tuple[Outcome, str] = (
+                "unavailable",
+                "peer_unavailable" if client is not None else "peer_not_configured",
+            )
+            if client is not None and time.monotonic() < deadline:
+                try:
+                    outcome = _judge_child(client, child)
+                except IdentityDenied, ServiceFault:
+                    pass
+            observations.append(_Observation(child.action, *outcome, uuid4(), datetime.now(UTC)))
+        source = hashlib.sha256(
+            rfc8785.dumps(sorted([str(key), value.origin] for key, value in peers.items()))
+        ).hexdigest()
+        _store(settings, restore, root, "child", source, observations)
+        return inspect_live_observations(settings, "child")
+    except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
+        raise ServiceFault("restore_reconciliation_unavailable") from None
+
+
 def inspect_live_observations(
     settings: RestoreSettings,
-    dependency: Literal["membership", "worker_stop"],
+    dependency: Literal["membership", "worker_stop", "child"],
     *,
     limit: int = 25,
     after: UUID | None = None,

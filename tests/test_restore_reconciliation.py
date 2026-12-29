@@ -9,7 +9,14 @@ from uuid import UUID, uuid4
 import pytest
 
 from mycelial.identity import IdentityDenied
-from mycelial.services.restore_reconciliation import QUERY_AGENTS, _judge, _query, _Restored
+from mycelial.services.restore_reconciliation import (
+    QUERY_AGENTS,
+    _Child,
+    _judge,
+    _judge_child,
+    _query,
+    _Restored,
+)
 from mycelial.services.settings import ServiceFault
 
 
@@ -56,3 +63,72 @@ def test_one_failed_group_leaves_the_other_answers(fault: Exception) -> None:
     assert (result[-1].outcome, result[-1].revision) == ("confirmed", 1)
     # Each group has its own query, and a failed one is not sent again.
     assert len(set(asked)) == len(asked) == 2 and result[-1].query == asked[1]
+
+
+def _view(
+    lifecycle: str, execution: str, effect: str | None = "none", children: str = "none"
+) -> Any:
+    view: dict[str, Any] = {
+        "lifecycle": lifecycle,
+        "executionObservation": {"state": execution},
+        "cancellation": {"state": "none", "childrenStopState": children},
+    }
+    return view if effect is None else view | {"externalEffectState": effect}
+
+
+@pytest.mark.parametrize(
+    ("decision", "known", "view", "outcome", "reason"),
+    [
+        ("pending", False, None, "contradicted", "request_open"),
+        ("declined", False, None, "confirmed", "never_accepted"),
+        ("expired", False, None, "confirmed", "never_accepted"),
+        # The restored record names a task, so a later "never" cannot be true.
+        ("withdrawn", True, None, "contradicted", "identity_conflict"),
+        ("accepted", True, _view("completed", "completed"), "confirmed", "child_settled"),
+        ("accepted", False, _view("completed", "completed"), "confirmed", "child_settled"),
+        ("accepted", True, _view("open", "running"), "contradicted", "child_active"),
+        ("accepted", True, _view("completed", "unknown"), "contradicted", "child_active"),
+        (
+            "accepted",
+            True,
+            _view("completed", "completed", children="unconfirmed"),
+            "contradicted",
+            "child_active",
+        ),
+        (
+            "accepted",
+            True,
+            _view("completed", "completed", "unknown"),
+            "contradicted",
+            "child_effect_unknown",
+        ),
+        (
+            "accepted",
+            True,
+            _view("failed", "stopped", None),
+            "contradicted",
+            "child_effect_unknown",
+        ),
+    ],
+)
+def test_a_child_is_settled_only_by_its_own_peer_record(
+    decision: str, known: bool, view: Any, outcome: str, reason: str
+) -> None:
+    task, request = str(uuid4()), uuid4()
+
+    def read_request(identifier: UUID) -> Any:
+        assert identifier == request
+        answer: dict[str, Any] = {"decision": decision}
+        return answer | {"taskRef": {"taskId": task}} if decision == "accepted" else answer
+
+    def read_task(identifier: UUID) -> Any:
+        assert str(identifier) == task and view is not None
+        return view
+
+    # The client has only the two read operations, so a send would fail this test.
+    client = cast(Any, SimpleNamespace(request=read_request, task=read_task))
+    child = _Child(uuid4(), uuid4(), request, task if known else None)
+    assert _judge_child(client, child) == (outcome, reason)
+    if decision == "accepted" and known:
+        other = _Child(child.action, child.provider, request, str(uuid4()))
+        assert _judge_child(client, other) == ("contradicted", "identity_conflict")
