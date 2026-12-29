@@ -94,8 +94,10 @@ rollover. Rules:
   same stable ID, with a new intent. Otherwise the subject could never change again.
 - The intents over the limit of 256 are carried.
 
-The operator command of work package 3 finds the hashes. It uses the strict rule: if the
-source has any open gap at all, it aborts nothing.
+The operator step of work package 3 finds the hashes. It uses the strict rule: if the
+source has any open gap at all, it aborts nothing. It aborts only families that write
+their relay in the same commit as the change. A file or a checkpoint removal can act
+before its relay, so its intent is carried.
 
 ## 5. Gaps
 
@@ -272,11 +274,29 @@ a separate owner decision.
 | 1a | Record types, seal, linked `epoch_open` and carried intents in the custodian and restore reader; linked epochs in the profile; spent IDs and parents across epochs | no |
 | 1b | `abort` settlement (section 4, done) and the archive with its index (section 9) | no |
 | 2 | Replay of the deferred records, one pull request for each scope group | no |
-| 3 | Operator command for E1 to E6, profile pin change, one schema migration | yes |
+| 3 | Operator command for E1 to E6 and profile pin change | yes |
 | 4 | Gap closure | yes |
 | 5 | Coverage attestation and `stateRoot` | yes |
 | 6 | Live reconciliation profile and queries | no |
 | 7 | Installed fault tests, control RPO, read-only RTO and reconciliation duration; review and validation record | yes |
+
+Work package 3 has code in `recovery_epoch_operator.py`, with an installed test
+(`test_recovery_epoch_postgres.py`). The steps of a planned stop are:
+
+1. Stop the agent. All its relays must be published first.
+2. `capture_fenced_baseline` fences the source and writes the baseline.
+3. `settle_open_intents` reads the fenced source. It refuses when a relay is not
+   published (`epoch_relay_pending`); `release_source_fence` then lets the agent start
+   and publish it.
+4. `propose_rollover` writes the next registry revision. The custodian operator installs
+   it, and the custodian signs the seal and the opening.
+5. `activate_source` checks the signed opening, changes every profile pin in one SQL
+   transaction, and then lets the source start. The operator installs the new profiles.
+
+No schema migration is necessary: the pins change in the present columns, and no relay
+stays open across two epochs. During steps 3 and 5 the database has a connection limit
+of zero, which refuses every role that is not a superuser. Still to do: one command line
+for these steps.
 
 Each package has unit tests first, then its own installed cases. The installed set
 covers source and baseline loss, custody outage and restart, evidence that is

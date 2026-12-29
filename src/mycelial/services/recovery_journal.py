@@ -93,7 +93,8 @@ TransactionId = Annotated[
     str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 ]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-AbortedIntents = Annotated[list[Digest], Field(max_length=256)]
+MAX_ABORTED_INTENTS = 256
+AbortedIntents = Annotated[list[Digest], Field(max_length=MAX_ABORTED_INTENTS)]
 KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Scope = Literal[
     "deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"

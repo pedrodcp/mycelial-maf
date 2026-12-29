@@ -7,7 +7,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
-from mycelial.services.recovery_first_bound import _trust, decode_bound_record
+from mycelial.services.recovery_first_bound import decode_bound_record, receipt_trust
 from mycelial.services.recovery_journal import (
     ClientProfile,
     RetentionRecordKind,
@@ -50,7 +50,7 @@ def require_export_capture(
         profile = ClientProfile.model_validate(protected_json(profile_path, 65536))
     except OSError, ValueError, TypeError:
         raise ServiceFault("journal_invalid_request", 400) from None
-    if row["trust_sha256"] != _trust(profile):
+    if row["trust_sha256"] != receipt_trust(profile):
         raise ServiceFault("journal_identity_mismatch", 403)
     record = decode_bound_record(dict(row), kind, identifier)
     if (

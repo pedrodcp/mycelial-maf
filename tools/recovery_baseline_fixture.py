@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from mycelial.services.recovery_baseline import FencedBaseline, read_fenced_baseline
+from mycelial.services.recovery_journal import (
+    ClientProfile,
+    JournalCheckpoint,
+    Scope,
+    SignedRecord,
+)
+from mycelial.services.restore_journal import VerifiedRestoreEvidence
 from tools.recovery_journal_fixture import (
     CUSTODIAN_UID,
     PRODUCER_UID,
     READER_UID,
     RecoveryJournalFixture,
 )
+from tools.recovery_journal_records_fixture import read_restore_prefix
 
 _INSTALL = """
 import hashlib,json,os,sys,uuid
@@ -232,6 +240,39 @@ def link_client_profiles(journal: RecoveryJournalFixture, captured: FencedBaseli
                 "registryRevision": registry["registryRevision"],
                 "minimumHeadSequence": captured.manifest.headSequence,
                 "minimumHeadHash": captured.manifest.headHash,
+                "minimumCheckpointRevision": captured.manifest.checkpointRevision,
             }
         ),
     )
+
+
+def read_client_profile(journal: RecoveryJournalFixture, role: str) -> ClientProfile:
+    """Read one installed protected profile as its own Unix user."""
+    uid = {"producer": PRODUCER_UID, "reader": READER_UID}[role]
+    result = journal._run(
+        *("exec", "--user", f"{uid}:{PRODUCER_UID}", journal.container),
+        *("cat", f"/{role}/profile.json"),
+    )
+    return ClientProfile.model_validate_json(result.stdout)
+
+
+def read_verified_evidence(journal: RecoveryJournalFixture) -> VerifiedRestoreEvidence:
+    """Return the prefix that the installed reader verified under its own Unix user."""
+    value = read_restore_prefix(journal)
+    if "error" in value:
+        raise RuntimeError("baseline_fixture_reader_failed")
+    return VerifiedRestoreEvidence(
+        "0" * 64,
+        JournalCheckpoint.model_validate(value["checkpoint"]),
+        tuple(SignedRecord.model_validate(record) for record in value["records"]),
+    )
+
+
+def grant_reader_scopes(journal: RecoveryJournalFixture) -> None:
+    """Register the reader for all scopes, as a restore operator does."""
+    registry = journal.read_registry()
+    registry["registryRevision"] += 1
+    for registration in registry["authorities"][0]["sources"]:
+        if registration["role"] == "reader":
+            registration["scopes"] = sorted(get_args(Scope))
+    journal.replace_registry(registry)

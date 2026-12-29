@@ -21,6 +21,11 @@ from pydantic import ValidationError
 
 from mycelial.services import restore_journal, restore_replay
 from mycelial.services.recovery_baseline import STATE_DOMAIN, read_fenced_baseline
+from mycelial.services.recovery_epoch_operator import (
+    Settlement,
+    linked_profile,
+    propose_rollover,
+)
 from mycelial.services.recovery_journal import (
     TERMINAL_RESERVE,
     AppendReceipt,
@@ -601,3 +606,26 @@ def test_transaction_identity_is_the_same_after_a_rollover(custody: _Custody) ->
 
     linked = _profile(custody, epoch=4, firstEpoch=1, minimumHeadSequence=9)
     assert identity(_profile(custody)) == identity(linked)
+
+
+def test_the_operator_steps_name_one_exact_epoch(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    registry = OperatorRegistry.model_validate(custody.registry)
+    before = _profile(custody)
+    custody.register_baseline()
+    pinned = custody.registration["baseline"]["fileSha256"]
+    baseline = read_fenced_baseline(custody.root / f"baselines/{pinned}.baseline.jsonl")
+    proposed = propose_rollover(registry, baseline, Settlement((), ()))
+    custody.registry = proposed.model_dump()
+    custody.save()
+    # The custodian accepts the proposal as it is, and the same epoch only once.
+    assert custody.call("checkpoint", role="reader", challenge="c" * 64).epoch == 2
+    with pytest.raises(ServiceFault, match="epoch_registry_mismatch"):
+        propose_rollover(proposed, baseline, Settlement((), ()))
+    after = linked_profile(before, baseline, proposed.registryRevision)
+    assert (after.epoch, after.identity_epoch) == (2, 1)
+    assert (after.serviceId, after.keyId) == (before.serviceId, before.keyId)
+    assert after.minimumHeadSequence == baseline.manifest.headSequence
+    for wrong, revision in ((after, 9), (before, before.registryRevision)):
+        with pytest.raises(ServiceFault, match="epoch_profile_mismatch"):
+            linked_profile(wrong, baseline, revision)
