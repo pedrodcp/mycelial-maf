@@ -18,6 +18,7 @@ byte-custody evidence only, never acceptance, execution or deletion.
 
 from __future__ import annotations
 
+import hashlib
 import ssl
 from collections.abc import Callable
 from datetime import datetime
@@ -145,6 +146,63 @@ class ArtifactTransferClient:
             or datetime.fromisoformat(manifest["retention"]["deleteBy"])
             > datetime.fromisoformat(declaration["retention"]["deleteBy"])
         ):
+            raise ServiceFault("invalid_service_response")
+        return manifest
+
+    def read(self, artifact: UUID) -> dict[str, Any]:
+        """Read the manifest of a file that this sender gave to an open task.
+
+        ``artifact`` is the provider's identifier, from the manifest that ``upload`` gives.
+        """
+        manifest = authenticated_request(
+            self._http,
+            self.session,
+            "GET",
+            f"{self.base}/{artifact}",
+            SCOPE,
+            "ArtifactManifest",
+            200,
+            None,
+            on_token=self.on_token,
+        )
+        reference = manifest["artifactRef"]
+        if (
+            manifest["state"] != "available"
+            or reference["ownerAgentId"] != str(self.provider)
+            or reference["artifactId"] != str(artifact)
+            or type(manifest["sizeBytes"]) is not int
+        ):
+            raise ServiceFault("invalid_service_response")
+        return manifest
+
+    def download(self, artifact: UUID, write: Callable[[bytes], object]) -> dict[str, Any]:
+        """Get those bytes back and check them; use them only after this returns."""
+        manifest = self.read(artifact)
+        digest = hashlib.sha256()
+        uri = f"{self.base}/{artifact}/content"
+
+        def checked(chunk: bytes) -> None:
+            digest.update(chunk)
+            write(chunk)
+
+        try:
+            token = self.session.fetch_token(SCOPE)
+            if self.on_token is not None:
+                self.on_token(token.value)
+            proof = create_dpop_proof(
+                self.session.proof_key, "GET", canonical_uri(uri), access_token=token.value
+            )
+            response = self._http.download(
+                uri,
+                checked,
+                manifest["sizeBytes"],
+                headers={"Authorization": f"DPoP {token.value}", "DPoP": proof},
+            )
+        except IdentityUnavailable:
+            raise ServiceFault("temporarily_unavailable") from None
+        if response.status != 200:
+            raise ServiceFault(_ERRORS.get(response.status, "temporarily_unavailable"))
+        if digest.hexdigest() != manifest["contentSha256"]:
             raise ServiceFault("invalid_service_response")
         return manifest
 

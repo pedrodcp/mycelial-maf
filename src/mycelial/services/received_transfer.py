@@ -1,12 +1,13 @@
 """Carry disclosed task-input and bounded result bytes over the peer artifact routes.
 
-Implements ``declareArtifactPeer`` and ``uploadArtifactPeer`` (scope
-``peer:artifact:transfer``). The route layer adds nothing to trust: binding,
-original-authority, quota, length and digest checks stay in the installed
-``ReceivedArtifacts`` or ``ReceivedResults`` receiver. This module only
+Implements ``declareArtifactPeer``, ``uploadArtifactPeer``, ``readArtifactPeer`` and
+``downloadArtifactPeer`` (scope ``peer:artifact:transfer``). The route layer adds nothing
+to trust: binding, original-authority, quota, length and digest checks stay in the
+installed ``ReceivedArtifacts`` or ``ReceivedResults`` receiver. This module only
 
 - matches a declaration to the sender's already stored ``DisclosureOffer``;
 - holds that declaration briefly in memory (it is not a commitment);
+- lets a sender read back only its own received task input, while the task is open;
 - bridges the HTTP request body into a bounded blocking stream, with an idle
   deadline and a small dedicated pool of concurrent transfers.
 
@@ -18,17 +19,18 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 import rfc8785
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
-from mycelial.services.artifacts import stamp
+from mycelial.services.artifacts import ArtifactReader, FileDownload, stamp
 from mycelial.services.contracts import validate_record
 from mycelial.services.disclosure_broker import CHUNK_BYTES, DisclosureOffer
 from mycelial.services.history_retention import require_history
@@ -173,7 +175,12 @@ class ReceivedUpload:
                 max_bytes=declaration["sizeBytes"],
                 source_artifact=UUID(declaration["artifactId"]),
             )
-            return self._transfers.manifest(self._declared)
+            manifest = self._transfers.manifest(self._declared)
+            # A repeated upload is not stored again. Take its bytes from the connection,
+            # or the sender can lose this answer.
+            while not self.stream.closed.is_set() and self.stream.read():
+                pass
+            return manifest
         finally:
             self.stream.close()
             self._transfers.release(self._declared)
@@ -206,6 +213,8 @@ class ReceivedTransfers:
         self.received, self.store = received, received.store
         self.results = results
         self._slots = threading.BoundedSemaphore(concurrency)
+        # One place only: slow peers can't hold every stream place of this agent.
+        self._download = threading.BoundedSemaphore(1)
         self._idle = idle_seconds
         self._lock = threading.Lock()
         self._declarations: dict[tuple[UUID, str], _Declaration] = {}
@@ -384,3 +393,114 @@ class ReceivedTransfers:
         with self._lock:
             self._declarations.pop((declared.sender, declared.declaration["artifactId"]), None)
         return manifest
+
+    # -- read back -------------------------------------------------------------------
+
+    def _sent(
+        self, connection: Connection, identity: AuthenticatedIdentity, artifact: UUID
+    ) -> tuple[dict[str, Any], UUID, dict[str, Any]]:
+        """Find one received object that this caller sent, for a task that is still open.
+
+        Every other object, also one of another sender or of the owner, is ``not_found``.
+        """
+        sender = require_peer(self.store, connection, identity, SCOPE)
+        # Find the sender first. Until then each fault of this object is the same answer,
+        # so nobody else learns that the object exists or which state it has.
+        try:
+            stored = self.received.artifacts._row(connection, artifact)
+        except ServiceFault:
+            raise ServiceFault("not_found", 404) from None
+        received = stored["origin_metadata"].get("received")
+        if received is None or received["senderAgentId"] != str(sender):
+            raise ServiceFault("not_found", 404)
+        row = self.received.artifacts._available(connection, artifact)
+        task = (
+            connection.execute(
+                text(
+                    "SELECT t.*,p.input FROM control.work_tasks t LEFT JOIN "
+                    "payload.work_tasks p USING(task_id) WHERE task_id=:task"
+                ),
+                {"task": UUID(received["taskId"])},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if (
+            task is None
+            or str(task["requester_id"]) != str(sender)
+            or task["record"].get("lifecycle") != "open"
+        ):
+            raise ServiceFault("not_found", 404)
+        self.received.task_authority(connection, dict(task))
+        return row, UUID(received["taskId"]), dict(received["sourceRef"])
+
+    def sent_manifest(self, identity: AuthenticatedIdentity, artifact: UUID) -> dict[str, Any]:
+        """Show the sender that its input is stored; this is byte custody only."""
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                row, _, _ = self._sent(connection, identity, artifact)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+        manifest = dict(row["manifest"])
+        validate_record("ArtifactManifest", manifest)
+        return manifest
+
+    def sent_content(self, identity: AuthenticatedIdentity, artifact: UUID) -> PeerDownload:
+        """Give the bytes back only to their sender, and only when no other owner is involved.
+
+        A file that also comes from another agent needs a new disclosure decision of that
+        agent for each new recipient. This route has no such decision, so it refuses.
+        """
+
+        def allowed() -> tuple[UUID, dict[str, Any]]:
+            try:
+                with self.store.pools.ordinary.begin() as connection:
+                    row, task, source = self._sent(connection, identity, artifact)
+            except SQLAlchemyError:
+                raise ServiceFault("storage_unavailable") from None
+            local = str(artifact)
+            others = [
+                origin
+                for origin in row["manifest"]["retention"]["originRefs"]
+                if origin["artifactId"] != local
+            ]
+            if not others or any(
+                origin["authorityAgentId"] != source["ownerAgentId"] for origin in others
+            ):
+                raise ServiceFault("disclosure_required", 403)
+            return task, source
+
+        def guard() -> None:
+            allowed()
+
+        # Only a real sender can learn that the one download place is in use.
+        task, source = allowed()
+        if not self._download.acquire(blocking=False):
+            raise ServiceFault("busy", 429)
+        try:
+            return PeerDownload(
+                self.received.open_for_task(task, source, guard),
+                self._download.release,
+            )
+        except BaseException:
+            self._download.release()
+            raise
+
+
+class PeerDownload(FileDownload):
+    """Also free the one peer download place, exactly one time."""
+
+    def __init__(self, reader: ArtifactReader, release: Callable[[], None]) -> None:
+        """Own the place only after the first checked chunk is ready."""
+        super().__init__(reader)
+        self._free: Callable[[], None] | None = release
+
+    def close(self) -> None:
+        """Free the place after the reader is closed."""
+        try:
+            super().close()
+        finally:
+            with self._lock:
+                free, self._free = self._free, None
+            if free is not None:
+                free()

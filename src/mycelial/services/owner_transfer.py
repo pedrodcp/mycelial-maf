@@ -77,7 +77,7 @@ class OwnerUpload:
             validate_record("ArtifactManifest", manifest)
             # A repeated upload of a stored file is not read by the store. Take its bytes
             # from the connection, or the sender can lose this answer.
-            while self.stream.read():
+            while not self.stream.closed.is_set() and self.stream.read():
                 pass
             self._transfers.forget(key)
             return manifest

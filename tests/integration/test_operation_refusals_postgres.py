@@ -37,13 +37,6 @@ pytestmark = pytest.mark.skipif(
     reason="requires explicit real authority and data authorization",
 )
 
-# In the published contract, but no service answers them yet (ticket 34). Remove a name
-# here when its operation is built: the checks below then apply to it.
-UNSERVED = {
-    "readArtifactPeer",
-    "downloadArtifactPeer",
-}
-
 
 def scopes(token: BoundAccessToken) -> set[str]:
     """Read which scopes the real identity service put in a token."""
@@ -111,8 +104,6 @@ def test_each_operation_refuses_a_missing_sign_in_a_wrong_audience_and_a_wrong_s
         for route in routes:
             name, audience = route["operationId"], route["audience"]
             other = "owner" if audience == "peer" else "peer"
-            if name in UNSERVED:
-                continue
             answers = {"no sign-in": call(route, None), "wrong audience": call(route, other)}
             allowed = route["scope"] in scopes(tokens[audience])
             own = call(route, audience)
