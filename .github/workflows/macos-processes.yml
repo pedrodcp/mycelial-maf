@@ -1,0 +1,104 @@
+name: macOS processes
+
+# The trusted-process flows on an Apple processor Mac, without containers: PostgreSQL,
+# Keycloak and the installed service are normal programs. It starts only by hand, and it
+# is not a required check. See docs/toolchain/host-processes.md.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-kgqjbh]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  macos-processes:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.11'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9.0.LTS'
+      - name: Prepare real storage headroom on the disposable runner
+        run: |
+          df -P "$RUNNER_TEMP"
+          sudo rm -rf -- /Applications/Xcode*.app "$HOME/Library/Android" /Library/Developer/CoreSimulator
+          df -P "$RUNNER_TEMP"
+      - name: Install frozen environment
+        run: |
+          python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
+          uv sync --frozen --all-groups --no-install-project --no-build
+          uv sync --frozen --all-groups --no-editable --no-build-isolation
+      - name: Get the pinned database and issuer
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir postgres keycloak
+          curl -fsSL https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-darwin-arm64v8/17.12.0/embedded-postgres-binaries-darwin-arm64v8-17.12.0.jar -o postgres.jar
+          curl -fsSL https://github.com/keycloak/keycloak/releases/download/26.8.4/keycloak-26.8.4.tar.gz -o keycloak.tar.gz
+          shasum -a 256 --check --strict <<'SUMS'
+          31fcf0b329fa909e050c1bc615bdb0fd6180add1043c2612f5acd5a086449c0b  postgres.jar
+          2668ac3b86df262d3ee1356ab90610606d2648ef7f0cce7b718d62be52e9f9cd  keycloak.tar.gz
+          SUMS
+          unzip -q postgres.jar postgres-darwin-arm_64.txz
+          tar -xJf postgres-darwin-arm_64.txz -C postgres
+          tar -xzf keycloak.tar.gz -C keycloak --strip-components 1
+      - name: Record the versions
+        run: |
+          mkdir -p build
+          {
+            sw_vers
+            uname -mr
+            sysctl hw.ncpu hw.memsize
+            uv run --frozen --no-sync python -VV
+            java -version 2>&1
+            "$RUNNER_TEMP/postgres/bin/postgres" --version
+            head -1 "$RUNNER_TEMP/keycloak/version.txt"
+          } | tee build/macos-versions.txt
+      - name: Use a temporary keychain
+        run: |
+          password=$(uuidgen)
+          security create-keychain -p "$password" mycelial.keychain
+          security set-keychain-settings mycelial.keychain
+          security unlock-keychain -p "$password" mycelial.keychain
+          security list-keychains -d user -s mycelial.keychain
+          security default-keychain -d user -s mycelial.keychain
+      - name: Run the trusted-process flows
+        env:
+          MYCELIAL_FIXTURE_PROCESSES: '1'
+          MYCELIAL_FIXTURE_POSTGRES: ${{ runner.temp }}/postgres
+          MYCELIAL_FIXTURE_KEYCLOAK: ${{ runner.temp }}/keycloak
+          MYCELIAL_SERVICE_IMAGE: none
+          MYCELIAL_IDENTITY_INTEGRATION: '1'
+          MYCELIAL_NATIVE_CREDENTIALS_INTEGRATION: '1'
+          MYCELIAL_POLICY_INTEGRATION: '1'
+          MYCELIAL_WORK_INTEGRATION: '1'
+          MYCELIAL_WORKER_INTEGRATION: '1'
+        run: >-
+          uv run --frozen --no-sync python -m pytest -v
+          tests/integration/test_human_login_keycloak.py
+          tests/integration/test_service_identity_keycloak.py
+          tests/integration/test_owner_commands_postgres.py
+          tests/integration/test_workers_postgres.py
+          tests/integration/test_work_postgres.py
+          -rs --durations=10 --tb=short --no-showlocals --junitxml=build/macos-processes.xml
+      - name: Preserve safe qualification evidence
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: macos-processes-evidence
+          path: |
+            build/macos-processes.xml
+            build/macos-versions.txt
+          if-no-files-found: ignore
+          retention-days: 30

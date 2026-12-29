@@ -17,7 +17,8 @@ a Linux host with Docker, host networking, and Temurin **21.0.13+9** (`javac
 21.0.13` and `jar` on PATH). It selects the host's committed immutable manifest
 from [images.lock.json](images.lock.json): Keycloak **26.8.4** and PostgreSQL
 **17.12**. The CI profile is Ubuntu 24.04 x86-64. Committed arm64 manifests are
-available but are not qualified by the x86-64 run. macOS runs offline tests only.
+available but are not qualified by the x86-64 run. A Mac has no container mode; it
+uses the [host process mode](host-processes.md).
 
 ```sh
 .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf

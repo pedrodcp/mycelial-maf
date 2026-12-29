@@ -45,6 +45,7 @@ from tests.integration.test_work_postgres import (
 )
 from tools.broker_fixture import EffectLedger
 from tools.identity_fixture import real_services_host, write_private
+from tools.native_host import process_mode
 from tools.service_fixture import start_service
 
 work_environment = _work_environment
@@ -396,9 +397,12 @@ def worker_destination(tmp_path: Path) -> Iterator[EffectLedger]:
     "authority_environment,work_environment",
     [
         ("worker-action", 60),
-        (
+        pytest.param(
             "worker-action-captured",
             {"acceptance": 60, "candidates": 3, "outstanding": 1, "capture_root": True},
+            marks=pytest.mark.skipif(
+                process_mode(), reason="recovery custody needs containers with separate users"
+            ),
         ),
     ],
     indirect=True,
