@@ -724,7 +724,7 @@ yet, because the agent cannot read the gap of an operator's retention change.
 
 Coverage enables no restored work. Live reconciliation still gates it.
 
-### Live membership check
+### Live checks
 
 After a projection, the operator can compare the restored members with the live network:
 `restore_reconciliation.reconcile_memberships(settings, client)`. Make the `NetworkClient`
@@ -741,8 +741,14 @@ stores one result for each:
   restored facts, or the source had denied this exact revision;
 - `unavailable`: there was no valid answer. This also replaces an earlier `confirmed`.
 
-`inspect_live_observations` reads the results with the restore reader. Each result has the
-network, the query, the time and the live revision. A new projection makes the earlier
+`reconcile_worker_stops(settings, connection)` asks the restricted worker launcher about
+each restored job without a recorded stop. Give it an observer certificate of the
+launcher. `confirmed` needs direct evidence that the worker stopped or never started.
+`contradicted` means that the worker runs now. A job that the launcher does not know stays
+`unavailable`, because a missing job does not prove a stop. No result releases capacity.
+
+`inspect_live_observations` reads the results with the restore reader. Each result has its
+source, the time and, for a member, the live revision. A new projection makes the earlier
 results invisible. The results are evidence only and enable no restored work.
 
 

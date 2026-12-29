@@ -258,12 +258,21 @@ class LauncherServer(ThreadingHTTPServer):
         launcher: Launcher,
         context: ssl.SSLContext,
         agents: dict[str, str],
+        observers: dict[str, str] | None = None,
     ) -> None:
-        """Map exact client-certificate fingerprints to operator-provisioned agents."""
-        for fingerprint, agent in agents.items():
+        """Map exact client-certificate fingerprints to operator-provisioned agents.
+
+        An observer can only read the job states of its one agent. No certificate is
+        an agent and an observer.
+        """
+        observers = observers or {}
+        if agents.keys() & observers.keys():
+            raise ServiceFault("invalid_launcher_configuration")
+        for fingerprint, agent in (*agents.items(), *observers.items()):
             if re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None or str(UUID(agent)) != agent:
                 raise ServiceFault("invalid_launcher_configuration")
         self.launcher, self.context, self.agents = launcher, context, agents
+        self.observers = observers
         self.requests = threading.BoundedSemaphore(96)
         self.ordinary = threading.BoundedSemaphore(80)
         self.ingress_lock = threading.Lock()
@@ -311,7 +320,7 @@ class LauncherInput(io.BufferedReader):
 
 
 class LauncherRequest(BaseHTTPRequestHandler):
-    """Expose five finite operations after certificate authentication and strict parsing."""
+    """Expose a fixed set of operations after certificate authentication and strict parsing."""
 
     server: LauncherServer
 
@@ -350,7 +359,9 @@ class LauncherRequest(BaseHTTPRequestHandler):
             if not isinstance(self.connection, ssl.SSLSocket):
                 raise ServiceFault("job_authority_unavailable", 403)
             certificate = self.connection.getpeercert(binary_form=True)
-            agent = self.server.agents.get(hashlib.sha256(certificate or b"").hexdigest())
+            fingerprint = hashlib.sha256(certificate or b"").hexdigest()
+            identities = self.server.observers if self.path == "/v1/observe" else self.server.agents
+            agent = identities.get(fingerprint)
             if agent is None:
                 raise ServiceFault("job_authority_unavailable", 403)
             if self.path not in {"/v1/stop", "/v1/close"}:
@@ -408,6 +419,10 @@ class LauncherRequest(BaseHTTPRequestHandler):
             return {"ready": True}
         if self.path == "/v1/launch":
             return launcher.launch(agent, body)
+        if self.path == "/v1/observe":
+            if set(body) != {"jobId"} or not isinstance(body["jobId"], str):
+                raise ServiceFault("invalid_request", 400)
+            return launcher.observe_job(agent, body["jobId"])
         if self.path == "/v1/close":
             if set(body) != {"jobId"} or not isinstance(body["jobId"], str):
                 raise ServiceFault("invalid_request", 400)
@@ -456,6 +471,8 @@ def main() -> None:
     parser.add_argument("--config", required=True, type=Path)
     arguments = parser.parse_args()
     config = json.loads(_read_file(arguments.config, 1048576, private=True))
+    # Observers are optional: a launcher without them refuses each observation.
+    observers = config.pop("observers", {})
     if set(config) != {
         "listen_host",
         "listen_port",
@@ -470,7 +487,7 @@ def main() -> None:
         "state_directory",
     }:
         raise ServiceFault("invalid_launcher_configuration")
-    if not config["agents"] or len(config["agents"]) > 64:
+    if not config["agents"] or len(config["agents"]) > 64 or len(observers) > 64:
         raise ServiceFault("invalid_launcher_configuration")
     _read_file(Path(config["private_key"]), 16384, private=True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -487,7 +504,11 @@ def main() -> None:
     )
     launcher.ready()
     with LauncherServer(
-        (config["listen_host"], config["listen_port"]), launcher, context, config["agents"]
+        (config["listen_host"], config["listen_port"]),
+        launcher,
+        context,
+        config["agents"],
+        observers,
     ) as server:
         server.serve_forever(poll_interval=0.1)
 

@@ -6,8 +6,10 @@ import json
 import os
 import platform
 import secrets
+import threading
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import httpx2
@@ -15,6 +17,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from mycelial.launcher_http import LauncherConnection, LauncherServer
+from mycelial.launcher_jobs import Launcher
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.database import create_pool
 from mycelial.services.network_client import NetworkClient
@@ -23,12 +27,19 @@ from mycelial.services.restore_quarantine import RestoreSettings
 from mycelial.services.restore_reconciliation import (
     inspect_live_observations,
     reconcile_memberships,
+    reconcile_worker_stops,
 )
-from mycelial.services.settings import ServiceFault
+from mycelial.services.settings import ServiceFault, ServiceSettings
+from tests.integration.test_restricted_workers import certificates
 from tools.identity_fixture import write_private
 from tools.network_fixture import NETWORK_ID, NetworkFixture
 from tools.restore_drill_fixture import RestoreDrillDatabase
-from tools.restore_snapshot_fixture import create_snapshot_archive, restore_snapshot_target
+from tools.restore_snapshot_fixture import (
+    SnapshotArchive,
+    create_snapshot_archive,
+    restore_snapshot_target,
+)
+from tools.service_fixture import ServiceFixture
 
 pytestmark = [
     pytest.mark.acceptance("A55", "A77", "A82"),
@@ -86,6 +97,18 @@ def _project(settings: RestoreSettings, root: str, rows: list[tuple[str, dict[st
         engine.dispose()
 
 
+def _archive(fixture: ServiceFixture, source: ServiceSettings, directory: Path) -> SnapshotArchive:
+    password = fixture.directory / "reconciled-exporter.password"
+    write_private(password, secrets.token_urlsafe(32))
+    exporter = source.database.model_copy(
+        update={"role": "reconciled_exporter", "password_file": str(password)}
+    )
+    provision_backup_exporter(
+        fixture.operator_settings().model_copy(update={"name": source.database.name}), exporter
+    )
+    return create_snapshot_archive(source, exporter, directory)
+
+
 def _outcomes(report: dict[str, Any]) -> dict[str, tuple[str, str]]:
     return {item["subject"]: (item["outcome"], item["reason"]) for item in report["items"]}
 
@@ -103,15 +126,7 @@ def test_live_membership_confirms_only_a_current_approval(tmp_path: Path) -> Non
             agent=UUID(fixture.agent_id).int,
             network=UUID(NETWORK_ID).int,
         )
-        password = fixture.directory / "reconciled-exporter.password"
-        write_private(password, secrets.token_urlsafe(32))
-        exporter = source.database.model_copy(
-            update={"role": "reconciled_exporter", "password_file": str(password)}
-        )
-        provision_backup_exporter(
-            fixture.operator_settings().model_copy(update={"name": source.database.name}), exporter
-        )
-        archive = create_snapshot_archive(source, exporter, tmp_path / "archive")
+        archive = _archive(fixture, source, tmp_path / "archive")
         target = RestoreDrillDatabase.start()
         assert isinstance(target, RestoreDrillDatabase)
         settings = restore_snapshot_target(target, archive, tmp_path / "target")
@@ -169,7 +184,7 @@ def test_live_membership_confirms_only_a_current_approval(tmp_path: Path) -> Non
                 newer = observed(own, approved["revision"] + 1)
                 _project(settings, ROOTS[1], [("instance", instance), newer])
                 # The earlier answers belong to another projection.
-                assert inspect_live_observations(settings)["items"] == []
+                assert inspect_live_observations(settings, "membership")["items"] == []
                 report = reconcile_memberships(settings, client)
                 assert _outcomes(report) == {own: ("contradicted", "authority_older_than_restore")}
 
@@ -178,8 +193,10 @@ def test_live_membership_confirms_only_a_current_approval(tmp_path: Path) -> Non
                 _project(settings, ROOTS[0], [("instance", instance), denied, observed(other, 1)])
                 report = reconcile_memberships(settings, client)
                 assert _outcomes(report)[own] == ("contradicted", "restored_denial")
-                page = inspect_live_observations(settings, limit=1)
-                following = inspect_live_observations(settings, after=UUID(page["nextAfter"]))
+                page = inspect_live_observations(settings, "membership", limit=1)
+                following = inspect_live_observations(
+                    settings, "membership", after=UUID(page["nextAfter"])
+                )
                 assert [*_outcomes(page), *_outcomes(following)] == sorted([own, other])
 
                 wrong = {**instance, "network_id": str(uuid4())}
@@ -206,3 +223,69 @@ def test_live_membership_confirms_only_a_current_approval(tmp_path: Path) -> Non
         if target is not None:
             target.close()
         fixture.close()
+
+
+def test_only_direct_evidence_confirms_a_restored_worker_stop(tmp_path: Path) -> None:
+    database = RestoreDrillDatabase.start()
+    assert isinstance(database, RestoreDrillDatabase)
+    server = None
+    try:
+        agent = uuid4()
+        source, _ = database.provision(
+            "supervised", owner=uuid4().int, agent=agent.int, network=uuid4().int
+        )
+        archive = _archive(database, source, tmp_path / "archive")
+        settings = restore_snapshot_target(database, archive, tmp_path / "target")
+        trust = tmp_path / "launcher"
+        trust.mkdir(mode=0o700)
+        context, identities = certificates(trust)
+        # The supervisor, its state and its TLS boundary are real. No container is needed
+        # to read states, so the engine is absent.
+        launcher = Launcher(
+            cast(Any, SimpleNamespace(handlers={})), cast(Any, None), trust / "state"
+        )
+        server = LauncherServer(
+            ("127.0.0.1", 0), launcher, context, {}, {identities[1][0]: str(agent)}
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        connection = LauncherConnection(
+            origin=f"https://localhost:{server.server_port}/",
+            ca_file=str(trust / "ca.crt"),
+            certificate=str(trust / "agent.crt"),
+            private_key=str(trust / "agent.key"),
+        )
+        closed, active, lost, recorded = (str(uuid4()) for _ in range(4))
+        launcher.close_job(str(agent), closed)
+        job = {"agentId": str(agent), "jobId": active}
+        launcher.jobs["token"] = cast(Any, SimpleNamespace(job=job, finished=threading.Event()))
+
+        def restored(family: str, identifier: str, state: str) -> tuple[str, dict[str, Any]]:
+            return family, {"job": {"jobId": identifier, "state": state}}
+
+        rows = [
+            restored("worker_jobs", closed, "lost"),
+            restored("decision_jobs", active, "running"),
+            restored("worker_history", lost, "lost"),
+            # A recorded stop has its own evidence and needs no question.
+            restored("worker_jobs", recorded, "stopped"),
+        ]
+        _project(settings, ROOTS[0], rows)
+        report = reconcile_worker_stops(settings, connection)
+        assert _outcomes(report) == {
+            closed: ("confirmed", "never_started"),
+            active: ("contradicted", "worker_running"),
+            lost: ("unavailable", "stop_not_proven"),
+        }
+        assert report["dispatchAllowed"] is False
+        # Each dependency keeps its own answers.
+        assert inspect_live_observations(settings, "membership")["items"] == []
+        server.shutdown()
+        server.server_close()
+        report = reconcile_worker_stops(settings, connection)
+        assert set(_outcomes(report).values()) == {("unavailable", "supervisor_unavailable")}
+        _project(settings, ROOTS[1], [rows[-1]])
+        assert reconcile_worker_stops(settings, connection)["items"] == []
+    finally:
+        if server is not None:
+            server.server_close()
+        database.close()

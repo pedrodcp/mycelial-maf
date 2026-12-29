@@ -8,10 +8,12 @@ proves nothing, so the restored fact stays denied.
 
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -19,9 +21,10 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied
+from mycelial.launcher_http import LauncherClient, LauncherConnection
 from mycelial.services.network_client import MemberStatus, NetworkClient
 from mycelial.services.restore_quarantine import RestoreSettings, open_restore_target
-from mycelial.services.settings import ServiceFault
+from mycelial.services.settings import ServiceFault, _read_file
 
 Outcome = Literal["confirmed", "contradicted", "unavailable"]
 MAX_SUBJECTS = 4096
@@ -46,7 +49,7 @@ class _Observation:
     reason: str
     query: UUID
     observed_at: datetime
-    revision: int | None
+    revision: int | None = None
 
 
 def _judge(restored: _Restored, live: MemberStatus) -> tuple[Outcome, str]:
@@ -152,14 +155,15 @@ def _create(connection: Connection, reader: str) -> None:
         text("""
         CREATE TABLE IF NOT EXISTS quarantine.live_observations (
             restore_id uuid NOT NULL REFERENCES quarantine.projection_state(restore_id),
-            dependency text NOT NULL CHECK(dependency IN ('membership')),
-            subject uuid NOT NULL, source_id uuid NOT NULL,
+            dependency text NOT NULL CHECK(dependency ~ '^[a-z_]{1,32}$'),
+            subject uuid NOT NULL,
+            source text NOT NULL CHECK(source ~ '^[0-9a-f-]{36,64}$'),
             projection_root varchar(64) NOT NULL CHECK(projection_root ~ '^[0-9a-f]{64}$'),
             outcome text NOT NULL CHECK(outcome IN ('confirmed','contradicted','unavailable')),
             reason text NOT NULL CHECK(reason ~ '^[a-z_]{1,64}$'),
             query_id uuid NOT NULL, observed_at timestamptz NOT NULL,
             live_revision bigint CHECK(live_revision>=0),
-            CHECK((outcome='unavailable')=(live_revision IS NULL)),
+            CHECK(outcome<>'unavailable' OR live_revision IS NULL),
             PRIMARY KEY(restore_id,dependency,subject)
         )
     """)
@@ -171,6 +175,51 @@ def _create(connection: Connection, reader: str) -> None:
     )
 
 
+def _store(
+    settings: RestoreSettings,
+    restore: UUID,
+    root: str,
+    dependency: str,
+    source: str,
+    observations: Sequence[_Observation],
+) -> None:
+    """Replace every earlier answer of one dependency, unless the projection changed."""
+    with open_restore_target(settings, write=True) as (connection, _):
+        if _projection_root(connection, restore, lock=True) != root:
+            raise ServiceFault("restore_projection_changed", 409)
+        _create(connection, settings.reader_database.role)
+        connection.execute(
+            text(
+                "DELETE FROM quarantine.live_observations "
+                "WHERE restore_id=:restore AND dependency=:dependency"
+            ),
+            {"restore": restore, "dependency": dependency},
+        )
+        if not observations:
+            return
+        connection.execute(
+            text(
+                "INSERT INTO quarantine.live_observations VALUES(:restore,:dependency,"
+                ":subject,:source,:root,:outcome,:reason,:query,:observed,:revision)"
+            ),
+            [
+                {
+                    "restore": restore,
+                    "dependency": dependency,
+                    "subject": value.subject,
+                    "source": source,
+                    "root": root,
+                    "outcome": value.outcome,
+                    "reason": value.reason,
+                    "query": value.query,
+                    "observed": value.observed_at,
+                    "revision": value.revision,
+                }
+                for value in observations
+            ],
+        )
+
+
 def reconcile_memberships(settings: RestoreSettings, client: NetworkClient) -> dict[str, Any]:
     """Ask the live network about each restored member, then replace the earlier answers.
 
@@ -180,45 +229,88 @@ def reconcile_memberships(settings: RestoreSettings, client: NetworkClient) -> d
     """
     try:
         restore, root, members = _restored_members(settings, client.network_id)
-        observations = _query(client, members)
-        with open_restore_target(settings, write=True) as (connection, _):
-            if _projection_root(connection, restore, lock=True) != root:
-                raise ServiceFault("restore_projection_changed", 409)
-            _create(connection, settings.reader_database.role)
-            connection.execute(
-                text(
-                    "DELETE FROM quarantine.live_observations "
-                    "WHERE restore_id=:restore AND dependency='membership'"
-                ),
-                {"restore": restore},
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO quarantine.live_observations VALUES(:restore,'membership',"
-                    ":subject,:source,:root,:outcome,:reason,:query,:observed,:revision)"
-                ),
-                [
-                    {
-                        "restore": restore,
-                        "subject": value.subject,
-                        "source": client.network_id,
-                        "root": root,
-                        "outcome": value.outcome,
-                        "reason": value.reason,
-                        "query": value.query,
-                        "observed": value.observed_at,
-                        "revision": value.revision,
-                    }
-                    for value in observations
-                ],
-            )
-        return inspect_live_observations(settings)
+        _store(
+            settings,
+            restore,
+            root,
+            "membership",
+            str(client.network_id),
+            _query(client, members),
+        )
+        return inspect_live_observations(settings, "membership")
+    except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
+        raise ServiceFault("restore_reconciliation_unavailable") from None
+
+
+def _unproven_jobs(settings: RestoreSettings) -> tuple[UUID, str, list[UUID]]:
+    """Read every restored job that has no recorded stop, also when its channel is revoked."""
+    with open_restore_target(settings) as (connection, metadata):
+        if metadata.authority_kind != "agent":
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        restore = UUID(metadata.restore_id)
+        root = _projection_root(connection, restore)
+        jobs = {
+            UUID(row["job"]["jobId"])
+            for family in ("worker_jobs", "worker_history", "decision_jobs")
+            for row in _records(connection, restore, family)
+            if row["job"]["state"] != "stopped"
+        }
+    if len(jobs) > MAX_SUBJECTS:
+        raise ServiceFault("restore_reconciliation_limit", 413)
+    return restore, root, sorted(jobs)
+
+
+# An absent job proves nothing. A delayed launch can still arrive, and the supervisor
+# can have lost its own state.
+_STOPS: dict[str, tuple[Outcome, str]] = {
+    "stopped": ("confirmed", "stop_observed"),
+    "never_started": ("confirmed", "never_started"),
+    "running": ("contradicted", "worker_running"),
+}
+
+
+def _observe_jobs(client: LauncherClient, jobs: Sequence[UUID]) -> list[_Observation]:
+    deadline = time.monotonic() + RECONCILIATION_SECONDS
+    result = []
+    for job in jobs:
+        outcome: tuple[Outcome, str] = ("unavailable", "supervisor_unavailable")
+        try:
+            if time.monotonic() < deadline:
+                answer = client.call("observe", {"jobId": str(job)})
+                state = answer.get("observation") if set(answer) == {"observation"} else None
+                outcome = _STOPS.get(str(state), ("unavailable", "stop_not_proven"))
+        except ServiceFault:
+            pass
+        # The query has no payload, so this ID names only the local observation.
+        result.append(_Observation(job, *outcome, uuid4(), datetime.now(UTC)))
+    return result
+
+
+def reconcile_worker_stops(
+    settings: RestoreSettings, connection: LauncherConnection
+) -> dict[str, Any]:
+    """Ask the installed supervisor about each restored job without a recorded stop.
+
+    ``connection`` needs an observer certificate, which can start and stop nothing. Only
+    direct stop evidence confirms. No result releases capacity or ends a job.
+    """
+    try:
+        restore, root, jobs = _unproven_jobs(settings)
+        client = LauncherClient(connection)
+        authority = _read_file(Path(connection.ca_file), 65536, private=False, integrity=True)
+        source = hashlib.sha256(connection.origin.encode() + b"\x00" + authority).hexdigest()
+        _store(settings, restore, root, "worker_stop", source, _observe_jobs(client, jobs))
+        return inspect_live_observations(settings, "worker_stop")
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
         raise ServiceFault("restore_reconciliation_unavailable") from None
 
 
 def inspect_live_observations(
-    settings: RestoreSettings, *, limit: int = 25, after: UUID | None = None
+    settings: RestoreSettings,
+    dependency: Literal["membership", "worker_stop"],
+    *,
+    limit: int = 25,
+    after: UUID | None = None,
 ) -> dict[str, Any]:
     """Read the stored comparison with the SELECT-only role; it is evidence and no permission."""
     if type(limit) is not int or not 1 <= limit <= 64:
@@ -239,9 +331,9 @@ def inspect_live_observations(
                 connection.execute(
                     text(
                         "SELECT * FROM quarantine.live_observations WHERE restore_id=:restore "
-                        "AND projection_root=:root ORDER BY subject"
+                        "AND projection_root=:root AND dependency=:dependency ORDER BY subject"
                     ),
-                    {"restore": restore, "root": root},
+                    {"restore": restore, "root": root, "dependency": dependency},
                 )
                 .mappings()
                 .all()
@@ -258,7 +350,7 @@ def inspect_live_observations(
                     {
                         "dependency": row["dependency"],
                         "subject": str(row["subject"]),
-                        "sourceId": str(row["source_id"]),
+                        "source": row["source"],
                         "outcome": row["outcome"],
                         "reason": row["reason"],
                         "queryId": str(row["query_id"]),

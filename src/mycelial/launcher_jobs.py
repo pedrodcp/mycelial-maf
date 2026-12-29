@@ -478,6 +478,38 @@ class Launcher:
                 return outcome
         return existing.stop()
 
+    def observe_job(self, agent: str, identifier: str) -> dict[str, Any]:
+        """Report what is known about one job; change no job, marker or container.
+
+        ``absent`` proves nothing: a delayed launch can still arrive. Only ``close_job``
+        ends that possibility.
+        """
+        if str(UUID(identifier)) != identifier or UUID(identifier).version != 4:
+            raise ServiceFault("invalid_request", 400)
+        directory = self.directory / hashlib.sha256((agent + identifier).encode()).hexdigest()
+        with self.lock:
+            running = any(
+                job.job["agentId"] == agent
+                and job.job["jobId"] == identifier
+                and not job.finished.is_set()
+                for job in self.jobs.values()
+            )
+            if running:
+                return {"observation": "running"}
+            if not directory.is_dir():
+                return {"observation": "absent"}
+            try:
+                retained = decode_value((directory / ".stopped").read_bytes(), max_bytes=65536)
+            except OSError, ValueError, ServiceFault:
+                return {"observation": "unknown"}
+        if not isinstance(retained, dict):
+            return {"observation": "unknown"}
+        if retained == {"execution": "not_started", "launch_closed": True}:
+            return {"observation": "never_started"}
+        if isinstance(retained.get("worker_instance"), str):
+            return {"observation": "stopped"}
+        return {"observation": "unknown"}
+
     def session(self, agent: str, token: str) -> LauncherJob:
         """Require the certificate and opaque session together; job IDs grant no authority."""
         with self.lock:
