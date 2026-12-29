@@ -604,3 +604,85 @@ def test_legacy_cancellation_reason_upgrade_preserves_stopping_and_is_idempotent
             )
     finally:
         operator.dispose()
+
+
+def test_upgrade_removes_only_the_quarantine_of_an_input_with_a_known_or_later_clock(
+    retained_owner: Environment,
+) -> None:
+    fixture = retained_owner.fixture
+    suffix = f"waiting_input_{uuid4().hex[:12]}"
+    runtime_password = fixture.directory / f"{suffix}.runtime.password"
+    migrator_password = fixture.directory / f"{suffix}.migrator.password"
+    write_private(runtime_password, secrets.token_urlsafe(32))
+    write_private(migrator_password, secrets.token_urlsafe(32))
+    runtime = fixture.operator_settings().model_copy(
+        update={
+            "name": f"service_{suffix}",
+            "role": f"runtime_{suffix}",
+            "password_file": str(runtime_password),
+        }
+    )
+    migrator = runtime.model_copy(
+        update={"role": f"migrator_{suffix}", "password_file": str(migrator_password)}
+    )
+    provision_database(fixture.operator_settings(), runtime, migrator)
+    operator = create_pool(migrator, 1, control=False)
+    known, waiting, unknown, other, absent = (uuid4() for _ in range(5))
+    now = datetime.now(UTC)
+    quarantine = text("SELECT kind,record_key,reason FROM control.retention_quarantine")
+    try:
+        with operator.begin() as connection:
+            connection.execute(text("CREATE SCHEMA control"))
+            connection.execute(text("REVOKE ALL ON SCHEMA control FROM PUBLIC"))
+            config = Config()
+            config.set_main_option(
+                "script_location", str(Path(database.__file__).with_name("migrations"))
+            )
+            config.attributes["connection"] = connection
+            command.upgrade(config, "0102_goal_markers")
+            for task, received, clock in (
+                (known, True, now),
+                (waiting, False, None),
+                (unknown, True, None),
+                (other, True, now),
+            ):
+                connection.execute(
+                    text(
+                        "INSERT INTO control.work_tasks(task_id,requester_id,request_id,"
+                        "input_received,input_collected_at,input_delete_by,record) "
+                        "VALUES(:task,:requester,:request,:received,:clock,:clock,'{}')"
+                    ),
+                    {
+                        "task": task,
+                        "requester": uuid4(),
+                        "request": uuid4(),
+                        "received": received,
+                        "clock": clock,
+                    },
+                )
+            rows = {
+                ("task_input", str(known), "source_evidence_missing"),
+                ("task_input", str(waiting), "source_evidence_missing"),
+                ("task_input", str(unknown), "source_evidence_missing"),
+                ("task_input", str(absent), "source_evidence_missing"),
+                ("task_input", str(other), "original_expiry_unknown"),
+                ("worker_results", str(known), "source_evidence_missing"),
+            }
+            for kind, key, reason in rows:
+                connection.execute(
+                    text(
+                        "INSERT INTO control.retention_quarantine(kind,record_key,reason) "
+                        "VALUES(:kind,:key,:reason)"
+                    ),
+                    {"kind": kind, "key": key, "reason": reason},
+                )
+            usage = connection.execute(text("SELECT * FROM control.storage_usage")).one()
+        migrate(migrator)
+        with operator.begin() as connection:
+            assert {tuple(row) for row in connection.execute(quarantine)} == rows - {
+                ("task_input", str(known), "source_evidence_missing"),
+                ("task_input", str(waiting), "source_evidence_missing"),
+            }
+            assert connection.execute(text("SELECT * FROM control.storage_usage")).one() == usage
+    finally:
+        operator.dispose()

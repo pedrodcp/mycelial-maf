@@ -46,6 +46,7 @@ from mycelial.services.recovery_records import (
     capture_unavailable,
     complete_record,
     mark_record_gap,
+    optional_capture_gap,
     prepare_records,
     publish_records,
     record_clock,
@@ -1367,7 +1368,7 @@ class ProtectedBroker:
                 )
                 prepare_records(self.store, (result_admission,), authorize_result)
             except ServiceFault as error:
-                capture_gap = capture_unavailable(error)
+                capture_gap = capture_unavailable(error) and optional_capture_gap(error)
                 result_ref = None
                 result_admission = None
         with self.store.pools.ordinary.begin() as connection:
@@ -1476,9 +1477,10 @@ class ProtectedBroker:
                         verify_record_transaction(connection)
                         if written.rowcount == 1:
                             result_sha = hashlib.sha256(encoded).hexdigest()
-                except ServiceFault, ValueError, TypeError, SQLAlchemyError:
+                except (ServiceFault, ValueError, TypeError, SQLAlchemyError) as error:
                     result_sha = None
-                    mark_record_gap(connection)
+                    if optional_capture_gap(error):
+                        mark_record_gap(connection)
                     # Drop unusable response bytes, preserving actual observed
                     # outcome/effect metadata and the original dispatch fence.
                     pass

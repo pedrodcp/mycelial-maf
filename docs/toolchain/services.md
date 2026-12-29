@@ -704,8 +704,11 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0098_finished_job_reclaim`) uses `control-v98`, schema 99
 (`0099_acceptance_reclaim`) uses `control-v99`, schema 100
 (`0100_closed_item_markers`) uses `control-v100`, schema 101
-(`0101_session_markers`) uses `control-v101`, and schema 102
-(`0102_goal_markers`) uses `control-v102`, all also with the same tables.
+(`0101_session_markers`) uses `control-v101`, schema 102
+(`0102_goal_markers`) uses `control-v102`, and schema 103
+(`0103_waiting_input_quarantine`) uses `control-v103`, all also with the same tables.
+Schema 103 only removes the quarantine rows that cleanup made for a task that waited
+for its input. A received input without a known clock stays in quarantine.
 
 ## Provision, migrate and bootstrap
 

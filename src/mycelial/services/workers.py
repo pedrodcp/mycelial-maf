@@ -57,6 +57,7 @@ from mycelial.services.recovery_records import (
     capture_unavailable,
     complete_record,
     mark_record_gap,
+    optional_capture_gap,
     prepare_records,
     publish_records,
     record_clock,
@@ -1143,14 +1144,21 @@ class WorkerStore:
             # A continued job (ticket 47 W3) reserves its session change in the
             # mutation pass itself; a first job reserves ticket 31's stop here.
             prepared = proposal if isinstance(proposal, ContinuedJob) else reserve_stop(proposal)
-            retain_result = True
+            retain_result, capture_gap = True, False
             try:
                 self._prepare_result(session, outcome)
             except ServiceFault as error:
                 if not capture_unavailable(error):
                     raise
-                retain_result = False
-            done = self._finish(session, outcome, schema, prepared, retain_result=retain_result)
+                retain_result, capture_gap = False, optional_capture_gap(error)
+            done = self._finish(
+                session,
+                outcome,
+                schema,
+                prepared,
+                retain_result=retain_result,
+                capture_gap=capture_gap,
+            )
             if isinstance(done, ContinuedChange):
                 self.store.session.publish(done.key)
                 task_id = str(done.task_id)
@@ -1239,6 +1247,7 @@ class WorkerStore:
         prepared: PreparedStop | ContinuedJob | None,
         *,
         retain_result: bool = True,
+        capture_gap: bool = False,
     ) -> StopProposal | ContinuedJob | ContinuedChange | None:
         """Persist content and provider/schema outcomes atomically, only after observed exit.
 
@@ -1314,7 +1323,7 @@ class WorkerStore:
             created = record_clock(
                 self.store, connection, "worker_result", str(row["task_id"]), datetime.now(UTC)
             )
-            if not retain_result:
+            if capture_gap:
                 mark_record_gap(connection)
             sources = self.output_sources(connection, row["job"])
             result_expiry = None
@@ -1385,9 +1394,10 @@ class WorkerStore:
                             "sha256": hashlib.sha256(encoded).hexdigest(),
                             "mediaType": "application/json",
                         }
-                except ServiceFault, SQLAlchemyError:
+                except (ServiceFault, SQLAlchemyError) as error:
                     task["record"].pop("resultRef", None)
-                    mark_record_gap(connection)
+                    if optional_capture_gap(error):
+                        mark_record_gap(connection)
             view = task["record"]
             stopping = view["cancellation"]["state"] != "none"
             view["executionObservation"].update(

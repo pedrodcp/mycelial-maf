@@ -191,6 +191,15 @@ def capture_unavailable(error: ServiceFault) -> bool:
     }
 
 
+def optional_capture_gap(error: Exception) -> bool:
+    """Report whether dropping optional content after this failure leaves a gap.
+
+    Content that reached its own deadline is dropped, not retained, so no private
+    value lacks its first record. Every other failure still leaves a durable gap.
+    """
+    return not (isinstance(error, ServiceFault) and error.code == "content_expired")
+
+
 def verify_record_transaction(connection: Connection) -> None:
     """Check only new first-bound constraints before releasing a safety savepoint."""
     connection.execute(text("SET CONSTRAINTS control.complete_retention_record IMMEDIATE"))

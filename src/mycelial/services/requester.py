@@ -64,6 +64,7 @@ from mycelial.services.recovery_records import (
     capture_unavailable,
     complete_record,
     mark_record_gap,
+    optional_capture_gap,
     prepare_records,
     publish_records,
     require_record,
@@ -1535,7 +1536,8 @@ class WorkRequester:
                     except ServiceFault as error:
                         if not capture_unavailable(error):
                             raise
-                        performance_gap = True
+                        performance_gap = optional_capture_gap(error)
+                        performance_args = None
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
                 current_search = self._load(connection, scope)
@@ -1618,9 +1620,10 @@ class WorkRequester:
                             with connection.begin_nested():
                                 self.performance.observe(connection, **performance_args)
                                 verify_record_transaction(connection)
-                        except ServiceFault, SQLAlchemyError:
-                            performance_gap = True
-                            mark_record_gap(connection)
+                        except (ServiceFault, SQLAlchemyError) as error:
+                            performance_args = None
+                            if optional_capture_gap(error):
+                                mark_record_gap(connection)
                 self._save(connection, current, attempt=True)
                 self._save(connection, current_search)
                 if decision_after is not None:
