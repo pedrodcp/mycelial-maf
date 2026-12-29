@@ -19,6 +19,7 @@ from sqlalchemy import text
 from mycelial.services.artifact_cli import execute_remote
 from mycelial.services.artifact_client import ArtifactClient
 from mycelial.services.settings import ServiceFault
+from tests.integration.owner_commands import owner_commands
 from tests.integration.test_work_postgres import (
     WorkEnvironment,
     session,
@@ -174,6 +175,17 @@ def test_owner_file_survives_a_restart_and_refuses_every_other_declaration(
         assert target.read_bytes() == data and target.stat().st_mode & 0o777 == 0o600
         refused("artifact_file_unavailable", lambda: execute_remote(got, client, e.policies))
         assert target.read_bytes() == data
+
+        # The installed command does the same for a person who signs in.
+        with owner_commands(fixture, e.operator, settings, tmp_path, *scopes) as owner:
+            name, copy = uuid4(), tmp_path / "second.bin"
+            manifest = owner.run(
+                "artifact put",
+                *("--artifact-id", name, "--goal-id", uuid4(), "--file", source),
+                *("--classification", "internal", "--delete-by", arguments.delete_by),
+            )
+            assert owner.run("artifact get", "--artifact-id", name, "--file", copy) == manifest
+            assert copy.read_bytes() == data and copy.stat().st_mode & 0o777 == 0o600
 
         # A file has a fixed end. After it, neither its manifest nor its bytes are given.
         short = declaration(b"short", delete_by=datetime.now(UTC) + timedelta(seconds=8))

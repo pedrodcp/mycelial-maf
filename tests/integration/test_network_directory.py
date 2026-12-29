@@ -686,6 +686,31 @@ def test_native_cli_admission_pagination_and_runtime_grants(
             ]
         )
         assert fetched == published
+        with fixture.admin_login(native=True) as login:
+            for revision, operation, state in (
+                (2, "suspend", "suspended"),
+                (3, "remove", "removed"),
+            ):
+                command = uuid4()
+                changed = cli(
+                    [
+                        "membership",
+                        operation,
+                        *admin_args,
+                        *("--agent-id", fixture.second_agent_id, "--reason-code", state),
+                        *("--expected-revision", str(revision), "--command-id", str(command)),
+                    ]
+                )
+                assert (changed["state"], changed["revision"]) == (state, revision + 1)
+            administrator = NetworkClient(
+                settings.control_origin, UUID(settings.network_id), login, tls=fixture.tls
+            )
+            try:
+                # The same removal through the SDK gives the same answer, not a second change.
+                removed = UUID(fixture.second_agent_id)
+                assert administrator.remove(removed, 3, "removed", command_id=command) == changed
+            finally:
+                administrator.close()
         suffix = settings.database.name.removeprefix("network_")
         migrator = settings.database.model_copy(
             update={

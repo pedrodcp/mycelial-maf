@@ -326,10 +326,30 @@ class IdentityFixture:
         try:
             fixture.start_database()
             fixture.start_issuer()
-        except Exception:
+        except Exception as error:
+            fixture.describe_failed_start(error)
             fixture.close()
             raise RuntimeError("identity_fixture_start_failed") from None
         return fixture
+
+    def describe_failed_start(self, error: Exception) -> None:
+        """Print the failed step and each container's state, but no log or command."""
+        # The messages of RuntimeError are fixed names in this module. Others can hold paths.
+        cause = str(error) if type(error) is RuntimeError else type(error).__name__
+        print(f"fixture start failed: {cause}", flush=True)
+        for container in self.containers:
+            try:
+                state = self.docker(
+                    "inspect",
+                    "--format",
+                    "{{.State.Status}} exit={{.State.ExitCode}} memory={{.State.OOMKilled}} "
+                    "started={{.State.StartedAt}}",
+                    container,
+                    timeout=10,
+                )
+            except RuntimeError, subprocess.TimeoutExpired:
+                state = "no state"
+            print(f"fixture container {container.rsplit('-', 1)[0]}: {state}", flush=True)
 
     def start_database(self) -> None:
         """Provision an ephemeral PostgreSQL server and a distinct issuer DB role."""

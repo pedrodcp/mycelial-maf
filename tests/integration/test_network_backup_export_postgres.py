@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -386,14 +386,52 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
                 )
                 assert first.returncode != 0
                 assert "backup_approval_required" in first.stderr
-                pending = subprocess.run(
-                    [*cli, "status", "--config", str(job_profile)],
+
+                def status_command() -> dict[str, Any]:
+                    shown = subprocess.run(
+                        [*cli, "status", "--config", str(job_profile)],
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                        timeout=30,
+                    )
+                    value: dict[str, Any] = json.loads(shown.stdout)
+                    return value
+
+                # The operator can abandon exactly this waiting backup, one time. The next
+                # job then starts a new backup, which waits for its own approval.
+                abandoned_id = status_command()["pendingBackup"]["backupId"]
+                for identifier, code in (
+                    (str(uuid4()), 7),
+                    (abandoned_id, 0),
+                    (abandoned_id, 7),
+                ):
+                    abandoned = subprocess.run(
+                        [
+                            *(*cli, "abandon", "--config", str(job_profile)),
+                            *("--backup-id", identifier),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=30,
+                    )
+                    assert abandoned.returncode == code, abandoned.stderr
+                stopped = status_command()
+                assert stopped["latestAttempt"]["status"] == "abandoned"
+                assert "pendingBackup" not in stopped and stopped["rpoMet"] is False
+                second = subprocess.run(
+                    [*cli, "create", "--config", str(job_profile)],
                     capture_output=True,
                     text=True,
-                    check=True,
-                    timeout=30,
+                    check=False,
+                    timeout=90,
                 )
-                pending_status = json.loads(pending.stdout)
+                assert second.returncode != 0
+                assert "backup_approval_required" in second.stderr
+                pending_status = status_command()
+                assert pending_status["pendingBackup"]["backupId"] != abandoned_id
+                claims_before += 1  # The abandoned backup keeps its own unused request.
                 assert pending_status["latestAttempt"]["status"] == "pending_approval"
                 assert pending_status["rpoMet"] is False
                 pending_backup_id = str(UUID(pending_status["pendingBackup"]["backupId"]))
@@ -531,9 +569,9 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
                 ).scalars()
             )
         assert len(claims) == claims_before + 1
-        assert claims[-1]["state"] == "claimed"
-        assert claims[-1]["recipientPrincipalId"] == str(backup.principal_id)
-        assert claims[-1]["operation"] == "configuration.backup"
+        [claimed] = [claim for claim in claims if claim["backupId"] == created["backupId"]]
+        assert claimed["state"] == "claimed"
+        assert claimed["recipientPrincipalId"] == str(backup.principal_id)
         if scenario in {
             "owner_expiry",
             "owner_expiry_unconfigured",

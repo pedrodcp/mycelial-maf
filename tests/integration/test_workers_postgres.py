@@ -645,7 +645,9 @@ def test_worker_action_uses_durable_broker_with_current_session(
                 transitions[1]["record"]["data"]["previousRecordHash"]
                 == transitions[0]["recordHash"]
             )
-            assert read_restore_prefix(journal)["records"] == records
+            # The service still runs. It can remove an expired record between the two reads,
+            # which adds records after these.
+            assert read_restore_prefix(journal)["records"][: len(records)] == records
             second, _ = request_with_disclosure(e, accept_seconds=60, complete_seconds=150)
             assert second["payload"]["requestUnitRef"]["allocationId"] != str(allocation)
             assert (

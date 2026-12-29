@@ -12,6 +12,7 @@ import pytest
 from mycelial.services.recovery import CheckpointProfile, ExecutionRecovery
 from mycelial.services.settings import ServiceFault
 from mycelial.trusted_process import InstalledProcess, ProcessOutcome
+from tests.integration.owner_commands import owner_commands
 from tests.integration.test_scheduling_postgres import owner, task
 from tests.integration.test_work_postgres import WorkEnvironment
 from tests.integration.test_workers_postgres import allocation_case as _allocation_case
@@ -194,6 +195,11 @@ def test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoi
     )
     try:
         assert client.recovery(identifier)["mode"] == "continue_checkpoint"
+        with owner_commands(
+            fixture, e.operator, settings, fixture.directory, "owner:records:read"
+        ) as person:
+            shown = person.run("task recovery", "--task-id", identifier)
+            assert shown == client.recovery(identifier)
         assert client.task(identifier)["lifecycle"] == "completed"
         # Peer credentials cannot read the owner recovery decision.
         import httpx2

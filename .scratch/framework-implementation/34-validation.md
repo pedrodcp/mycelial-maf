@@ -36,6 +36,9 @@ trusted-process profile. The machine, Python and services are the same as above,
 | 6 | `6e41925` | 903 | 19 | 13 groups complete |
 | 52464670852 | `5b0c636` | 902 | 20 | 11 groups complete; see below |
 | 52486959298 | `3edd8ed` | 907 | 19 | 12 groups complete; see below |
+| 52525419973 | `590bbbe` | 928 | 3 | 14 groups complete; see below |
+| 52539677936 | `f7da640` | 929 | 2 | 14 groups complete; see below |
+| 52556303862 | `9269872` | 933 | 0 | All 16 groups complete |
 
 The earlier runs found tests that no longer agreed with the product, because no required
 check ran them. They are repaired, and none is removed. The runs also found product faults:
@@ -85,6 +88,54 @@ one-time failures:
   service correctly kept the job as uncertain after an internal fault. The log does not show
   which fault. It passed locally under processor load, and a lost coordinator lease gives
   another result, so the cause is not known. The test log now shows the fault.
+
+Run 52525419973 is the first run without the broker failures, and its reference test passed.
+Three cases failed:
+
+- Two cases of `test_recovery_approved_action_postgres.py` compared the custody records before
+  the new service took its coordinator lease, which adds two records. PR 104 makes the test
+  wait for the lease.
+- `test_owner_file_survives_a_restart_and_refuses_every_other_declaration` did not start: the
+  identity fixture failed after 207 seconds. The log did not show the step, so the cause is not
+  known. The fixture now prints the failed step and the state of each container. This is the
+  only accepted use of the four owner file operations, so this run covers 61 of 65 operations.
+
+Run 52539677936 is the first run with the record of SDK methods and commands. The owner file
+test passed, so its failure to start did not return. All 65 operations have an accepted and a
+refused answer. Two cases failed:
+
+- One approved action case, without PR 104, for the reason above.
+- `test_worker_action_uses_durable_broker_with_current_session` read the custody records two
+  times and expected the same list. Between the reads the running service removed an expired
+  record, which adds records. The test now requires that the first list did not change.
+
+Run 52556303862 is the first run without a failed test. All 65 operations have an accepted and a
+refused answer, and no SDK method or command is left without a real use.
+
+## SDK methods and commands
+
+`python -m tools.surface_coverage` reads the records of all groups. It names each public method
+of the SDK clients and each installed command that no real test used with success. The surface
+has 70 methods and 67 commands. A service container starts `serve` without the program name;
+the record counts it.
+
+The first record had 68 of the 70 methods, but only 30 of the 67 commands as a person uses
+them. `tests/integration/owner_commands.py` now signs a person in with
+`mycelial auth login`, the real password and second factor, and a local callback. These tests
+use the commands that had no real use:
+
+| Commands | Test |
+| --- | --- |
+| `auth`, `definition`, `diagnostics`, `knowledge`, `performance`, `retention` | `test_owner_commands_postgres.py` |
+| `artifact` | `test_owner_artifacts_postgres.py` |
+| `goal suspend`, `goal resume`; `goal cancel-task` | `test_goals_postgres.py`; `test_goal_controls_work.py` |
+| `goal plan`, `validation`, `task` | `test_reference_collaboration.py` |
+| `task cancel`, `task list`, `receipt`; `task recovery` | `test_work_postgres.py`; `test_recovery_postgres.py` |
+| `membership suspend`, `membership remove` | `test_network_directory.py` |
+| `backup abandon` | `test_network_backup_export_postgres.py` |
+| `upgrade plan`, `database migrate` | `test_upgrade_settlement_postgres.py` |
+
+Each of these tests passed locally on Linux x86-64. A full run with all of them is left.
 
 ## Published operations
 
@@ -176,4 +227,3 @@ schema version, or without the issuer's keys, a start is refused before the serv
 | Part | Where it can run |
 | --- | --- |
 | Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
-| A record of each SDK method and command line operation, as for the API | A GitHub Linux machine |

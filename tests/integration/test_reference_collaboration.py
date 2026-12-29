@@ -18,6 +18,7 @@ from mycelial.policy import definition_reference
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.owner_commands import owner_commands
 from tests.integration.reference_claims import ReferenceClaims
 from tests.integration.reference_environment import ReferenceEnvironment, ReferenceFixture
 from tests.integration.reference_environment import reference_environment as _reference_environment
@@ -68,7 +69,7 @@ FIXTURES = json.loads((ROOT / "docs/contracts/v1/reference-applications.json").r
 
 
 def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
-    reference_environment: ReferenceEnvironment,
+    reference_environment: ReferenceEnvironment, tmp_path: Path
 ) -> None:
     import argparse
     from datetime import UTC, datetime, timedelta
@@ -405,6 +406,37 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
             validation_client.close()
             goal_client.close()
         print("reference: requester restart and CLI/SDK inspection match", flush=True)
+        read = "owner:records:read"
+        with owner_commands(
+            base.fixture, base.operator, e.root_settings, tmp_path, read
+        ) as requester:
+            plan = requester.run("goal plan", "--goal-id", identifier)
+            assert plan == planner.read(owner, identifier)
+            listed = requester.run("validation list")["items"]
+            assert {item["validationId"] for item in listed} >= {
+                pin["validationId"] for pin in pins.values()
+            }
+            for pin in pins.values():
+                shown = requester.run("validation show", "--validation-id", pin["validationId"])
+                assert shown["attempts"][-1]["state"] == "passed"
+        with owner_commands(base.fixture, e.operator, e.settings, tmp_path, read) as provider_owner:
+            assert "nextCursor" not in provider_owner.run("task list")
+            [listed_task] = provider_owner.run("task list")["items"]
+            named = ("--task-id", listed_task["taskRef"]["taskId"])
+            assert provider_owner.run("task show", *named)["lifecycle"] == "completed"
+            assert provider_owner.run("task capacity")["runningUsed"] == 0
+            assert provider_owner.run("task children", *named)["children"] == []
+            provider_owner.run("task scheduling", *named)
+            # This task never needed a recovery decision.
+            absent = provider_owner.process("task recovery", *provider_owner.options, *named)
+            assert (absent.returncode, absent.stdout) == (4, "")
+            output = tmp_path / "result.json"
+            saved = provider_owner.process(
+                "task result", *provider_owner.options, *named, "--output", output
+            )
+            assert (saved.returncode, saved.stdout) == (0, "Result saved.\n")
+            assert json.loads(output.read_text()) == FIXTURES["csvFixture"]["expected"]
+        print("reference: both owners used their installed commands", flush=True)
     finally:
         claims.close()
         root_peers.close()
