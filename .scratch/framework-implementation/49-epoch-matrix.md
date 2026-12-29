@@ -3,7 +3,8 @@
 Ticket [49](issues/49-recovery-epoch-linkage-and-reconciliation.md) starts from
 `56c0892`. This file is the design step (exit criterion 1).
 Status: **Q1 decided** on 2026-12-29: gaps close only in a planned stop. The first
-part of work package 1 (seal and linked epochs) has code. Section 10 gives the rest.
+part of work package 1 (seal, linked epochs and `abort`) and work package 2 have code.
+Section 10 gives the rest.
 The basis is the
 [recovery design](31-design.md), the [source inventory](31-source-coverage.md) and
 [ADR 0002](../../docs/adr/0002-independent-recovery-evidence.md).
@@ -76,8 +77,25 @@ database is never enough.
 | Contradictory | any | Stop. The epoch is not sealed. |
 | Primary database lost | unknown | `carried`. The outcome stays unknown. |
 
-`abort` never refunds usage and never releases an identity. A carried obligation
-keeps its reservation in the new epoch, and restore shows it as unresolved.
+A carried obligation keeps its reservation in the new epoch, and restore shows it as
+unresolved.
+
+Done in the custodian and the restore reader: `abort` is a list in the signed seal
+(`abortedIntents`, at most 256 hashes), not a record phase of its own. The list, the seal
+and the baseline are then one durable step, and nothing comes between the baseline and
+the seal. The operator names the hashes in the registry revision that starts the
+rollover. Rules:
+
+- Only an open intent of the closing epoch can be in the list. An intent that was carried
+  once stays carried: a planned stop can close its gap, so "no gap" is no evidence later.
+- A wrong hash refuses the revision before the custodian accepts the new epoch.
+- After the opening, the settled intent holds no reservation, and its old receipt can
+  never commit. The source kept nothing of the attempt, so a later attempt can use the
+  same stable ID, with a new intent. Otherwise the subject could never change again.
+- The intents over the limit of 256 are carried.
+
+The operator command of work package 3 finds the hashes. It uses the strict rule: if the
+source has any open gap at all, it aborts nothing.
 
 ## 5. Gaps
 
@@ -252,7 +270,7 @@ a separate owner decision.
 | WP | Content | Depends on Q1 |
 | --- | --- | --- |
 | 1a | Record types, seal, linked `epoch_open` and carried intents in the custodian and restore reader; linked epochs in the profile; spent IDs and parents across epochs | no |
-| 1b | `abort` settlement (section 4) and the archive with its index (section 9) | no |
+| 1b | `abort` settlement (section 4, done) and the archive with its index (section 9) | no |
 | 2 | Replay of the deferred records, one pull request for each scope group | no |
 | 3 | Operator command for E1 to E6, profile pin change, one schema migration | yes |
 | 4 | Gap closure | yes |

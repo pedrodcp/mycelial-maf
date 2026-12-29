@@ -92,6 +92,7 @@ from mycelial.services.recovery_journal import (
     WorkerStopIntents,
     WorkerStoppedCapsules,
     WorkerStopPlan,
+    aborted_transactions,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -757,7 +758,15 @@ def _read(
                     raise ServiceFault("restore_journal_unavailable")
                 validate_epoch_step(record, records[-1].record if records else None)
                 if isinstance(record.data, (EpochOpenData, EpochSealData)):
-                    pass  # The step above joins each opening to the exact seal before it.
+                    # The step above joins each opening to the exact seal before it.
+                    sealed = records[-1].record if records else None
+                    if sealed is not None and isinstance(sealed.data, EpochSealData):
+                        for aborted in aborted_transactions(
+                            sealed.data.abortedIntents,
+                            sealed.epoch,
+                            (value for key, value in intents.items() if key not in terminals),
+                        ):
+                            del intents[aborted]
                 elif record.sequence == 1 or record.transactionId is None:
                     raise ServiceFault("restore_journal_unavailable")
                 elif record.phase == "intent":

@@ -53,15 +53,23 @@ def inspect_restore_uncertainty(
                     FROM quarantine.recovery_records r CROSS JOIN accepted a
                     WHERE r.restore_id=:restore AND r.sequence<=a.head_sequence
                     AND r.signed_record->'record'->>'phase'='commit'
+                ), aborted AS MATERIALIZED (
+                    SELECT jsonb_array_elements_text(
+                        r.signed_record->'record'->'data'->'abortedIntents') AS record_hash
+                    FROM quarantine.recovery_records r CROSS JOIN accepted a
+                    WHERE r.restore_id=:restore AND r.sequence<=a.head_sequence
+                    AND r.signed_record->'record'->>'phase'='epoch_seal'
                 )
                 SELECT a.head_sequence,a.head_hash,a.checkpoint,page.sequence,page.signed_record
                 FROM accepted a LEFT JOIN LATERAL (
                     SELECT i.sequence,i.signed_record FROM quarantine.recovery_records i
                     LEFT JOIN closed c
                         ON c.transaction_id=i.signed_record->'record'->>'transactionId'
+                    LEFT JOIN aborted b ON b.record_hash=i.signed_record->>'recordHash'
                     WHERE i.restore_id=:restore AND i.sequence>:after
                     AND i.sequence<=a.head_sequence
                     AND i.signed_record->'record'->>'phase'='intent' AND c.transaction_id IS NULL
+                    AND b.record_hash IS NULL
                     ORDER BY i.sequence LIMIT :limit
                 ) page ON true
             """),
