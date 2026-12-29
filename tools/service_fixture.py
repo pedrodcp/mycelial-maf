@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import psycopg
@@ -22,7 +23,7 @@ from mycelial.services.operator import bootstrap, provision_database
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
 from tools.human_fixture import HUMAN_AUDIENCE, HUMAN_CLIENT, HUMAN_SUBJECT, HumanIdentityFixture
-from tools.identity_fixture import available_port, write_private
+from tools.identity_fixture import fixture_host, listen_address, origin_port, write_private
 
 if TYPE_CHECKING:
     from tools.recovery_authority_fixture import AuthorityPublicationSlot
@@ -234,10 +235,10 @@ class ServiceFixture(HumanIdentityFixture):
         identity = UUID(int=agent) if kind == "agent" else UUID(int=network)
         private_key = self.directory / f"{suffix}.tls.key"
         write_private(private_key, (self.directory / "tls.key").read_bytes())
-        port = available_port()
-        control_port = available_port()
+        port = origin_port()
+        control_port = origin_port()
         while control_port == port:
-            control_port = available_port()
+            control_port = origin_port()
         settings = ServiceSettings.model_validate(
             {
                 "version": 1,
@@ -245,8 +246,9 @@ class ServiceFixture(HumanIdentityFixture):
                 "instance_id": str(identity),
                 "owner_id": str(UUID(int=owner)) if kind == "agent" else None,
                 "network_id": str(UUID(int=network)),
-                "public_origin": f"https://localhost:{port}/",
-                "control_origin": f"https://localhost:{control_port}/",
+                "public_origin": f"https://{fixture_host()}:{port}/",
+                "control_origin": f"https://{fixture_host()}:{control_port}/",
+                "listen_host": listen_address(),
                 "control_port": control_port,
                 "listen_port": port,
                 "tls_certificate": str(self.directory / "tls.crt"),
@@ -794,7 +796,11 @@ def wait_for_service_ready(
                 if authenticated_probe is not None:
                     authenticated_probe()
                     return
-                response = client.get(f"{settings.control_origin}health/ready")
+                # The service answers health probes only on its own loopback interface.
+                response = client.get(
+                    f"https://localhost:{settings.control_port}/health/ready",
+                    headers={"Host": urlsplit(settings.control_origin).netloc},
+                )
                 if response.status_code == 200:
                     return
             except httpx2.HTTPError:

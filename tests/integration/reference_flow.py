@@ -5,6 +5,7 @@ from __future__ import annotations
 import ssl
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ import httpx2
 import psycopg
 import pytest
 import rfc8785
-from sqlalchemy import Connection
+from sqlalchemy import Connection, Engine
 
 from mycelial.identity import create_dpop_proof
 from mycelial.policy import definition_reference
@@ -23,11 +24,13 @@ from mycelial.services.artifact_transfer_client import (
     send_task_input,
 )
 from mycelial.services.disclosure_broker import DisclosureBroker, DisclosureScope
+from mycelial.services.network_client import NetworkClient
 from mycelial.services.origins import RegisteredContent
 from mycelial.services.policy_client import PolicyClient
 from mycelial.services.requester import WorkRequester, WorkSearchScope
-from mycelial.services.settings import DatabaseSettings, ServiceFault
-from tests.integration.reference_environment import CHECKSUM_AGENT, ReferenceEnvironment
+from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
+from tests.integration.checksum_owner import CHECKSUM_AGENT, CHECKSUM_PRINCIPAL
+from tests.integration.reference_environment import ReferenceEnvironment, ReferencePeers
 from tests.integration.test_artifact_transfer_postgres import (
     task_context,
     transfer_client,
@@ -35,7 +38,7 @@ from tests.integration.test_artifact_transfer_postgres import (
 from tests.integration.test_work_postgres import WorkEnvironment
 
 
-def allow_reference_requests(demo: ReferenceEnvironment) -> None:
+def allow_reference_requests(demo: ReferencePeers) -> None:
     e = demo.work
     policies = e.disclosure.policies
     active = next(
@@ -161,7 +164,7 @@ def connection_values(login: DatabaseSettings) -> dict[str, Any]:
 
 
 def requester(
-    demo: ReferenceEnvironment, context: Callable[[Connection, object], WorkSearchScope]
+    demo: ReferencePeers, context: Callable[[Connection, object], WorkSearchScope]
 ) -> WorkRequester:
     e = demo.work
     base = e.disclosure.case[0]
@@ -178,7 +181,7 @@ def requester(
 
 
 def request_artifact(
-    demo: ReferenceEnvironment,
+    demo: ReferencePeers,
     provider: WorkEnvironment,
     planner: Any,
     goal: UUID,
@@ -287,11 +290,49 @@ def stream_input(
         transfer.close()
 
 
+@dataclass
+class ResultRoute:
+    """What one provider owner needs to send a result to the requester's agent."""
+
+    settings: ServiceSettings
+    operator: Engine
+    network: NetworkClient
+    principal: str
+    issuer: str
+    requester_agent: str
+    requester_origin: str
+    tls: ssl.SSLContext
+
+
 def return_result(
     demo: ReferenceEnvironment,
     provider: WorkEnvironment,
     task: dict[str, Any],
     workers: Any,
+) -> dict[str, Any]:
+    """Return one result with the adversarial transfer checks of the single-host test."""
+    e = demo.work
+    fixture = e.disclosure.case[0].fixture
+    route = ResultRoute(
+        provider.settings,
+        provider.operator,
+        e.network if provider is e else demo.checksum_network,
+        fixture.second_principal_id if provider is e else CHECKSUM_PRINCIPAL,
+        fixture.issuer,
+        fixture.agent_id,
+        e.root_settings.public_origin,
+        fixture.tls,
+    )
+    return send_result(route, task, workers, probe=demo, revoke=provider is not e)
+
+
+def send_result(
+    route: ResultRoute,
+    task: dict[str, Any],
+    workers: Any,
+    *,
+    probe: ReferenceEnvironment | None = None,
+    revoke: bool = False,
 ) -> dict[str, Any]:
     """Export under the provider owner, then disclose over HTTPS to the actual requester."""
     from sqlalchemy import text
@@ -306,23 +347,15 @@ def return_result(
     from mycelial.services.result_export import export_task_result
     from mycelial.services.store import ControlStore
 
-    e = demo.work
-    base = e.disclosure.case[0]
     task_id = UUID(task["taskRef"]["taskId"])
-    pools = DatabasePools(provider.settings.database, "agent")
-    store = ControlStore(pools, provider.settings)
+    pools = DatabasePools(route.settings.database, "agent")
+    store = ControlStore(pools, route.settings)
     peers = PeerAuthorityClients(store)
-    network = e.network if provider is e else demo.checksum_network
-    principal = (
-        base.fixture.second_principal_id
-        if provider is e
-        else "00000000-0000-4000-8000-000000000314"
-    )
     authority = LiveAuthority(
-        AuthorityStore(store), network, issuer=base.fixture.issuer, principal=UUID(principal)
+        AuthorityStore(store), route.network, issuer=route.issuer, principal=UUID(route.principal)
     )
     try:
-        with provider.operator.begin() as connection:
+        with route.operator.begin() as connection:
             identifier = connection.execute(
                 text(
                     "SELECT principal_id FROM control.principals "
@@ -330,7 +363,7 @@ def return_result(
                 )
             ).scalar_one()
         owner = AuthenticatedIdentity(
-            identifier, UUID(provider.settings.instance_id), "installed-compatibility", "fresh"
+            identifier, UUID(route.settings.instance_id), "installed-compatibility", "fresh"
         )
         origins = OriginStore(store)
         exported = export_task_result(
@@ -352,13 +385,13 @@ def return_result(
         scope = DisclosureScope(
             uuid4(),
             AuthenticatedIdentity(
-                UUID(principal),
-                UUID(provider.settings.instance_id),
+                UUID(route.principal),
+                UUID(route.settings.instance_id),
                 "installed-compatibility",
                 "fresh",
             ),
             context,
-            UUID(base.fixture.agent_id),
+            UUID(route.requester_agent),
             started,
             datetime.fromisoformat(context["completeBy"]),
             frozenset({exported.artifact_id}),
@@ -380,10 +413,10 @@ def return_result(
 
         manifests: list[dict[str, Any]] = []
         transfer = ArtifactTransferClient(
-            e.root_settings.public_origin,
-            UUID(base.fixture.agent_id),
+            route.requester_origin,
+            UUID(route.requester_agent),
             peers.session,
-            tls=base.fixture.tls,
+            tls=route.tls,
             on_token=peers.check_token,
         )
         target = artifact_input_target(
@@ -402,10 +435,10 @@ def return_result(
             compatibility_only=True,
         )
         offers = DisclosureClient(
-            e.root_settings.public_origin,
-            UUID(base.fixture.agent_id),
+            route.requester_origin,
+            UUID(route.requester_agent),
             peers.session,
-            tls=base.fixture.tls,
+            tls=route.tls,
             on_token=peers.check_token,
         )
         try:
@@ -413,12 +446,16 @@ def return_result(
             offer = broker.prepare(
                 opaque, action, action, exported.artifact_id, purpose="task.result"
             )
-            from tests.integration.reference_result_faults import ResultTransferProbe
+            previous_manifest = None
+            if probe is None:
+                offers.offer({"binding": offer.binding, "decisions": offer.decisions})
+            else:
+                from tests.integration.reference_result_faults import ResultTransferProbe
 
-            probe = ResultTransferProbe(
-                demo, task, exported, origins, owner, broker, opaque, offers, transfer
-            )
-            action, previous_manifest = probe.run(action, offer, revoke=provider is not e)
+                checks = ResultTransferProbe(
+                    probe, task, exported, origins, owner, broker, opaque, offers, transfer
+                )
+                action, previous_manifest = checks.run(action, offer, revoke=revoke)
             for _ in range(3):
                 record = broker.dispatch(opaque, action)
                 assert broker.dispatch(opaque, action) == record
@@ -427,7 +464,11 @@ def return_result(
                 # A permission check older than five seconds spends the action without a
                 # confirmed delivery. The owner prepares a new action.
                 print(f"reference: result action spent ({record.outcome})", flush=True)
-                action = probe.fresh()
+                action = uuid4()
+                offer = broker.prepare(
+                    opaque, action, action, exported.artifact_id, purpose="task.result"
+                )
+                offers.offer({"binding": offer.binding, "decisions": offer.decisions})
             assert record.state == "settled" and record.outcome == "delivered"
             assert len(manifests) == 1
             if previous_manifest is not None:

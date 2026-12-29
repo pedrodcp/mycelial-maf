@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import socket
@@ -45,6 +46,9 @@ SCOPE = "peer:work:request"
 ADMIN_API_SCOPE = "kc-admin-api"
 AUDIENCE = "mycelial:peers:compat"
 DATABASE_MEMORY_VARIABLE = "MYCELIAL_FIXTURE_DATABASE_MIB"
+HOST_VARIABLE = "MYCELIAL_FIXTURE_HOST"
+PORTS_VARIABLE = "MYCELIAL_FIXTURE_PORTS"
+_ORIGIN_PORTS: set[int] = set()
 
 
 def database_memory() -> str:
@@ -67,6 +71,44 @@ def available_port() -> int:
         return int(listener.getsockname()[1])
 
 
+def fixture_host() -> str:
+    """Return the name of this host in origins and certificates: localhost by default.
+
+    A test with two hosts gives each host its own name. Its issuer and services then
+    listen on all interfaces, so the operator must limit the ports with a firewall.
+    """
+    value = os.environ.get(HOST_VARIABLE, "localhost")
+    if len(value) > 253 or not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9-]+)*", value):
+        raise ValueError(f"{HOST_VARIABLE} must be a lower-case host name")
+    return value
+
+
+def listen_address() -> str:
+    """Listen on loopback unless this host has a name for another host."""
+    return "127.0.0.1" if fixture_host() == "localhost" else "0.0.0.0"  # noqa: S104
+
+
+def origin_port() -> int:
+    """Select a port for an HTTPS origin, from the range that the operator opened."""
+    value = os.environ.get(PORTS_VARIABLE)
+    if value is None:
+        return available_port()
+    matched = re.fullmatch(r"([0-9]{4,5})-([0-9]{4,5})", value)
+    if matched is None or not 1024 <= int(matched[1]) <= int(matched[2]) <= 65535:
+        raise ValueError(f"{PORTS_VARIABLE} must be a range such as 42000-42019")
+    for port in range(int(matched[1]), int(matched[2]) + 1):
+        if port in _ORIGIN_PORTS:
+            continue
+        with socket.socket() as listener:
+            try:
+                listener.bind((listen_address(), port))
+            except OSError:
+                continue
+        _ORIGIN_PORTS.add(port)
+        return port
+    raise RuntimeError("fixture_origin_ports_used")
+
+
 def pinned_image(name: str) -> str:
     """Select the committed immutable manifest matching the Linux host."""
     architecture = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
@@ -86,11 +128,12 @@ def write_private(path: Path, content: str | bytes, *, group_read: bool = False)
 
 
 def create_tls_files(directory: Path) -> ssl.SSLContext:
-    """Generate a one-day localhost TLS identity and an explicitly trusted context."""
+    """Generate a one-day TLS identity for this host and an explicitly trusted context."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
     # Clients check the alternative name. A distinct common name lets one client trust
     # the authorities of several owners at the same time.
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"localhost {uuid4().hex[:12]}")])
+    names = [x509.DNSName(value) for value in dict.fromkeys(("localhost", fixture_host()))]
     now = datetime.now(UTC)
     certificate = (
         x509.CertificateBuilder()
@@ -100,7 +143,7 @@ def create_tls_files(directory: Path) -> ssl.SSLContext:
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=1))
         .not_valid_after(now + timedelta(days=1))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+        .add_extension(x509.SubjectAlternativeName(names), critical=False)
         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
         .sign(key, hashes.SHA256())
     )
@@ -217,7 +260,7 @@ class IdentityFixture:
     @property
     def issuer(self) -> str:
         """Return the exact TLS issuer configured in this fixture."""
-        return f"https://localhost:{self.issuer_port}/realms/{REALM}"
+        return f"https://{fixture_host()}:{self.issuer_port}/realms/{REALM}"
 
     def docker(self, *arguments: str, timeout: int = 120) -> str:
         """Run an operator command without shell interpolation or secret output."""
@@ -273,7 +316,7 @@ class IdentityFixture:
             service_key=RSAKey.generate_key(2048, parameters={"kid": "client-a-1"}),
             operator_key=RSAKey.generate_key(2048, parameters={"kid": "fixture-operator-1"}),
             tls=create_tls_files(directory),
-            issuer_port=available_port(),
+            issuer_port=origin_port(),
             database_port=available_port(),
             database_password=secrets.token_urlsafe(32),
             issuer_database_password=secrets.token_urlsafe(32),
@@ -388,7 +431,7 @@ class IdentityFixture:
             token = response.json()["access_token"]
             response = client.request(
                 method,
-                f"https://localhost:{self.issuer_port}/admin/realms/{REALM}{path}",
+                f"https://{fixture_host()}:{self.issuer_port}/admin/realms/{REALM}{path}",
                 headers={"Authorization": f"Bearer {token}"},
                 json=data,
             )
@@ -529,9 +572,9 @@ class IdentityFixture:
             "--optimized",
             "--import-realm",
             "--http-enabled=false",
-            "--http-host=127.0.0.1",
+            f"--http-host={listen_address()}",
             f"--https-port={self.issuer_port}",
-            f"--hostname=https://localhost:{self.issuer_port}",
+            f"--hostname=https://{fixture_host()}:{self.issuer_port}",
             "--https-certificate-file=/fixtures/tls.crt",
             "--https-certificate-key-file=/fixtures/tls.key",
             "--log-level=error",
