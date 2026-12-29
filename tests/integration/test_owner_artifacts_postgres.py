@@ -145,6 +145,16 @@ def test_owner_file_survives_a_restart_and_refuses_every_other_declaration(
         refused("invalid_request", lambda: client.upload(correct, chunks(b"damaged")))
         refused("not_found", lambda: client.read(name))
         assert client.upload(correct, chunks(b"correct"))["state"] == "available"
+        # A slow sender can take longer than the 10 seconds of an ordinary request.
+        slow = declaration(b"s" * 12)
+        client.declare(slow)
+        letters = chunks(b"s" * 12, 1)
+
+        def one_each_second() -> bytes:
+            time.sleep(1)
+            return letters()
+
+        assert client.upload(slow, one_each_second)["sizeBytes"] == 12
         empty = declaration(b"")
         client.declare(empty)
         client.upload(empty, chunks(b""))

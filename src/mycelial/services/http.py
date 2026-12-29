@@ -51,6 +51,15 @@ from mycelial.services.workers import WorkerStore
 # Streaming peer task-input uploads (ticket 58) may carry one whole artifact object.
 MAX_UPLOAD_BYTES = ArtifactLimits().object_bytes
 MAX_UPLOAD_SECONDS = ArtifactLimits().total_seconds
+# The listener closes each connection after 10 seconds. An admitted transfer asks for more.
+TRANSFER_EXTENSION = "mycelial.transfer"
+
+
+def begin_transfer(scope: Scope) -> None:
+    """Call only after the sign-in and the admission of one bounded transfer."""
+    extend = scope.get("extensions", {}).get(TRANSFER_EXTENSION)
+    if extend is not None:
+        extend()
 
 
 class RateGate:
@@ -427,6 +436,7 @@ async def receive_upload(
     request: Request, upload: ReceivedUpload | OwnerUpload, shared: IngressCapacity
 ) -> JSONResponse:
     """Feed one admitted body to its store within fixed time, and answer after the commit."""
+    begin_transfer(request.scope)
 
     # The commit runs in a worker thread while this task feeds it the body,
     # so neither side ever holds the whole artifact in memory.
@@ -518,6 +528,7 @@ class FileResponse(Response):
             limit = scope.get("state", {}).get("limit")
             if limit is not None:
                 limit.reschedule(None)
+            begin_transfer(scope)
             async with asyncio.timeout(MAX_UPLOAD_SECONDS):
                 await send(
                     {"type": "http.response.start", "status": 200, "headers": self.raw_headers}

@@ -16,11 +16,12 @@ import sys
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import uvicorn
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.types import Receive, Scope, Send
 from uvicorn.protocols.http.h11_impl import H11Protocol
 from uvicorn.server import ServerState
 
@@ -37,7 +38,13 @@ from mycelial.services.disclosure_offers import DisclosureInbox
 from mycelial.services.disclosures import DisclosureStore
 from mycelial.services.goal_work import GoalWorkStore, GoalWorkTracker
 from mycelial.services.goals import GoalStore
-from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
+from mycelial.services.http import (
+    MAX_UPLOAD_SECONDS,
+    TRANSFER_EXTENSION,
+    BoundedIngress,
+    IngressCapacity,
+    create_app,
+)
 from mycelial.services.knowledge import KnowledgeStore
 from mycelial.services.membership_publisher import MembershipPublisher, load_publisher_profile
 from mycelial.services.network import NetworkStore
@@ -67,6 +74,8 @@ from mycelial.services.work_contracts import WorkContracts
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.workers import WorkerStore
 
+REQUEST_SECONDS = 10
+
 
 class DeadlineH11Protocol(H11Protocol):
     """Bound complete HTTP request lifetimes, including continuously trickled headers."""
@@ -76,6 +85,13 @@ class DeadlineH11Protocol(H11Protocol):
         super().__init__(config, state, {})
         self._deadline: asyncio.TimerHandle | None = None
         self.closed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        application = self.app
+
+        async def with_transfers(scope: Scope, receive: Receive, send: Send) -> None:
+            extensions = {**scope.get("extensions", {}), TRANSFER_EXTENSION: self._transfer}
+            await application({**scope, "extensions": extensions}, receive, send)
+
+        self.app = cast(Any, with_transfers)
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         """Start the first request deadline after the bounded TLS handshake."""
@@ -84,10 +100,17 @@ class DeadlineH11Protocol(H11Protocol):
         super().connection_made(transport)
         self._arm_deadline()
 
-    def _arm_deadline(self) -> None:
+    def _arm_deadline(self, seconds: float | None = None) -> None:
         if self._deadline is not None:
             self._deadline.cancel()
-        self._deadline = self.loop.call_later(10, self.transport.close)
+        self._deadline = self.loop.call_later(
+            REQUEST_SECONDS if seconds is None else seconds, self.transport.close
+        )
+
+    def _transfer(self) -> None:
+        """Let one signed-in and admitted file transfer use its own longer limit."""
+        # The transfer ends itself first, so its caller can still get an answer.
+        self._arm_deadline(MAX_UPLOAD_SECONDS + 5)
 
     def on_response_complete(self) -> None:
         """Start a new bounded interval for a keep-alive request."""
