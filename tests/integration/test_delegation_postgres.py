@@ -487,6 +487,9 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
             assert result["state"] == "accepted" and result["requestCount"] == 2, result
             units_used = 3
         assert goals.read(root_owner, goal_id)["workBudget"]["requestsUsed"] == units_used
+        # The recorded root reads the parent's current authority and limits.
+        parent_view = e.client.delegation_authority(parent_id)
+        assert parent_view["task"]["lifecycle"] == "open"
         children = owner_client.children(parent_id, limit=1)
         assert len(children["children"]) == 1
         if stop_trigger == "retry":

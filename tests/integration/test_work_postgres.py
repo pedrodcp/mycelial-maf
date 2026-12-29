@@ -25,6 +25,7 @@ from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.allocation_client import AllocationClient
 from mycelial.services.approval_client import ApprovalClient
 from mycelial.services.database import create_pool
+from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.pagination import DirectoryFilters
@@ -1431,6 +1432,7 @@ def test_requester_reads_its_receipt_and_owner_pages_through_its_tasks(
     provider = UUID(e.settings.instance_id)
     tls = e.disclosure.case[0].fixture.tls
     owner = WorkerClient(e.settings.control_origin, provider, e.policies.session, tls=tls)
+    deliveries = DeliveryClient(e.settings.control_origin, provider, e.policies.session, tls=tls)
     # The other member of the network: the provider's own agent identity.
     other = WorkClient(e.settings.public_origin, provider, provider, e.provider, tls=tls)
     try:
@@ -1443,6 +1445,7 @@ def test_requester_reads_its_receipt_and_owner_pages_through_its_tasks(
             receipt = e.client.deliver(message, disclosure_receipt=permission)
             # The status path that the receipt names gives the same receipt again.
             assert e.client.receipt(UUID(message["messageId"])) == receipt
+            assert deliveries.read_receipt(UUID(message["messageId"])) == receipt
             decision = decided(e, UUID(message["payload"]["requestId"]))
             accepted.append(decision["taskRef"]["taskId"])
         with pytest.raises(ServiceFault, match="not_found"):
@@ -1462,6 +1465,7 @@ def test_requester_reads_its_receipt_and_owner_pages_through_its_tasks(
         with pytest.raises(ServiceFault, match="invalid_request"):
             owner.tasks(PageRequest(1, "x" * 40))
     finally:
+        deliveries.close()
         other.close()
         owner.close()
 
