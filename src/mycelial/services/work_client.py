@@ -84,6 +84,26 @@ class WorkClient:
             raise ServiceFault("invalid_service_response")
         return receipt
 
+    def receipt(self, message_id: UUID) -> dict[str, Any]:
+        """Read the receipt of a message that this requester sent, after a lost answer."""
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "GET",
+            self.base + f"/receipts/{message_id}",
+            "peer:task:read",
+            "ApiReceipt",
+            200,
+            None,
+            on_token=self.on_token,
+        )
+        if (
+            result["commandId"] != str(message_id)
+            or result["statusPath"] != f"/v1/agents/{self.provider}/receipts/{message_id}"
+        ):
+            raise ServiceFault("invalid_service_response")
+        return result
+
     def request(self, request_id: UUID, *, requester: UUID | None = None) -> dict[str, Any]:
         """Read an addressed provider's durable decision; pending exposes no task reference."""
         result = authenticated_request(

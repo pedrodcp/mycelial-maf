@@ -35,6 +35,7 @@ from mycelial.schema_validation import validate_instance
 from mycelial.services.broker import BrokerContext, ProtectedBroker
 from mycelial.services.contracts import validate_record
 from mycelial.services.origins import OriginStore
+from mycelial.services.pagination import PageQuery
 from mycelial.services.peer_access import require_peer
 from mycelial.services.received_artifacts import ReceivedArtifacts, ReceivedInput
 from mycelial.services.recovery_continued_jobs import (
@@ -135,6 +136,9 @@ if TYPE_CHECKING:
 
 # Contract maximum for one job's staged artifact input.
 MAX_ARTIFACT_INPUT_BYTES = 67108864
+# A task page ends early at one of these limits, below the client's own limits.
+PAGE_SECONDS = 5
+PAGE_BYTES = 786432
 
 
 def _json_path(value: Any, *keys: str) -> Any:
@@ -1910,6 +1914,51 @@ class WorkerStore:
         self.work._save_task(connection, task)
         complete_job_change(self.store, connection, change)
         return ContinuedChange(change.key, operation, row["task_id"])
+
+    def owner_page(self, identity: AuthenticatedIdentity, query: PageQuery) -> dict[str, Any]:
+        """List this owner's tasks in identifier order; a cursor grants no authority.
+
+        Each task has its own transaction, because a read can expire the task and tasks
+        never share a storage charge. A slow or large page ends early and names the rest.
+        """
+        network = UUID(self.store.settings.network_id)
+        kind = "tasks:" + self.store.settings.instance_id
+        with self.store.pools.control.begin() as connection:
+            self.work.policy._lock_authority(connection)
+            self.store.authorize(
+                connection, identity.principal_id, "owner:records:read", identity.receiver_id
+            )
+            self.store.assert_identity_current(connection, identity)
+            ids = list(
+                connection.execute(
+                    text(
+                        "SELECT task_id FROM control.work_tasks WHERE task_id>:after "
+                        "ORDER BY task_id LIMIT :limit"
+                    ),
+                    {
+                        "after": query.after(identity.principal_id, network, kind),
+                        "limit": query.page.limit + 1,
+                    },
+                ).scalars()
+            )
+        ends = time.monotonic() + PAGE_SECONDS
+        items: list[dict[str, Any]] = []
+        read = size = 0
+        for task_id in ids[: query.page.limit]:
+            if read and (time.monotonic() >= ends or size >= PAGE_BYTES):
+                break
+            try:
+                items.append(self.owner_read(identity, task_id))
+                size += len(rfc8785.dumps(items[-1]))
+            except ServiceFault as error:
+                # Retention can remove a task after the selection above.
+                if error.status not in {404, 410}:
+                    raise
+            read += 1
+        page: dict[str, Any] = {"items": items}
+        if len(ids) > read:
+            page["nextCursor"] = query.cursor(ids[read - 1], identity.principal_id, network, kind)
+        return page
 
     def owner_read(
         self, identity: AuthenticatedIdentity, task_id: UUID, *, result: bool = False

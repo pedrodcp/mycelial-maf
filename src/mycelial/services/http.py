@@ -296,6 +296,7 @@ class BoundedIngress:
                         "/validations",
                         "/deletions",
                         "/preview",
+                        "/tasks",
                     )
                 )
             )
@@ -518,6 +519,15 @@ def create_app(
             if workers is None:
                 raise ServiceFault("execution_boundary_unavailable")
             return JSONResponse(await shared.run(workers.scheduler.read, identity))
+
+        @app.get("/v1/owner/agents/{agent_id}/tasks")
+        async def list_owner_tasks(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if workers is None:
+                raise ServiceFault("execution_boundary_unavailable")
+            return JSONResponse(
+                await shared.run(workers.owner_page, identity, request.scope["state"]["page"])
+            )
 
         @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}/recovery")
         async def owner_recovery(request: Request, agent_id: str, task_id: str) -> JSONResponse:
@@ -909,6 +919,22 @@ def create_app(
                     work.receive, identity, await request.body(), receipt, control=False
                 ),
                 status_code=202,
+            )
+
+        @app.get("/v1/agents/{agent_id}/receipts/{command_id}")
+        async def read_peer_receipt(
+            request: Request, agent_id: str, command_id: str
+        ) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:task:read")
+            if delivery is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    delivery.read_peer_receipt,
+                    identity,
+                    approval_identifier(command_id),
+                    control=False,
+                )
             )
 
         @app.get("/v1/agents/{agent_id}/requests/{request_id}")

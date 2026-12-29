@@ -128,7 +128,8 @@ def test_received_file_expiry_removes_bytes_during_custody_outage_and_publishes_
     assert journal is not None
     _task, request = _request(e, derived=quota)
     assert len(request["retention"]["originRefs"]) == (2 if quota else 1)
-    until = datetime.now(UTC) + timedelta(seconds=12)
+    # The first plan, the file and its proof must all exist before this time.
+    until = datetime.now(UTC) + timedelta(seconds=30)
     request["retention"] = request["retention"] | {
         "deleteBy": until.isoformat().replace("+00:00", "Z"),
     }

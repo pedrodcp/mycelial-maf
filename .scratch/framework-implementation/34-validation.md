@@ -53,8 +53,9 @@ Known limits of this evidence:
   pull request of this workflow repairs the example test (`test_reference_collaboration.py`)
   and `test_root_cancellation_survives_provider_outage_and_controller_restart`. These repairs
   pass locally and have not run in this workflow yet.
-- One preparation step got `forbidden` one time in run 4. Its cause is not known, and it did not
-  occur again.
+- The step that publishes a capability got `forbidden` two times in seven runs. The probable
+  cause is a membership check older than five seconds. The test preparation now repeats the
+  same command; the refusal is not reproduced on a local machine.
 - `test_busy_workers_leave_owner_control_available_and_capacity_reductions_drain`: one local
   run did not start its jobs in 40 seconds. Six other complete local runs and run 6 passed. The
   cause is not known. The test now shows the wait reasons.

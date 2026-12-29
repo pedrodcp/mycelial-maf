@@ -25,12 +25,15 @@ from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.allocation_client import AllocationClient
 from mycelial.services.approval_client import ApprovalClient
 from mycelial.services.database import create_pool
+from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.policy_client import PolicyClient
 from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
+from mycelial.services.wire import PageRequest
 from mycelial.services.work_client import WorkClient
+from mycelial.services.worker_client import WorkerClient
 from mycelial.work import allocation_binding
 from tests.integration.test_disclosure_postgres import (
     DisclosureEnvironment,
@@ -788,7 +791,16 @@ def work_environment(
         provider_network_session,
         tls=fixture.tls,
     )
-    network.publish_capability(contract, command_id=uuid4())
+    command = uuid4()
+    for attempt in range(3):
+        try:
+            network.publish_capability(contract, command_id=command)
+            break
+        except ServiceFault as error:
+            # The source refuses with 403 when its membership check changes, or becomes
+            # older than five seconds, before its commit. The same command may run again.
+            if error.code != "forbidden" or attempt == 2:
+                raise
     advertised = network.directory(filters=DirectoryFilters(agent_id=UUID(settings.instance_id)))[
         "entries"
     ][0]
@@ -1412,6 +1424,52 @@ def test_receiving_owner_approval_reserves_pending_until_exact_single_grant(
     assert e.client.request(request_id)["taskRef"] == decision["taskRef"]
 
 
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
+def test_requester_reads_its_receipt_and_owner_pages_through_its_tasks(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    provider = UUID(e.settings.instance_id)
+    tls = e.disclosure.case[0].fixture.tls
+    owner = WorkerClient(e.settings.control_origin, provider, e.policies.session, tls=tls)
+    deliveries = DeliveryClient(e.settings.control_origin, provider, e.policies.session, tls=tls)
+    # The other member of the network: the provider's own agent identity.
+    other = WorkClient(e.settings.public_origin, provider, provider, e.provider, tls=tls)
+    try:
+        assert owner.tasks() == {"items": []}
+        accepted = []
+        for _ in range(2):
+            message, permission = request_with_disclosure(
+                e, accept_seconds=60, input_seconds=90, complete_seconds=180
+            )
+            receipt = e.client.deliver(message, disclosure_receipt=permission)
+            # The status path that the receipt names gives the same receipt again.
+            assert e.client.receipt(UUID(message["messageId"])) == receipt
+            assert deliveries.read_receipt(UUID(message["messageId"])) == receipt
+            decision = decided(e, UUID(message["payload"]["requestId"]))
+            accepted.append(decision["taskRef"]["taskId"])
+        with pytest.raises(ServiceFault, match="not_found"):
+            e.client.receipt(uuid4())
+        # Another member gets the same answer as for an unknown message.
+        with pytest.raises(ServiceFault, match="not_found"):
+            other.receipt(UUID(message["messageId"]))
+
+        assert [item["taskRef"]["taskId"] for item in owner.tasks()["items"]] == sorted(accepted)
+        first = owner.tasks(PageRequest(1))
+        second = owner.tasks(PageRequest(1, first["nextCursor"]))
+        assert [
+            item["taskRef"]["taskId"] for page in (first, second) for item in page["items"]
+        ] == sorted(accepted)
+        assert "nextCursor" not in second
+        assert first["items"][0] == owner.task(UUID(sorted(accepted)[0]))
+        with pytest.raises(ServiceFault, match="invalid_request"):
+            owner.tasks(PageRequest(1, "x" * 40))
+    finally:
+        deliveries.close()
+        other.close()
+        owner.close()
+
+
 def test_verified_token_needs_kind_scope_even_when_registry_grant_is_broader(
     work_environment: WorkEnvironment,
 ) -> None:
@@ -1900,7 +1958,8 @@ def test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
             performance.used(connection, "echo", UUID(e.settings.instance_id), expected=cursor)
         requester = restore()
         requester.start(opaque, content.artifact_id, "echo")
-        until = time.monotonic() + 25
+        # The answer of the second provider can come until the end of the acceptance time.
+        until = time.monotonic() + 60
         while True:
             result = requester.advance(opaque)
             if result["state"] in {"accepted", "unfulfilled"} or time.monotonic() >= until:

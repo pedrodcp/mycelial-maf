@@ -47,6 +47,7 @@ from mycelial.services.settings import (
     load_settings,
 )
 from mycelial.services.validation_client import ValidationClient
+from mycelial.services.wire import PageRequest
 from mycelial.services.worker_client import WorkerClient
 
 
@@ -161,6 +162,7 @@ def main() -> int:
             worker_client = WorkerClient(args.url, args.agent_id, login, tls=tls)
             try:
                 if args.operation in {
+                    "list",
                     "show",
                     "scheduling",
                     "capacity",
@@ -170,6 +172,8 @@ def main() -> int:
                 }:
                     if args.operation == "show":
                         view = worker_client.task(args.task_id)
+                    elif args.operation == "list":
+                        view = worker_client.tasks(PageRequest(args.limit, args.cursor))
                     elif args.operation == "scheduling":
                         view = worker_client.scheduling(args.task_id)
                     elif args.operation == "children":

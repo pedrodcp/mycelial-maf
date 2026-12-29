@@ -82,6 +82,8 @@ def test_work_receipt_is_not_acceptance_and_requires_both_message_and_kind_scope
                 200, json={"access_token": "synthetic", "token_type": "DPoP", "expires_in": 300}
             )
         proofs.append(call.headers["DPoP"])
+        if "/receipts/" in call.url.path:
+            return httpx2.Response(200, json=receipt)
         if call.method == "POST":
             assert call.headers["Mycelial-Disclosure-Receipt"] == str(disclosure_receipt)
             assert call.url.path == f"/v1/agents/{provider}/messages"
@@ -101,9 +103,13 @@ def test_work_receipt_is_not_acceptance_and_requires_both_message_and_kind_scope
     try:
         assert client.deliver(envelope, disclosure_receipt=disclosure_receipt) == receipt
         assert client.request(UUID(request["requestId"])) == decision
+        message = UUID(envelope["messageId"])
         assert decision["decision"] == "pending" and "taskRef" not in decision
         assert scopes[:2] == ["peer:message:deliver peer:work:request", "peer:task:read"]
         assert len(set(proofs)) == 2
+        assert client.receipt(message) == receipt
+        with pytest.raises(ServiceFault, match="invalid_service_response"):
+            client.receipt(uuid4())
         decision["providerAgentId"] = str(uuid4())
         with pytest.raises(ServiceFault, match="invalid_service_response"):
             client.request(UUID(request["requestId"]))
