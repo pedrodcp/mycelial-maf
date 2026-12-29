@@ -28,6 +28,7 @@ def _check(chain: _Chain, authority: AuthorityRef = AUTHORITY) -> None:
         authorityRef=authority,
         streamId=STREAM,
         epoch=1,
+        identity_epoch=1,
         minimumHeadSequence=0,
         minimumHeadHash="0" * 64,
         recordKeys=[SimpleNamespace(keyId="record-1", publicKey=chain.public)],

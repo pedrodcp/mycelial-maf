@@ -195,7 +195,7 @@ class DeletionCapture:
                     "mycelial-recovery-deletion-v1",
                     profile.authorityRef.model_dump(),
                     profile.streamId,
-                    profile.epoch,
+                    profile.identity_epoch,
                     profile.serviceId,
                     profile.keyId,
                     binding,
@@ -210,20 +210,18 @@ class DeletionCapture:
                 entities=[EntityRef(family="registered_content", id=str(content))],
             )
         )
-        if (intent.authorityRef, intent.streamId, intent.epoch) != (
+        if (intent.authorityRef, intent.streamId) != (
             profile.authorityRef,
             profile.streamId,
-            profile.epoch,
-        ):
+        ) or not profile.identity_epoch <= intent.epoch <= profile.epoch:
             raise ServiceFault("journal_identity_mismatch", 403)
         terminal = client.commit_intent(
             capsule=capsule.model_copy(update={"intentHash": intent.recordHash}), receipt=intent
         )
-        if (terminal.authorityRef, terminal.streamId, terminal.epoch) != (
+        if (terminal.authorityRef, terminal.streamId) != (
             profile.authorityRef,
             profile.streamId,
-            profile.epoch,
-        ):
+        ) or not intent.epoch <= terminal.epoch <= profile.epoch:
             raise ServiceFault("journal_identity_mismatch", 403)
         return terminal
 

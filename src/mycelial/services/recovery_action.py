@@ -173,7 +173,7 @@ def _published_claim(
         != action_claim_transaction_id(
             profile.authorityRef,
             profile.streamId,
-            profile.epoch,
+            profile.identity_epoch,
             profile.serviceId,
             profile.keyId,
             str(action),
@@ -235,7 +235,7 @@ def _published_observation(
         != action_observation_transaction_id(
             profile.authorityRef,
             profile.streamId,
-            profile.epoch,
+            profile.identity_epoch,
             profile.serviceId,
             profile.keyId,
             str(action),
@@ -283,7 +283,7 @@ def observed_action(
         lambda key: action_observation_transaction_id(
             profile.authorityRef,
             profile.streamId,
-            profile.epoch,
+            profile.identity_epoch,
             profile.serviceId,
             profile.keyId,
             str(key),
@@ -476,7 +476,7 @@ class ActionClaimCapture:
                     transactionId=action_claim_transaction_id(
                         profile.value.authorityRef,
                         profile.value.streamId,
-                        profile.value.epoch,
+                        profile.value.identity_epoch,
                         profile.value.serviceId,
                         profile.value.keyId,
                         str(action),
@@ -587,12 +587,12 @@ class ActionClaimCapture:
             or intent.bindingSha256 != capsule.transition_binding()
             or intent.authorityRef != profile.authorityRef
             or intent.streamId != profile.streamId
-            or intent.epoch != profile.epoch
+            or intent.epoch > profile.epoch
             or intent.transactionId
             != action_claim_transaction_id(
                 profile.authorityRef,
                 profile.streamId,
-                profile.epoch,
+                profile.identity_epoch,
                 profile.serviceId,
                 profile.keyId,
                 capsule.actionId,
@@ -818,7 +818,7 @@ class ActionObservationCapture:
                     transactionId=action_observation_transaction_id(
                         profile.value.authorityRef,
                         profile.value.streamId,
-                        profile.value.epoch,
+                        profile.value.identity_epoch,
                         profile.value.serviceId,
                         profile.value.keyId,
                         str(action),
@@ -918,12 +918,12 @@ class ActionObservationCapture:
             or intent.bindingSha256 != capsule.transition_binding()
             or intent.authorityRef != profile.value.authorityRef
             or intent.streamId != profile.value.streamId
-            or intent.epoch != profile.value.epoch
+            or intent.epoch > profile.value.epoch
             or intent.transactionId
             != action_observation_transaction_id(
                 profile.value.authorityRef,
                 profile.value.streamId,
-                profile.value.epoch,
+                profile.value.identity_epoch,
                 profile.value.serviceId,
                 profile.value.keyId,
                 str(action),

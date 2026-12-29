@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import Literal
+from typing import Any, Literal
 
 from mycelial.services.recovery_baseline import FencedBaseline, read_fenced_baseline
 from tools.recovery_journal_fixture import (
@@ -184,3 +184,54 @@ except ServiceFault as error:
     if not isinstance(value, dict):
         raise RuntimeError("baseline_fixture_invalid_response")
     return value
+
+
+_LINK = """
+import json,sys
+changes=json.load(sys.stdin)
+for role in ('producer','reader'):
+    with open(f'/{role}/profile.json','r+',encoding='utf-8') as target:
+        value=json.load(target)
+        target.seek(0)
+        target.truncate()
+        json.dump({**value,**changes},target)
+"""
+
+
+def open_linked_epoch(journal: RecoveryJournalFixture, captured: FencedBaseline) -> dict[str, Any]:
+    """Start the next epoch from an installed baseline and return its operator registry."""
+    registry = journal.read_registry()
+    authority = registry["authorities"][0]
+    if authority["baseline"]["fileSha256"] != captured.file_sha256:
+        raise RuntimeError("baseline_fixture_wrong_baseline")
+    authority.setdefault("firstEpoch", authority["activeEpoch"])
+    authority["activeEpoch"] += 1
+    registry["registryRevision"] += 1
+    journal.replace_registry(registry)
+    return registry
+
+
+def link_client_profiles(journal: RecoveryJournalFixture, captured: FencedBaseline) -> None:
+    """Repin both client profiles as the operator; running clients mount them read-only."""
+    registry = journal.read_registry()
+    authority = registry["authorities"][0]
+    mounts = [
+        value
+        for name, volume in zip(("producer", "reader"), journal.volumes[3:5], strict=True)
+        for value in ("--volume", f"{volume}:/{name}")
+    ]
+    journal._run(
+        *("run", "--rm", "--interactive", "--pull", "never", "--network", "none"),
+        *("--user", "0:0", "--read-only", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE"),
+        *("--security-opt", "no-new-privileges", *mounts, "--entrypoint", "python"),
+        *(journal.image, "-I", "-c", _LINK),
+        content=json.dumps(
+            {
+                "epoch": authority["activeEpoch"],
+                "firstEpoch": authority["firstEpoch"],
+                "registryRevision": registry["registryRevision"],
+                "minimumHeadSequence": captured.manifest.headSequence,
+                "minimumHeadHash": captured.manifest.headHash,
+            }
+        ),
+    )

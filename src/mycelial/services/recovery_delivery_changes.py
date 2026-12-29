@@ -149,7 +149,7 @@ class _Profile:
         return delivery_change_transaction_id(
             value.authorityRef,
             value.streamId,
-            value.epoch,
+            value.identity_epoch,
             value.serviceId,
             value.keyId,
             str(change_id),

@@ -26,7 +26,11 @@ from tools.recovery_collection_fixture import collection_call
 from tools.recovery_deletion_fixture import owner_content_call
 from tools.recovery_floor_fixture import reconfigure_as_operator, retention_operator_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import prepaid_removals, read_record_page
+from tools.recovery_journal_records_fixture import (
+    prepaid_removals,
+    read_record_page,
+    read_restore_prefix,
+)
 from tools.recovery_revocation_fixture import revocation_producers
 from tools.recovery_task_fixture import seed_accepted_task
 from tools.restore_drill_fixture import RestoreDrillDatabase
@@ -50,7 +54,12 @@ pytestmark = [
 def test_operator_fence_keeps_independent_baseline_after_source_loss(tmp_path: Path) -> None:
     """Fence the source during custody outage and retain its unresolved generation."""
     from mycelial.services.recovery_baseline import capture_fenced_baseline, read_fenced_baseline
-    from tools.recovery_baseline_fixture import fetch_baseline_as, install_captured_baseline
+    from tools.recovery_baseline_fixture import (
+        fetch_baseline_as,
+        install_captured_baseline,
+        link_client_profiles,
+        open_linked_epoch,
+    )
 
     journal = RecoveryJournalFixture.start()
     source = None
@@ -143,6 +152,43 @@ def test_operator_fence_keeps_independent_baseline_after_source_loss(tmp_path: P
         assert fetched["coverageScopes"] == [] and fetched["unresolvedCount"] == 1
         pending = journal.sdk("transaction", role="reader", transactionId=held["transactionId"])
         assert pending["state"] == "pending" and pending["terminalReceipt"] is None
+
+        # The same baseline opens the next epoch. Its history, the spent identity
+        # and the unresolved generation stay visible to the installed clients.
+        open_linked_epoch(journal, captured)
+        journal.restart_custodian()
+        challenge = secrets.token_hex(32)
+        stale = journal.sdk("checkpoint", role="reader", challenge=challenge)
+        assert stale == {"error": "journal_epoch_mismatch"}
+        link_client_profiles(journal, captured)
+        linked = journal.sdk("checkpoint", role="reader", challenge=challenge)
+        assert linked["epoch"] == 2 and linked["unresolvedCount"] == 1
+        assert linked["headSequence"] == checkpoint.headSequence + 2
+        assert linked["checkpointRevision"] > checkpoint.checkpointRevision
+        assert linked["coverageScopes"] == [] and linked["stateRoot"] is None
+        assert fetch_baseline_as(journal)["fileSha256"] == captured.file_sha256
+        carried = journal.sdk("transaction", role="producer", transactionId=held["transactionId"])
+        assert carried == pending
+        terminal = journal.sdk(
+            "commit",
+            receipt=pending["intentReceipt"],
+            capsule={
+                "kind": "coordinator_fenced",
+                "intentHash": pending["intentReceipt"]["recordHash"],
+                "beforeGeneration": held["generation"] - 1,
+                "afterGeneration": held["generation"],
+                "holderId": held["holder"],
+            },
+        )
+        assert terminal["epoch"] == 2 and terminal["phase"] == "commit", terminal
+        journal.restart_custodian()
+        evidence = read_restore_prefix(journal)
+        assert evidence["checkpoint"]["unresolvedCount"] == 0, evidence
+        assert [item["record"]["phase"] for item in evidence["records"]][-3:] == [
+            "epoch_seal",
+            "epoch_open",
+            "commit",
+        ]
     finally:
         if source is not None:
             source.close()

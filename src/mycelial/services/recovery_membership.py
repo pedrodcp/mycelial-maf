@@ -205,7 +205,7 @@ def _transaction(profile: _Profile, actor: str, command: str) -> str:
     return membership_change_transaction_id(
         value.authorityRef,
         value.streamId,
-        value.epoch,
+        value.identity_epoch,
         value.serviceId,
         value.keyId,
         actor,
@@ -253,7 +253,7 @@ def _saved(profile: _Profile, row: Row[Any]) -> _Saved:
         or intent.phase != "intent"
         or intent.authorityRef != value.authorityRef
         or intent.streamId != value.streamId
-        or intent.epoch != value.epoch
+        or intent.epoch > value.epoch
         or intent.bindingSha256 != cap.transition_binding()
         or intent.transactionId != _transaction(profile, cap.actorPrincipalId, cap.commandId)
     ):
@@ -262,7 +262,7 @@ def _saved(profile: _Profile, row: Row[Any]) -> _Saved:
         terminal.phase != "commit"
         or terminal.authorityRef != intent.authorityRef
         or terminal.streamId != intent.streamId
-        or terminal.epoch != intent.epoch
+        or terminal.epoch < intent.epoch
         or terminal.transactionId != intent.transactionId
         or terminal.bindingSha256 != intent.bindingSha256
         or terminal.sequence <= intent.sequence

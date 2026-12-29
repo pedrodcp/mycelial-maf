@@ -143,7 +143,12 @@ def custody(monkeypatch: pytest.MonkeyPatch) -> _Custody:
 
 def _profile() -> Any:
     value = SimpleNamespace(
-        authorityRef=AUTHORITY, streamId=STREAM, epoch=1, serviceId=SERVICE, keyId=PRODUCER_KEY
+        authorityRef=AUTHORITY,
+        streamId=STREAM,
+        epoch=1,
+        identity_epoch=1,
+        serviceId=SERVICE,
+        keyId=PRODUCER_KEY,
     )
     return SimpleNamespace(path=Path("/custody.sock"), value=value, sha256="0" * 64)
 

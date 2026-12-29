@@ -112,7 +112,7 @@ def _relay(connection: Connection, content: UUID) -> _Relay | None:
                 or terminal.bindingSha256 != intent.bindingSha256
                 or terminal.authorityRef != intent.authorityRef
                 or terminal.streamId != intent.streamId
-                or terminal.epoch != intent.epoch
+                or terminal.epoch < intent.epoch
                 or terminal.sequence <= intent.sequence
             )
         ):

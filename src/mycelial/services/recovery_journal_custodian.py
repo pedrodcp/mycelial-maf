@@ -79,7 +79,9 @@ from mycelial.services.recovery_journal import (
     DerivedCollectionTransactionState,
     Digest,
     EntityRef,
+    EpochLink,
     EpochOpenData,
+    EpochSealData,
     ErrorCode,
     FileCollectionCompletionCapsule,
     FileCollectionPlanIntent,
@@ -208,6 +210,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_task_parent,
     validate_captured_task_parent,
     validate_derived_parent_record,
+    validate_epoch_step,
     validate_file_completion,
     validate_file_staging_parent,
     validate_received_completion,
@@ -245,6 +248,8 @@ COLLECTION_INTENTS = (
 )
 MAX_RECORDS = 100000
 MAX_FILES = 100000
+# Two signed boundary frames, a new anchor and its replacement at one rollover.
+EPOCH_LINK_BYTES = 16384
 REGISTRY_DOMAIN = b"mycelial-recovery-journal-registry-v1\x00"
 REGISTRY_INTENT_DOMAIN = b"mycelial-recovery-registry-intent-v1\x00"
 REGISTRY_TERMINAL_DOMAIN = b"mycelial-recovery-registry-terminal-v1\x00"
@@ -292,6 +297,26 @@ class _RegisteredFloor(_Closed):
     streamId: str
     epoch: int = Field(ge=1, le=MAX_SAFE)
     baselineSha256: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    firstEpoch: int | None = Field(
+        default=None, ge=1, le=MAX_SAFE, exclude_if=lambda value: value is None
+    )
+
+    def rollover_to(self, value: _RegisteredFloor) -> bool:
+        """Accept only the next epoch of the same stream, opened from a fenced baseline."""
+        return (
+            value.streamId == self.streamId
+            and value.epoch == self.epoch + 1
+            and value.firstEpoch == (self.firstEpoch or self.epoch)
+            and value.baselineSha256 is not None
+        )
+
+    def retained_by(self, value: _RegisteredFloor) -> bool:
+        """Keep the stream, its history and any registered baseline within one epoch."""
+        return (value.streamId, value.epoch, value.firstEpoch) == (
+            self.streamId,
+            self.epoch,
+            self.firstEpoch,
+        ) and (self.baselineSha256 is None or value.baselineSha256 == self.baselineSha256)
 
 
 class _RegistryFloor(_Closed):
@@ -365,6 +390,14 @@ class _Ledger:
     pending_quota: dict[str, tuple[str | None, str | None, str | None]] = field(
         default_factory=dict
     )
+    # The checkpoint chain continues from the closed epoch, never from zero.
+    checkpoint_base: tuple[int, str] = (0, ZERO_HASH)
+    link: EpochLink | None = None
+
+    @property
+    def first_epoch(self) -> int:
+        """Return the first epoch of the linked history held by this ledger."""
+        return self.entries[-1].signed.record.identity_epoch if self.entries else self.anchor.epoch
 
     @property
     def unresolved(self) -> int:
@@ -400,7 +433,9 @@ class JournalCustodian:
         self._poisoned = False
         self._listener: socket.socket | None = None
         self._socket_identity: tuple[int, int] | None = None
-        self._ledgers: dict[tuple[str, int], _Ledger] = {}
+        # One stream has one linked ledger. Closed epochs stay in it, so a spent
+        # identity or a parent record remains visible after a rollover.
+        self._ledgers: dict[str, _Ledger] = {}
         self.record_key = read_private_key(Path(config.recordKeyFile))
         self.checkpoint_key = read_private_key(Path(config.checkpointKeyFile))
         if self.record_key.public_key().public_bytes_raw() == (
@@ -588,10 +623,14 @@ class JournalCustodian:
             raise ServiceFault("journal_capacity_exceeded")
         current_bytes = len(canonical(self._floor)) if self._floor is not None else 0
         additional_bytes = max(0, floor_bytes - current_bytes) + proof_files * REGISTRY_PROOF_BYTES
-        records = 0
+        records, boundary_files = 0, 0
         for registration in registry.authorities:
-            stream = (registration.streamId, registration.activeEpoch)
-            if stream in self._ledgers:
+            ledger = self._ledgers.get(registration.streamId)
+            if ledger is not None:
+                if ledger.anchor.epoch != registration.activeEpoch:
+                    additional_bytes += EPOCH_LINK_BYTES
+                    records += 2
+                    boundary_files += 3
                 continue
             genesis = self._genesis_entry(registration, proposed.registryRevision)
             frame_bytes = len(canonical(genesis)) + 1
@@ -605,7 +644,10 @@ class JournalCustodian:
             )
             additional_bytes += frame_bytes + len(canonical(anchor))
             records += 1
-        additional_files = proof_files + int(self._floor is None) + 2 * records
+            boundary_files += 2
+        # A rollover replaces the old anchor and adds a segment and an anchor. A
+        # full last segment can need one more file for the seal.
+        additional_files = proof_files + int(self._floor is None) + boundary_files
         if additional_files or additional_bytes:
             self._capacity(
                 additional_bytes, additional_records=records, additional_files=additional_files
@@ -712,6 +754,7 @@ class JournalCustodian:
                 streamId=registration.streamId,
                 epoch=registration.activeEpoch,
                 baselineSha256=registration.baseline.fileSha256 if registration.baseline else None,
+                firstEpoch=registration.firstEpoch,
             )
             for registration in registry.authorities
         ]
@@ -726,6 +769,7 @@ class JournalCustodian:
             elif self._usage() > os.fstat(self.lock).st_size:
                 # An absent independent anchor cannot bless surviving old storage.
                 raise ServiceFault("journal_unavailable")
+        advancing: dict[str, int] = {}
         if self._floor is not None:
             if registry.registryRevision < self._floor.registryRevision:
                 raise ServiceFault("journal_unavailable")
@@ -735,16 +779,21 @@ class JournalCustodian:
             current = {(value.authorityKind, value.authorityId): value for value in floors}
             if any(
                 identity not in current
-                or current[identity].streamId != value.streamId
-                or current[identity].epoch != value.epoch
-                or (
-                    value.baselineSha256 is not None
-                    and current[identity].baselineSha256 != value.baselineSha256
+                or not (
+                    value.retained_by(current[identity]) or value.rollover_to(current[identity])
                 )
                 for identity, value in prior.items()
+            ) or any(
+                value.firstEpoch is not None and identity not in prior
+                for identity, value in current.items()
             ):
                 # Epoch rollover/removal needs protected linkage, not a new genesis.
                 raise ServiceFault("journal_epoch_mismatch", 403)
+            advancing = {
+                value.streamId: value.epoch
+                for identity, value in prior.items()
+                if current[identity].epoch != value.epoch
+            }
             if registry.registryRevision == self._floor.registryRevision and floors != (
                 self._floor.authorities
             ):
@@ -753,6 +802,8 @@ class JournalCustodian:
                 self._floor.registrySha256
             ):
                 raise ServiceFault("journal_unavailable")
+        elif any(value.firstEpoch is not None for value in floors):
+            raise ServiceFault("journal_epoch_mismatch", 403)
         for registration in registry.authorities:
             if any(source.uid in {0, self.config.custodianUid} for source in registration.sources):
                 raise ServiceFault("journal_identity_mismatch", 403)
@@ -772,10 +823,17 @@ class JournalCustodian:
                     if self._floor
                     else None
                 )
-                if prior_baseline is None:
+                closing = advancing.get(registration.streamId)
+                if prior_baseline is None or closing is not None:
+                    # The fenced baseline must name the exact final head. A record
+                    # appended after the fence refuses the baseline and the rollover.
                     raw = self._read_owned(
                         self.anchors,
-                        self._prefix(registration) + ".anchor.json",
+                        self._prefix(
+                            registration.streamId,
+                            registration.activeEpoch if closing is None else closing,
+                        )
+                        + ".anchor.json",
                         CHECKPOINT_RESERVE,
                     )
                     if raw is None:
@@ -790,9 +848,9 @@ class JournalCustodian:
         # Restore anchored reservations before charging new registry evidence.
         # A pending floor can already name an authority without a published stream.
         if self._floor is not None:
-            previous_streams = {(value.streamId, value.epoch) for value in self._floor.authorities}
+            previous_streams = {value.streamId for value in self._floor.authorities}
             for registration in registry.authorities:
-                key = (registration.streamId, registration.activeEpoch)
+                key = registration.streamId
                 if key in previous_streams and key not in self._ledgers:
                     self._load(registration, self._floor.registryRevision, allow_genesis=False)
         updated = _RegistryFloor(
@@ -802,10 +860,12 @@ class JournalCustodian:
         )
         self._commit_registry_floor(registry, updated)
         for registration in registry.authorities:
-            key = (registration.streamId, registration.activeEpoch)
+            key = registration.streamId
             if key not in self._ledgers:
                 self._load(registration, registry.registryRevision, allow_genesis=True)
             self._ledgers[key].registration = registration
+            if self._ledgers[key].anchor.epoch != registration.activeEpoch:
+                self._roll_over(self._ledgers[key], registry.registryRevision)
             self._registration_floor(self._ledgers[key])
             self._validate_baseline_head(self._ledgers[key])
         self._capacity(0)
@@ -877,6 +937,85 @@ class JournalCustodian:
             or ledger.entries[manifest.headSequence - 1].signed.recordHash != manifest.headHash
         ):
             raise ServiceFault("journal_unavailable")
+        if ledger.link is not None and (
+            ledger.link.baselineHash != ledger.registration.baseline.fileSha256
+        ):
+            raise ServiceFault("journal_unavailable")
+
+    def _roll_over(self, ledger: _Ledger, registry_revision: int) -> None:
+        """Seal the closed epoch, then open the next one from its registered baseline.
+
+        The protected floor already names the new epoch, and no request is served
+        before both signed boundary records are durable. A restart continues after
+        the last durable one. Unresolved intents stay in the linked ledger with
+        their terminal reservation; a seal is no evidence of their outcome.
+        """
+        registration = ledger.registration
+        if registration.baseline is None or registration.activeEpoch != ledger.anchor.epoch + 1:
+            raise ServiceFault("journal_epoch_mismatch", 403)
+        manifest = registration.baseline.manifest
+        sealed = ledger.entries[-1].signed.record.data
+        head = ledger.anchor.headSequence - int(isinstance(sealed, EpochSealData))
+        link = EpochLink(
+            baselineHash=registration.baseline.fileSha256,
+            baselineHeadSequence=manifest.headSequence,
+            schemaRevision=manifest.schemaRevision,
+            tableSetVersion=manifest.tableSetVersion,
+            unresolvedCount=ledger.unresolved,
+        )
+        if (
+            manifest.headSequence != head
+            or ledger.entries[head - 1].signed.recordHash != manifest.headHash
+            or (isinstance(sealed, EpochSealData) and sealed.link != link)
+        ):
+            raise ServiceFault("journal_unavailable")
+        self._capacity(EPOCH_LINK_BYTES, additional_records=2, additional_files=3)
+        try:
+            if not isinstance(sealed, EpochSealData):
+                checkpoint = ledger.anchor.checkpoint
+                sealed = EpochSealData(
+                    registryRevision=registry_revision,
+                    attestedBaselineHash=checkpoint.baselineHash if checkpoint else None,
+                    link=link,
+                )
+                self._append(ledger, self._boundary(ledger, sealed), pending_delta=0)
+            self._start_epoch(ledger, ledger.anchor.epoch + 1)
+            # The opening repeats the revision of its seal, also after a restart
+            # under a later registry revision.
+            opening = EpochOpenData(registryRevision=sealed.registryRevision, link=link)
+            self._append(ledger, self._boundary(ledger, opening), pending_delta=0)
+        except BaseException:
+            self._poisoned = True
+            raise
+
+    @staticmethod
+    def _start_epoch(ledger: _Ledger, epoch: int) -> None:
+        """Use new segments and a new anchor; continue the sequence and checkpoint floors."""
+        ledger.checkpoint_base = (ledger.anchor.checkpointRevision, ledger.anchor.checkpointHash)
+        ledger.anchor = ledger.anchor.model_copy(update={"epoch": epoch, "checkpoint": None})
+        ledger.segments = []
+
+    def _boundary(self, ledger: _Ledger, data: EpochOpenData | EpochSealData) -> _StoredEntry:
+        first, epoch = ledger.first_epoch, ledger.anchor.epoch
+        return self._entry(
+            JournalRecord(
+                authorityRef=ledger.registration.authorityRef,
+                streamId=ledger.registration.streamId,
+                epoch=epoch,
+                sequence=ledger.anchor.headSequence + 1,
+                previousHash=ledger.anchor.headHash,
+                keyId=self.config.recordKeyId,
+                transactionId=None,
+                producerServiceId=None,
+                producerKeyId=None,
+                phase=data.kind,
+                scopes=[],
+                entities=[],
+                bindingSha256=digest(RECORD_DOMAIN, data),
+                firstEpoch=first if first != epoch else None,
+                data=data,
+            )
+        )
 
     def _private_keys_registered(self, registration: AuthorityRegistration) -> None:
         for key_id, private, keys in (
@@ -891,11 +1030,11 @@ class JournalCustodian:
                 raise ServiceFault("journal_unavailable")
 
     @staticmethod
-    def _prefix(registration: AuthorityRegistration) -> str:
-        return f"{registration.streamId}.{registration.activeEpoch}"
+    def _prefix(stream: str, epoch: int) -> str:
+        return f"{stream}.{epoch}"
 
     def _anchor_name(self, ledger: _Ledger) -> str:
-        return self._prefix(ledger.registration) + ".anchor.json"
+        return self._prefix(ledger.registration.streamId, ledger.anchor.epoch) + ".anchor.json"
 
     def _verify_entry(self, ledger: _Ledger, entry: _StoredEntry) -> None:
         signed, record = entry.signed, entry.signed.record
@@ -905,7 +1044,7 @@ class JournalCustodian:
         if (
             record.authorityRef != registration.authorityRef
             or record.streamId != registration.streamId
-            or record.epoch != registration.activeEpoch
+            or record.epoch != ledger.anchor.epoch
             or record.sequence != expected_sequence
             or record.previousHash != previous
             or signed.recordHash != digest(RECORD_DOMAIN, record)
@@ -917,12 +1056,14 @@ class JournalCustodian:
         # Revoked historical keys authenticate only this exact externally anchored
         # prefix. Fresh appends require an active separately registered private key.
         verify(key.publicKey, RECORD_DOMAIN, record, signed.signature)
-        if record.phase == "epoch_open":
-            if (
-                expected_sequence != 1
-                or not isinstance(record.data, EpochOpenData)
-                or entry.receipt
-            ):
+        try:
+            validate_epoch_step(
+                record, ledger.entries[-1].signed.record if ledger.entries else None
+            )
+        except ValueError:
+            raise ServiceFault("journal_unavailable") from None
+        if isinstance(record.data, (EpochOpenData, EpochSealData)):
+            if entry.receipt or record.bindingSha256 != digest(RECORD_DOMAIN, record.data):
                 raise ServiceFault("journal_unavailable")
             return
         receipt = entry.receipt
@@ -1642,6 +1783,8 @@ class JournalCustodian:
         record = entry.signed.record
         ledger.entries.append(entry)
         ledger.scopes.update(record.scopes)
+        if isinstance(record.data, EpochOpenData):
+            ledger.link = record.data.link
         if record.phase == "intent" and record.transactionId is not None:
             ledger.transactions[record.transactionId] = _Transaction(entry)
             if isinstance(record.data, AccountingChangeIntent) and record.data.plan.family in {
@@ -1684,21 +1827,60 @@ class JournalCustodian:
     def _load(
         self, registration: AuthorityRegistration, registry_revision: int, *, allow_genesis: bool
     ) -> None:
-        """Load anchored history, creating an empty stream only after publication."""
-        prefix = self._prefix(registration)
-        raw = self._read_owned(self.anchors, prefix + ".anchor.json", CHECKPOINT_RESERVE)
-        anchor = (
-            _Anchor.model_validate_json(raw)
-            if raw is not None
-            else _Anchor(
-                streamId=registration.streamId,
-                epoch=registration.activeEpoch,
-                headSequence=0,
-                headHash=ZERO_HASH,
-            )
+        """Load the linked anchored history, or create an empty stream after publication.
+
+        The history can end one epoch before the active one when a rollover was
+        interrupted. Only ``_roll_over`` may continue it, from the signed seal.
+        """
+        active = registration.activeEpoch
+        first = registration.firstEpoch or active
+        ledger = _Ledger(
+            registration,
+            _Anchor(
+                streamId=registration.streamId, epoch=first, headSequence=0, headHash=ZERO_HASH
+            ),
+            [],
+            {},
+            [],
         )
-        ledger = _Ledger(registration, anchor, [], {}, [])
-        pattern = re.compile(re.escape(prefix) + r"\.([0-9]{8})\.jsonl")
+        for epoch in range(first, active + 1):
+            raw = self._read_owned(
+                self.anchors,
+                self._prefix(registration.streamId, epoch) + ".anchor.json",
+                CHECKPOINT_RESERVE,
+            )
+            names = self._segment_names(registration.streamId, epoch)
+            if raw is None:
+                if names or (first != active and epoch != active):
+                    raise ServiceFault("journal_unavailable")
+                if epoch != first:
+                    break
+                if not allow_genesis:
+                    return
+                self._append(
+                    ledger, self._genesis_entry(registration, registry_revision), pending_delta=0
+                )
+                break
+            if epoch != first:
+                self._start_epoch(ledger, epoch)
+            self._load_epoch(ledger, _Anchor.model_validate_json(raw), names)
+            last = ledger.entries[-1].signed.record.data if ledger.entries else None
+            if epoch < active - 1 and not isinstance(last, EpochSealData):
+                raise ServiceFault("journal_unavailable")
+            if epoch == active:
+                attested = registration.baseline.fileSha256 if registration.baseline else None
+            elif isinstance(last, EpochSealData):
+                attested = last.attestedBaselineHash
+            else:
+                # The seal is not durable yet, so it will take this value itself.
+                checkpoint = ledger.anchor.checkpoint
+                attested = checkpoint.baselineHash if checkpoint else None
+            self._validate_checkpoint(ledger, attested)
+        self._ledgers[registration.streamId] = ledger
+
+    def _segment_names(self, stream: str, epoch: int) -> list[str]:
+        """List the contiguous segments of one epoch within the finite file bound."""
+        pattern = re.compile(re.escape(self._prefix(stream, epoch)) + r"\.([0-9]{8})\.jsonl")
         numbered: list[tuple[int, str]] = []
         with os.scandir(self.storage) as entries:
             count = 0
@@ -1712,13 +1894,15 @@ class JournalCustodian:
         numbered.sort()
         if [index for index, _ in numbered] != list(range(1, len(numbered) + 1)):
             raise ServiceFault("journal_unavailable")
-        if raw is None:
-            if numbered:
-                raise ServiceFault("journal_unavailable")
-            if not allow_genesis:
-                return
+        return [name for _, name in numbered]
+
+    def _load_epoch(self, ledger: _Ledger, anchor: _Anchor, names: list[str]) -> None:
+        """Verify every record of one epoch against its own independent anchor."""
+        if (anchor.streamId, anchor.epoch) != (ledger.registration.streamId, ledger.anchor.epoch):
+            raise ServiceFault("journal_unavailable")
+        ledger.anchor = anchor
         loaded_records = sum(len(item.entries) for item in self._ledgers.values())
-        for _, name in numbered:
+        for name in names:
             descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.storage)
             try:
                 if self._regular(descriptor).st_size > self.config.segmentBytes:
@@ -1737,21 +1921,9 @@ class JournalCustodian:
             finally:
                 os.close(descriptor)
             ledger.segments.append(name)
-        actual_sequence = len(ledger.entries)
         actual_hash = ledger.entries[-1].signed.recordHash if ledger.entries else ZERO_HASH
-        if (
-            anchor.streamId != registration.streamId
-            or anchor.epoch != registration.activeEpoch
-            or anchor.headSequence != actual_sequence
-            or anchor.headHash != actual_hash
-        ):
+        if anchor.headSequence != len(ledger.entries) or anchor.headHash != actual_hash:
             raise ServiceFault("journal_unavailable")
-        if raw is None:
-            self._append(
-                ledger, self._genesis_entry(registration, registry_revision), pending_delta=0
-            )
-        self._validate_checkpoint(ledger)
-        self._ledgers[(registration.streamId, registration.activeEpoch)] = ledger
 
     def _registration_floor(self, ledger: _Ledger) -> None:
         registration, anchor = ledger.registration, ledger.anchor
@@ -1771,7 +1943,7 @@ class JournalCustodian:
             recordHash=digest(RECORD_DOMAIN, record),
         )
         receipt = None
-        if record.phase != "epoch_open":
+        if record.phase in {"intent", "commit"}:
             if record.transactionId is None:
                 raise ServiceFault("journal_unavailable")
             receipt = AppendReceipt(
@@ -1779,7 +1951,7 @@ class JournalCustodian:
                 streamId=record.streamId,
                 epoch=record.epoch,
                 transactionId=record.transactionId,
-                phase=record.phase,
+                phase="intent" if record.phase == "intent" else "commit",
                 sequence=record.sequence,
                 recordHash=signed.recordHash,
                 bindingSha256=record.bindingSha256,
@@ -1805,18 +1977,22 @@ class JournalCustodian:
             if info.st_size + len(content) > self.config.segmentBytes:
                 filename = ""
         new_file = not filename
-        # Genesis also adds the first anchor. Existing anchors are replaced.
+        # The first record of an epoch also adds its anchor. Others replace it.
+        new_anchor = not ledger.segments
         self._capacity(
             len(content),
             pending_delta,
             additional_records=1,
-            additional_files=int(new_file) + int(not ledger.entries),
+            additional_files=int(new_file) + int(new_anchor),
         )
         if new_file:
             index = len(ledger.segments) + 1
             if index > 99999999:
                 raise ServiceFault("journal_capacity_exceeded")
-            filename = self._prefix(ledger.registration) + f".{index:08}.jsonl"
+            filename = (
+                self._prefix(ledger.registration.streamId, ledger.anchor.epoch)
+                + f".{index:08}.jsonl"
+            )
         flags = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW
         if new_file:
             flags |= os.O_CREAT | os.O_EXCL
@@ -1867,10 +2043,10 @@ class JournalCustodian:
                 cut = sequence
         return cut - 1, len(unresolved)
 
-    def _validate_checkpoint(self, ledger: _Ledger) -> None:
+    def _validate_checkpoint(self, ledger: _Ledger, baseline_hash: str | None) -> None:
         anchor, checkpoint = ledger.anchor, ledger.anchor.checkpoint
         if checkpoint is None:
-            if anchor.checkpointRevision != 0 or anchor.checkpointHash != ZERO_HASH:
+            if (anchor.checkpointRevision, anchor.checkpointHash) != ledger.checkpoint_base:
                 raise ServiceFault("journal_unavailable")
             return
         registration = ledger.registration
@@ -1886,19 +2062,13 @@ class JournalCustodian:
         if (
             checkpoint.authorityRef != registration.authorityRef
             or checkpoint.streamId != registration.streamId
-            or checkpoint.epoch != registration.activeEpoch
+            or checkpoint.epoch != anchor.epoch
             or checkpoint.headHash != ledger.entries[checkpoint.headSequence - 1].signed.recordHash
             or checkpoint.checkpointRevision != anchor.checkpointRevision
             or digest(CHECKPOINT_DOMAIN, _unsigned(checkpoint)) != anchor.checkpointHash
             or checkpoint.completeThrough != complete
             or checkpoint.unresolvedCount != unresolved
-            or (
-                checkpoint.baselineHash is not None
-                and (
-                    registration.baseline is None
-                    or checkpoint.baselineHash != registration.baseline.fileSha256
-                )
-            )
+            or (checkpoint.baselineHash is not None and checkpoint.baselineHash != baseline_hash)
         ):
             raise ServiceFault("journal_unavailable")
 
@@ -1912,7 +2082,7 @@ class JournalCustodian:
         checkpoint = JournalCheckpoint(
             authorityRef=ledger.registration.authorityRef,
             streamId=ledger.registration.streamId,
-            epoch=ledger.registration.activeEpoch,
+            epoch=ledger.anchor.epoch,
             keyId=self.config.checkpointKeyId,
             checkpointRevision=ledger.anchor.checkpointRevision + 1,
             headSequence=ledger.anchor.headSequence,
@@ -2073,7 +2243,8 @@ class JournalCustodian:
         return JournalRecord(
             authorityRef=ledger.registration.authorityRef,
             streamId=ledger.registration.streamId,
-            epoch=ledger.registration.activeEpoch,
+            epoch=ledger.anchor.epoch,
+            firstEpoch=ledger.first_epoch if ledger.first_epoch != ledger.anchor.epoch else None,
             sequence=ledger.anchor.headSequence + 1,
             previousHash=ledger.anchor.headHash,
             keyId=self.config.recordKeyId,
@@ -4148,7 +4319,7 @@ class JournalCustodian:
             return RecordPage(
                 authorityRef=ledger.registration.authorityRef,
                 streamId=ledger.registration.streamId,
-                epoch=ledger.registration.activeEpoch,
+                epoch=ledger.anchor.epoch,
                 afterSequence=after,
                 previousHash=previous,
                 headSequence=ledger.anchor.headSequence,
@@ -4226,7 +4397,7 @@ class JournalCustodian:
         if source is None:
             raise ServiceFault("journal_identity_mismatch", 403)
         verify(source.publicKey, REQUEST_DOMAIN, request, signed.signature)
-        return source, self._ledgers[(registration.streamId, registration.activeEpoch)]
+        return source, self._ledgers[registration.streamId]
 
     def _handle(self, connection: socket.socket) -> None:
         _, peer_uid, _ = peer_credentials(connection)

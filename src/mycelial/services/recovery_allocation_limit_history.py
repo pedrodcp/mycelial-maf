@@ -111,16 +111,14 @@ def validate_limit_parent(
             raise ValueError("allocation_limit_phase")
         anchor, proof = claim, evidence
     for origin in (evidence.record, proof.record):
-        if (
+        if origin.epoch > record.epoch or (
             origin.authorityRef,
             origin.streamId,
-            origin.epoch,
             origin.producerServiceId,
             origin.producerKeyId,
         ) != (
             record.authorityRef,
             record.streamId,
-            record.epoch,
             record.producerServiceId,
             record.producerKeyId,
         ):

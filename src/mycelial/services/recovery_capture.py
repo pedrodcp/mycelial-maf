@@ -154,7 +154,7 @@ def _acquisition_id(profile: ClientProfile, transition_binding: str) -> str:
             "mycelial-coordinator-fence-v1",
             profile.authorityRef.model_dump(),
             profile.streamId,
-            profile.epoch,
+            profile.identity_epoch,
             profile.serviceId,
             profile.keyId,
             transition_binding,

@@ -123,7 +123,7 @@ def _transaction(profile: ClientProfile, plan: AuthorityChangePlan) -> str:
     return authority_change_transaction_id(
         profile.authorityRef,
         profile.streamId,
-        profile.epoch,
+        profile.identity_epoch,
         profile.serviceId,
         profile.keyId,
         plan.changeId,
