@@ -1,10 +1,11 @@
 # 66: Close open quota reservations
 
 Type: task
-Status: in-progress
+Status: done
 Blocked by: 62
 Milestone: M5
-Updated: 2026-12-28
+PR: [#101](https://github.com/pedrodcp/mycelial-maf/pull/101)
+Updated: 2026-12-29
 
 **What to build:** Ticket 65 reserves an ordinary quota change last. Its known limits
 name the cases that remain: an operation can still end between its reservation in
