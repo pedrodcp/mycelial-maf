@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -47,7 +46,12 @@ from tests.integration.test_goals_postgres import allocation_case as _allocation
 from tests.integration.test_live_authority import environment as _authority_environment
 from tools.authority_fixture import PEER_AUDIENCE, AuthorityFixture
 from tools.human_fixture import HUMAN_AUDIENCE
-from tools.identity_fixture import IdentityFixture, client_config, write_private
+from tools.identity_fixture import (
+    IdentityFixture,
+    client_config,
+    real_services_host,
+    write_private,
+)
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.restore_snapshot_fixture import SnapshotArchive
 from tools.service_fixture import start_service
@@ -59,7 +63,7 @@ disclosure_environment = _disclosure_environment
 pytestmark = [
     pytest.mark.acceptance("A01", "A03", "A36", "A40", "A41", "A42", "A43", "A44", "A49", "A80"),
     pytest.mark.skipif(
-        os.environ.get("MYCELIAL_WORK_INTEGRATION") != "1" or platform.system() != "Linux",
+        os.environ.get("MYCELIAL_WORK_INTEGRATION") != "1" or not real_services_host(),
         reason="requires explicit real asynchronous work qualification",
     ),
 ]

@@ -44,13 +44,18 @@ def qualified_java_tools() -> tuple[str, str, str]:
 def build_provider(
     directory: Path, image: str, docker: ContainerCommand, containers: list[str]
 ) -> Path:
-    """Build a deterministic provider without Maven or untracked dependency resolution."""
-    compiler, archiver, version = qualified_java_tools()
+    """Copy the pinned issuer's own jars out of its image and compile against them."""
     source_container = f"mycelial-identity-build-{uuid4().hex}"
     containers.append(source_container)
     docker("create", "--name", source_container, image, "--help")
     vendor = directory / "vendor-jars"
     docker("cp", f"{source_container}:/opt/keycloak/lib/lib/main", str(vendor))
+    return compile_provider(directory, vendor, image)
+
+
+def compile_provider(directory: Path, vendor: Path, issuer: str) -> Path:
+    """Build a deterministic provider without Maven or untracked dependency resolution."""
+    compiler, archiver, version = qualified_java_tools()
     classes = directory / "provider-classes"
     classes.mkdir()
     source = ROOT / "integrations/keycloak"
@@ -97,7 +102,7 @@ def build_provider(
     manifest = {
         "javaCompiler": version,
         "configuredJavaDistribution": "Temurin 21.0.13+9",
-        "keycloakImage": image,
+        "keycloakImage": issuer,
         "providerSha256": hashlib.sha256(output.read_bytes()).hexdigest(),
         "classpath": [
             {"name": file.name, "sha256": hashlib.sha256(file.read_bytes()).hexdigest()}

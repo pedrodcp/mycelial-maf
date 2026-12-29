@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import platform
 import time
 import tomllib
 from datetime import UTC, datetime, timedelta
@@ -20,12 +19,13 @@ from mycelial.services.performance import PerformanceStore
 from mycelial.services.retention import RetentionStore
 from tests.integration.owner_commands import owner_commands
 from tests.integration.test_policy_postgres import Environment, activate, environment, policy
+from tools.identity_fixture import real_services_host
 
 __all__ = ["environment"]
 pytestmark = [
     pytest.mark.acceptance("A15", "A18", "A71"),
     pytest.mark.skipif(
-        os.environ.get("MYCELIAL_POLICY_INTEGRATION") != "1" or platform.system() != "Linux",
+        os.environ.get("MYCELIAL_POLICY_INTEGRATION") != "1" or not real_services_host(),
         reason="requires explicit real PostgreSQL/Keycloak policy compatibility qualification",
     ),
 ]

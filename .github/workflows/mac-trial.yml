@@ -13,8 +13,8 @@ concurrency:
 
 jobs:
   trial:
-    runs-on: macos-15-intel
-    timeout-minutes: 75
+    runs-on: macos-15
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -37,26 +37,35 @@ jobs:
           python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
           uv sync --frozen --all-groups --no-install-project --no-build
           uv sync --frozen --all-groups --no-editable --no-build-isolation
-      - name: Start Docker in a Linux machine
+      - name: Get the pinned database and issuer
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install colima docker docker-buildx lima-additional-guestagents
-          mkdir -p ~/.docker/cli-plugins
-          ln -sf "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plugins/docker-buildx
-          colima start --vm-type vz --mount-type virtiofs --cpu 3 --memory 8 --disk 40 || (cat ~/.colima/_lima/colima/*.log | tail -60; exit 1)
-          docker version
-          docker info | grep -i "cgroup\|kernel\|cpus\|memory"
-      - name: Build frozen service compatibility image
-        run: uv run --frozen --no-sync python -m tools.service_image
-      - name: Run a first set of real-service tests
+          mkdir -p "$RUNNER_TEMP/postgres" "$RUNNER_TEMP/keycloak"
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-darwin-arm64v8/17.12.0/embedded-postgres-binaries-darwin-arm64v8-17.12.0.jar -o postgres.jar
+          curl -fsSL https://github.com/keycloak/keycloak/releases/download/26.8.4/keycloak-26.8.4.tar.gz -o keycloak.tar.gz
+          shasum -a 256 --check --strict <<'SUMS'
+          31fcf0b329fa909e050c1bc615bdb0fd6180add1043c2612f5acd5a086449c0b  postgres.jar
+          2668ac3b86df262d3ee1356ab90610606d2648ef7f0cce7b718d62be52e9f9cd  keycloak.tar.gz
+          SUMS
+          unzip -q postgres.jar postgres-darwin-arm_64.txz
+          tar -xJf postgres-darwin-arm_64.txz -C postgres
+          tar -xzf keycloak.tar.gz -C keycloak --strip-components 1
+          postgres/bin/postgres --version
+      - name: Run the trusted-process flows
         env:
-          MYCELIAL_FIXTURE_AGENT_CPUS: '2'
-          MYCELIAL_FIXTURE_DATABASE_MIB: '512'
-          MYCELIAL_SERVICE_IMAGE: mycelial-service-compat:local
+          MYCELIAL_FIXTURE_PROCESSES: '1'
+          MYCELIAL_FIXTURE_POSTGRES: ${{ runner.temp }}/postgres
+          MYCELIAL_FIXTURE_KEYCLOAK: ${{ runner.temp }}/keycloak
+          MYCELIAL_SERVICE_IMAGE: none
         run: |
-          mkdir -p "$HOME/fixture"
-          export TMPDIR="$HOME/fixture"
+          password=$(uuidgen)
+          security create-keychain -p "$password" trial.keychain
+          security set-keychain-settings trial.keychain
+          security unlock-keychain -p "$password" trial.keychain
+          security list-keychains -d user -s trial.keychain
+          security default-keychain -d user -s trial.keychain
           uv run --frozen --no-sync python -m tools.integration_shard --opt-ins > "$RUNNER_TEMP/switches.txt"
           set -a
           . "$RUNNER_TEMP/switches.txt"
           set +a
-          uv run --frozen --no-sync python -m pytest tests/integration/test_service_identity_keycloak.py tests/integration/test_policy_postgres.py tests/integration/test_decisions_postgres.py tests/integration/test_services_postgres.py -rs --durations=10 --tb=short --no-showlocals
+          uv run --frozen --no-sync python -m pytest -v tests/integration/test_human_login_keycloak.py tests/integration/test_service_identity_keycloak.py tests/integration/test_owner_commands_postgres.py tests/integration/test_workers_postgres.py -rs --durations=10 --tb=short --no-showlocals

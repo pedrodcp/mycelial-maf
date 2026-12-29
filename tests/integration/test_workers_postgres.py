@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
 import sys
 import threading
 import time
@@ -45,7 +44,7 @@ from tests.integration.test_work_postgres import (
     work_environment as _work_environment,
 )
 from tools.broker_fixture import EffectLedger
-from tools.identity_fixture import write_private
+from tools.identity_fixture import real_services_host, write_private
 from tools.service_fixture import start_service
 
 work_environment = _work_environment
@@ -56,7 +55,7 @@ disclosure_environment = _disclosure_environment
 pytestmark = [
     pytest.mark.acceptance("A01", "A04", "A14", "A25", "A52", "A53", "A62", "A80"),
     pytest.mark.skipif(
-        os.environ.get("MYCELIAL_WORKER_INTEGRATION") != "1" or platform.system() != "Linux",
+        os.environ.get("MYCELIAL_WORKER_INTEGRATION") != "1" or not real_services_host(),
         reason="requires explicit real trusted-worker qualification",
     ),
 ]
