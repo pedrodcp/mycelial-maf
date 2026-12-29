@@ -150,7 +150,9 @@ Done in part: `accounting`. Signed storage and publisher totals are floors
 release. Signed goal states now join the allocation history
 (`restore_allocation_projection.py`), so a goal change between two allocations no longer
 stops the restore. A goal that started after the baseline gets a row with its signed
-facts only. Plan and renewal rows are still deferred.
+facts only. `restore_plan_projection.py` keeps plan attempts, spent steps, spent checks
+and renewals. A step that started after the baseline has no label, because its record has
+only the digest. Its operation identity shows that the work is spent.
 
 Done: `action` (`restore_action_change_projection.py`), except these deferred parts: a
 reconciled effect (its evidence is private) and the claim row of a copied configuration.

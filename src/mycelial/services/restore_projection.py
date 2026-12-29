@@ -51,6 +51,7 @@ from mycelial.services.restore_denials import (
     revoke_restored_credentials,
 )
 from mycelial.services.restore_membership_projection import MembershipReplay
+from mycelial.services.restore_plan_projection import PlanReplay
 from mycelial.services.restore_quarantine import (
     MISSING_EVIDENCE_SCOPES,
     RestoreSettings,
@@ -152,6 +153,7 @@ def _store_projection(
     quotas: QuotaReplay,
     changes: ActionChangeReplay,
     children: ChildReplay,
+    plans: PlanReplay,
 ) -> None:
     """Publish rows, their root and the accepted prefix in the caller's one transaction."""
     started = time.monotonic()
@@ -268,6 +270,7 @@ def _store_projection(
         record = actions.project(family, changes.project(family, record))
         record = sessions.project(family, children.project(family, record))
         record = deliveries.project(family, checkpoints.project(family, record))
+        record = plans.project(family, record)
         emit(
             family,
             retention.project(
@@ -302,6 +305,8 @@ def _store_projection(
         emit(family, checkpoints.project(family, record))
     for family, record in deliveries.additions():
         emit(family, record)
+    for family, record in plans.additions():
+        emit(family, record)
     deferred += (
         retention.deferred_count
         + memberships.deferred_count
@@ -310,6 +315,7 @@ def _store_projection(
         + changes.deferred_count
         + children.deferred_count
         + sessions.deferred_count
+        + plans.deferred_count
     )
     if fences and coordinators != 1:
         raise ServiceFault("restore_projection_conflict", 409)
@@ -398,6 +404,7 @@ def apply_restore_snapshot(
         sessions = SessionReplay(snapshot, storage)
         deliveries = DeliveryReplay(snapshot)
         children = ChildReplay(snapshot)
+        plans = PlanReplay(snapshot)
         storage.finish()
         with open_restore_target(settings, write=True) as (connection, metadata):
             # Reuse the owning durable prefix/floor guard; a projection must not
@@ -420,6 +427,7 @@ def apply_restore_snapshot(
                 quotas,
                 changes,
                 children,
+                plans,
             )
         return restore_projection_status(settings)
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError, ValidationError:
