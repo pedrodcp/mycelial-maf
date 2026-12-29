@@ -34,6 +34,7 @@ network namespaces on one kernel are not: the test refuses them.
 | --- | --- | --- |
 | `host-a.test` | 42000–42019 | Host B |
 | `host-b.test` | 43000–43001 (public and owner listener) | Host A |
+| `host-b.test` | 42999 (issuer of this owner) | Only host B: do not open it |
 | `host-b.test` | SSH | Host A, to start the owner's side |
 
 The database ports stay on loopback. Open these ports only on a private network, only for the
@@ -58,7 +59,7 @@ Put the settings of this host in a file `two-hosts.env` outside the checkout:
 export MYCELIAL_SERVICE_IMAGE=mycelial-two-hosts:local
 export MYCELIAL_FIXTURE_DATABASE_MIB=512 MYCELIAL_FIXTURE_AGENT_CPUS=2
 export MYCELIAL_FIXTURE_HOST=host-a.test      # host-b.test on host B
-export MYCELIAL_FIXTURE_PORTS=42000-42019     # 43000-43001 on host B
+export MYCELIAL_FIXTURE_PORTS=42000-42019     # 42999-43001 on host B
 ```
 
 Add the directory of `javac` 21.0.13 to `PATH` in this file if it is not there.
@@ -71,7 +72,21 @@ Lima forwards guest ports to the Mac's loopback address only. Add this rule with
 ```yaml
 portForwards:
 - guestPortRange: [42000, 42019]
-  hostIP: "0.0.0.0"
+  hostIP: "<IPv4 address of the Mac on this network>"
+```
+
+Do not use `0.0.0.0`: Lima 2.3.2 then listened on the Mac's IPv6 addresses too, and the filter
+below covers IPv4 only. If the address of the Mac changes, change the rule.
+
+The rule opens the ports to each device on the network. Before you start the machine again,
+let the Mac accept only host B. Set the address, and use the name of the Wi-Fi interface if it
+is not `en0`:
+
+```sh
+echo "block in quick on en0 proto tcp from ! <address of host B> to any port 42000:42019" \
+  | sudo pfctl -a com.apple/maf-two-hosts -f -
+sudo pfctl -E    # write down the token
+sudo pfctl -a com.apple/maf-two-hosts -s rules
 ```
 
 ### Host B in WSL 2 on Windows 10
@@ -102,8 +117,11 @@ them again.
 Some routers block traffic between two devices. On host A:
 
 ```sh
-ssh -p 2222 <user>@host-b.test true && echo reached
+ssh -T -p 2222 <user>@host-b.test true </dev/null && echo reached
 ```
+
+"No route to host" on a Mac can mean that macOS blocks the program that started Lima. Allow
+that program in System Settings, Privacy & Security, Local Network.
 
 On host B, while host A runs `python3 -m http.server 42000` in an empty directory:
 
@@ -138,7 +156,12 @@ foreach ($port in 2222, 43000, 43001) {
 Remove-NetFirewallRule -DisplayName "MAF two-host test"
 ```
 
-On the Mac, remove the `portForwards` rule and start the machine again.
+On the Mac, remove the `portForwards` rule and start the machine again. Then remove the filter:
+
+```sh
+sudo pfctl -a com.apple/maf-two-hosts -F rules
+sudo pfctl -X <token>
+```
 
 ## Develop on one kernel
 

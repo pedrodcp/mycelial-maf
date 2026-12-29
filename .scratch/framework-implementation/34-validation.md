@@ -131,12 +131,25 @@ wrong sign-in.
 
 This is one host. It does not replace the two-host part.
 
-## Two hosts (prepared, not run on two computers)
+## Two hosts
 
 `test_two_hosts.py` puts the checksum owner on a second computer. The
-[two-host guide](../../docs/toolchain/two-hosts.md) gives the steps. The test passed here with
-two network namespaces and two Docker engines on **one** kernel. That run is marked
-`SIMULATED` and does not close this part.
+[two-host guide](../../docs/toolchain/two-hosts.md) gives the steps. It passed on 2026-12-29,
+at commit `29b9aea`, in 147 seconds, between two computers on one Wi-Fi network:
+
+| Host | Computer | Linux |
+| --- | --- | --- |
+| A: network, requester, test | MacBook Air, Apple processor | Ubuntu 24.04 ARM64 in Lima 2.3.2, kernel 6.8.0-155, 6 GiB, Docker 29.1.3 |
+| B: checksum owner | Windows 10 laptop, x86-64 | Ubuntu 26.04 in WSL 2, kernel 6.18.58.1, 7.7 GiB, Docker 29.10.0 |
+
+The result came back 43 seconds after the request. The test showed the two kernels, the two
+database clusters, the refused certificate and the refused owner sign-ins that the guide lists.
+No container was left on host A after the run.
+
+The first run stopped in its setup, before it tested MAF: the port range of host B was one
+port too short. The guide now has the correct range.
+
+Limits: one run; trusted workers only; host B's Linux machine does not qualify Windows.
 
 ## Operator states
 
@@ -163,5 +176,4 @@ schema version, or without the issuer's keys, a start is refused before the serv
 | Part | Where it can run |
 | --- | --- |
 | Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
-| Two-host TLS integration | The test and its [guide](../../docs/toolchain/two-hosts.md) are ready. A run on two computers is left: an ARM64 Linux machine on a Mac, and WSL 2 on Windows 10 |
 | A record of each SDK method and command line operation, as for the API | A GitHub Linux machine |
