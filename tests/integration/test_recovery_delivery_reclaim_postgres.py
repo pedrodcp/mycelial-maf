@@ -36,7 +36,11 @@ from tests.integration.test_recovery_delivery_receive_postgres import (
     ACCOUNTED,
     _allow_delivery,
 )
-from tests.integration.test_work_postgres import WorkEnvironment, request_with_disclosure
+from tests.integration.test_work_postgres import (
+    WorkEnvironment,
+    request_with_disclosure,
+    wait_available,
+)
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
 from tests.integration.test_work_postgres import authority_environment as _authority_environment
 from tests.integration.test_work_postgres import disclosure_environment as _disclosure_environment
@@ -291,15 +295,16 @@ def _deliver(e: WorkEnvironment, message: dict[str, Any], permission: UUID) -> A
 
     The provider refuses with 403 when it needs over five seconds between that
     check and its commit. A small test machine is near this limit. The refusal
-    writes no receipt, and the same message may be sent again.
+    writes no receipt, and the same message may be sent again. The provider also
+    answers 503 while another record waits for its independent proof.
     """
     for _ in range(3):
         try:
-            return e.client.deliver(message, disclosure_receipt=permission)
+            return wait_available(lambda: e.client.deliver(message, disclosure_receipt=permission))
         except ServiceFault as error:
             if error.code != "forbidden":
                 raise
-    return e.client.deliver(message, disclosure_receipt=permission)
+    return wait_available(lambda: e.client.deliver(message, disclosure_receipt=permission))
 
 
 @pytest.mark.parametrize("work_environment", [ACCOUNTED | {"acceptance": 120}], indirect=True)
@@ -352,7 +357,7 @@ def test_running_service_refunds_the_peer_and_still_answers_its_old_messages(
         time.sleep(1)
     assert sealed >= 3 and relays == charged == 4 - sealed
     for message, permission, receipt in sent:
-        assert e.client.deliver(message, disclosure_receipt=permission) == receipt
+        assert _deliver(e, message, permission) == receipt
     with e.operator.begin() as connection:
         gaps = connection.execute(
             text("SELECT count(*) FROM control.recovery_delivery_gaps")
