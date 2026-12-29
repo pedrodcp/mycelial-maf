@@ -79,12 +79,16 @@ def test_returned_worker_retains_pending_capacity_and_cannot_replay(
     settings, task_id = prepared_session_driver(
         e,
         mode,
-        accept_seconds=30 if mode == "return_after_deadline" else 60,
-        input_seconds=35 if mode == "return_after_deadline" else 60,
-        complete_seconds=45 if mode == "return_after_deadline" else 180,
+        # The captured request, input and launch can take over 45 seconds.
+        accept_seconds=60,
+        input_seconds=75 if mode == "return_after_deadline" else 60,
+        complete_seconds=100 if mode == "return_after_deadline" else 180,
         source=RETURN_WORKER_SOURCE,
     )
-    result = wait_session_driver(fixture, e.container)
+    # After its worker exits, the driver waits for the original deadline.
+    result = wait_session_driver(
+        fixture, e.container, seconds=110 if mode == "return_after_deadline" else 45
+    )
     assert result["status"] == "returned", result
     assert result["observedExecution"] == "completed"
     records = all_records(journal)
