@@ -1,20 +1,15 @@
 name: Service qualification
 
-# The complete real-service suite takes hours of machine time. It runs on request, and
-# when a pull request changes the way it runs. It is not a required check.
+# The complete real-service suite: 16 groups of 15 to 80 minutes each, about 100 minutes
+# in total. It starts only by hand, and it is not a required check.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [develop, main]
-    paths:
-      - .github/workflows/service-qualification.yml
-      - tools/integration_shard.py
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:

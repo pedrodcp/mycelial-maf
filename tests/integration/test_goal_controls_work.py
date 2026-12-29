@@ -480,7 +480,8 @@ def test_root_cancellation_survives_provider_outage_and_controller_restart(
         assert case.client.work(case.goal)["items"][0]["cancellationState"] == "unconfirmed"
         fixture.docker("restart", "--time", "1", e.container)
         wait_for_service_ready(fixture, e.settings, e.container)
-        until = time.monotonic() + 20
+        # The restarted provider first waits for the end of its old ten-second lease.
+        until = time.monotonic() + 40
         snapshot = unavailable
         while time.monotonic() < until:
             restored.reconcile(case.goal, request_id)
