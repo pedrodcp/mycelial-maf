@@ -16,7 +16,7 @@ import pytest
 
 from mycelial.services import received_transfer
 from mycelial.services.received_artifacts import ReceivedArtifacts
-from mycelial.services.received_transfer import ReceivedTransfers, _BodyStream, _Declaration
+from mycelial.services.received_transfer import BodyStream, ReceivedTransfers, _Declaration
 from mycelial.services.settings import ServiceFault
 
 pytestmark = pytest.mark.acceptance("A72")
@@ -25,7 +25,7 @@ RETENTION: dict[str, Any] = {"deleteBy": "2026-11-20T00:00:00Z"}
 
 
 def test_body_stream_reassembles_chunks_and_reports_completion() -> None:
-    stream = _BodyStream(6, RETENTION, idle_seconds=1)
+    stream = BodyStream(6, RETENTION, idle_seconds=1)
 
     def feed() -> None:
         for part in (b"abc", b"def", None):
@@ -42,7 +42,7 @@ def test_body_stream_reassembles_chunks_and_reports_completion() -> None:
 
 
 def test_short_body_is_not_complete() -> None:
-    stream = _BodyStream(6, RETENTION, idle_seconds=1)
+    stream = BodyStream(6, RETENTION, idle_seconds=1)
     stream.feed(b"abc")
     stream.feed(None)
     assert stream.read(8) == b"abc" and stream.read(8) == b""
@@ -50,7 +50,7 @@ def test_short_body_is_not_complete() -> None:
 
 
 def test_idle_sender_fails_the_read() -> None:
-    stream = _BodyStream(6, RETENTION, idle_seconds=0.2)
+    stream = BodyStream(6, RETENTION, idle_seconds=0.2)
     started = time.monotonic()
     with pytest.raises(ServiceFault) as idle:
         stream.read(4)
@@ -58,7 +58,7 @@ def test_idle_sender_fails_the_read() -> None:
 
 
 def test_abort_ends_the_body_without_blocking() -> None:
-    stream = _BodyStream(6, RETENTION, idle_seconds=5)
+    stream = BodyStream(6, RETENTION, idle_seconds=5)
     stream.abort()
     assert stream.read(4) == b"" and not stream.complete
     with pytest.raises(ServiceFault) as closed:
@@ -69,7 +69,7 @@ def test_abort_ends_the_body_without_blocking() -> None:
 @pytest.mark.parametrize("size", [0, 65537])
 def test_oversized_reads_are_refused(size: int) -> None:
     with pytest.raises(ServiceFault) as refused:
-        _BodyStream(1, RETENTION, idle_seconds=1).read(size)
+        BodyStream(1, RETENTION, idle_seconds=1).read(size)
     assert refused.value.code == "invalid_request"
 
 

@@ -40,10 +40,6 @@ pytestmark = pytest.mark.skipif(
 # In the published contract, but no service answers them yet (ticket 34). Remove a name
 # here when its operation is built: the checks below then apply to it.
 UNSERVED = {
-    "declareArtifactOwner",
-    "uploadArtifactOwner",
-    "readArtifactOwner",
-    "downloadArtifactOwner",
     "readArtifactPeer",
     "downloadArtifactPeer",
 }

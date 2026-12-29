@@ -57,7 +57,7 @@ class _Declaration:
     expires: float
 
 
-class _BodyStream:
+class BodyStream:
     """Present request-body chunks to ``ReceivedArtifacts`` as a bounded disclosure stream.
 
     The HTTP side ``feed``s chunks; the receiving thread ``read``s them. A gap
@@ -66,6 +66,7 @@ class _BodyStream:
     """
 
     def __init__(self, size: int, retention: dict[str, Any], idle_seconds: float) -> None:
+        """Expect exactly the declared bytes, each chunk within the idle deadline."""
         self.size, self.position = size, 0
         self._retention = rfc8785.dumps(retention)
         self._idle = idle_seconds
@@ -131,7 +132,7 @@ class ReceivedUpload:
     """One admitted transfer: the HTTP side feeds chunks, ``run`` commits in a worker thread."""
 
     def __init__(
-        self, transfers: ReceivedTransfers, declared: _Declaration, stream: _BodyStream
+        self, transfers: ReceivedTransfers, declared: _Declaration, stream: BodyStream
     ) -> None:
         """Hold one admitted declaration and its body stream until ``run`` finishes."""
         self._transfers, self._declared, self.stream = transfers, declared, stream
@@ -338,7 +339,7 @@ class ReceivedTransfers:
             if not self._slots.acquire(blocking=False):
                 raise ServiceFault("busy", 429)
             self._active.add(key)
-        stream = _BodyStream(size, declared.declaration["retention"], self._idle)
+        stream = BodyStream(size, declared.declaration["retention"], self._idle)
         return ReceivedUpload(self, declared, stream)
 
     def release(self, declared: _Declaration) -> None:

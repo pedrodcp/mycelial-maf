@@ -43,6 +43,7 @@ from mycelial.services.membership_publisher import MembershipPublisher, load_pub
 from mycelial.services.network import NetworkStore
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.network_configuration import NetworkConfigurationSourceFactory
+from mycelial.services.owner_transfer import OwnerTransfers
 from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
@@ -488,6 +489,7 @@ def serve(settings: ServiceSettings) -> None:
     work = None
     workers = None
     received_transfers: ReceivedTransfers | None = None
+    owner_transfers: OwnerTransfers | None = None
     publisher = None
     configuration_sources = None
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
@@ -577,17 +579,21 @@ def serve(settings: ServiceSettings) -> None:
                 fence=coordinator.fence,
                 fence_under_storage=coordinator.fence_under_storage,
             )
+        artifacts = None
+        if settings.kind == "agent" and settings.artifact_volume is not None:
+            artifacts = ArtifactStore(store, Path(settings.artifact_volume))
+            owner_transfers = OwnerTransfers(artifacts)
         received: ReceivedArtifacts | None = None
         if (
             work is not None
             and disclosure_inbox is not None
-            and settings.artifact_volume is not None
+            and artifacts is not None
             and settings.worker_staging_root is not None
         ):
             # Ticket 58: disclosed task-input bytes arrive over the approved peer
             # artifact routes and are staged read-only for installed handlers.
             received = ReceivedArtifacts(
-                ArtifactStore(store, Path(settings.artifact_volume)),
+                artifacts,
                 disclosure_inbox.recipient,
                 work.continuation,
             )
@@ -657,6 +663,7 @@ def serve(settings: ServiceSettings) -> None:
                 work=work,
                 workers=workers,
                 received_transfers=received_transfers,
+                owner_transfers=owner_transfers,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
                 configuration_claims=ConfigurationClaimStore(store, authority)
                 if settings.kind == "agent"

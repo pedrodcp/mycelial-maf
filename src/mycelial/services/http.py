@@ -34,10 +34,11 @@ from mycelial.services.goal_work import GoalWorkStore
 from mycelial.services.goals import GoalStore
 from mycelial.services.knowledge import KnowledgeReader
 from mycelial.services.network import NetworkStore
+from mycelial.services.owner_transfer import OwnerDownload, OwnerTransfers, OwnerUpload
 from mycelial.services.pagination import PageQuery
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
-from mycelial.services.received_transfer import ReceivedTransfers
+from mycelial.services.received_transfer import ReceivedTransfers, ReceivedUpload
 from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
@@ -231,14 +232,14 @@ class BoundedIngress:
                 raise ServiceFault("invalid_request", 400)
             length = int(length_bytes)
             path = scope.get("path", "")
-            # Peer task-input uploads (ticket 58) stream up to the artifact object
-            # bound instead of being buffered; every other body stays <= 1 MiB.
+            # Peer task-input uploads (ticket 58) and owner file uploads stream up to the
+            # artifact object bound instead of being buffered; every other body stays <= 1 MiB.
             artifact_upload = (
-                self.listener == "public"
-                and self.runtime.settings.kind == "agent"
+                self.runtime.settings.kind == "agent"
                 and scope.get("method") == "PUT"
                 and re.fullmatch(
-                    rf"/v1/agents/{re.escape(self.runtime.settings.instance_id)}/artifacts/"
+                    ("/v1/agents/" if self.listener == "public" else "/v1/owner/agents/")
+                    + rf"{re.escape(self.runtime.settings.instance_id)}/artifacts/"
                     r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/content",
                     path,
                 )
@@ -420,6 +421,88 @@ class BoundedIngress:
                 self.active -= 1
 
 
+async def receive_upload(
+    request: Request, upload: ReceivedUpload | OwnerUpload, shared: IngressCapacity
+) -> JSONResponse:
+    """Feed one admitted body to its store within fixed time, and answer after the commit."""
+
+    # The commit runs in a worker thread while this task feeds it the body,
+    # so neither side ever holds the whole artifact in memory.
+    async def commit() -> dict[str, Any]:
+        try:
+            return await shared.run(upload.run, control=False)
+        finally:
+            upload.discard_unstarted()
+
+    async def feed() -> None:
+        async for chunk in request.stream():
+            if chunk:
+                await asyncio.to_thread(upload.stream.feed, chunk)
+        await asyncio.to_thread(upload.stream.feed, None)
+
+    committed = asyncio.create_task(commit())
+    # A disconnected caller can leave bounded cleanup in progress. Its
+    # eventual exception is observed without logging private backend data.
+    committed.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+    feeding = asyncio.create_task(feed())
+    try:
+        async with asyncio.timeout(MAX_UPLOAD_SECONDS):
+            await asyncio.wait({feeding, committed}, return_when=asyncio.FIRST_COMPLETED)
+            if feeding.done() and not committed.done():
+                await feeding
+            return JSONResponse(await asyncio.shield(committed), status_code=200)
+    except TimeoutError:
+        raise ServiceFault("transfer_expired", 408) from None
+    finally:
+        # Receiver completion (including its idle timeout) ends a silent
+        # ASGI body read too. The commit task keeps its actual worker slot
+        # until it stops; do not cancel it or free a running reservation.
+        upload.stream.abort()
+        feeding.cancel()
+        await asyncio.gather(feeding, return_exceptions=True)
+
+
+class FileResponse(Response):
+    """Send one stored file in checked chunks; a late refusal ends the body early.
+
+    The length is sent first, so a caller always sees that an ended body is incomplete.
+    """
+
+    def __init__(self, download: OwnerDownload) -> None:
+        """Say nothing about the content: the declared media type is only a label."""
+        super().__init__(
+            media_type="application/octet-stream",
+            headers={
+                "Content-Length": str(download.size),
+                "Content-Disposition": "attachment",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+        self.download = download
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Hold the stream place for at most one fixed transfer time."""
+        loop = asyncio.get_running_loop()
+        try:
+            async with asyncio.timeout(MAX_UPLOAD_SECONDS):
+                await send(
+                    {"type": "http.response.start", "status": 200, "headers": self.raw_headers}
+                )
+                chunk, sent = self.download.first, 0
+                while True:
+                    sent += len(chunk)
+                    more = sent < self.download.size
+                    await send({"type": "http.response.body", "body": chunk, "more_body": more})
+                    if not more:
+                        return
+                    chunk = await asyncio.to_thread(self.download.read)
+        except ServiceFault, TimeoutError:
+            return
+        finally:
+            # A cancelled response can leave one read in its thread; close waits for it there.
+            loop.run_in_executor(None, self.download.close)
+
+
 def create_app(
     runtime: ServiceRuntime,
     *,
@@ -442,6 +525,7 @@ def create_app(
     work: WorkStore | None = None,
     workers: WorkerStore | None = None,
     received_transfers: ReceivedTransfers | None = None,
+    owner_transfers: OwnerTransfers | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -496,7 +580,11 @@ def create_app(
     if runtime.settings.kind == "agent":
 
         async def owner_identity(
-            request: Request, agent_id: str, manage_scope: str = "owner:policy:manage"
+            request: Request,
+            agent_id: str,
+            manage_scope: str = "owner:policy:manage",
+            *,
+            read_scope: str = "owner:records:read",
         ) -> Any:
             if agent_id != runtime.settings.instance_id:
                 raise ServiceFault("not_found", 404)
@@ -506,12 +594,65 @@ def create_app(
                 request.headers.get("dpop", ""),
                 request.method,
                 request.scope["state"].get("external_path", request.url.path),
-                "owner:records:read" if request.method == "GET" else manage_scope,
+                read_scope if request.method == "GET" else manage_scope,
             )
             request.scope["state"]["authenticated"] = True
             if not shared.principal.allow(str(identity.principal_id)):
                 raise ServiceFault("rate_limited", 429)
             return identity
+
+        async def file_owner(request: Request, agent_id: str) -> tuple[Any, OwnerTransfers]:
+            scope = "owner:artifact:manage"
+            identity = await owner_identity(request, agent_id, scope, read_scope=scope)
+            if owner_transfers is None:
+                raise ServiceFault("artifact_transfer_unavailable")
+            return identity, owner_transfers
+
+        # File work uses the ordinary workers, so a slow file never holds owner control.
+        @app.post("/v1/owner/agents/{agent_id}/artifacts")
+        async def declare_owner_artifact(request: Request, agent_id: str) -> JSONResponse:
+            identity, files = await file_owner(request, agent_id)
+            return JSONResponse(
+                await shared.run(files.declare, identity, await request.body(), control=False),
+                status_code=201,
+            )
+
+        @app.put("/v1/owner/agents/{agent_id}/artifacts/{artifact_id}/content")
+        async def upload_owner_artifact(
+            request: Request, agent_id: str, artifact_id: str
+        ) -> JSONResponse:
+            identity, files = await file_owner(request, agent_id)
+            length = request.headers.get("content-length", "")
+            upload = await shared.run(
+                files.begin,
+                identity,
+                approval_identifier(artifact_id),
+                int(length) if length.isdigit() else None,
+                control=False,
+            )
+            return await receive_upload(request, upload, shared)
+
+        @app.get("/v1/owner/agents/{agent_id}/artifacts/{artifact_id}")
+        async def read_owner_artifact(
+            request: Request, agent_id: str, artifact_id: str
+        ) -> JSONResponse:
+            identity, files = await file_owner(request, agent_id)
+            return JSONResponse(
+                await shared.run(
+                    files.manifest, identity, approval_identifier(artifact_id), control=False
+                )
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/artifacts/{artifact_id}/content")
+        async def download_owner_artifact(
+            request: Request, agent_id: str, artifact_id: str
+        ) -> Response:
+            identity, files = await file_owner(request, agent_id)
+            return FileResponse(
+                await shared.run(
+                    files.download, identity, approval_identifier(artifact_id), control=False
+                )
+            )
 
         @app.get("/v1/owner/agents/{agent_id}/capacity")
         async def owner_capacity(request: Request, agent_id: str) -> JSONResponse:
@@ -1013,41 +1154,7 @@ def create_app(
                 int(length) if length is not None and length.isdigit() else None,
                 control=False,
             )
-
-            # The commit runs in a worker thread while this task feeds it the body,
-            # so neither side ever holds the whole artifact in memory.
-            async def commit() -> dict[str, Any]:
-                try:
-                    return await shared.run(upload.run, control=False)
-                finally:
-                    upload.discard_unstarted()
-
-            async def feed() -> None:
-                async for chunk in request.stream():
-                    if chunk:
-                        await asyncio.to_thread(upload.stream.feed, chunk)
-                await asyncio.to_thread(upload.stream.feed, None)
-
-            committed = asyncio.create_task(commit())
-            # A disconnected caller can leave bounded cleanup in progress. Its
-            # eventual exception is observed without logging private backend data.
-            committed.add_done_callback(lambda done: None if done.cancelled() else done.exception())
-            feeding = asyncio.create_task(feed())
-            try:
-                async with asyncio.timeout(MAX_UPLOAD_SECONDS):
-                    await asyncio.wait({feeding, committed}, return_when=asyncio.FIRST_COMPLETED)
-                    if feeding.done() and not committed.done():
-                        await feeding
-                    return JSONResponse(await asyncio.shield(committed), status_code=200)
-            except TimeoutError:
-                raise ServiceFault("transfer_expired", 408) from None
-            finally:
-                # Receiver completion (including its idle timeout) ends a silent
-                # ASGI body read too. The commit task keeps its actual worker slot
-                # until it stops; do not cancel it or free a running reservation.
-                upload.stream.abort()
-                feeding.cancel()
-                await asyncio.gather(feeding, return_exceptions=True)
+            return await receive_upload(request, upload, shared)
 
         @app.post("/v1/agents/{agent_id}/disclosures")
         async def request_disclosure(request: Request, agent_id: str) -> JSONResponse:
