@@ -17,8 +17,8 @@ from joserfc.jwk import ECKey, RSAKey
 from mycelial.identity import ServiceTokenClient
 from mycelial.services.artifact_cli import execute_remote
 from mycelial.services.artifact_client import ArtifactClient
+from mycelial.services.artifacts import ArtifactReader, FileDownload
 from mycelial.services.http import FileResponse
-from mycelial.services.owner_transfer import OwnerDownload
 from mycelial.services.settings import ServiceFault
 
 POLICY = {"name": "policy", "version": "1", "sha256": "a" * 64}
@@ -157,7 +157,7 @@ def test_late_refusal_ends_the_body_early_and_frees_the_place() -> None:
         async def send(message: Any) -> None:
             sent.append(message)
 
-        response = FileResponse(cast(OwnerDownload, download))
+        response = FileResponse(cast(FileDownload, download))
         await response(cast(Any, {"type": "http"}), cast(Any, None), send)
         headers = dict(sent[0]["headers"])
         assert headers[b"content-length"] == b"6"
@@ -190,11 +190,7 @@ def test_close_waits_for_a_read_that_still_runs() -> None:
         def close(self) -> None:
             order.append("close")
 
-    class Store:
-        def open(self, identity: Any, artifact: UUID) -> Reader:
-            return Reader()
-
-    download = OwnerDownload(cast(Any, Store()), cast(Any, None), uuid4())
+    download = FileDownload(cast(ArtifactReader, Reader()))
     reading = threading.Thread(target=download.read)
     reading.start()
     assert entered.wait(2)

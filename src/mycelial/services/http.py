@@ -25,6 +25,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mycelial.services.allocations import AllocationStore
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.artifact_volume import ArtifactLimits
+from mycelial.services.artifacts import FileDownload
 from mycelial.services.authority import AuthorityStore
 from mycelial.services.configuration_claims import ConfigurationClaimStore
 from mycelial.services.delivery import DeliveryStore
@@ -34,7 +35,7 @@ from mycelial.services.goal_work import GoalWorkStore
 from mycelial.services.goals import GoalStore
 from mycelial.services.knowledge import KnowledgeReader
 from mycelial.services.network import NetworkStore
-from mycelial.services.owner_transfer import OwnerDownload, OwnerTransfers, OwnerUpload
+from mycelial.services.owner_transfer import OwnerTransfers, OwnerUpload
 from mycelial.services.pagination import PageQuery
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
@@ -468,7 +469,7 @@ class FileResponse(Response):
     The length is sent first, so a caller always sees that an ended body is incomplete.
     """
 
-    def __init__(self, download: OwnerDownload) -> None:
+    def __init__(self, download: FileDownload) -> None:
         """Say nothing about the content: the declared media type is only a label."""
         super().__init__(
             media_type="application/octet-stream",

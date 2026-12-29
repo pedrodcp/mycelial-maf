@@ -23,7 +23,7 @@ from uuid import UUID
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
-from mycelial.services.artifacts import ArtifactStore, stamp
+from mycelial.services.artifacts import ArtifactStore, FileDownload, stamp
 from mycelial.services.contracts import validate_record
 from mycelial.services.received_transfer import (
     DECLARATION_BYTES,
@@ -40,27 +40,6 @@ from mycelial.services.wire import decode_body
 class _Declaration:
     record: dict[str, Any]
     expires: float
-
-
-class OwnerDownload:
-    """Give one bounded reader to an HTTP response; never close it during a read."""
-
-    def __init__(self, artifacts: ArtifactStore, identity: AuthenticatedIdentity, artifact: UUID):
-        """Open the stored bytes and hold the first chunk, so a refusal is still an error."""
-        self._reader = artifacts.open(identity, artifact)
-        self._lock = threading.Lock()
-        self.size = int(self._reader.row["size_bytes"])
-        self.first = self._reader.read()
-
-    def read(self) -> bytes:
-        """Return the next chunk after new authority and expiry checks."""
-        with self._lock:
-            return self._reader.read()
-
-    def close(self) -> None:
-        """Free the stream place after a read that still runs has ended."""
-        with self._lock:
-            self._reader.close()
 
 
 class OwnerUpload:
@@ -231,6 +210,6 @@ class OwnerTransfers:
         validate_record("ArtifactManifest", manifest)
         return manifest
 
-    def download(self, identity: AuthenticatedIdentity, artifact: UUID) -> OwnerDownload:
+    def download(self, identity: AuthenticatedIdentity, artifact: UUID) -> FileDownload:
         """Open one available file; each chunk has new authority and expiry checks."""
-        return OwnerDownload(self.artifacts, identity, artifact)
+        return FileDownload(self.artifacts.open(identity, artifact))
