@@ -169,6 +169,16 @@ stays held until a signed total of a later revision releases it. Only a signed s
 job stopped. A checkpoint that started a continued job stays used. The capacity rows of
 `accounting` are done here too.
 
+Done: `delivery` (`restore_delivery_projection.py`). A processed receipt stays processed,
+and a claimed send without a signed receipt stays uncertain. A new event has only digests
+of its publisher's names, so ticket 50 must compare those digests before it accepts the
+same event again. The queue counters release nothing.
+
+Done: `deletion` (`restore_retention_projection.py`), except contents that come from a task
+input (their first facts are not in the journal). A signed denial stays, and a replayed
+grant does not open a denial. A received copy gets its first clock, its deadline and its
+byte hold. A finished staging step only makes a deadline earlier.
+
 An unknown record kind makes its scope incomplete. `stateRoot` is the root of the
 complete projection, and publication replaces the old projection in one SQL
 transaction. An accepted head never moves back.

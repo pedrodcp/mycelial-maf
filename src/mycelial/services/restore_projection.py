@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.recovery_journal import (
     ActionChangeCapsule,
+    DeliveryChangeCapsule,
     FenceCapsule,
     IdentityRevokedCapsule,
     MembershipChangedCapsule,
@@ -43,6 +44,7 @@ from mycelial.services.restore_authority_projection import (
 )
 from mycelial.services.restore_checkpoint_projection import CheckpointReplay
 from mycelial.services.restore_child_projection import CHILD_CAPSULE_TYPES, ChildReplay
+from mycelial.services.restore_delivery_projection import DeliveryReplay
 from mycelial.services.restore_denials import (
     _persist,
     apply_restore_denials,
@@ -144,6 +146,7 @@ def _store_projection(
     actions: ActionReplay,
     checkpoints: CheckpointReplay,
     sessions: SessionReplay,
+    deliveries: DeliveryReplay,
     storage: StorageHolds,
     authority: AuthorityReplay,
     quotas: QuotaReplay,
@@ -202,6 +205,7 @@ def _store_projection(
                     *RETENTION_CAPSULE_TYPES,
                     *ACTION_CAPSULE_TYPES,
                     ActionChangeCapsule,
+                    DeliveryChangeCapsule,
                     *CHILD_CAPSULE_TYPES,
                     *AUTHORITY_CAPSULE_TYPES,
                     MembershipChangedCapsule,
@@ -263,7 +267,7 @@ def _store_projection(
             revocations.pop((record["issuer"], record["kind"], record["reference"]), None)
         record = actions.project(family, changes.project(family, record))
         record = sessions.project(family, children.project(family, record))
-        record = checkpoints.project(family, record)
+        record = deliveries.project(family, checkpoints.project(family, record))
         emit(
             family,
             retention.project(
@@ -296,6 +300,8 @@ def _store_projection(
         emit(family, sessions.project(family, record))
     for family, record in sessions.additions():
         emit(family, checkpoints.project(family, record))
+    for family, record in deliveries.additions():
+        emit(family, record)
     deferred += (
         retention.deferred_count
         + memberships.deferred_count
@@ -390,6 +396,7 @@ def apply_restore_snapshot(
         quotas = QuotaReplay(snapshot, storage)
         checkpoints = CheckpointReplay(snapshot, storage)
         sessions = SessionReplay(snapshot, storage)
+        deliveries = DeliveryReplay(snapshot)
         children = ChildReplay(snapshot)
         storage.finish()
         with open_restore_target(settings, write=True) as (connection, metadata):
@@ -407,6 +414,7 @@ def apply_restore_snapshot(
                 actions,
                 checkpoints,
                 sessions,
+                deliveries,
                 storage,
                 authority,
                 quotas,

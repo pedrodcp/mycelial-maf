@@ -154,8 +154,8 @@ A preallocated gap marker preserves denial when relay quota is exhausted.
 The separate bounded publisher retries proof. Cleanup performs no custody RPC.
 The owner sees pending capture while the gap remains unresolved.
 
-Consent terminals remain deferred in passive restore projection. Complete latest-state
-reconciliation remains required. These records grant no source coverage or restored work.
+The passive restore projection keeps each signed denial, and a replayed grant never opens
+a denial. Complete latest-state reconciliation remains required. These records grant no source coverage or restored work.
 
 ## First owner-original files
 
@@ -747,8 +747,8 @@ recreate a missing row: its SQL might already have preceded the baseline.
 Reconstruction checks the baseline owner, rejects duplicate/colliding first
 creations, preserves the first effective deadline and applies known restrictive
 history and flat ancestry. Initial revision and consent describe historical
-creation only. Later captured consent changes remain deferred pending latest-state
-reconciliation. Current storage accounting also requires reconciliation.
+creation only. A later captured denial closes it, and a later grant changes only the
+revision. Current storage accounting also requires reconciliation.
 Neither payloads nor fresh authority are restored.
 Unterminated plans remain pending and create no control rows. A derived item's
 own eligible original-family floor remains deferred.
@@ -876,8 +876,7 @@ The storage hold also preserves the maximum source aggregate observed for new
 checkpoints, without refunding lost payloads. This conservative hold does not
 establish a complete latest ledger or available capacity. Checkpoint validation
 does not prove worker stopping, release running reservations, or permit
-continuation. Unsupported worker transitions remain deferred and restored work
-remains disabled.
+continuation. A signed stop closes its job, and restored work remains disabled.
 
 New first-launch journal plans also retain the frozen safe task before-state.
 Their terminals bind the corresponding safe task/job/session records and actual
@@ -890,9 +889,10 @@ input-value hashes.
 
 Passive replay can join these confirmed launches to exact baseline task,
 request-reservation and capacity state. It keeps running/return reservations and
-the original job identity, while revoking every restored session. Incompatible
-or missing before-state refuses replacement and preserves the previous view.
+the original job identity, while revoking every restored session. The newest signed
+row or counter is used when an earlier one is missing. Two different signed facts for
+one row refuse replacement and preserve the previous view.
 Worker and checkpoint storage holds compose unique new charges before applying
 aggregate floors. These controls are historical evidence, not permission to
-execute or proof of remaining capacity. Later worker transitions, complete
-capture/ledgers and current live reconciliation remain required.
+execute or proof of remaining capacity. Complete capture/ledgers and current live
+reconciliation remain required.
