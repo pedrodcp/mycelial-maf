@@ -75,6 +75,10 @@ class OwnerUpload:
                 delete_by=datetime.fromisoformat(record["retention"]["deleteBy"]),
             )
             validate_record("ArtifactManifest", manifest)
+            # A repeated upload of a stored file is not read by the store. Take its bytes
+            # from the connection, or the sender can lose this answer.
+            while self.stream.read():
+                pass
             self._transfers.forget(key)
             return manifest
         finally:
@@ -189,7 +193,13 @@ class OwnerTransfers:
             if not self._slots.acquire(blocking=False):
                 raise ServiceFault("busy", 429)
             self._active.add(key)
-        stream = BodyStream(size, declared.record["retention"], self._idle)
+        # The store first checks a file that it already has, and only then reads the body.
+        stream = BodyStream(
+            size,
+            declared.record["retention"],
+            self._idle,
+            receiver_seconds=self.artifacts.limits.total_seconds,
+        )
         return OwnerUpload(self, identity, declared.record, stream)
 
     def release(self, key: tuple[UUID, str]) -> None:

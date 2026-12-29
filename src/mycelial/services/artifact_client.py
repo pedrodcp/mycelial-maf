@@ -13,7 +13,7 @@ import httpx2
 import rfc8785
 
 from mycelial.identity import ServiceTokenClient, create_dpop_proof
-from mycelial.identity._http import IdentityHttp, IdentityResponse
+from mycelial.identity._http import UPLOAD_SECONDS, IdentityHttp, IdentityResponse
 from mycelial.identity._wire import canonical_uri
 from mycelial.identity.human import HumanLogin
 from mycelial.identity.models import IdentityUnavailable
@@ -126,7 +126,12 @@ class ArtifactClient:
             "PUT",
             uri,
             lambda headers: self._http.upload(
-                uri, next_chunk, declaration["sizeBytes"], headers=headers
+                uri,
+                next_chunk,
+                declaration["sizeBytes"],
+                headers=headers,
+                # For a file that it already has, the service first checks its own copy.
+                stall_seconds=UPLOAD_SECONDS,
             ),
         )
         manifest = response.data

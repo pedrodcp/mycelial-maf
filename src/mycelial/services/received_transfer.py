@@ -65,8 +65,19 @@ class BodyStream:
     that every declared byte arrived; the receiver still checks the digest.
     """
 
-    def __init__(self, size: int, retention: dict[str, Any], idle_seconds: float) -> None:
-        """Expect exactly the declared bytes, each chunk within the idle deadline."""
+    def __init__(
+        self,
+        size: int,
+        retention: dict[str, Any],
+        idle_seconds: float,
+        *,
+        receiver_seconds: float | None = None,
+    ) -> None:
+        """Expect exactly the declared bytes, each chunk within the idle deadline.
+
+        ``receiver_seconds`` lets a receiver that works before it reads take longer.
+        """
+        self._receiver = idle_seconds if receiver_seconds is None else receiver_seconds
         self.size, self.position = size, 0
         self._retention = rfc8785.dumps(retention)
         self._idle = idle_seconds
@@ -89,13 +100,16 @@ class BodyStream:
         return self._ended and not self._buffer and self.position == self.size
 
     def feed(self, chunk: bytes | None) -> None:
-        """Queue one body chunk (``None`` ends the body); waits at most the idle deadline."""
-        if self.closed.is_set():
-            raise ServiceFault("transfer_closed", 409)
-        try:
-            self._chunks.put(chunk, timeout=self._idle)
-        except queue.Full:
-            raise ServiceFault("transfer_idle", 408) from None
+        """Queue one body chunk (``None`` ends the body); waits at most the receiver's time."""
+        ends = time.monotonic() + self._receiver
+        while not self.closed.is_set():
+            try:
+                self._chunks.put(chunk, timeout=max(0, min(1, ends - time.monotonic())))
+                return
+            except queue.Full:
+                if time.monotonic() >= ends:
+                    raise ServiceFault("transfer_idle", 408) from None
+        raise ServiceFault("transfer_closed", 409)
 
     def read(self, size: int = CHUNK_BYTES) -> bytes:
         """Return at most ``size`` bytes, or ``b""`` at the end of the body."""

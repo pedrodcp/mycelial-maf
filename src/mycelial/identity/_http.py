@@ -117,19 +117,22 @@ class IdentityHttp:
         *,
         headers: dict[str, str],
         deadline_seconds: float = UPLOAD_SECONDS,
+        stall_seconds: float = 30,
     ) -> IdentityResponse:
         """Stream one bounded ``PUT`` body pulled chunk by chunk from ``next_chunk``.
 
         Each chunk is produced on demand, so a sender-side guard runs before every
         byte leaves. The body must be exactly ``length`` bytes. The same TLS, address
         and no-redirect rules apply as ``request``, with one total deadline (at most
-        120 seconds) instead of the short JSON deadline. An uncertain upload is never
+        120 seconds) instead of the short JSON deadline. ``stall_seconds`` is the longest
+        time that the receiver may take no byte and give no answer. An uncertain upload is never
         retried here.
         """
         if (
             type(length) is not int
             or not 0 <= length <= UPLOAD_BYTES
             or not 0 < deadline_seconds <= UPLOAD_SECONDS
+            or not 0 < stall_seconds <= UPLOAD_SECONDS
         ):
             raise ValueError("invalid_transport_upload")
         deadline = time.monotonic() + deadline_seconds
@@ -140,7 +143,9 @@ class IdentityHttp:
                 if self._closed:
                     raise IdentityUnavailable("identity_transport_closed")
                 result = self._workers.submit(
-                    lambda: asyncio.run(self._upload(uri, next_chunk, length, headers, deadline))
+                    lambda: asyncio.run(
+                        self._upload(uri, next_chunk, length, headers, deadline, stall_seconds)
+                    )
                 )
             return result.result()
         except CancelledError:
@@ -155,6 +160,7 @@ class IdentityHttp:
         length: int,
         headers: dict[str, str],
         deadline: float,
+        stall: float,
     ) -> IdentityResponse:
         sent, requested = 0, False
 
@@ -187,7 +193,7 @@ class IdentityHttp:
                     transport=self._transport,
                     trust_env=False,
                     follow_redirects=False,
-                    timeout=httpx2.Timeout(10, pool=1, read=30, write=30),
+                    timeout=httpx2.Timeout(10, pool=1, read=stall, write=stall),
                     limits=httpx2.Limits(max_connections=1, max_keepalive_connections=0),
                 ) as client:
                     for address in addresses:
