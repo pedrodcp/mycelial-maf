@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import platform
 from collections.abc import Iterator
 from pathlib import Path
 from uuid import UUID
@@ -21,12 +20,13 @@ from tools.human_fixture import (
     BrowserFlow,
     HumanIdentityFixture,
 )
+from tools.identity_fixture import real_services_host
 
 pytestmark = [
     pytest.mark.identity_integration,
     pytest.mark.acceptance("A17", "A60", "A81"),
     pytest.mark.skipif(
-        os.environ.get("MYCELIAL_IDENTITY_INTEGRATION") != "1" or platform.system() != "Linux",
+        os.environ.get("MYCELIAL_IDENTITY_INTEGRATION") != "1" or not real_services_host(),
         reason="requires explicit real Linux issuer qualification",
     ),
 ]

@@ -36,6 +36,7 @@ from sqlalchemy import URL, Engine, create_engine
 
 from mycelial.identity import create_client_assertion
 from tools.keycloak_provider import optimized_issuer_image
+from tools.native_host import NativeHost, process_mode
 
 ROOT = Path(__file__).resolve().parents[1]
 REALM = "mycelial-identity-compat"
@@ -49,6 +50,11 @@ DATABASE_MEMORY_VARIABLE = "MYCELIAL_FIXTURE_DATABASE_MIB"
 HOST_VARIABLE = "MYCELIAL_FIXTURE_HOST"
 PORTS_VARIABLE = "MYCELIAL_FIXTURE_PORTS"
 _ORIGIN_PORTS: set[int] = set()
+
+
+def real_services_host() -> bool:
+    """Tell if this host can run the real services: Linux, or host processes by choice."""
+    return platform.system() == "Linux" or process_mode()
 
 
 def database_memory() -> str:
@@ -257,6 +263,13 @@ class IdentityFixture:
     volumes: list[str] = field(default_factory=list, repr=False)
     # Optimized issuer image booted by this fixture; set by start_issuer.
     issuer_image: str = field(default="", repr=False)
+    # Set only in process mode: the same fixture without a container engine.
+    native: NativeHost | None = field(default=None, repr=False)
+
+    @property
+    def mount(self) -> str:
+        """Return the path at which the issuer reads this fixture's files."""
+        return "/fixtures" if self.native is None else str(self.directory)
 
     @property
     def issuer(self) -> str:
@@ -265,6 +278,8 @@ class IdentityFixture:
 
     def docker(self, *arguments: str, timeout: int = 120) -> str:
         """Run an operator command without shell interpolation or secret output."""
+        if self.native is not None:
+            return self.native.command(*arguments)
         result = subprocess.run(
             [self.engine, *arguments], capture_output=True, text=True, timeout=timeout, check=False
         )
@@ -297,6 +312,8 @@ class IdentityFixture:
                 self.docker("volume", "rm", volume, timeout=30)
             except RuntimeError, subprocess.TimeoutExpired:
                 failures.append(volume)
+        if self.native is not None:
+            self.native.close()
         shutil.rmtree(self.directory)
         if failures:
             raise RuntimeError("fixture_cleanup_failed")
@@ -304,12 +321,12 @@ class IdentityFixture:
     @classmethod
     def start(cls) -> IdentityFixture:
         """Create the real issuer and durable database or fail explicitly."""
-        if platform.system() != "Linux":
+        if not real_services_host():
             raise RuntimeError("identity_fixture_requires_linux_host_networking")
-        engine = shutil.which("docker")
+        engine = "" if process_mode() else shutil.which("docker")
         if engine is None:
             raise RuntimeError("identity_fixture_requires_container_engine")
-        directory = Path(tempfile.mkdtemp(prefix="mycelial-identity-"))
+        directory = Path(tempfile.mkdtemp(prefix="mycelial-identity-")).resolve()
         directory.chmod(0o750)
         fixture = cls(
             directory=directory,
@@ -322,6 +339,7 @@ class IdentityFixture:
             database_password=secrets.token_urlsafe(32),
             issuer_database_password=secrets.token_urlsafe(32),
             replay_password=secrets.token_urlsafe(32),
+            native=NativeHost(directory) if process_mode() else None,
         )
         try:
             fixture.start_database()
@@ -353,12 +371,22 @@ class IdentityFixture:
 
     def start_database(self) -> None:
         """Provision an ephemeral PostgreSQL server and a distinct issuer DB role."""
+        name = f"mycelial-identity-pg-{uuid4().hex}"
+        self.containers.append(name)
+        if self.native is None:
+            self._run_database(name)
+        else:
+            self.native.start_database(
+                name, self.database_port, "fixture_admin", self.database_password
+            )
+        self._prepare_database()
+
+    def _run_database(self, name: str) -> None:
+        """Start the pinned database image with a bounded size."""
         write_private(
             self.directory / "postgres.env",
             f"POSTGRES_USER=fixture_admin\nPOSTGRES_PASSWORD={self.database_password}\n",
         )
-        name = f"mycelial-identity-pg-{uuid4().hex}"
-        self.containers.append(name)
         self.docker(
             "run",
             "--detach",
@@ -376,6 +404,9 @@ class IdentityFixture:
             str(self.directory / "postgres.env"),
             pinned_image("postgres:17.12-bookworm"),
         )
+
+    def _prepare_database(self) -> None:
+        """Wait for the server, then add the issuer's and the replay store's roles."""
         deadline = time.monotonic() + 60
         while True:
             try:
@@ -546,9 +577,12 @@ class IdentityFixture:
             f"KC_DB_PASSWORD={self.issuer_database_password}\n"
             f"KC_DB_URL=jdbc:postgresql://127.0.0.1:{self.database_port}/keycloak_fixture\n",
         )
-        self.issuer_image = optimized_issuer_image(
-            pinned_image("quay.io/keycloak/keycloak:26.8.4"), self.docker, self.containers
-        )
+        if self.native is None:
+            self.issuer_image = optimized_issuer_image(
+                pinned_image("quay.io/keycloak/keycloak:26.8.4"), self.docker, self.containers
+            )
+        else:
+            self.issuer_image = self.native.prepare_issuer()
         self.launch_issuer(self.issuer_image)
 
     def launch_issuer(
@@ -566,6 +600,28 @@ class IdentityFixture:
         """
         name = f"mycelial-identity-idp-{uuid4().hex}"
         self.containers.append(name)
+        environment = environment or self.directory / "keycloak.env"
+        arguments = [
+            *([f"--config-file={configuration}"] if configuration else []),
+            "start",
+            "--optimized",
+            "--import-realm",
+            "--http-enabled=false",
+            f"--http-host={listen_address()}",
+            f"--https-port={self.issuer_port}",
+            f"--hostname=https://{fixture_host()}:{self.issuer_port}",
+            f"--https-certificate-file={self.mount}/tls.crt",
+            f"--https-certificate-key-file={self.mount}/tls.key",
+            "--log-level=error",
+        ]
+        if self.native is not None:
+            self.native.launch_issuer(name, environment, arguments)
+        else:
+            self._run_issuer(name, image, environment, arguments)
+        self._wait_for_issuer()
+
+    def _run_issuer(self, name: str, image: str, environment: Path, arguments: list[str]) -> None:
+        """Start the issuer image with bounded resources and read-only files."""
         self.docker(
             "run",
             "--detach",
@@ -586,20 +642,13 @@ class IdentityFixture:
             "--volume",
             f"{self.directory / 'realm.json'}:/opt/keycloak/data/import/realm.json:ro",
             "--env-file",
-            str(environment or self.directory / "keycloak.env"),
+            str(environment),
             image,
-            *([f"--config-file={configuration}"] if configuration else []),
-            "start",
-            "--optimized",
-            "--import-realm",
-            "--http-enabled=false",
-            f"--http-host={listen_address()}",
-            f"--https-port={self.issuer_port}",
-            f"--hostname=https://{fixture_host()}:{self.issuer_port}",
-            "--https-certificate-file=/fixtures/tls.crt",
-            "--https-certificate-key-file=/fixtures/tls.key",
-            "--log-level=error",
+            *arguments,
         )
+
+    def _wait_for_issuer(self) -> None:
+        """Wait until the issuer answers over its trusted certificate."""
         deadline = time.monotonic() + 180
         with httpx2.Client(verify=self.tls, trust_env=False, timeout=2) as client:
             while True:

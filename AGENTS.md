@@ -14,7 +14,7 @@ Follow `CONTRIBUTING.md`: create `<agent>/<topic>` branches (`codex/` or `claude
 ## Validation
 
 - Run validation locally before each push. The GitHub workflows run on pull requests, on standard machines only. Merge when they pass.
-- Run Linux-only checks (opt-in `MYCELIAL_*_INTEGRATION=1` cases) on a Linux machine with Docker, or with the "Service qualification" workflow. On a Mac, use a new Ubuntu machine in Lima; the machine `mycelial-qualification` of earlier PR notes is not available. The [two-host guide](docs/toolchain/two-hosts.md) has steps for Lima and WSL 2.
+- Run Linux-only checks (opt-in `MYCELIAL_*_INTEGRATION=1` cases) on a Linux machine with Docker, or with the "Service qualification" workflow. The trusted-process flows also run [without containers](docs/toolchain/host-processes.md) on an Apple processor Mac. For the other checks on a Mac, use a new Ubuntu machine in Lima; the machine `mycelial-qualification` of earlier PR notes is not available. The [two-host guide](docs/toolchain/two-hosts.md) has steps for Lima and WSL 2.
 - Do not use `[skip ci]` in pull requests that change code or tests.
 - Record exact commands, configuration, results and skipped checks in the PR. Local component validation does not establish Linux sandbox, workload or release qualification.
 

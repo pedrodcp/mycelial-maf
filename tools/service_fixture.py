@@ -117,7 +117,7 @@ class ServiceFixture(HumanIdentityFixture):
             "db=postgres\ndb-username=keycloak_runtime\n"
             f"db-password={password}\n"
             f"db-url=jdbc:postgresql://localhost:{self.database_port}/keycloak_fixture"
-            "?sslmode=verify-full&sslrootcert=/fixtures/tls.crt\n"
+            f"?sslmode=verify-full&sslrootcert={self.mount}/tls.crt\n"
             "spi-connections-jpa--quarkus--migration-strategy=validate\n"
             "spi-connections-jpa--quarkus--initialize-empty=false\n"
             "db-pool-initial-size=1\ndb-pool-min-size=1\ndb-pool-max-size=10\n"
@@ -127,7 +127,7 @@ class ServiceFixture(HumanIdentityFixture):
         self.launch_issuer(
             self.issuer_image,
             environment=self.directory / "keycloak-runtime.env",
-            configuration="/fixtures/keycloak-runtime.conf",
+            configuration=f"{self.mount}/keycloak-runtime.conf",
         )
 
     def issuer_runtime_settings(self) -> DatabaseSettings:
@@ -143,7 +143,14 @@ class ServiceFixture(HumanIdentityFixture):
     def start_database(self) -> None:
         """Enable actual certificate-verified database TLS before creating applications."""
         super().start_database()
-        container = self.containers[0]
+        if self.native is None:
+            certificate, key = self._copy_database_tls(self.containers[0])
+        else:
+            certificate, key = self.native.install_database_tls()
+        self._enable_database_tls(certificate, key)
+
+    def _copy_database_tls(self, container: str) -> tuple[str, str]:
+        """Put the certificate and key in the database container, readable by it only."""
         for source, destination in (("tls.crt", "service.crt"), ("tls.key", "service.key")):
             self.docker(
                 "cp",
@@ -163,13 +170,19 @@ class ServiceFixture(HumanIdentityFixture):
         self.docker(
             "exec", "--user", "0", container, "chmod", "600", "/var/lib/postgresql/data/service.key"
         )
+        return "/var/lib/postgresql/data/service.crt", "/var/lib/postgresql/data/service.key"
+
+    def _enable_database_tls(self, certificate: str, key: str) -> None:
+        """Turn on TLS and wait for a connection that checks the certificate."""
+        from psycopg import sql
+
         with self.connect() as connection:
-            connection.execute(
-                "ALTER SYSTEM SET ssl_cert_file='/var/lib/postgresql/data/service.crt'"
-            )
-            connection.execute(
-                "ALTER SYSTEM SET ssl_key_file='/var/lib/postgresql/data/service.key'"
-            )
+            for setting, value in (("ssl_cert_file", certificate), ("ssl_key_file", key)):
+                connection.execute(
+                    sql.SQL("ALTER SYSTEM SET {} = {}").format(
+                        sql.Identifier(setting), sql.Literal(value)
+                    )
+                )
             connection.execute("ALTER SYSTEM SET ssl='on'")
             connection.execute("SELECT pg_reload_conf()")
         deadline = time.monotonic() + 10
@@ -480,6 +493,8 @@ def start_service(
         raise ValueError("action_fixture_requires_registered_source")
     directory = fixture.directory / f"service-{settings.database.name}-{uuid4().hex[:8]}"
     directory.mkdir(mode=0o700)
+    # The path at which the service reads these files.
+    root = "/service" if fixture.native is None else str(directory)
     for source, name in (
         (settings.database.password_file, "database.password"),
         (settings.tls_private_key, "tls.key"),
@@ -488,15 +503,15 @@ def start_service(
     ):
         write_private(directory / name, Path(source).read_bytes())
     data = settings.model_dump()
-    data["tls_private_key"], data["tls_certificate"] = "/service/tls.key", "/service/tls.crt"
+    data["tls_private_key"], data["tls_certificate"] = f"{root}/tls.key", f"{root}/tls.crt"
     data["database"]["password_file"], data["database"]["ca_file"] = (
-        "/service/database.password",
-        "/service/ca.crt",
+        f"{root}/database.password",
+        f"{root}/ca.crt",
     )
     for index, trust in enumerate(settings.trusts):
         if trust.ca_file:
             write_private(directory / f"issuer-{index}.crt", Path(trust.ca_file).read_bytes())
-            data["trusts"][index]["ca_file"] = f"/service/issuer-{index}.crt"
+            data["trusts"][index]["ca_file"] = f"{root}/issuer-{index}.crt"
     from mycelial.services.agent_configuration import load_agent_profile
 
     for prefix, profile_path, ca_file in (
@@ -513,14 +528,14 @@ def start_service(
             )
             bound = profile.model_dump(mode="json", by_alias=True)
             bound["assertionKeyFile"], bound["proofKeyFile"] = (
-                f"/service/{prefix}-client.key",
-                f"/service/{prefix}-proof.key",
+                f"{root}/{prefix}-client.key",
+                f"{root}/{prefix}-proof.key",
             )
             write_private(directory / f"{prefix}-profile.json", json.dumps(bound))
-            data[f"{prefix}_agent_profile"] = f"/service/{prefix}-profile.json"
+            data[f"{prefix}_agent_profile"] = f"{root}/{prefix}-profile.json"
         if ca_file is not None:
             write_private(directory / f"{prefix}-ca.crt", Path(ca_file).read_bytes())
-            data[f"{prefix}_ca_file"] = f"/service/{prefix}-ca.crt"
+            data[f"{prefix}_ca_file"] = f"{root}/{prefix}-ca.crt"
     if settings.membership_publisher_profile is not None:
         from mycelial.services.membership_publisher import load_publisher_profile
 
@@ -532,35 +547,35 @@ def start_service(
             directory / "publisher-proof.key", Path(publisher.proof_key_file).read_bytes()
         )
         bound = publisher.model_dump(mode="json", by_alias=True)
-        bound["assertionKeyFile"] = "/service/publisher-client.key"
-        bound["proofKeyFile"] = "/service/publisher-proof.key"
+        bound["assertionKeyFile"] = f"{root}/publisher-client.key"
+        bound["proofKeyFile"] = f"{root}/publisher-proof.key"
         if publisher.ca_file is not None:
             write_private(directory / "publisher-ca.crt", Path(publisher.ca_file).read_bytes())
-            bound["caFile"] = "/service/publisher-ca.crt"
+            bound["caFile"] = f"{root}/publisher-ca.crt"
         write_private(directory / "publisher-profile.json", json.dumps(bound))
-        data["membership_publisher_profile"] = "/service/publisher-profile.json"
+        data["membership_publisher_profile"] = f"{root}/publisher-profile.json"
     if settings.work_contract_profile is not None:
         write_private(
             directory / "work-contracts.json", Path(settings.work_contract_profile).read_bytes()
         )
-        data["work_contract_profile"] = "/service/work-contracts.json"
+        data["work_contract_profile"] = f"{root}/work-contracts.json"
     if settings.worker_catalog is not None:
         catalog = json.loads(Path(settings.worker_catalog).read_bytes())
         for index, entry in enumerate(catalog["handlers"]):
             if settings.profile == "trusted_process":
                 name = f"worker-{index}.py"
                 write_private(directory / name, Path(entry["script"]).read_bytes())
-                entry["script"] = f"/service/{name}"
+                entry["script"] = f"{root}/{name}"
         write_private(directory / "workers.json", json.dumps(catalog))
-        data["worker_catalog"] = "/service/workers.json"
+        data["worker_catalog"] = f"{root}/workers.json"
     if settings.launcher_connection is not None:
         connection = json.loads(Path(settings.launcher_connection).read_bytes())
         for key in ("ca_file", "certificate", "private_key"):
             name = f"launcher-{key}"
             write_private(directory / name, Path(connection[key]).read_bytes())
-            connection[key] = f"/service/{name}"
+            connection[key] = f"{root}/{name}"
         write_private(directory / "launcher.json", json.dumps(connection))
-        data["launcher_connection"] = "/service/launcher.json"
+        data["launcher_connection"] = f"{root}/launcher.json"
     journal_mounts: list[str] = []
     service_uid = f"{os.getuid()}:{os.getgid()}"
     if os.environ.get("MYCELIAL_FIXTURE_ROOTLESS") == "1":
@@ -606,11 +621,17 @@ def start_service(
             if journal is not None:
                 raise ValueError("fixture_received_input_without_journal_only")
             service_mounts += ["--volume", f"{host}:{target}:rw"]
-            data[key] = target
+            data[key] = target if fixture.native is None else str(host)
     configuration = ServiceSettings.model_validate(data)
     write_config(directory / "service.toml", configuration)
     name = f"mycelial-service-{uuid4().hex}"
     fixture.containers.append(name)
+    if fixture.native is not None:
+        if journal is not None or worker_session_task is not None:
+            raise ValueError("native_fixture_has_no_journal")
+        fixture.native.launch_service(name, directory)
+        wait_for_service_ready(fixture, settings, name)
+        return name
     memory = "256m" if settings.kind == "agent" else "512m"
     cpus = agent_cpus() if settings.kind == "agent" else "2"
     scratch = "16m"
