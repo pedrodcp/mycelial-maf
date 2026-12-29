@@ -1,8 +1,11 @@
 """Provision the exact Q7 providers in the existing local compatibility topology.
 
-There are three agent services and two owners, separate database roles and
-artifact volumes. The fixture shares one IdP realm and PostgreSQL cluster, so it
-does not qualify separate management issuers, hosts or restricted execution.
+There are three agent services and three owners on one host. The checksum owner
+controls its own management issuer, PostgreSQL cluster, certificate authority and
+artifact volume. The requester and the CSV owner share the other issuer and cluster,
+with separate database roles and artifact volumes. All agents get their network and
+peer tokens from the issuer of the network. This does not qualify separate hosts or
+restricted execution.
 Operator SQL below provisions identities; behavior is observed through services.
 """
 
@@ -41,17 +44,27 @@ from tests.integration.test_work_postgres import (
     configuration_publication_rule,
     configure_work_configuration_sources,
     profile,
+    realm_session,
     register_peer,
     session,
     timestamp,
 )
 from tools.authority_fixture import PEER_AUDIENCE, AuthorityFixture
+from tools.human_fixture import HUMAN_AUDIENCE
 from tools.identity_fixture import write_private
 from tools.network_fixture import AGENT_SCOPES, NETWORK_AUDIENCE
 from tools.service_fixture import start_service
 
 CHECKSUM_AGENT = "00000000-0000-4000-8000-000000000502"
 CHECKSUM_PRINCIPAL = "00000000-0000-4000-8000-000000000314"
+CHECKSUM_OWNER = "00000000-0000-4000-8000-000000000704"
+OWNER_SCOPES = (
+    "owner:records:read",
+    "owner:policy:manage",
+    "owner:approval:manage",
+    "owner:task:manage",
+    "owner:artifact:manage",
+)
 
 
 @dataclass
@@ -69,10 +82,10 @@ def activate(client: PolicyClient, kind: str, body: dict[str, Any]) -> dict[str,
 
 
 def install_handlers(
-    e: WorkEnvironment, settings: ServiceSettings, policies: PolicyClient
+    directory: Path, settings: ServiceSettings, policies: PolicyClient
 ) -> ServiceSettings:
     """Use the shipped provider catalog unchanged, selecting this provider's entry."""
-    root = e.disclosure.case[0].fixture.directory / ("reference-" + uuid4().hex)
+    root = directory / ("reference-" + uuid4().hex)
     catalog = write_catalog(root)
     document = json.loads(catalog.read_text())
     for entry in document["handlers"]:
@@ -93,6 +106,7 @@ def install_handlers(
 @dataclass
 class ReferenceEnvironment:
     work: WorkEnvironment
+    checksum_owner: ReferenceFixture
     checksum_settings: ServiceSettings
     checksum_operator: Engine
     checksum_policy: PolicyClient
@@ -121,7 +135,19 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
     peer_session, peer_subject = session(e.disclosure, PEER_AUDIENCE, PEER_SCOPES)
     operator = network_operator = None
     clients: list[Any] = []
+    # This start gives the checksum owner another issuer, database cluster and authority.
+    started = ReferenceFixture.start()
+    assert isinstance(started, ReferenceFixture)
+    separate = started
+    authorities = fixture.directory / ("authorities-" + uuid4().hex + ".crt")
+    manager: ServiceTokenClient | None = None
     try:
+        authorities.write_bytes(
+            (fixture.directory / "tls.crt").read_bytes()
+            + (separate.directory / "tls.crt").read_bytes()
+        )
+        fixture.tls.load_verify_locations(cafile=authorities)
+        manager, manager_subject = realm_session(separate, HUMAN_AUDIENCE, OWNER_SCOPES)
         network_operator = create_pool(
             fixture.operator_settings().model_copy(
                 update={"name": base.network_settings.database.name}
@@ -141,7 +167,7 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
                     subject=network_subject,
                     client=network_session.client_id,
                     scopes=list(AGENT_SCOPES),
-                    owner=UUID(fixture.second_owner_id),
+                    owner=UUID(CHECKSUM_OWNER),
                     agent=UUID(CHECKSUM_AGENT),
                     network=UUID(e.settings.network_id),
                 ),
@@ -170,13 +196,16 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
                 admin.approve(UUID(CHECKSUM_AGENT), 1, "reference", command_id=uuid4())
             finally:
                 admin.close()
-        settings, migrator = fixture.provision(
+        settings, migrator = separate.provision(
             "reference_checksum_" + uuid4().hex[:8],
-            owner=UUID(fixture.second_owner_id).int,
+            owner=UUID(CHECKSUM_OWNER).int,
             agent=UUID(CHECKSUM_AGENT).int,
             network=UUID(e.settings.network_id).int,
         )
-        settings = settings.model_copy(update={"trusts": e.settings.trusts})
+        # The issuer of the network signs peer tokens only. It can't sign a token for
+        # the private management of this owner.
+        shared = e.settings.trusts[0].model_copy(update={"audiences": [PEER_AUDIENCE]})
+        settings = settings.model_copy(update={"trusts": [shared, *settings.trusts]})
         operator = create_pool(migrator, 1, control=False)
         with e.operator.begin() as connection:
             connection.execute(
@@ -186,29 +215,26 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
                     "WHERE kind='owner_service' AND enabled"
                 )
             )
-        with operator.begin() as connection, e.operator.connect() as provider_connection:
+        with operator.begin() as connection:
             connection.execute(
                 text("DELETE FROM control.principals WHERE kind IN ('owner_human','owner_service')")
             )
-            for row in provider_connection.execute(
-                text("SELECT * FROM control.principals WHERE kind='owner_service' AND enabled")
-            ).mappings():
-                connection.execute(
-                    text(
-                        "INSERT INTO control.principals VALUES "
-                        "(:id,:issuer,:subject,:client,'owner_service',:scopes,true,:owner,:agent,:network)"
-                    ),
-                    dict(
-                        id=uuid4(),
-                        issuer=row["issuer"],
-                        subject=row["subject"],
-                        client=row["client_id"],
-                        scopes=row["scopes"],
-                        owner=UUID(fixture.second_owner_id),
-                        agent=UUID(CHECKSUM_AGENT),
-                        network=UUID(e.settings.network_id),
-                    ),
-                )
+            connection.execute(
+                text(
+                    "INSERT INTO control.principals VALUES "
+                    "(:id,:issuer,:subject,:client,'owner_service',:scopes,true,:owner,:agent,:network)"
+                ),
+                dict(
+                    id=uuid4(),
+                    issuer=separate.issuer,
+                    subject=manager_subject,
+                    client=manager.client_id,
+                    scopes=list(OWNER_SCOPES),
+                    owner=UUID(CHECKSUM_OWNER),
+                    agent=UUID(CHECKSUM_AGENT),
+                    network=UUID(e.settings.network_id),
+                ),
+            )
         requester_subject = fixture.operator_request(
             "GET", "/clients?clientId=" + e.requester.client_id
         )[0]["id"]
@@ -221,7 +247,7 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
                 e.disclosure,
                 CHECKSUM_PRINCIPAL,
                 CHECKSUM_AGENT,
-                fixture.second_owner_id,
+                CHECKSUM_OWNER,
                 peer_session,
                 peer_subject,
             )
@@ -241,7 +267,7 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
         checksum = CapabilityDefinition.from_publication(
             json.dumps(publications["checksum.bytes"]).encode()
         )
-        manifest = fixture.directory / ("reference-contracts-" + uuid4().hex + ".json")
+        manifest = separate.directory / ("reference-contracts-" + uuid4().hex + ".json")
         write_private(
             manifest,
             json.dumps(
@@ -270,7 +296,7 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
                     e.disclosure, CHECKSUM_AGENT, CHECKSUM_PRINCIPAL, peer_session
                 ),
                 "peer_issuer": fixture.issuer,
-                "peer_ca_file": str(fixture.directory / "tls.crt"),
+                "peer_ca_file": str(authorities),
                 "peer_authorities": {
                     fixture.agent_id: e.root_settings.public_origin,
                     CHECKSUM_AGENT: settings.public_origin,
@@ -279,11 +305,16 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
             }
         )
         configure_work_configuration_sources(
-            e.disclosure, e.root_settings, settings, operator, provider_principal=CHECKSUM_PRINCIPAL
+            e.disclosure,
+            e.root_settings,
+            settings,
+            operator,
+            provider_principal=CHECKSUM_PRINCIPAL,
+            ca_file=str(authorities),
         )
-        container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+        container = start_service(separate, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
         policies = PolicyClient(
-            settings.control_origin, UUID(CHECKSUM_AGENT), e.policies.session, tls=fixture.tls
+            settings.control_origin, UUID(CHECKSUM_AGENT), manager, tls=separate.tls
         )
         clients.append(policies)
         policy = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
@@ -341,9 +372,9 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
             reported_at=timestamp(datetime.now(UTC)),
             command_id=uuid4(),
         )
-        settings = install_handlers(e, settings, policies)
-        fixture.docker("stop", "--time", "1", container)
-        container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+        settings = install_handlers(separate.directory, settings, policies)
+        separate.docker("stop", "--time", "1", container)
+        container = start_service(separate, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
         active = next(
             item
             for item in e.policies.activations()["items"]
@@ -364,7 +395,7 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
                 }
             }
         )
-        e.settings = install_handlers(e, e.settings, e.policies)
+        e.settings = install_handlers(fixture.directory, e.settings, e.policies)
         fixture.docker("stop", "--time", "1", e.container)
         e.container = start_service(fixture, e.settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
         requester_root = fixture.directory / ("requester-checks-" + uuid4().hex)
@@ -377,6 +408,7 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
             directory.mkdir(mode=0o700)
         e.root_settings = e.root_settings.model_copy(
             update={
+                "peer_ca_file": str(authorities),
                 "worker_catalog": str(requester_catalog),
                 "work_contract_profile": str(requester_contracts),
                 "artifact_volume": str(requester_root / "artifacts"),
@@ -404,6 +436,7 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
         clients.extend((work, disclosure))
         yield ReferenceEnvironment(
             e,
+            separate,
             settings,
             operator,
             policies,
@@ -421,5 +454,8 @@ def reference_environment(work_environment: WorkEnvironment) -> Iterator[Referen
         for resource in (operator, network_operator):
             if resource is not None:
                 resource.dispose()
+        if manager is not None:
+            manager.close()
         peer_session.close()
         network_session.close()
+        separate.close()

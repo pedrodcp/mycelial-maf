@@ -31,7 +31,7 @@ from tests.integration.test_policy_postgres import activate, policy
 from tests.integration.test_policy_postgres import environment as _policy_environment
 from tools.authority_fixture import PEER_AUDIENCE
 from tools.human_fixture import AUTOMATION_SUBJECT
-from tools.identity_fixture import CLIENT_ID, client_config, write_private
+from tools.identity_fixture import CLIENT_ID, IdentityFixture, client_config, write_private
 from tools.service_fixture import start_service
 
 allocation_case = _allocation_case
@@ -112,12 +112,16 @@ class DisclosureEnvironment:
 
 
 def scope_id(e: AuthorityEnvironment, name: str) -> str:
-    scopes = e.fixture.operator_request("GET", "/client-scopes")
+    return realm_scope(e.fixture, name)
+
+
+def realm_scope(fixture: IdentityFixture, name: str) -> str:
+    scopes = fixture.operator_request("GET", "/client-scopes")
     existing = next((scope for scope in scopes if scope["name"] == name), None)
     if existing is not None:
         return str(existing["id"])
     identifier = str(uuid4())
-    e.fixture.operator_request(
+    fixture.operator_request(
         "POST",
         "/client-scopes",
         {

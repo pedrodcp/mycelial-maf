@@ -94,12 +94,30 @@ on a local machine.
 
 The complete record of all operations needs one more run after these changes.
 
+## Separate owners on one host
+
+`test_reference_collaboration.py` now gives the checksum owner its own management issuer,
+PostgreSQL cluster, certificate authority and artifact volume. The complete finite goal,
+with both reference capabilities, passes across this boundary. One local run, with the
+machine profile of the reference guide: passed in 337 seconds.
+
+The test also shows that these are refused: the owner sign-in of each other owner, the network
+administrator and an agent's peer token at owner management; a database login of the other
+cluster; and a connection without the certificate authority of the other owner. The
+[reference guide](../../docs/toolchain/reference-applications.md#running-the-cross-owner-example)
+describes the setup.
+
+A service that trusts an issuer for peer tokens only answered an owner request from that
+issuer with a service error (503). It now answers `unauthenticated` (401), as for each other
+wrong sign-in.
+
+This is one host. It does not replace the two-host part.
+
 ## Open parts
 
 | Part | Where it can run |
 | --- | --- |
 | Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
-| Separate owner issuers, databases and artifact volumes on one host | A GitHub Linux machine |
 | Two-host TLS integration | Two computers that reach each other |
 | Every API, SDK and command line operation | A GitHub Linux machine |
 | Bootstrap, migration, draining, backup, restore and degraded states | A GitHub Linux machine |

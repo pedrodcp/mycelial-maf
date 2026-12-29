@@ -88,7 +88,9 @@ def write_private(path: Path, content: str | bytes, *, group_read: bool = False)
 def create_tls_files(directory: Path) -> ssl.SSLContext:
     """Generate a one-day localhost TLS identity and an explicitly trusted context."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    # Clients check the alternative name. A distinct common name lets one client trust
+    # the authorities of several owners at the same time.
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"localhost {uuid4().hex[:12]}")])
     now = datetime.now(UTC)
     certificate = (
         x509.CertificateBuilder()

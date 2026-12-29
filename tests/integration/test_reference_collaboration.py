@@ -1,4 +1,4 @@
-"""Exercise the exact reference contracts across three real services and two owners."""
+"""Exercise the exact reference contracts across three real services and three owners."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from tests.integration.reference_environment import ReferenceEnvironment, Refere
 from tests.integration.reference_environment import reference_environment as _reference_environment
 from tests.integration.reference_flow import (
     allow_reference_requests,
+    assert_separate_owners,
     request_artifact,
     stream_input,
 )
@@ -97,6 +98,7 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
     demo = reference_environment
     e = demo.work
     base, goals, owner, peer, provider_identity, _ = e.disclosure.case
+    assert_separate_owners(demo)
     publications = load_reference_contracts()
     allow_reference_requests(demo)
     catalog = WorkerCatalog(str(demo.requester_catalog))
@@ -288,7 +290,7 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
             assert not retained.control_retention_allowed
             assert {origin["originalOwnerId"] for origin in retained.retention["originRefs"]} == {
                 e.root_settings.owner_id,
-                e.settings.owner_id,
+                provider.settings.owner_id,
             }
             validator = next(
                 item.registration["handlerRef"]
