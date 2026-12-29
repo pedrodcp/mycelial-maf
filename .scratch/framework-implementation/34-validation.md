@@ -38,6 +38,7 @@ trusted-process profile. The machine, Python and services are the same as above,
 | 52486959298 | `3edd8ed` | 907 | 19 | 12 groups complete; see below |
 | 52525419973 | `590bbbe` | 928 | 3 | 14 groups complete; see below |
 | 52539677936 | `f7da640` | 929 | 2 | 14 groups complete; see below |
+| 52556303862 | `9269872` | 933 | 0 | All 16 groups complete |
 
 The earlier runs found tests that no longer agreed with the product, because no required
 check ran them. They are repaired, and none is removed. The runs also found product faults:
@@ -107,6 +108,9 @@ refused answer. Two cases failed:
 - `test_worker_action_uses_durable_broker_with_current_session` read the custody records two
   times and expected the same list. Between the reads the running service removed an expired
   record, which adds records. The test now requires that the first list did not change.
+
+Run 52556303862 is the first run without a failed test. All 65 operations have an accepted and a
+refused answer, and no SDK method or command is left without a real use.
 
 ## SDK methods and commands
 
@@ -223,4 +227,3 @@ schema version, or without the issuer's keys, a start is refused before the serv
 | Part | Where it can run |
 | --- | --- |
 | Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
-| A record of each SDK method and command line operation, as for the API | `tools/surface_coverage.py` now makes this record in the full run. A full run with the tests for its gaps is left |
