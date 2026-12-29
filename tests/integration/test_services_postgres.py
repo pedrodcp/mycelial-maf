@@ -649,3 +649,100 @@ def test_unsafe_durability_schema_and_database_outage_fail_closed(
     finally:
         pools.close()
         operator.dispose()
+
+
+def test_installed_service_shows_each_outage_and_recovers(service_fixture: ServiceFixture) -> None:
+    """An operator sees a safe closed state for each lost dependency, then normal work again."""
+    import httpx2
+
+    from tools.service_fixture import start_service, wait_for_service_ready
+
+    image = os.environ.get("MYCELIAL_SERVICE_IMAGE")
+    if not image:
+        pytest.fail("service_image_qualification_required")
+    settings, migrator = service_fixture.provision("outage", agent=406)
+    operator = create_pool(migrator, 1, control=False)
+    container = start_service(service_fixture, settings, image)
+    database = service_fixture.containers[0]
+    issuer = next(name for name in service_fixture.containers if "identity-idp" in name)
+
+    def health(kind: str) -> tuple[int, str]:
+        with httpx2.Client(verify=service_fixture.tls, trust_env=False, timeout=10) as client:
+            response = client.get(f"{settings.control_origin}health/{kind}")
+        return response.status_code, response.json()["state"]
+
+    def exit_code() -> str:
+        """Wait until the service process ends; it must not listen before this."""
+        deadline = time.monotonic() + 30
+        while (
+            service_fixture.docker("inspect", "--format", "{{.State.Running}}", container) == "true"
+        ):
+            with pytest.raises(httpx2.TransportError):
+                health("live")
+            if time.monotonic() >= deadline:
+                pytest.fail("service_started_without_a_dependency")
+            time.sleep(0.2)
+        return service_fixture.docker("inspect", "--format", "{{.State.ExitCode}}", container)
+
+    def revision(value: str) -> None:
+        with operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.alembic_version SET version_num=:value"), {"value": value}
+            )
+
+    try:
+        assert health("live") == (200, "live")
+        assert health("ready") == (200, "ready")
+
+        # Database outage: the process lives, takes no work, and recovers without a restart.
+        with service_fixture.disk_faults():
+            service_fixture.docker("stop", "--time", "1", database)
+            try:
+                assert health("live") == (200, "live")
+                assert health("ready") == (503, "unavailable")
+            finally:
+                service_fixture.docker("start", database)
+            wait_for_service_ready(service_fixture, settings, container)
+
+        # A schema of another version: the running service stops work, and a start is refused.
+        # Only the operator's migration job changes the schema.
+        try:
+            revision("future-schema")
+            assert health("ready") == (503, "unavailable")
+            service_fixture.docker("restart", "--time", "1", container)
+            assert exit_code() != "0"
+        finally:
+            revision(SCHEMA_REVISION)
+        migrate(migrator)
+        service_fixture.docker("start", container)
+        wait_for_service_ready(service_fixture, settings, container)
+
+        # No issuer keys: a start is refused until the issuer answers.
+        service_fixture.docker("stop", "--time", "1", issuer)
+        try:
+            service_fixture.docker("restart", "--time", "1", container)
+            assert exit_code() != "0"
+        finally:
+            service_fixture.docker("start", issuer)
+        deadline = time.monotonic() + 90
+        while True:
+            try:
+                with httpx2.Client(
+                    verify=service_fixture.tls, trust_env=False, timeout=2
+                ) as client:
+                    if client.get(service_fixture.issuer).status_code == 200:
+                        break
+            except httpx2.HTTPError:
+                pass
+            if time.monotonic() >= deadline:
+                pytest.fail("restarted_issuer_unavailable")
+            time.sleep(0.5)
+        service_fixture.docker("start", container)
+        wait_for_service_ready(service_fixture, settings, container)
+
+        # A restricted profile without its launcher is not a valid configuration.
+        with pytest.raises(ValueError, match="restricted_launcher_configuration_required"):
+            ServiceSettings.model_validate({**settings.model_dump(), "profile": "restricted_linux"})
+    finally:
+        operator.dispose()
+        service_fixture.docker("stop", "--time", "1", container)

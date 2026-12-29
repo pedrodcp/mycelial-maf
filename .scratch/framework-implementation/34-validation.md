@@ -113,6 +113,26 @@ wrong sign-in.
 
 This is one host. It does not replace the two-host part.
 
+## Operator states
+
+Each state has a real-service test in `tests/integration/`:
+
+| State | Test |
+| --- | --- |
+| Bootstrap | Each service fixture runs the operator commands. `test_private_runtime_pools_cannot_migrate_or_read_foreign_database`: the runtime role can't do the operator's work |
+| Migration from an older version | `test_live_authority.py`, `test_retention_sql_cleanup_postgres.py`, `test_network_retention_postgres.py`, `test_recovery_session_schema_postgres.py` |
+| Draining | `test_contract_draining_after_receipt_declines_even_while_owner_approval_waits`; `test_upgrade_settlement_postgres.py`: a new version starts only after the old work ended |
+| Backup | `test_backup_jobs_cli.py`: the installed command makes and checks an encrypted copy |
+| Restore | `test_restore_disk_loss.py`, `test_quarantine_restore_postgres.py`: a restored service only reads |
+| Lost database, wrong schema version, lost issuer | `test_installed_service_shows_each_outage_and_recovers` |
+| Full disk | `test_delivery_postgres.py`: diagnostics show `degraded` and new work stops |
+| Suspended membership | `test_live_authority.py`: diagnostics show `degraded` with the reason |
+| Unsupported isolation | `test_network_process_is_separate_and_restricted_profile_fails_readiness`, `test_real_rootless_confinement_is_required`. The configuration is invalid without a launcher |
+
+`test_installed_service_shows_each_outage_and_recovers` is new. With a lost database the
+installed service stays live, is not ready, and recovers without a restart. With another
+schema version, or without the issuer's keys, a start is refused before the service listens.
+
 ## Open parts
 
 | Part | Where it can run |
@@ -120,4 +140,3 @@ This is one host. It does not replace the two-host part.
 | Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
 | Two-host TLS integration | Two computers that reach each other |
 | Every API, SDK and command line operation | A GitHub Linux machine |
-| Bootstrap, migration, draining, backup, restore and degraded states | A GitHub Linux machine |
