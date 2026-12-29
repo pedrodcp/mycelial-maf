@@ -36,6 +36,7 @@ trusted-process profile. The machine, Python and services are the same as above,
 | 6 | `6e41925` | 903 | 19 | 13 groups complete |
 | 52464670852 | `5b0c636` | 902 | 20 | 11 groups complete; see below |
 | 52486959298 | `3edd8ed` | 907 | 19 | 12 groups complete; see below |
+| 52525419973 | `590bbbe` | 928 | 3 | 14 groups complete; see below |
 
 The earlier runs found tests that no longer agreed with the product, because no required
 check ran them. They are repaired, and none is removed. The runs also found product faults:
@@ -85,6 +86,17 @@ one-time failures:
   service correctly kept the job as uncertain after an internal fault. The log does not show
   which fault. It passed locally under processor load, and a lost coordinator lease gives
   another result, so the cause is not known. The test log now shows the fault.
+
+Run 52525419973 is the first run without the broker failures, and its reference test passed.
+Three cases failed:
+
+- Two cases of `test_recovery_approved_action_postgres.py` compared the custody records before
+  the new service took its coordinator lease, which adds two records. PR 104 makes the test
+  wait for the lease.
+- `test_owner_file_survives_a_restart_and_refuses_every_other_declaration` did not start: the
+  identity fixture failed after 207 seconds. The log did not show the step, so the cause is not
+  known. The fixture now prints the failed step and the state of each container. This is the
+  only accepted use of the four owner file operations, so this run covers 61 of 65 operations.
 
 ## Published operations
 
@@ -176,4 +188,4 @@ schema version, or without the issuer's keys, a start is refused before the serv
 | Part | Where it can run |
 | --- | --- |
 | Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
-| A record of each SDK method and command line operation, as for the API | A GitHub Linux machine |
+| A record of each SDK method and command line operation, as for the API | `tools/surface_coverage.py` now makes this record in the full run. The first result and the repair of its gaps are left |

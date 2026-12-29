@@ -61,6 +61,7 @@ jobs:
           XDG_DATA_HOME: ${{ runner.temp }}/mycelial-service-credentials
           GROUP: ${{ matrix.group }}
           MYCELIAL_OPERATION_RECORD: build/operations-${{ matrix.group }}.json
+          MYCELIAL_SURFACE_RECORD: build/surface-${{ matrix.group }}.json
         run: |
           mkdir -p build
           uv run --frozen --no-sync python -m tools.integration_shard "$GROUP" 16 > build/files.txt
@@ -76,6 +77,9 @@ jobs:
       - name: Show the published operations that this group used
         if: always()
         run: cat "build/operations-${{ matrix.group }}.json"
+      - name: Show the SDK methods and commands that this group used
+        if: always()
+        run: cat "build/surface-${{ matrix.group }}.json"
       - name: Preserve safe qualification evidence
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -85,6 +89,7 @@ jobs:
             build/service-qualification-*.xml
             build/files.txt
             build/operations-*.json
+            build/surface-*.json
             build/service-image-manifest.json
           if-no-files-found: ignore
           retention-days: 30

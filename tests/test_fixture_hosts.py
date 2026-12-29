@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 import ssl
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from tools import identity_fixture
 from tools.identity_fixture import (
     HOST_VARIABLE,
     PORTS_VARIABLE,
+    IdentityFixture,
     available_port,
     create_tls_files,
     fixture_host,
@@ -73,3 +75,19 @@ def test_other_port_ranges_are_refused(monkeypatch: pytest.MonkeyPatch, value: s
     monkeypatch.setenv(PORTS_VARIABLE, value)
     with pytest.raises(ValueError, match=PORTS_VARIABLE):
         origin_port()
+
+
+def test_failed_start_shows_the_step_but_no_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = object.__new__(IdentityFixture)
+    fixture.containers = ["mycelial-identity-idp-0123456789abcdef"]
+    monkeypatch.setattr(IdentityFixture, "docker", lambda *_, **__: "exited exit=1 memory=true")
+    fixture.describe_failed_start(RuntimeError("fixture_issuer_not_ready"))
+    fixture.describe_failed_start(subprocess.TimeoutExpired(["docker", "private"], 1))
+    assert capsys.readouterr().out.splitlines() == [
+        "fixture start failed: fixture_issuer_not_ready",
+        "fixture container mycelial-identity-idp: exited exit=1 memory=true",
+        "fixture start failed: TimeoutExpired",
+        "fixture container mycelial-identity-idp: exited exit=1 memory=true",
+    ]
