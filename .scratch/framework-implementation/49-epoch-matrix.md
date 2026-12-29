@@ -2,8 +2,8 @@
 
 Ticket [49](issues/49-recovery-epoch-linkage-and-reconciliation.md) starts from
 `56c0892`. This file is the design step (exit criterion 1). It changes no code.
-Status: **proposed**. Decision Q1 needs the owner's answer before the work
-packages that depend on it start. The basis is the
+Status: **Q1 decided** on 2026-12-29: gaps close only in a planned stop.
+The basis is the
 [recovery design](31-design.md), the [source inventory](31-source-coverage.md) and
 [ADR 0002](../../docs/adr/0002-independent-recovery-evidence.md).
 
@@ -94,11 +94,11 @@ Closing a gap permits new captured changes. It does not release capacity, confir
 stop, confirm an effect or refund usage. After the record gap closes, a redelivered
 stop records its after-gap receipt (ticket 48, decisions 20 and 44).
 
-**Q1. When may a gap close?**
+**Q1. When may a gap close?** The owner chose the planned stop on 2026-12-29.
 
-- **Planned stop (recommended).** Only E1 to E6 close gaps. The operator stops the
+- **Planned stop (chosen).** Only E1 to E6 close gaps. The operator stops the
   agent, and one command does the steps. Affected rows stay denied until then.
-- **While the agent runs.** A background task reads each affected row and records
+- **While the agent runs (not chosen).** A background task reads each affected row and records
   its present state after custody returns. No stop is necessary. The proof then
   comes from the live source, without a fence. That needs a change to ADR 0002
   and new code for each gap family.
@@ -198,7 +198,7 @@ most 64; at that limit a new epoch is refused.
 
 ## 10. Work packages
 
-| WP | Content | Needs Q1 |
+| WP | Content | Depends on Q1 |
 | --- | --- | --- |
 | 1 | Record types, seal, linked `epoch_open`, abort and carried obligations in the custodian and restore reader; linked epochs in the profile; spent IDs and parents across epochs; archive | no |
 | 2 | Replay of the deferred records, one pull request for each scope group | no |
