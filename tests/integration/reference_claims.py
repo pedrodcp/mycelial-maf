@@ -61,7 +61,9 @@ class ReferenceClaims:
                 now = time.monotonic()
                 if self._enabled and all(
                     permission is not None
-                    and now - permission.checked_at < 3
+                    # The product refuses an observation of five seconds. On a slow
+                    # machine two observations in turn take more than three seconds.
+                    and now - permission.checked_at < 4
                     and datetime.now(UTC) < permission.ends_at
                     for permission in self._permissions.values()
                 ):

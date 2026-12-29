@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import platform
+import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -304,6 +306,17 @@ def worker_harness(
         received=received,
         staging_root=staging_root,
     )
+    interrupt = workers.interrupted
+
+    def interrupted(job_id: UUID | None = None) -> None:
+        # The product keeps no backend error. Show its place and type in the test log.
+        error = sys.exception()
+        if error is not None:
+            place = traceback.extract_tb(error.__traceback__)[-1]
+            print(f"worker interrupted: {error!r} in {place.name}", flush=True)
+        interrupt(job_id)
+
+    workers.interrupted = interrupted  # type: ignore[method-assign]
     try:
         deadline = time.monotonic() + 15
         while not coordinator.acquire():
