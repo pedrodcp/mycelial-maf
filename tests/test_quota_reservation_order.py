@@ -76,6 +76,7 @@ class _Custody:
 
     log: list[str]
     outage: bool = False
+    closed: bool = False
     saved: list[QuotaAccountingState] = field(default_factory=list)
     store: Any = field(
         default_factory=lambda: SimpleNamespace(settings=SimpleNamespace(instance_id=str(uuid4())))
@@ -124,6 +125,12 @@ class _Custody:
         return PreparedAccounting(
             prepared.plan, None, cast(Any, "receipt"), prepared.mandatory, None
         )
+
+    def confirm(self, prepared: PreparedAccounting, _: float) -> PreparedAccounting:
+        self.log.append(f"{prepared.plan.operation} confirmed")
+        if self.closed:
+            raise ServiceFault("journal_capture_pending")
+        return prepared
 
     def save(
         self, connection: Any, prepared: Any, after: QuotaAccountingState, *, prepaid: bool
@@ -188,3 +195,20 @@ def test_a_mandatory_change_still_commits_with_a_gap_during_an_outage() -> None:
     with pytest.raises(ServiceFault, match="journal_capture_pending"):
         charge(database, 1, 0, admission=False)
     assert quota.save(database) == ([], True)
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_savepoint_reservation_is_confirmed_before_its_relay(closed: bool) -> None:
+    """A rolled back savepoint releases the lock, so another change could close it."""
+    database, custody, quota = _transaction()
+    database.nested = True
+    charge(database, 100, 0, admission=False)
+    database.nested = False
+    custody.closed = closed
+    if closed:
+        with pytest.raises(ServiceFault, match="journal_capture_pending"):
+            quota.save(database)
+        assert custody.saved == []
+    else:
+        assert len(quota.save(database)[0]) == 1
+    assert custody.log[-1] == "storage_adjustment confirmed"

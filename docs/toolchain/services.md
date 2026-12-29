@@ -440,6 +440,12 @@ Dependent use is fail-closed and ordered:
 - A new inbox reservation is refused with `journal_capture_pending` while the
   same publisher has an unpublished slot release. The publication poll clears
   this within seconds once custody is available.
+- A storage change that stopped before its SQL commit leaves an open reservation
+  in custody. The next storage change of the same service closes it, as a change
+  of nothing, and continues. An open retention refund is not closed: its job
+  tries again until it is complete. Update the custodian before the service: an
+  older custodian refuses the new read, and the change then waits for an exact
+  retry, as before.
 - A goal evaluation woken by an event is used only after that event's ingest
   terminal is published. The check and the use hold the storage lock and the
   evaluation's row lock together, and event ingest never links an event to an

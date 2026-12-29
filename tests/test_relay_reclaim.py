@@ -473,9 +473,8 @@ def test_publish_accepts_a_reclaimed_relay_and_refuses_another_terminal(
     pool = SimpleNamespace(begin=lambda: nullcontext(connection))
     store = SimpleNamespace(pools=SimpleNamespace(control=pool))
     capture = getattr(module, capture_type)(store)
-    pending = SimpleNamespace(
-        terminal=None, intent=None, capsule=SimpleNamespace(quotaChangeId=None)
-    )
+    capsule = SimpleNamespace(quotaChangeId=None, plan=SimpleNamespace(changeId=str(uuid4())))
+    pending = SimpleNamespace(terminal=None, intent=None, capsule=capsule)
     stored: list[Any] = [None]
     if family == "action":
         # One reader serves both reads of an action relay: before and after custody.

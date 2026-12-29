@@ -33,6 +33,7 @@ from mycelial.services.recovery_journal import (
 from mycelial.services.recovery_quota_accounting import (
     bind_quota_owner,
     publish_storage_quota,
+    quota_attempts,
     quota_change_id,
     require_storage_quota,
 )
@@ -107,9 +108,13 @@ def require_authority_quota_owner(
         text("""
             SELECT EXISTS(SELECT FROM control.recovery_accounting_gaps
                 WHERE family='storage_usage' AND subject=:instance)
-                AND NOT EXISTS(SELECT FROM control.recovery_accounting_changes WHERE change_id=:id)
+                AND NOT EXISTS(SELECT FROM control.recovery_accounting_changes
+                    WHERE change_id=ANY(CAST(:ids AS uuid[])))
         """),
-        {"instance": instance, "id": quota_change_id(operation, instance, "storage", instance)},
+        {
+            "instance": instance,
+            "ids": quota_attempts(quota_change_id(operation, instance, "storage", instance)),
+        },
     ).scalar_one():
         raise ServiceFault("journal_capture_pending")
 

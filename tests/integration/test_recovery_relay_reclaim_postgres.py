@@ -310,8 +310,9 @@ def test_custody_outage_reclaims_nothing(stand_in: Source) -> None:
     assert source.state()["control"] < before["control"]
 
 
-def test_exit_after_reservation_resumes_the_same_batch(stand_in: Source) -> None:
-    """An open reservation blocks other storage changes until its own batch finishes."""
+@pytest.mark.parametrize("closed", [False, True])
+def test_exit_after_reservation_resumes_the_same_batch(stand_in: Source, closed: bool) -> None:
+    """The batch refunds once, also after another change closed its reservation."""
     source = stand_in
     source.call("grow", count=4)
     before = source.state()
@@ -319,7 +320,10 @@ def test_exit_after_reservation_resumes_the_same_batch(stand_in: Source) -> None
     held = source.state()
     assert held["batch"] is not None
     assert held | {"batch": None} == before
-    assert source.call("grow", count=1) == {"error": "journal_capture_pending"}
+    if closed:
+        assert source.call("grow", count=1) == {"grown": 1}
+        before = source.state()
+        assert before["batch"] == held["batch"]
     assert source.call("reclaim") == {"reclaimed": True}
     after = source.state()
     assert (after["batch"], after["pending"], after["gaps"]) == (None, 0, 0)
