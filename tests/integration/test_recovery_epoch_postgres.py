@@ -165,6 +165,7 @@ def test_each_gap_closes_only_with_its_own_source_row() -> None:
             ]
             assert left == [3, 6, 3, 1]
             _check_the_lost_jobs(connection, keys)
+            _check_the_receipts(connection, keys)
             _check_the_scope_of_each_gap(connection, keys)
         pool.dispose()
     finally:
@@ -223,6 +224,59 @@ def _check_the_lost_jobs(connection: Connection, keys: Sequence[Any]) -> None:
     assert signed is not None and signed.count == 2
     close_gaps(connection, signed)
     left = connection.execute(text("SELECT subject FROM control.recovery_session_gaps")).scalars()
+    assert set(left) == kept
+
+
+def _check_the_receipts(connection: Connection, keys: Sequence[Any]) -> None:
+    """Close the gap of a stop receipt, and of an expiry whose signed record exists."""
+    for table, key in (("inbox", "receipt_id"), ("recovery_delivery_changes", "change_id")):
+        for name, column in keys:
+            if name == table and column not in {key, "ordinal"}:
+                connection.execute(
+                    text(f'ALTER TABLE control.{table} ALTER "{column}" DROP NOT NULL')
+                )
+    # (family, channel, state, disposition, signed record of the missed change, closes)
+    cases = [
+        ("inbox", "message", "processed", None, False, True),
+        ("inbox", "event", "processed", "expired_content", True, True),
+        ("inbox", "event", "processed", "expired_content", False, False),
+        ("inbox", "event", "pending", None, True, False),
+        ("outbox", "message", "processed", None, False, False),
+    ]
+    kept = set()
+    for family, channel, state, disposition, relayed, closes in cases:
+        row = uuid4()
+        values = {
+            "id": row,
+            "family": family,
+            "channel": channel,
+            "state": state,
+            "disposition": disposition,
+        }
+        connection.execute(
+            text(
+                "INSERT INTO control.inbox(receipt_id,channel,state,disposition) "
+                "VALUES(:id,:channel,:state,:disposition)"
+            ),
+            values,
+        )
+        if relayed:
+            connection.execute(
+                text(
+                    "INSERT INTO control.recovery_delivery_changes"
+                    "(change_id,family,row_id,terminal_receipt) VALUES(:id,'inbox',:id,'{}')"
+                ),
+                values,
+            )
+        connection.execute(
+            text("INSERT INTO control.recovery_delivery_gaps VALUES(:family,:id,:id,:id)"), values
+        )
+        if not closes:
+            kept.add(row)
+    signed = closable_gaps(connection)
+    assert signed is not None and signed.count == 2
+    close_gaps(connection, signed)
+    left = connection.execute(text("SELECT row_id FROM control.recovery_delivery_gaps")).scalars()
     assert set(left) == kept
 
 

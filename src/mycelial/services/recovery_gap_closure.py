@@ -7,8 +7,8 @@ the exact set before the source removes it.
 
 A closed gap releases no capacity, confirms no stop or effect and refunds no usage.
 A gap stays open when no source row explains it, when a later change must extend the
-last signed state of its row (continued jobs), or when the row still holds a queue place
-that only a signed change can release (deliveries).
+last signed state of its row (continued jobs), or while it is the only mark that a row still
+holds a queue place (an expired event without the signed record of its expiry).
 """
 
 from __future__ import annotations
@@ -103,6 +103,17 @@ _RULES = (
         "(g.family='decision_jobs' AND EXISTS(SELECT FROM control.decision_jobs o "
         "WHERE o.job_id=g.subject AND o.occupied AND o.job->>'state'='lost' "
         "AND o.session->>'state'='revoked'))",
+    ),
+    # The adoption sweep records a stop receipt without a relay. The gap of an expired event
+    # is the only mark of its held queue place, so the agent first signs the missed expiry
+    # and releases the place. Cleanup leaves the same row state, but it releases the place.
+    _GapRule(
+        "recovery_delivery_gaps",
+        "g.family,g.subject::text,g.first_change_id::text",
+        "g.family='inbox' AND EXISTS(SELECT FROM control.inbox i WHERE i.receipt_id=g.row_id "
+        "AND i.state='processed' AND (i.channel<>'event' OR EXISTS("
+        "SELECT FROM control.recovery_delivery_changes c WHERE c.change_id=g.first_change_id "
+        "AND c.family='inbox' AND c.row_id=g.row_id AND c.terminal_receipt IS NOT NULL)))",
     ),
     _GapRule(
         "recovery_checkpoint_bound_gaps",

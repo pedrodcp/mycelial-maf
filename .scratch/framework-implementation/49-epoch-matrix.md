@@ -122,14 +122,19 @@ queue place or its slot, so the closure frees nothing. The later stop needs evid
 supervisor and is signed. It names the first launch, or the signed start of the decision, and
 does not invent the missed revocation.
 
+A message gap closes for a stop receipt, which the adoption sweep then records, and for an
+expired event whose missed expiry now has a signed record. The running agent makes that
+record when custody is back, and releases the queue place together with it. The gap stays
+until the planned stop, and an expired event with no signed receipt cannot get the record.
+
 Child gaps close by deletion, because a child change takes its earlier state from the
 live row, and a stop of a child counts only when its signed record agrees with that row.
 Still open:
 
 - **Gaps of a continued job.** Its stop must extend the revocation that custody missed.
   The row needs a new signed start first.
-- **Delivery gaps.** An expired event still holds its queue place. The gap is the only
-  mark of that place, so it must stay until a signed change releases the place.
+- An expired event without the signed record of its expiry. Only its gap shows that it holds
+  a queue place. Retention cleanup leaves the same row state, but it releases the place.
 - The removal flag, and each gap with no source row.
 
 Closing a gap permits new captured changes. It does not release capacity, confirm a

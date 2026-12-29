@@ -32,6 +32,7 @@ from sqlalchemy import text
 
 from mycelial.policy import parse_policy_toml
 from mycelial.services.database import create_pool
+from mycelial.services.recovery_gap_closure import closable_gaps, close_gaps
 from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_consent_postgres import _Harness
 from tests.integration.test_recovery_payload_planning_postgres import _setup
@@ -322,6 +323,48 @@ def test_ingest_interrupted_before_terminal_never_reroutes_the_event() -> None:
         assert _changes(h, receipt) == [("receipt_recorded", True), ("event_ingested", False)]
 
 
+def _settle_then_close_the_gap(h: _Harness, receipt: UUID, total: int, publisher: int) -> None:
+    """Record the missed expiry under its gap, then close the gap as a planned stop does."""
+    administrator = create_pool(
+        h.source.operator_settings().model_copy(update={"name": h.settings.database.name}),
+        1,
+        control=False,
+    )
+
+    def closes() -> int:
+        with administrator.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role='replica'"))
+            signed = closable_gaps(connection)
+            close_gaps(connection, signed)
+        return 0 if signed is None else signed.count
+
+    try:
+        # The gap is the only mark of the held place, so a stop keeps it.
+        assert closes() == 0 and _gap(h, receipt) is not None
+        held = ("processed", "expired_content", total, publisher)
+        # Without custody the place stays held.
+        h.journal.pause_custodian()
+        try:
+            assert h.call({"operation": "ingest_event"}) == {"processed": False}
+        finally:
+            h.journal.resume_custodian()
+        assert _inbox(h, receipt) == held
+        assert h.call({"operation": "ingest_event"}) == {"processed": True}
+        assert _changes(h, receipt) == [("receipt_recorded", True), ("event_expired", True)]
+        released = ("processed", "expired_content", total - 1, publisher - 1)
+        assert _inbox(h, receipt) == released
+        after = _delivery_records(h, "event_expired")[-1]["data"]["after"]
+        assert after["processing"]["expiredBound"] == "expires_at"
+        # The place is released one time only, with the gap and without it.
+        assert h.call({"operation": "ingest_event"}) == {"processed": False}
+        assert _gap(h, receipt) is not None
+        assert closes() == 1 and _gap(h, receipt) is None
+        assert h.call({"operation": "ingest_event"}) == {"processed": False}
+        assert _inbox(h, receipt) == released
+    finally:
+        administrator.dispose()
+
+
 def test_expired_event_commits_with_a_gap_and_keeps_its_slot_held() -> None:
     with _delivery_harness("delivery_expiry_gap") as h:
         source, _ = _subscribed_source(h)
@@ -338,8 +381,7 @@ def test_expired_event_commits_with_a_gap_and_keeps_its_slot_held() -> None:
         assert _changes(h, receipt) == [("receipt_recorded", True)]
         # The slot is not reusable until a terminal proves the release.
         assert _inbox(h, receipt) == ("processed", "expired_content", total, publisher)
-        assert h.call({"operation": "ingest_event"}) == {"processed": False}
-        assert _inbox(h, receipt) == ("processed", "expired_content", total, publisher)
+        _settle_then_close_the_gap(h, receipt, total, publisher)
 
 
 def test_expired_event_with_custody_releases_after_its_terminal() -> None:

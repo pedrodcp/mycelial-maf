@@ -103,6 +103,8 @@ class _Connection:
     info: dict[str, Any] = field(default_factory=dict)
     # Evaluations a concurrent tick claimed before this P2 held the storage lock.
     claimed: set[UUID] = field(default_factory=set)
+    # An expired event whose P3 committed as a gap, so it still holds its slot.
+    missed: dict[str, Any] | None = None
 
     def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> _Rows:
         sql = " ".join(str(statement).split())
@@ -111,6 +113,8 @@ class _Connection:
         self.events.append(("sql", sql, parameters))
         if "FROM control.inbox i LEFT JOIN payload.deliveries" in sql:
             return _Rows(self.row)
+        if "FROM control.recovery_delivery_gaps g JOIN control.inbox i" in sql:
+            return _Rows(self.missed)
         if "FROM control.goal_event_sources s" in sql:
             return _Rows(self.targets)
         if sql.startswith("SELECT state FROM control.goal_evaluations"):
@@ -199,7 +203,9 @@ class _Capture:
             raise self.deny_head
         return self.published
 
-    def head(self, connection: Any, family: str, row: UUID) -> DeliveryHead | None:
+    def head(
+        self, connection: Any, family: str, row: UUID, *, missed: UUID | None = None
+    ) -> DeliveryHead | None:
         return self.require_published(connection, family, row)
 
     def prepare(
@@ -307,7 +313,7 @@ class _Fixture:
         """Swap in the real capture: its custody profile is unreadable (outage)."""
         capture = DeliveryCapture(cast(Any, self.store))
         head = DeliveryHead(self.before, PARENT)
-        vars(capture)["require_published"] = lambda connection, family, row: head
+        vars(capture)["require_published"] = lambda connection, family, row, **_: head
         self.store.delivery_changes = capture
         return capture
 
@@ -327,6 +333,8 @@ class _Fixture:
                 names.append("goal_event")
             elif "INSERT INTO control.recovery_delivery_gaps" in sql:
                 names.append("gap_row")
+            elif "FROM control.recovery_delivery_gaps g JOIN control.inbox i" in sql:
+                names.append("claim_missed")
             elif "SKIP LOCKED" in sql:
                 names.append("claim")
             elif "storage_usage FOR UPDATE" in sql:
@@ -471,7 +479,7 @@ def test_interrupted_ingest_after_sql_keeps_the_relay_and_never_reroutes() -> No
     f.events.clear()
     f.connection.row = None
     assert f.controller.ingest() is False
-    assert f.kinds() == ["manage", "claim", "commit"]
+    assert f.kinds() == ["manage", "claim", "claim_missed", "commit"]
 
 
 def test_a_concurrent_runtime_skips_the_claimed_event() -> None:
@@ -486,7 +494,7 @@ def test_a_concurrent_runtime_skips_the_claimed_event() -> None:
     loser = _Fixture()
     loser.connection.row = None
     assert loser.controller.ingest() is False
-    assert loser.kinds() == ["manage", "claim", "commit"]
+    assert loser.kinds() == ["manage", "claim", "claim_missed", "commit"]
 
 
 def test_inactive_capture_keeps_the_legacy_routing_and_release() -> None:
@@ -649,6 +657,24 @@ def test_interrupted_expiry_after_sql_keeps_the_relay_pending() -> None:
         f.controller.ingest()
     assert f.kinds()[-3:] == ["save", "commit", "publish"]
     assert f.connection.relays == {delivery_change_key(f.receipt, "event_expired")}
+
+
+def test_a_missed_expiry_is_recorded_under_its_gap_and_releases_its_slot_once() -> None:
+    f = _Fixture(body=None)
+    f.connection.missed, f.connection.row = f.connection.row, None
+    f.capture.resolved = False
+    # Without custody the slot stays held.
+    assert f.controller.ingest() is False
+    assert not {"release", "save", "publish"} & set(f.kinds())
+    f.events.clear()
+    f.capture.resolved = True
+    assert f.controller.ingest() is True
+    key = delivery_change_key(f.receipt, "event_expired")
+    assert f.kinds()[-3:] == ["save", "commit", "publish"] and f.kinds().count("release") == 1
+    assert f.connection.relays == {key} and "retain_gap" not in f.kinds()
+    # Only a gap marks a held slot: cleanup leaves the same row state without one.
+    selected = f.sql("FROM control.recovery_delivery_gaps g JOIN control.inbox i")
+    assert len(selected) == 1
 
 
 def test_records_keep_original_clocks_and_no_publisher_text() -> None:

@@ -471,7 +471,12 @@ class DeliveryCapture:
             self._validate_relay(latest, profile)
 
     def require_published(
-        self, connection: Connection, family: DeliveryFamily, row_id: UUID
+        self,
+        connection: Connection,
+        family: DeliveryFamily,
+        row_id: UUID,
+        *,
+        missed: UUID | None = None,
     ) -> DeliveryHead | None:
         """Require the published delivery terminal of an existing row before dependent use.
 
@@ -480,7 +485,8 @@ class DeliveryCapture:
         ``journal_capture_pending`` unless the row's latest relay exists,
         authenticates and carries its signed terminal, and no relay of the row
         is pending. A sticky gap denies, except the V3 gap that a later
-        published ``stop_received`` names as ``afterGapChangeId`` (decision 6).
+        published ``stop_received`` names as ``afterGapChangeId`` (decision 6),
+        and the gap of the ``missed`` change that the caller now records itself.
         Returns the head to extend, or ``None`` when capture is inactive.
 
         A closed row whose relays were reclaimed (ticket 62) passes with its
@@ -511,12 +517,17 @@ class DeliveryCapture:
         relay = self._validate_relay(latest, profile)
         if relay.terminal is None:
             raise ServiceFault("journal_capture_pending")
-        if gap is not None and relay.capsule.plan.afterGapChangeId != str(gap):
+        if gap not in {None, missed} and relay.capsule.plan.afterGapChangeId != str(gap):
             raise ServiceFault("journal_capture_pending")
         return DeliveryHead(relay.capsule.after, relay.terminal.recordHash)
 
     def head(
-        self, connection: Connection, family: DeliveryFamily, row_id: UUID
+        self,
+        connection: Connection,
+        family: DeliveryFamily,
+        row_id: UUID,
+        *,
+        missed: UUID | None = None,
     ) -> DeliveryHead | None:
         """Return the latest published change of a row to extend (``before``, ``parent_hash``).
 
@@ -524,7 +535,7 @@ class DeliveryCapture:
         inactive. A closed, reclaimed row is a conflict, so a caller can never
         mistake it for inactive capture and change it without a record.
         """
-        head = self.require_published(connection, family, row_id)
+        head = self.require_published(connection, family, row_id, missed=missed)
         if head is None and self.active(connection):
             raise ServiceFault("journal_conflict", 409)
         return head

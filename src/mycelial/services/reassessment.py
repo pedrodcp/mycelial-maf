@@ -73,7 +73,7 @@ def _relay_written(connection: Connection, key: UUID) -> bool:
 
 
 def _expiry_head(
-    connection: Connection, capture: DeliveryCapture, receipt: UUID
+    connection: Connection, capture: DeliveryCapture, receipt: UUID, key: UUID
 ) -> DeliveryHead | None:
     """Read the receipt's published head for P3, or ``None`` when it has none.
 
@@ -84,7 +84,7 @@ def _expiry_head(
     """
     try:
         with connection.begin_nested():
-            return capture.head(connection, "inbox", receipt)
+            return capture.head(connection, "inbox", receipt, missed=key)
     except ServiceFault, OSError, SQLAlchemyError:
         return None
 
@@ -440,12 +440,15 @@ class GoalController:
                 .one_or_none()
             )
             if row is None:
-                return False
-            bound = self._expired_bound(connection, row)
-            if bound is None:
-                key = self._route_event(connection, capture, row)
+                key = self._settle_expired(connection, capture)
+                if key is None:
+                    return False
             else:
-                key = self._expire_event(connection, capture, row, bound)
+                bound = self._expired_bound(connection, row)
+                if bound is None:
+                    key = self._route_event(connection, capture, row)
+                else:
+                    key = self._expire_event(connection, capture, row, bound)
         if key is not None:
             try:
                 capture.publish(key)
@@ -597,7 +600,7 @@ class GoalController:
 
         With custody and a published head, the intent is reserved before SQL
         and the slot release commits with the relay. Otherwise only the sticky
-        gap is kept (decision 24) and the slot stays held until ticket 49:
+        gap is kept (decision 24) and the slot stays held until ``_settle_expired``:
         releasing it without a terminal would let queue reuse run ahead of the
         proof. Every read and write of the capture path runs in a savepoint,
         so a read error, a refused relay or an inconsistent head still commits
@@ -611,7 +614,65 @@ class GoalController:
             DeliveryCoordinator._release(connection, principal, "inbox")
             return None
         key = delivery_change_key(receipt, "event_expired")
-        head = _expiry_head(connection, capture, receipt)
+        saved = self._record_expiry(connection, capture, receipt, principal, bound)
+        if saved is None:
+            capture.retain_gap(connection, "inbox", receipt, key)
+        return saved
+
+    def _settle_expired(self, connection: Connection, capture: DeliveryCapture) -> UUID | None:
+        """Record one earlier expiry that committed as a gap, and release its slot.
+
+        The gap is the only mark of the held slot: retention cleanup leaves the same
+        row state without a gap, but it released the slot itself. The missed change is
+        exact, because a gapped receipt cannot change: its signed head is the state
+        before the expiry. The gap itself stays until a planned stop closes it. Without
+        custody nothing changes and a later poll tries again.
+        """
+        if not capture.active(connection):
+            return None
+        row = (
+            connection.execute(
+                text("""
+                    SELECT i.receipt_id,i.principal_id,i.receipt,i.history_delete_by,p.body
+                    FROM control.recovery_delivery_gaps g
+                    JOIN control.inbox i ON i.receipt_id=g.row_id
+                    LEFT JOIN payload.deliveries p ON p.id=i.receipt_id
+                    WHERE g.family='inbox' AND i.channel='event' AND i.state='processed'
+                        AND i.disposition='expired_content'
+                        AND (SELECT c.capsule#>>'{after,state}'
+                            FROM control.recovery_delivery_changes c
+                            WHERE c.family='inbox' AND c.subject=g.subject
+                            ORDER BY c.ordinal DESC LIMIT 1)='pending'
+                    ORDER BY i.sequence LIMIT 1 FOR UPDATE OF i SKIP LOCKED
+                """)
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        return self._record_expiry(
+            connection,
+            capture,
+            UUID(str(row["receipt_id"])),
+            UUID(str(row["principal_id"])),
+            self._expired_bound(connection, row) or "history_bound",
+        )
+
+    def _record_expiry(
+        self,
+        connection: Connection,
+        capture: DeliveryCapture,
+        receipt: UUID,
+        principal: UUID,
+        bound: ExpiredBound,
+    ) -> UUID | None:
+        """Reserve and save an expiry with its slot release, or change only the marker.
+
+        A gap of this exact expiry does not deny it, so a missed one can be recorded.
+        """
+        key = delivery_change_key(receipt, "event_expired")
+        head = _expiry_head(connection, capture, receipt, key)
         prepared = None
         if head is not None:
             try:
@@ -644,7 +705,6 @@ class GoalController:
                     raise _KeepSlotHeld
             except _KeepSlotHeld, ServiceFault, SQLAlchemyError:
                 pass
-        capture.retain_gap(connection, "inbox", receipt, key)
         return None
 
     @staticmethod
