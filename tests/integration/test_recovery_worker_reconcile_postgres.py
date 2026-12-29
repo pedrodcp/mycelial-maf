@@ -11,7 +11,10 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import text
 
+from mycelial.services.database import create_pool
+from mycelial.services.recovery_gap_closure import closable_gaps, close_gaps
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
 from tests.integration.record_removal_fixtures import all_records
@@ -445,3 +448,58 @@ def test_reconciliation_source_loss_keeps_one_pending_place_without_replay(
         == "False"
     )
     assert replay["checkpoint"]["coverageScopes"] == []
+
+
+@pytest.mark.parametrize(
+    "work_environment",
+    [
+        {
+            "acceptance": 60,
+            "candidates": 3,
+            "capture_provider": True,
+            "capture_provider_worker": True,
+        }
+    ],
+    indirect=True,
+)
+def test_a_lost_job_with_a_closed_gap_still_needs_a_signed_stop(
+    work_environment: WorkEnvironment,
+) -> None:
+    """Close a gap of the first job as the operator of a planned stop does."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, _ = prepared_session_driver(e, "reconcile_gapped", source=RECONCILE_WORKER_SOURCE)
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert (boundary["phase"], boundary["refusal"]) == ("gapped", "journal_capture_pending")
+    held = "SELECT pending,running,return_reserved FROM control.work_capacity"
+    gaps = "SELECT count(*) FROM control.recovery_session_gaps"
+    administrator = create_pool(
+        fixture.operator_settings().model_copy(update={"name": settings.database.name}),
+        1,
+        control=False,
+    )
+    try:
+        with administrator.begin() as connection:
+            assert connection.execute(text(gaps)).scalar_one() == 1
+            connection.execute(text("SET LOCAL session_replication_role='replica'"))
+            close_gaps(connection, closable_gaps(connection))
+            assert connection.execute(text(gaps)).scalar_one() == 0
+            # The closure releases nothing; only the stop below does.
+            assert tuple(connection.execute(text(held)).one()) == (0, 1, 1)
+        release_session_boundary(fixture, e.container)
+        result = wait_session_driver(fixture, e.container)
+        assert result["status"] == "reconciled" and result["oldChannelStatus"] == 403, result
+        with administrator.begin() as connection:
+            assert tuple(connection.execute(text(held)).one()) == (1, 0, 0)
+    finally:
+        administrator.dispose()
+    (stop,) = [
+        record["record"]["data"]
+        for record in all_records(journal)
+        if record["record"]["phase"] == "commit"
+        and record["record"]["data"].get("kind") == "worker_stop_reconciled"
+    ]
+    assert stop["jobId"] == boundary["jobId"] and stop["beforeJobState"] == "lost"
+    # The missed revocation is not invented afterwards.
+    assert "interruptRecordHash" not in stop

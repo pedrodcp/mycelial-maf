@@ -29,6 +29,7 @@ from sqlalchemy.exc import DBAPIError
 
 from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.database import create_pool
+from mycelial.services.recovery_gap_closure import closable_gaps, close_gaps
 from tests.integration.record_removal_fixtures import all_records
 from tests.integration.test_recovery_relay_reclaim_postgres import RECLAIM, SAVE, _refused
 from tests.test_decisions import installed
@@ -49,6 +50,7 @@ _DECISION_SESSION_SDK = """
 import json,os,sys
 from datetime import datetime,timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID,uuid4
 import rfc8785
 from sqlalchemy import text
@@ -91,6 +93,16 @@ try:
             policy.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
                 'kind':kind,'definitionRef':definition_reference(body),'command':'activate'}))
         print(json.dumps({'ready':True}))
+    elif value.get('reconcile'):
+        # Only the launcher's answer is local; custody and the source are real.
+        answer={'execution':'stopped','worker_instance':'rootless-container:decision-test'}
+        runtime=DecisionStore(policy,catalog,guard)
+        runtime.launcher=SimpleNamespace(call=lambda operation,request:answer)
+        try:
+            runtime.reconcile(UUID(value['reconcile']))
+            print(json.dumps({'reconciled':True}))
+        except ServiceFault as error:
+            print(json.dumps({'refused':error.code}))
     else:
         store.session.enroll()
         if value.get('accounting'):
@@ -174,6 +186,7 @@ class CapturedDecisions:
 
     journal: RecoveryJournalFixture
     operator: Engine
+    administrator: Engine
     volume: str
     context: dict[str, Any]
 
@@ -194,7 +207,7 @@ def captured_decisions(
 ) -> Iterator[CapturedDecisions]:
     """Provision TLS PostgreSQL, custody with ``scopes`` and an activated policy check."""
     journal = RecoveryJournalFixture.start()
-    source = operator = None
+    source = operator = administrator = None
     try:
         _start_session_custodian(journal, scopes)
         source = RestoreDrillDatabase.start()
@@ -204,6 +217,9 @@ def captured_decisions(
             "decision_session", owner=owner.int, agent=UUID(journal.authority_id).int
         )
         operator = create_pool(migrator, 1, control=False)
+        administrator = create_pool(
+            source.operator_settings().model_copy(update={"name": migrator.name}), 1, control=False
+        )
         with operator.begin() as connection:
             connection.execute(
                 text("""
@@ -246,13 +262,36 @@ def captured_decisions(
                 _DECISION_SESSION_SDK,
                 content=json.dumps({"principalId": str(principal), "setup": body}),
             ) == {"ready": True}
-            yield CapturedDecisions(journal, operator, volume, context)
+            yield CapturedDecisions(journal, operator, administrator, volume, context)
     finally:
-        if operator is not None:
-            operator.dispose()
+        for pool in (operator, administrator):
+            if pool is not None:
+                pool.dispose()
         if source is not None:
             source.close()
         journal.close()
+
+
+def _a_closed_gap_frees_the_slot_only_with_a_signed_stop(
+    decisions: CapturedDecisions, job: UUID
+) -> None:
+    """Close the real gap as the operator of a planned stop, then reconcile the stop."""
+    refused = {"refused": "journal_capture_pending"}
+    assert decisions.evaluate(reconcile=str(job)) == refused
+    with decisions.administrator.begin() as connection:
+        signed = closable_gaps(connection)
+        assert signed is not None and signed.count == 1
+        connection.execute(text("SET LOCAL session_replication_role='replica'"))
+        close_gaps(connection, signed)
+    lost = _decision_rows(decisions.operator)[1]
+    assert not lost["gapped"] and lost["occupied"] and lost["job_state"] == "lost"
+    assert decisions.evaluate(reconcile=str(job)) == {"reconciled": True}
+    stopped = _decision_rows(decisions.operator)[1]
+    assert not stopped["occupied"] and stopped["job_state"] == "stopped"
+    assert [(relay["operation"], relay["published"]) for relay in stopped["relays"]] == [
+        ("decision_prepared", True),
+        ("decision_reconciled", True),
+    ]
 
 
 def test_decision_jobs_publish_launch_and_close_and_degrade_without_custody(
@@ -294,6 +333,8 @@ def test_decision_jobs_publish_launch_and_close_and_degrade_without_custody(
         assert second["occupied"] and second["gapped"]
         assert (second["job_state"], second["session_state"]) == ("lost", "revoked")
         assert second["revoked_at"] is not None
+
+        _a_closed_gap_frees_the_slot_only_with_a_signed_stop(decisions, second["job_id"])
 
         # O for D1: without custody no row commits and no process starts.
         published = all_records(journal)

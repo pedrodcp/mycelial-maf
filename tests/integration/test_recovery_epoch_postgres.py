@@ -164,10 +164,66 @@ def test_each_gap_closes_only_with_its_own_source_row() -> None:
                 for table in (*owned, "recovery_checkpoint_bound_gaps")
             ]
             assert left == [3, 6, 3, 1]
+            _check_the_lost_jobs(connection, keys)
             _check_the_scope_of_each_gap(connection, keys)
         pool.dispose()
     finally:
         source.close()
+
+
+def _check_the_lost_jobs(connection: Connection, keys: Sequence[Any]) -> None:
+    """Close only the gap of a lost first job and of a lost decision job with its slot."""
+    for table in ("worker_jobs", "decision_jobs", "recovery_worker_launches"):
+        for name, column in keys:
+            if name == table and column not in {"job_id", "task_id"}:
+                connection.execute(
+                    text(f'ALTER TABLE control.{table} ALTER "{column}" DROP NOT NULL')
+                )
+    # (family, state, channel or slot, has a first launch, closes)
+    cases = [
+        ("worker_jobs", "lost", False, True, True),
+        ("worker_jobs", "lost", False, False, False),
+        ("worker_jobs", "lost", True, True, False),
+        ("worker_jobs", "running", False, True, False),
+        ("decision_jobs", "lost", True, False, True),
+        ("decision_jobs", "lost", False, False, False),
+        ("decision_jobs", "running", True, False, False),
+    ]
+    kept = set()
+    for family, state, flag, launched, closes in cases:
+        job = uuid4()
+        values = {"id": job, "state": state, "flag": flag, "family": family}
+        records = (
+            "jsonb_build_object('state',CAST(:state AS text)),"
+            "jsonb_build_object('state','revoked'),:flag"
+        )
+        columns = "job_id,task_id" if family == "worker_jobs" else "job_id"
+        flagged = "session_active" if family == "worker_jobs" else "occupied"
+        connection.execute(
+            text(
+                f"INSERT INTO control.{family}({columns},job,session,{flagged}) "  # noqa: S608
+                f"VALUES(:id{',:id' if family == 'worker_jobs' else ''},{records})"
+            ),
+            values,
+        )
+        if launched:
+            connection.execute(
+                text(
+                    "INSERT INTO control.recovery_worker_launches(task_id,job_id) VALUES(:id,:id)"
+                ),
+                values,
+            )
+        connection.execute(
+            text("INSERT INTO control.recovery_session_gaps VALUES(:family,:id,gen_random_uuid())"),
+            values,
+        )
+        if not closes:
+            kept.add(job)
+    signed = closable_gaps(connection)
+    assert signed is not None and signed.count == 2
+    close_gaps(connection, signed)
+    left = connection.execute(text("SELECT subject FROM control.recovery_session_gaps")).scalars()
+    assert set(left) == kept
 
 
 def _check_the_scope_of_each_gap(connection: Connection, keys: Sequence[Any]) -> None:
