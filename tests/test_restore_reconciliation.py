@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -11,9 +13,12 @@ import pytest
 from mycelial.identity import IdentityDenied
 from mycelial.services.restore_reconciliation import (
     QUERY_AGENTS,
+    EffectAnswer,
+    SentAction,
     _Child,
     _judge,
     _judge_child,
+    _judge_effect,
     _query,
     _Restored,
 )
@@ -132,3 +137,26 @@ def test_a_child_is_settled_only_by_its_own_peer_record(
     if decision == "accepted" and known:
         other = _Child(child.action, child.provider, request, str(uuid4()))
         assert _judge_child(client, other) == ("contradicted", "identity_conflict")
+
+
+def test_an_effect_needs_one_answer_about_the_exact_action() -> None:
+    now = datetime.now(UTC)
+    action = SentAction(uuid4(), "a" * 64, now - timedelta(minutes=1))
+
+    def answer(effect: Any, **changed: Any) -> EffectAnswer:
+        return replace(
+            EffectAnswer(action.action_id, action.request_sha256, effect, now), **changed
+        )
+
+    applied, absent, unknown = answer("applied"), answer("not_applied"), answer("unknown")
+    invalid = ("unavailable", "effect_answer_invalid")
+    assert _judge_effect(action, [applied, unknown]) == ("confirmed", "effect_applied")
+    assert _judge_effect(action, [absent]) == ("confirmed", "effect_not_applied")
+    assert _judge_effect(action, []) == ("unavailable", "effect_unknown")
+    assert _judge_effect(action, [unknown]) == ("unavailable", "effect_unknown")
+    assert _judge_effect(action, [applied, absent]) == ("contradicted", "effect_conflict")
+    for other in (answer("applied", action_id=uuid4()), answer("applied", request_sha256="b" * 64)):
+        assert _judge_effect(action, [applied, other]) == ("contradicted", "identity_conflict")
+    for observed in (now - timedelta(hours=1), now + timedelta(hours=1)):
+        assert _judge_effect(action, [answer("applied", observed_at=observed)]) == invalid
+    assert _judge_effect(action, [answer("sent")]) == invalid

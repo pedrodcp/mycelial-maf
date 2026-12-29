@@ -753,6 +753,14 @@ sends no message, stop or second request. `confirmed` means that the peer never 
 the request, or that the task, its children and its outside effects ended. An unknown
 effect keeps the reservation held.
 
+`reconcile_effects(settings, queries)` asks about each sent action with an unknown outside
+effect. The operator installs one read-only query for each adapter, with the original
+destination and account. A query looks up the original action and never sends it again.
+It must answer `unknown` when the destination cannot give a final answer; an HTTP success
+or "not found" alone is not evidence. Answers that disagree are `contradicted`. The
+backup does not hold the adapter of an action, so a query returns nothing for an action
+that is not its own.
+
 `inspect_live_observations` reads the results with the restore reader. Each result has its
 source, the time and, for a member, the live revision. A new projection makes the earlier
 results invisible. The results are evidence only and enable no restored work.

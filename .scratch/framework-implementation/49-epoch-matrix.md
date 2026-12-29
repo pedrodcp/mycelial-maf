@@ -247,8 +247,9 @@ stores the exact identity, source pin, observation time and one of `confirmed`,
 A query never sends the business action again. A result is evidence for ticket 50
 and enables nothing.
 
-Done: membership, worker stop and child requests (`restore_reconciliation.py`). The first
-two have installed tests; the peer answers of the child query have unit tests only. The
+Done: membership, worker stop, child requests and external effects
+(`restore_reconciliation.py`). The first two have installed tests. The answers of a peer
+and of an adapter come from local stand-ins in the tests. The
 launcher has a read-only `/v1/observe` with its own observer certificates. The identity
 provider is checked only through the token of the reconciliation identity. The other
 rows are still to do; they use the same result table and the same three outcomes.

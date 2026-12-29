@@ -14,7 +14,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 from uuid import UUID, uuid4
 
 import rfc8785
@@ -407,9 +407,119 @@ def reconcile_children(
         raise ServiceFault("restore_reconciliation_unavailable") from None
 
 
+@dataclass(frozen=True)
+class SentAction:
+    """Name one action that the restored agent may have sent, without its private input."""
+
+    action_id: UUID
+    request_sha256: str
+    claimed_at: datetime | None
+
+
+@dataclass(frozen=True)
+class EffectAnswer:
+    """Repeat the original identity, so that an answer about another action is refused."""
+
+    action_id: UUID
+    request_sha256: str
+    effect: Literal["applied", "not_applied", "unknown"]
+    observed_at: datetime
+
+
+class EffectQuery(Protocol):
+    """Read what the destination knows about one original action, and send nothing again.
+
+    The operator installs the query with the original destination and account. It returns
+    ``None`` for an action of another adapter. A successful status alone is no evidence,
+    and "not found" is ``unknown`` unless the destination guarantees a final answer.
+    """
+
+    def observe(self, action: SentAction) -> EffectAnswer | None:
+        """Look up the original action within a short time limit of its own."""
+        ...
+
+
+def _unknown_effects(settings: RestoreSettings) -> tuple[UUID, str, list[SentAction]]:
+    """Read every sent action whose effect the source never learned."""
+    with open_restore_target(settings) as (connection, metadata):
+        if metadata.authority_kind != "agent":
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        restore = UUID(metadata.restore_id)
+        root = _projection_root(connection, restore)
+        known = {
+            row["action_id"] for row in _records(connection, restore, "action_reconciliations")
+        }
+        actions = [
+            SentAction(
+                UUID(row["action_id"]),
+                row["request_sha256"],
+                datetime.fromisoformat(row["claimed_at"]) if row["claimed_at"] else None,
+            )
+            for row in _records(connection, restore, "broker_actions")
+            if row["claim_id"] is not None
+            and row["action_id"] not in known
+            and (row["receipt"] or {}).get("effectState", "unknown") == "unknown"
+        ]
+    if len(actions) > MAX_SUBJECTS:
+        raise ServiceFault("restore_reconciliation_limit", 413)
+    return restore, root, actions
+
+
+def _judge_effect(action: SentAction, answers: Sequence[EffectAnswer]) -> tuple[Outcome, str]:
+    """Accept one known effect of this exact action; two different ones prove nothing."""
+    now = datetime.now(UTC)
+    for answer in answers:
+        if (answer.action_id, answer.request_sha256) != (action.action_id, action.request_sha256):
+            return "contradicted", "identity_conflict"
+        if (
+            answer.effect not in {"applied", "not_applied", "unknown"}
+            or answer.observed_at > now
+            or (action.claimed_at is not None and answer.observed_at < action.claimed_at)
+        ):
+            return "unavailable", "effect_answer_invalid"
+    known = {answer.effect for answer in answers} - {"unknown"}
+    if len(known) > 1:
+        return "contradicted", "effect_conflict"
+    if not known:
+        return "unavailable", "effect_unknown"
+    return "confirmed", f"effect_{known.pop()}"
+
+
+def reconcile_effects(
+    settings: RestoreSettings, queries: Mapping[str, EffectQuery]
+) -> dict[str, Any]:
+    """Ask the installed adapters about each sent action that has an unknown effect.
+
+    ``queries`` names each query by the SHA-256 of its reviewed definition. The backup does
+    not hold the adapter of an action, so each query decides which actions are its own.
+    """
+    try:
+        if not 1 <= len(queries) <= 64:
+            raise ServiceFault("invalid_restore_reconciliation", 400)
+        source = hashlib.sha256(rfc8785.dumps(sorted(queries))).hexdigest()
+        restore, root, actions = _unknown_effects(settings)
+        deadline = time.monotonic() + RECONCILIATION_SECONDS
+        observations = []
+        for action in actions:
+            outcome: tuple[Outcome, str] = ("unavailable", "adapter_unavailable")
+            if time.monotonic() < deadline:
+                try:
+                    answers = [query.observe(action) for query in queries.values()]
+                    outcome = _judge_effect(action, [value for value in answers if value])
+                except Exception:  # noqa: BLE001 -- one failed adapter proves nothing.
+                    outcome = ("unavailable", "adapter_unavailable")
+            observations.append(
+                _Observation(action.action_id, *outcome, uuid4(), datetime.now(UTC))
+            )
+        _store(settings, restore, root, "external_effect", source, observations)
+        return inspect_live_observations(settings, "external_effect")
+    except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
+        raise ServiceFault("restore_reconciliation_unavailable") from None
+
+
 def inspect_live_observations(
     settings: RestoreSettings,
-    dependency: Literal["membership", "worker_stop", "child"],
+    dependency: Literal["membership", "worker_stop", "child", "external_effect"],
     *,
     limit: int = 25,
     after: UUID | None = None,

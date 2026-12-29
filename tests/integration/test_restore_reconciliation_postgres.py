@@ -7,6 +7,7 @@ import os
 import platform
 import secrets
 import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -25,8 +26,11 @@ from mycelial.services.network_client import NetworkClient
 from mycelial.services.restore_projection import _create_projection
 from mycelial.services.restore_quarantine import RestoreSettings
 from mycelial.services.restore_reconciliation import (
+    EffectAnswer,
+    SentAction,
     inspect_live_observations,
     reconcile_children,
+    reconcile_effects,
     reconcile_memberships,
     reconcile_worker_stops,
 )
@@ -271,6 +275,53 @@ def _check_children(settings: RestoreSettings, agent: UUID) -> None:
         reconcile_children(settings, {silent: peers[answered]})
 
 
+def _check_effects(settings: RestoreSettings) -> None:
+    """Ask only about sent actions without a known effect, and keep failures local."""
+    claimed = datetime.now(UTC) - timedelta(minutes=1)
+
+    def action(**changed: Any) -> dict[str, Any]:
+        return {
+            "action_id": str(uuid4()),
+            "request_sha256": uuid4().hex * 2,
+            "claim_id": str(uuid4()),
+            "claimed_at": claimed.isoformat(),
+            "receipt": None,
+        } | changed
+
+    applied, failed, foreign = action(), action(claimed_at=None), action()
+    unknown = action(receipt={"effectState": "unknown"})
+    reconciled = action()
+    skipped = [
+        action(claim_id=None, claimed_at=None),
+        action(receipt={"effectState": "confirmed_applied"}),
+        reconciled,
+    ]
+    rows = [("broker_actions", row) for row in [applied, failed, foreign, unknown, *skipped]]
+    rows.append(("action_reconciliations", {"action_id": reconciled["action_id"]}))
+    _project(settings, ROOTS[1], rows)
+    asked = set()
+
+    class Query:
+        def observe(self, sent: SentAction) -> EffectAnswer | None:
+            asked.add(str(sent.action_id))
+            if str(sent.action_id) == failed["action_id"]:
+                raise RuntimeError("destination down")
+            if str(sent.action_id) == foreign["action_id"]:
+                return None
+            effect: Any = "applied" if str(sent.action_id) == applied["action_id"] else "unknown"
+            return EffectAnswer(sent.action_id, sent.request_sha256, effect, datetime.now(UTC))
+
+    assert _outcomes(reconcile_effects(settings, {"a" * 64: Query()})) == {
+        applied["action_id"]: ("confirmed", "effect_applied"),
+        failed["action_id"]: ("unavailable", "adapter_unavailable"),
+        foreign["action_id"]: ("unavailable", "effect_unknown"),
+        unknown["action_id"]: ("unavailable", "effect_unknown"),
+    }
+    assert asked == {row["action_id"] for row in (applied, failed, foreign, unknown)}
+    with pytest.raises(ServiceFault, match="invalid_restore_reconciliation"):
+        reconcile_effects(settings, {})
+
+
 def test_only_direct_evidence_confirms_a_restored_worker_stop(tmp_path: Path) -> None:
     database = RestoreDrillDatabase.start()
     assert isinstance(database, RestoreDrillDatabase)
@@ -332,6 +383,7 @@ def test_only_direct_evidence_confirms_a_restored_worker_stop(tmp_path: Path) ->
         _project(settings, ROOTS[1], [rows[-1]])
         assert reconcile_worker_stops(settings, connection)["items"] == []
         _check_children(settings, agent)
+        _check_effects(settings)
     finally:
         if server is not None:
             server.server_close()
