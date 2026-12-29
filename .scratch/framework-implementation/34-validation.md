@@ -34,6 +34,7 @@ trusted-process profile. The machine, Python and services are the same as above,
 | --- | --- | --- | --- | --- |
 | 5 | `0387ce9` | 899 | 23 | 9 groups complete; repairs in the next commit |
 | 6 | `6e41925` | 903 | 19 | 13 groups complete |
+| 52464670852 | `5b0c636` | all others | 20 | 11 groups complete; see below |
 
 The earlier runs found tests that no longer agreed with the product, because no required
 check ran them. They are repaired, and none is removed. The runs also found product faults:
@@ -64,6 +65,33 @@ Known limits of this evidence:
   answers; it was not reproduced.
 - A source that turns signed custody on after use has older records without a first proof. When
   one of them expires, the source refuses all new work. The operator documents do not say this yet.
+
+Run 52464670852 had the 16 known failures and four one-time failures, each in a different
+group. Two were the temporary `forbidden` above. PR 95 and PR 96 repair the other two.
+
+## Published operations
+
+The contract publishes 65 operations. `python -m tools.operation_coverage` reads the records
+of all groups and names each operation without an accepted or a refused real answer.
+
+Run 52464670852 used 56 of the 65. The other nine:
+
+| Operations | Reason | Now |
+| --- | --- | --- |
+| `readPeerReceipt`, `listOwnerTasks` | The service did not answer them | Built and tested (PR 94) |
+| `parentDelegationAuthority` | Used only between services, which the record does not see | Direct test (PR 94) |
+| Four owner file operations | The service did not answer them | Built and tested |
+| `readArtifactPeer`, `downloadArtifactPeer` | The service does not answer them | Separate pull request |
+
+`test_operation_refusals_postgres.py` sends each served operation without a sign-in, with a
+token for another audience and with a token without the scope. The real service refuses each.
+
+The file tests found a product fault: the listener closed each connection after 10 seconds, so
+a larger file, also one between agents, could not arrive. An admitted transfer now has its own
+limit of 120 seconds. A 60 MB file was sent, sent again, and received with the correct digest
+on a local machine.
+
+The complete record of all operations needs one more run after these changes.
 
 ## Open parts
 
