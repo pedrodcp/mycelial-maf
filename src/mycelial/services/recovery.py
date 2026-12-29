@@ -660,6 +660,8 @@ class ExecutionRecovery:
         record and the lost row must be exactly its after-state (same
         generation, session and original ``revokedAt``). A pending or gapped
         interruption denies with ``journal_capture_pending`` and keeps holds.
+        After a planned stop closed that gap, the stop extends the signed
+        channel instead, if the row differs from it only by its revocation.
         """
         if (
             outcome.execution not in {"stopped", "not_started"}

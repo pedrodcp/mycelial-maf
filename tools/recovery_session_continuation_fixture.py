@@ -38,6 +38,9 @@ Modes:
   the removal is published and a reclaim leaves one marker (ticket 62).
 - ``reconciled_job_reclaim``: the first job is interrupted, cancelled by its
   owner and reconciled, then a reclaim leaves one marker (ticket 62).
+- ``continuation_gapped``: a continued job's worker really exits, custody is
+  lost only for the interruption, and it gates with the open gap. After the
+  release it reconciles the stop two times.
 - ``continuation_finish_outage``: it gates after K1. The host arms a custody
   loss, so W3 (the continued job's finish) is refused after a real dispatch
   and falls back to a mandatory I1 gap.
@@ -69,6 +72,7 @@ ContinuationMode = Literal[
     "finished_job_reclaim",
     "reconciled_job_reclaim",
     "continuation_finish_outage",
+    "continuation_gapped",
     "session_interrupt_own",
     "session_interrupt_settle",
     "session_fence_outage",
@@ -88,6 +92,7 @@ CONTINUATION_MODES: frozenset[str] = frozenset(
         "finished_job_reclaim",
         "reconciled_job_reclaim",
         "continuation_finish_outage",
+        "continuation_gapped",
         "session_interrupt_own",
         "session_interrupt_settle",
         "session_fence_outage",
@@ -648,6 +653,28 @@ try:
         recovery.reconcile_stopped(current.job_id,stopping)
         result.update(jobId=str(current.job_id),settled=settled,
             retryUnchanged=job_facts(current.job_id)==settled,
+            continuedGuard=refusal(lambda:workers.guard(current)))
+    elif mode=='continuation_gapped':
+        phase='continue'
+        current,_,current_job,continued_value=recovery.continue_checkpoint(task_id,first,profile)
+        stopping=run_job(current,current_job,continued_value)
+        phase='interrupt_continued'
+        reserve_session=JournalClient.reserve_session_change
+        def unavailable(client,intent):
+            raise ServiceFault('journal_unavailable')
+        JournalClient.reserve_session_change=unavailable
+        workers.interrupted(current.job_id)
+        JournalClient.reserve_session_change=reserve_session
+        result.update(continuedJobId=str(current.job_id),gapped=job_facts(current.job_id),
+            refusedReconcile=refusal(
+                lambda:recovery.reconcile_stopped(current.job_id,stopping)))
+        gate({'phase':'gapped','jobId':str(current.job_id)})
+        phase='reconcile'
+        recovery.reconcile_stopped(current.job_id,stopping)
+        result['afterReconcile']=job_facts(current.job_id)
+        phase='reconcile_retry'
+        recovery.reconcile_stopped(current.job_id,stopping)
+        result.update(afterRetry=job_facts(current.job_id),
             continuedGuard=refusal(lambda:workers.guard(current)))
     elif mode=='continuation_finish_outage':
         phase='continue'

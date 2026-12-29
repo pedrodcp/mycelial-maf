@@ -1356,6 +1356,52 @@ def test_i4_a_pending_interruption_denies_reconciliation_and_keeps_holds(
     assert _key(h, "job_stop_reconciled") not in h.custody.intents
 
 
+def _miss_the_interruption(h: Harness) -> None:
+    """Revoke the channel without a record, as after a planned stop closed its gap."""
+    _interrupt(h)
+    h.world.relays.pop()
+
+
+def test_w5_after_a_closed_gap_extends_the_signed_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    h = _harness(monkeypatch)
+    _miss_the_interruption(h)
+    h.world.gaps.add(("worker_jobs", h.job_id))
+    with pytest.raises(ServiceFault, match="^journal_capture_pending$"):
+        h.recovery.reconcile_stopped(h.job_id, _stopped())
+    h.world.gaps.clear()
+    revoked_at = h.row["session"]["revokedAt"]
+    h.recovery.reconcile_stopped(h.job_id, _stopped())
+    (relay,) = h.relays("job_stop_reconciled")
+    assert relay["plan"].parentHash == h.k1_hash and relay["terminal"] is not None
+    assert (relay["plan"].before.jobState, relay["plan"].before.revokedAt) == ("lost", revoked_at)
+    assert h.world.capacity == {"pending": 1, "running": 0, "return_reserved": 0}
+    # An exact retry releases nothing again.
+    h.recovery.reconcile_stopped(h.job_id, _stopped())
+    assert h.world.sql("capacity") == 1 and len(h.relays("job_stop_reconciled")) == 1
+
+
+@pytest.mark.parametrize("change", ["job", "session", "generation", "holder", "active"])
+def test_w5_after_a_closed_gap_denies_any_other_change(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    h = _harness(monkeypatch)
+    _miss_the_interruption(h)
+    if change == "job":
+        h.row["job"]["attemptId"] = str(uuid4())
+    elif change == "session":
+        h.row["session"]["expiresAt"] = _clock(9_000)
+    elif change == "generation":
+        h.row["job"]["generation"] += 1
+    elif change == "holder":
+        h.row["holder"] = uuid4()
+    else:
+        h.row["session"]["state"] = "active"
+    state = copy.deepcopy((h.row, h.task, h.world.capacity))
+    with pytest.raises(ServiceFault, match="_conflict$"):
+        h.recovery.reconcile_stopped(h.job_id, _stopped())
+    assert (h.row, h.task, h.world.capacity) == state and h.relays("job_stop_reconciled") == []
+
+
 # -- L: the restore reader over the owners' signed records -----------------------------------
 
 
