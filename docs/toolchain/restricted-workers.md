@@ -42,6 +42,10 @@ The mode-0600 launcher JSON config has these exact keys:
 }
 ```
 
+An optional `observers` key has the same form as `agents`. An observer certificate can
+only ask `/v1/observe` for the state of one job of its agent, for example after a restore.
+It can start, stop and close nothing. One certificate cannot be an agent and an observer.
+
 The launcher catalog has `version: 1` and 1–64 `handlers`. Each entry contains
 the exact `HandlerRegistration`, `python` (an absolute executable inside the
 image) and `script` (an absolute installed script inside that image). The image

@@ -19,6 +19,7 @@ from mycelial.services.database import create_pool
 from mycelial.services.operator import configure_retention
 from mycelial.services.recovery_baseline import capture_fenced_baseline
 from mycelial.services.recovery_journal import AuthorityRef, JournalCheckpoint
+from mycelial.services.restore_reconciliation import reconcile_configuration_copies
 from tools.identity_fixture import write_private
 from tools.network_fixture import ADMIN_ID, NETWORK_ID
 from tools.recovery_baseline_fixture import install_captured_baseline
@@ -324,6 +325,10 @@ def test_membership_replay_preserves_revisions_and_uncertain_later_removal(tmp_p
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
             assert report["missingEvidenceScopes"]
             assert report["projectionRoot"] != before["projectionStatus"]["projectionRoot"]
+            # This network holds no configuration copy, so there is nobody to ask.
+            live = reconcile_configuration_copies(restore, {})
+            assert live["projectionRoot"] == report["projectionRoot"]
+            assert live["items"] == [] and live["ready"] is False
             rows = {row["agent_id"]: row for row in projected["projectedMemberships"]["items"]}
             for agent, actual in ((members[0], reapproved), (members[1], suspended_second)):
                 assert rows[agent]["record"] == _safe(actual)

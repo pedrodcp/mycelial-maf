@@ -724,7 +724,7 @@ yet, because the agent cannot read the gap of an operator's retention change.
 
 Coverage enables no restored work. Live reconciliation still gates it.
 
-### Live membership check
+### Live checks
 
 After a projection, the operator can compare the restored members with the live network:
 `restore_reconciliation.reconcile_memberships(settings, client)`. Make the `NetworkClient`
@@ -741,8 +741,34 @@ stores one result for each:
   restored facts, or the source had denied this exact revision;
 - `unavailable`: there was no valid answer. This also replaces an earlier `confirmed`.
 
-`inspect_live_observations` reads the results with the restore reader. Each result has the
-network, the query, the time and the live revision. A new projection makes the earlier
+`reconcile_worker_stops(settings, connection)` asks the restricted worker launcher about
+each restored job without a recorded stop. Give it an observer certificate of the
+launcher. `confirmed` needs direct evidence that the worker stopped or never started.
+`contradicted` means that the worker runs now. A job that the launcher does not know stays
+`unavailable`, because a missing job does not prove a stop. No result releases capacity.
+
+`reconcile_children(settings, peers)` asks each named peer about the restored requests
+that can still hold a reservation. It uses the original request and task identities, and it
+sends no message, stop or second request. `confirmed` means that the peer never accepted
+the request, or that the task, its children and its outside effects ended. An unknown
+effect keeps the reservation held.
+
+`reconcile_effects(settings, queries)` asks about each sent action with an unknown outside
+effect. The operator installs one read-only query for each adapter, with the original
+destination and account. A query looks up the original action and never sends it again.
+It must answer `unknown` when the destination cannot give a final answer; an HTTP success
+or "not found" alone is not evidence. Answers that disagree are `contradicted`. The
+backup does not hold the adapter of an action, so a query returns nothing for an action
+that is not its own.
+
+`reconcile_configuration_copies(settings, owners)` is for a restored network. It asks each
+original owner whether the network may still hold its configuration copy, with the
+identity of the registered network service. `confirmed` needs the same owner, recipient
+and original clocks, and an active copy that is not expired. The query makes no copy
+claim: a new publication still needs a fresh permission.
+
+`inspect_live_observations` reads the results with the restore reader. Each result has its
+source, the time and, for a member, the live revision. A new projection makes the earlier
 results invisible. The results are evidence only and enable no restored work.
 
 

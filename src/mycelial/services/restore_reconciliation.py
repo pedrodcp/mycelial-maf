@@ -8,22 +8,30 @@ proves nothing, so the restored fact stays denied.
 
 from __future__ import annotations
 
+import hashlib
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal
+from pathlib import Path
+from typing import Any, Literal, Protocol
 from uuid import UUID, uuid4
 
+import rfc8785
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied
+from mycelial.launcher_http import LauncherClient, LauncherConnection
+from mycelial.services.configuration_claim_client import ConfigurationClaimClient
+from mycelial.services.delegation import task_settled, task_stopped
 from mycelial.services.network_client import MemberStatus, NetworkClient
 from mycelial.services.restore_quarantine import RestoreSettings, open_restore_target
-from mycelial.services.settings import ServiceFault
+from mycelial.services.settings import ServiceFault, _read_file
+from mycelial.services.work_client import WorkClient
 
 Outcome = Literal["confirmed", "contradicted", "unavailable"]
+Dependency = Literal["membership", "worker_stop", "child", "external_effect", "configuration_copy"]
 MAX_SUBJECTS = 4096
 QUERY_AGENTS = 50
 RECONCILIATION_SECONDS = 120.0
@@ -46,7 +54,7 @@ class _Observation:
     reason: str
     query: UUID
     observed_at: datetime
-    revision: int | None
+    revision: int | None = None
 
 
 def _judge(restored: _Restored, live: MemberStatus) -> tuple[Outcome, str]:
@@ -152,14 +160,15 @@ def _create(connection: Connection, reader: str) -> None:
         text("""
         CREATE TABLE IF NOT EXISTS quarantine.live_observations (
             restore_id uuid NOT NULL REFERENCES quarantine.projection_state(restore_id),
-            dependency text NOT NULL CHECK(dependency IN ('membership')),
-            subject uuid NOT NULL, source_id uuid NOT NULL,
+            dependency text NOT NULL CHECK(dependency ~ '^[a-z_]{1,32}$'),
+            subject uuid NOT NULL,
+            source text NOT NULL CHECK(source ~ '^[0-9a-f-]{36,64}$'),
             projection_root varchar(64) NOT NULL CHECK(projection_root ~ '^[0-9a-f]{64}$'),
             outcome text NOT NULL CHECK(outcome IN ('confirmed','contradicted','unavailable')),
             reason text NOT NULL CHECK(reason ~ '^[a-z_]{1,64}$'),
             query_id uuid NOT NULL, observed_at timestamptz NOT NULL,
             live_revision bigint CHECK(live_revision>=0),
-            CHECK((outcome='unavailable')=(live_revision IS NULL)),
+            CHECK(outcome<>'unavailable' OR live_revision IS NULL),
             PRIMARY KEY(restore_id,dependency,subject)
         )
     """)
@@ -171,6 +180,51 @@ def _create(connection: Connection, reader: str) -> None:
     )
 
 
+def _store(
+    settings: RestoreSettings,
+    restore: UUID,
+    root: str,
+    dependency: str,
+    source: str,
+    observations: Sequence[_Observation],
+) -> None:
+    """Replace every earlier answer of one dependency, unless the projection changed."""
+    with open_restore_target(settings, write=True) as (connection, _):
+        if _projection_root(connection, restore, lock=True) != root:
+            raise ServiceFault("restore_projection_changed", 409)
+        _create(connection, settings.reader_database.role)
+        connection.execute(
+            text(
+                "DELETE FROM quarantine.live_observations "
+                "WHERE restore_id=:restore AND dependency=:dependency"
+            ),
+            {"restore": restore, "dependency": dependency},
+        )
+        if not observations:
+            return
+        connection.execute(
+            text(
+                "INSERT INTO quarantine.live_observations VALUES(:restore,:dependency,"
+                ":subject,:source,:root,:outcome,:reason,:query,:observed,:revision)"
+            ),
+            [
+                {
+                    "restore": restore,
+                    "dependency": dependency,
+                    "subject": value.subject,
+                    "source": source,
+                    "root": root,
+                    "outcome": value.outcome,
+                    "reason": value.reason,
+                    "query": value.query,
+                    "observed": value.observed_at,
+                    "revision": value.revision,
+                }
+                for value in observations
+            ],
+        )
+
+
 def reconcile_memberships(settings: RestoreSettings, client: NetworkClient) -> dict[str, Any]:
     """Ask the live network about each restored member, then replace the earlier answers.
 
@@ -180,45 +234,384 @@ def reconcile_memberships(settings: RestoreSettings, client: NetworkClient) -> d
     """
     try:
         restore, root, members = _restored_members(settings, client.network_id)
-        observations = _query(client, members)
-        with open_restore_target(settings, write=True) as (connection, _):
-            if _projection_root(connection, restore, lock=True) != root:
-                raise ServiceFault("restore_projection_changed", 409)
-            _create(connection, settings.reader_database.role)
-            connection.execute(
-                text(
-                    "DELETE FROM quarantine.live_observations "
-                    "WHERE restore_id=:restore AND dependency='membership'"
-                ),
-                {"restore": restore},
+        _store(
+            settings,
+            restore,
+            root,
+            "membership",
+            str(client.network_id),
+            _query(client, members),
+        )
+        return inspect_live_observations(settings, "membership")
+    except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
+        raise ServiceFault("restore_reconciliation_unavailable") from None
+
+
+def _unproven_jobs(settings: RestoreSettings) -> tuple[UUID, str, list[UUID]]:
+    """Read every restored job that has no recorded stop, also when its channel is revoked."""
+    with open_restore_target(settings) as (connection, metadata):
+        if metadata.authority_kind != "agent":
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        restore = UUID(metadata.restore_id)
+        root = _projection_root(connection, restore)
+        jobs = {
+            UUID(row["job"]["jobId"])
+            for family in ("worker_jobs", "worker_history", "decision_jobs")
+            for row in _records(connection, restore, family)
+            if row["job"]["state"] != "stopped"
+        }
+    if len(jobs) > MAX_SUBJECTS:
+        raise ServiceFault("restore_reconciliation_limit", 413)
+    return restore, root, sorted(jobs)
+
+
+# An absent job proves nothing. A delayed launch can still arrive, and the supervisor
+# can have lost its own state.
+_STOPS: dict[str, tuple[Outcome, str]] = {
+    "stopped": ("confirmed", "stop_observed"),
+    "never_started": ("confirmed", "never_started"),
+    "running": ("contradicted", "worker_running"),
+}
+
+
+def _observe_jobs(client: LauncherClient, jobs: Sequence[UUID]) -> list[_Observation]:
+    deadline = time.monotonic() + RECONCILIATION_SECONDS
+    result = []
+    for job in jobs:
+        outcome: tuple[Outcome, str] = ("unavailable", "supervisor_unavailable")
+        try:
+            if time.monotonic() < deadline:
+                answer = client.call("observe", {"jobId": str(job)})
+                state = answer.get("observation") if set(answer) == {"observation"} else None
+                outcome = _STOPS.get(str(state), ("unavailable", "stop_not_proven"))
+        except ServiceFault:
+            pass
+        # The query has no payload, so this ID names only the local observation.
+        result.append(_Observation(job, *outcome, uuid4(), datetime.now(UTC)))
+    return result
+
+
+def reconcile_worker_stops(
+    settings: RestoreSettings, connection: LauncherConnection
+) -> dict[str, Any]:
+    """Ask the installed supervisor about each restored job without a recorded stop.
+
+    ``connection`` needs an observer certificate, which can start and stop nothing. Only
+    direct stop evidence confirms. No result releases capacity or ends a job.
+    """
+    try:
+        restore, root, jobs = _unproven_jobs(settings)
+        client = LauncherClient(connection)
+        authority = _read_file(Path(connection.ca_file), 65536, private=False, integrity=True)
+        source = hashlib.sha256(connection.origin.encode() + b"\x00" + authority).hexdigest()
+        _store(settings, restore, root, "worker_stop", source, _observe_jobs(client, jobs))
+        return inspect_live_observations(settings, "worker_stop")
+    except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
+        raise ServiceFault("restore_reconciliation_unavailable") from None
+
+
+@dataclass(frozen=True)
+class _Child:
+    """Name one restored request to a peer by its original identity."""
+
+    action: UUID
+    provider: UUID
+    request: UUID
+    task: str | None
+
+
+def _open_children(settings: RestoreSettings) -> tuple[UUID, str, str, list[_Child]]:
+    """Read every restored request that may still hold a reservation at a peer."""
+    with open_restore_target(settings) as (connection, metadata):
+        if metadata.authority_kind != "agent":
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        restore = UUID(metadata.restore_id)
+        root = _projection_root(connection, restore)
+        children = []
+        for row in _records(connection, restore, "work_attempts"):
+            record = row["record"]
+            # A request without a claim was never sent. A stopped child can still have
+            # an unknown effect, and that also holds the reservation.
+            ended = record.get("childState") == "never_accepted" or (
+                record.get("childState") == "finished"
+                and record.get("childExternalEffectState", "unknown") != "unknown"
             )
-            connection.execute(
-                text(
-                    "INSERT INTO quarantine.live_observations VALUES(:restore,'membership',"
-                    ":subject,:source,:root,:outcome,:reason,:query,:observed,:revision)"
-                ),
-                [
-                    {
-                        "restore": restore,
-                        "subject": value.subject,
-                        "source": client.network_id,
-                        "root": root,
-                        "outcome": value.outcome,
-                        "reason": value.reason,
-                        "query": value.query,
-                        "observed": value.observed_at,
-                        "revision": value.revision,
-                    }
-                    for value in observations
-                ],
+            if "claimId" not in record or ended:
+                continue
+            reference = record.get("childTaskRef") or record.get("decision", {}).get("taskRef")
+            children.append(
+                _Child(
+                    UUID(row["action_id"]),
+                    UUID(row["provider_id"]),
+                    UUID(row["request_id"]),
+                    reference["taskId"] if reference is not None else None,
+                )
             )
-        return inspect_live_observations(settings)
+    return restore, root, metadata.authority_id, children
+
+
+def _judge_child(client: WorkClient, child: _Child) -> tuple[Outcome, str]:
+    """Read the peer's decision and task; send no message, stop or second request."""
+    decision = client.request(child.request)
+    if decision["decision"] == "pending":
+        return "contradicted", "request_open"
+    if decision["decision"] != "accepted":
+        if child.task is not None:
+            return "contradicted", "identity_conflict"
+        return "confirmed", "never_accepted"
+    task = decision["taskRef"]["taskId"]
+    if child.task is not None and child.task != task:
+        return "contradicted", "identity_conflict"
+    view = client.task(UUID(task))
+    if not task_stopped(view):
+        return "contradicted", "child_active"
+    if not task_settled(view):
+        return "contradicted", "child_effect_unknown"
+    return "confirmed", "child_settled"
+
+
+def reconcile_children(
+    settings: RestoreSettings, peers: Mapping[UUID, WorkClient]
+) -> dict[str, Any]:
+    """Ask each named peer about the restored requests that have no recorded end.
+
+    ``peers`` has one operator-configured client for each provider. The peer accepts
+    only the requester of the original request. A peer that does not know a request
+    proves nothing, so the reservation stays held.
+    """
+    try:
+        restore, root, authority, children = _open_children(settings)
+        if any(
+            provider != client.provider or str(client.requester) != authority
+            for provider, client in peers.items()
+        ):
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        deadline = time.monotonic() + RECONCILIATION_SECONDS
+        observations = []
+        for child in children:
+            client = peers.get(child.provider)
+            outcome: tuple[Outcome, str] = (
+                "unavailable",
+                "peer_unavailable" if client is not None else "peer_not_configured",
+            )
+            if client is not None and time.monotonic() < deadline:
+                try:
+                    outcome = _judge_child(client, child)
+                except IdentityDenied, ServiceFault:
+                    pass
+            observations.append(_Observation(child.action, *outcome, uuid4(), datetime.now(UTC)))
+        source = hashlib.sha256(
+            rfc8785.dumps(sorted([str(key), value.origin] for key, value in peers.items()))
+        ).hexdigest()
+        _store(settings, restore, root, "child", source, observations)
+        return inspect_live_observations(settings, "child")
+    except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
+        raise ServiceFault("restore_reconciliation_unavailable") from None
+
+
+@dataclass(frozen=True)
+class SentAction:
+    """Name one action that the restored agent may have sent, without its private input."""
+
+    action_id: UUID
+    request_sha256: str
+    claimed_at: datetime | None
+
+
+@dataclass(frozen=True)
+class EffectAnswer:
+    """Repeat the original identity, so that an answer about another action is refused."""
+
+    action_id: UUID
+    request_sha256: str
+    effect: Literal["applied", "not_applied", "unknown"]
+    observed_at: datetime
+
+
+class EffectQuery(Protocol):
+    """Read what the destination knows about one original action, and send nothing again.
+
+    The operator installs the query with the original destination and account. It returns
+    ``None`` for an action of another adapter. A successful status alone is no evidence,
+    and "not found" is ``unknown`` unless the destination guarantees a final answer.
+    """
+
+    def observe(self, action: SentAction) -> EffectAnswer | None:
+        """Look up the original action within a short time limit of its own."""
+        ...
+
+
+def _unknown_effects(settings: RestoreSettings) -> tuple[UUID, str, list[SentAction]]:
+    """Read every sent action whose effect the source never learned."""
+    with open_restore_target(settings) as (connection, metadata):
+        if metadata.authority_kind != "agent":
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        restore = UUID(metadata.restore_id)
+        root = _projection_root(connection, restore)
+        known = {
+            row["action_id"] for row in _records(connection, restore, "action_reconciliations")
+        }
+        actions = [
+            SentAction(
+                UUID(row["action_id"]),
+                row["request_sha256"],
+                datetime.fromisoformat(row["claimed_at"]) if row["claimed_at"] else None,
+            )
+            for row in _records(connection, restore, "broker_actions")
+            if row["claim_id"] is not None
+            and row["action_id"] not in known
+            and (row["receipt"] or {}).get("effectState", "unknown") == "unknown"
+        ]
+    if len(actions) > MAX_SUBJECTS:
+        raise ServiceFault("restore_reconciliation_limit", 413)
+    return restore, root, actions
+
+
+def _judge_effect(action: SentAction, answers: Sequence[EffectAnswer]) -> tuple[Outcome, str]:
+    """Accept one known effect of this exact action; two different ones prove nothing."""
+    now = datetime.now(UTC)
+    for answer in answers:
+        if (answer.action_id, answer.request_sha256) != (action.action_id, action.request_sha256):
+            return "contradicted", "identity_conflict"
+        if (
+            answer.effect not in {"applied", "not_applied", "unknown"}
+            or answer.observed_at > now
+            or (action.claimed_at is not None and answer.observed_at < action.claimed_at)
+        ):
+            return "unavailable", "effect_answer_invalid"
+    known = {answer.effect for answer in answers} - {"unknown"}
+    if len(known) > 1:
+        return "contradicted", "effect_conflict"
+    if not known:
+        return "unavailable", "effect_unknown"
+    return "confirmed", f"effect_{known.pop()}"
+
+
+def reconcile_effects(
+    settings: RestoreSettings, queries: Mapping[str, EffectQuery]
+) -> dict[str, Any]:
+    """Ask the installed adapters about each sent action that has an unknown effect.
+
+    ``queries`` names each query by the SHA-256 of its reviewed definition. The backup does
+    not hold the adapter of an action, so each query decides which actions are its own.
+    """
+    try:
+        if not 1 <= len(queries) <= 64:
+            raise ServiceFault("invalid_restore_reconciliation", 400)
+        source = hashlib.sha256(rfc8785.dumps(sorted(queries))).hexdigest()
+        restore, root, actions = _unknown_effects(settings)
+        deadline = time.monotonic() + RECONCILIATION_SECONDS
+        observations = []
+        for action in actions:
+            outcome: tuple[Outcome, str] = ("unavailable", "adapter_unavailable")
+            if time.monotonic() < deadline:
+                try:
+                    answers = [query.observe(action) for query in queries.values()]
+                    outcome = _judge_effect(action, [value for value in answers if value])
+                except Exception:  # noqa: BLE001 -- one failed adapter proves nothing.
+                    outcome = ("unavailable", "adapter_unavailable")
+            observations.append(
+                _Observation(action.action_id, *outcome, uuid4(), datetime.now(UTC))
+            )
+        _store(settings, restore, root, "external_effect", source, observations)
+        return inspect_live_observations(settings, "external_effect")
+    except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
+        raise ServiceFault("restore_reconciliation_unavailable") from None
+
+
+def _copies(
+    settings: RestoreSettings,
+) -> tuple[UUID, str, str, list[dict[str, Any]], set[str]]:
+    """Read every restored configuration copy, and the copies that the source quarantined."""
+    with open_restore_target(settings) as (connection, metadata):
+        if metadata.authority_kind != "network":
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        restore = UUID(metadata.restore_id)
+        root = _projection_root(connection, restore)
+        copies = list(_records(connection, restore, "network_configuration_retention"))
+        quarantined = {
+            row["record_key"]
+            for row in _records(connection, restore, "retention_quarantine")
+            if row["kind"] == "network_configuration"
+        }
+    return restore, root, metadata.authority_id, copies, quarantined
+
+
+def _judge_copy(copy: dict[str, Any], live: dict[str, Any]) -> tuple[Outcome, str]:
+    """Require the original owner, recipient and clocks; the owner can only shorten them."""
+    if live["originalOwnerId"] != copy["source_owner_id"]:
+        return "contradicted", "owner_changed"
+    if live["recipientPrincipalId"] != copy["recipient_principal_id"]:
+        return "contradicted", "recipient_conflict"
+    for name, column in (
+        ("originalCollectedAt", "source_collected_at"),
+        ("originalDeleteBy", "source_original_delete_by"),
+    ):
+        # A copy or an owner without a known clock has no provable end.
+        if live[name] is None or copy[column] is None:
+            return "contradicted", "clock_unknown"
+        if datetime.fromisoformat(live[name]) != datetime.fromisoformat(copy[column]):
+            return "contradicted", "clock_conflict"
+    now = datetime.now(UTC)
+    if live["state"] == "expired" or now >= min(
+        datetime.fromisoformat(live["deleteBy"]),
+        datetime.fromisoformat(copy["effective_delete_by"]),
+    ):
+        return "contradicted", "copy_expired"
+    if live["state"] != "active":
+        return "contradicted", "copy_not_active"
+    return "confirmed", "copy_active"
+
+
+def reconcile_configuration_copies(
+    settings: RestoreSettings, owners: Mapping[UUID, ConfigurationClaimClient]
+) -> dict[str, Any]:
+    """Ask each original owner whether the restored network may still hold its copy.
+
+    ``owners`` has one operator-configured client for each source agent, with the identity
+    of the registered network service. The query reads the retention bounds. It makes no
+    copy claim, so a later publication still needs a fresh permission from the owner.
+    """
+    try:
+        restore, root, network, copies, quarantined = _copies(settings)
+        if any(agent != client.agent for agent, client in owners.items()):
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        deadline = time.monotonic() + RECONCILIATION_SECONDS
+        observations = []
+        for copy in copies:
+            client = owners.get(UUID(copy["agent_id"]))
+            outcome: tuple[Outcome, str] = (
+                "unavailable",
+                "owner_unavailable" if client is not None else "owner_not_configured",
+            )
+            if copy["body_id"] in quarantined:
+                outcome = ("contradicted", "restored_quarantine")
+            elif client is not None and time.monotonic() < deadline:
+                request = {
+                    "networkId": network,
+                    "configurationRef": {key: copy[key] for key in ("name", "version", "sha256")},
+                }
+                try:
+                    outcome = _judge_copy(copy, client.retention(request, deadline=deadline))
+                except IdentityDenied, ServiceFault:
+                    pass
+            subject = UUID(copy["body_id"])
+            observations.append(_Observation(subject, *outcome, uuid4(), datetime.now(UTC)))
+        source = hashlib.sha256(
+            rfc8785.dumps(sorted(client.base for client in owners.values()))
+        ).hexdigest()
+        _store(settings, restore, root, "configuration_copy", source, observations)
+        return inspect_live_observations(settings, "configuration_copy")
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
         raise ServiceFault("restore_reconciliation_unavailable") from None
 
 
 def inspect_live_observations(
-    settings: RestoreSettings, *, limit: int = 25, after: UUID | None = None
+    settings: RestoreSettings,
+    dependency: Dependency,
+    *,
+    limit: int = 25,
+    after: UUID | None = None,
 ) -> dict[str, Any]:
     """Read the stored comparison with the SELECT-only role; it is evidence and no permission."""
     if type(limit) is not int or not 1 <= limit <= 64:
@@ -239,9 +632,9 @@ def inspect_live_observations(
                 connection.execute(
                     text(
                         "SELECT * FROM quarantine.live_observations WHERE restore_id=:restore "
-                        "AND projection_root=:root ORDER BY subject"
+                        "AND projection_root=:root AND dependency=:dependency ORDER BY subject"
                     ),
-                    {"restore": restore, "root": root},
+                    {"restore": restore, "root": root, "dependency": dependency},
                 )
                 .mappings()
                 .all()
@@ -258,7 +651,7 @@ def inspect_live_observations(
                     {
                         "dependency": row["dependency"],
                         "subject": str(row["subject"]),
-                        "sourceId": str(row["source_id"]),
+                        "source": row["source"],
                         "outcome": row["outcome"],
                         "reason": row["reason"],
                         "queryId": str(row["query_id"]),
