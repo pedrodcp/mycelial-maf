@@ -347,11 +347,17 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
                 evidence.refresh()
                 outcomes = GoalOutcomeStore(planner, evidence=evidence)
             assert checked["attempts"][-1]["state"] == "passed", checked["attempts"]
-            claims.wait_ready()
-            evidence.refresh()
-            claims.wait_ready()
-            result = outcomes.evaluate(owner, identifier)
-            assert result["lifecycle"] == ("achieved" if name == "checksum.bytes" else "blocked")
+            wanted = "achieved" if name == "checksum.bytes" else "blocked"
+            for _ in range(4):
+                claims.wait_ready()
+                evidence.refresh()
+                claims.wait_ready()
+                result = outcomes.evaluate(owner, identifier)
+                if result["lifecycle"] == wanted:
+                    break
+                # The evidence guard also refuses an observation older than five seconds.
+                # The goal then stays blocked, and the owner evaluates it again.
+            assert result["lifecycle"] == wanted
         assert result["satisfaction"]["state"] == "satisfied"
         assert result["workBudget"]["requestsUsed"] == 3
         assert result["workBudget"]["revisionsUsed"] == 1
