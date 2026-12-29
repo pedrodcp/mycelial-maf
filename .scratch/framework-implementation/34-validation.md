@@ -226,4 +226,24 @@ schema version, or without the issuer's keys, a start is refused before the serv
 
 | Part | Where it can run |
 | --- | --- |
-| Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
+| Worker and two-agent flows on macOS with real PostgreSQL and Keycloak | The [macOS processes workflow](../../.github/workflows/macos-processes.yml), started by hand |
+
+### macOS, state on 2026-12-29
+
+GitHub's Apple processor machines can't run Docker. An Intel Mac (`macos-15-intel`) can't install
+the frozen packages, because `cryptography` 50.0.2 has no ready-made package for it. So the
+fixture now has a [host process mode](../../docs/toolchain/host-processes.md): PostgreSQL,
+Keycloak and the installed service are normal programs, in the versions of the container mode.
+
+| Flow | Linux x86-64, host processes | GitHub `macos-15`, Apple processor |
+| --- | --- | --- |
+| Person's sign-in, with the native credential store (Keychain on macOS) | 8 passed | 8 passed |
+| Service identity | 23 passed | 23 passed |
+| Owner commands | 1 passed | Not started |
+| Trusted workers | 7 passed, 1 needs containers | Not started |
+| Work between two agents | 21 passed | Not run |
+
+The Mac results are from run 52585977186, at commit `7ecc803`. The flows that need a service did
+not start there: the disk was 87 percent full, and the fixture's limit is 80. The workflow now
+makes free space first. This new version has not run: GitHub had no free Mac in two attempts and
+cancelled each one after 15 minutes.

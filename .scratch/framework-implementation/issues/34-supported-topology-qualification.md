@@ -40,3 +40,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-12-28: Started. The restricted-worker flows on Linux x86-64 now run on a standard
   GitHub machine. The [validation record](../34-validation.md) has the result and the
   open parts.
+- 2026-12-29: The fixture can run the real services as host processes. The sign-in flows pass on
+  a Mac. The worker and two-agent flows pass in this mode on Linux and still need a run on a Mac.

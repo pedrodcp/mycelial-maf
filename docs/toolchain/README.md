@@ -151,6 +151,9 @@ and the optional C driver; native libraries require their own deployment review.
 
 ## JOSE boundary and acceptance evidence
 
+The [host process guide](host-processes.md) runs the real-service flows without
+containers, for example on a Mac.
+
 The [service identity compatibility guide](service-identity.md) describes ticket
 02's real issuer/replay harness, required strict assertion provider, exact client
 configuration, evidence commands and deferred application boundaries.

@@ -5,8 +5,6 @@ name: macOS processes
 # is not a required check. See docs/toolchain/host-processes.md.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-kgqjbh]
 
 permissions:
   contents: read
