@@ -19,6 +19,7 @@ A 4-CPU cloud container with real PostgreSQL, Keycloak and custody containers, a
 | `test_restore_epoch_postgres.py`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 1 passed, 58 s |
 | `test_recovery_epoch_postgres.py -k planned`, same switch | 1 passed, 47 s |
 | `test_recovery_session_decisions_postgres.py -k degrade`, `MYCELIAL_RECOVERY_SESSION_INTEGRATION=1` | 1 passed, 29 s |
+| `test_restore_replay_oracle_postgres.py`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 2 passed |
 | `test_recovery_delivery_ingest_postgres.py -k keeps_its_slot`, `MYCELIAL_RECOVERY_DELIVERY_INTEGRATION=1` | 1 passed, 59 s |
 | `test_recovery_session_continuation_postgres.py -k "closed_gap or reconciled_stop"`, `MYCELIAL_RECOVERY_SESSION_INTEGRATION=1` | 2 passed |
 | `test_recovery_worker_reconcile_postgres.py -k closed_gap`, `MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION=1` | 1 passed, 114 s |
@@ -51,12 +52,34 @@ The database is almost empty, so these times show the method and not a full-size
 The changed profiles are refused by the binding of an existing target. The refusals in the
 journal reader itself have unit tests only.
 
+## Replay compared with the source
+
+`tools/replay_oracle_fixture.py` registers a baseline, lets the real source work, and then
+exports the source again as an oracle. It runs the installed projection and compares every
+row and column. For routed, expired and waiting events, all states, counters, publisher
+places and quotas are equal. The differences are private sender names, lease times, the time
+of a pressure sample, and one limit:
+
+- **Limit.** An event that woke a goal is restored as processed, but the new check of the goal
+  (`goal_evaluations`, `goal_events`) has no record and is absent. Nothing wrong can run, but
+  ticket 50 must check such goals again before it enables them.
+
+For goals and plans (submit, plan, hold a step, release a step, suspend), each budget, revision,
+lifecycle, deadline and step hold is equal. Custody does not hold these facts:
+
+- The current plan of a goal, and the type, priority and check references of a goal that is
+  newer than the baseline. Such a goal cannot run without them.
+- The input artifact and the name of a step, the method references and condition inputs of a
+  plan, and the plan body.
+- The IDs of owner commands after the baseline. A repeated goal command is still refused: the
+  goal ID exists, or its revision moved.
+
 ## Not covered yet
 
 - One case that has the custody outage and all steps of the planned stop together. The gaps
   above come from a real refusal or outage, and the operator's own closure code removes them
   without the other steps.
-- Installed cases that assert each new replay of work package 2.
+- The comparison with the source for child work and jobs.
 - The answers of a peer, an adapter and an original owner in the live checks: local stand-ins.
 - Gaps of expired events without a signed receipt, `deletion` coverage, the archive of closed epochs and the
   allocation query, which are not built.
