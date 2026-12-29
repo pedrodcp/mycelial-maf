@@ -23,7 +23,6 @@ from mycelial.services.recovery_journal import ChildChangeCapsule, TaskAcceptedC
 from mycelial.services.restore_child_projection import ChildReplay
 from mycelial.services.restore_records import validate_control_record
 from mycelial.services.restore_replay import RecoverySnapshot
-from mycelial.services.restore_worker_projection import WorkerLaunchReplay
 from mycelial.services.settings import ServiceFault
 
 AGENT, PEER, GOAL, OPERATION, SCOPE, ACTION, REQUEST = (str(uuid4()) for _ in range(7))
@@ -236,8 +235,7 @@ def _replay(capsules: list[Any], rows: Rows, *, late: bool = False) -> tuple[Chi
             ),
         ),
     )
-    workers = cast(WorkerLaunchReplay, SimpleNamespace(project=lambda _, row: row))
-    replay = ChildReplay(snapshot, workers)
+    replay = ChildReplay(snapshot)
     result = [(family, replay.project(family, copy.deepcopy(row))) for family, row in rows]
     result.extend(replay.additions())
     for family, row in result:

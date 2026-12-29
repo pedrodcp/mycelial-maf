@@ -7,12 +7,11 @@ signed proof stays unconfirmed. Nothing here starts, sends or accepts work.
 from __future__ import annotations
 
 import copy
-import time
-from collections.abc import Callable, Iterator
 from functools import partial
 from typing import Any
 
 from mycelial.services.recovery_action_change_base import RequesterActionChangePlan
+from mycelial.services.recovery_capacity_accounting_types import CapacityAccountingState
 from mycelial.services.recovery_child_change_types import (
     AttemptSearchFacts,
     AttemptState,
@@ -27,13 +26,24 @@ from mycelial.services.recovery_journal import (
     ActionChangeCapsule,
     ApprovedTaskAcceptedCapsule,
     ChildChangeCapsule,
+    SessionChangeCapsule,
     TaskAcceptedCapsule,
+    WorkerLaunchClaimedCapsule,
+    WorkerStoppedCapsule,
 )
+from mycelial.services.recovery_session_change_types import JobChannelState
 from mycelial.services.restore_replay import RecoverySnapshot
-from mycelial.services.restore_worker_projection import WorkerLaunchReplay
-from mycelial.services.settings import ServiceFault
+from mycelial.services.restore_row_replay import Row as _Row
+from mycelial.services.restore_row_replay import RowReplay, intent_order
+from mycelial.services.restore_row_replay import restore_conflict as _conflict
+from mycelial.services.restore_session_projection import (
+    StoppedCapsules,
+    capacity_state,
+    replays_session,
+)
 
-CHILD_CAPSULE_TYPES = (TaskAcceptedCapsule, ApprovedTaskAcceptedCapsule, ChildChangeCapsule)
+ACCEPTED_CAPSULE_TYPES = (TaskAcceptedCapsule, ApprovedTaskAcceptedCapsule)
+CHILD_CAPSULE_TYPES = (*ACCEPTED_CAPSULE_TYPES, ChildChangeCapsule)
 _KEYS: dict[str, tuple[str, ...]] = {
     "goal_work": ("action_id",),
     "work_attempts": ("action_id",),
@@ -48,14 +58,6 @@ _EFFECT_RANK = {None: 0, "none": 1, "unknown": 2, "confirmed_applied": 3}
 _CLOSED_SEARCH = frozenset({"accepted", "unfulfilled", "withdrawn", "expired"})
 _CLOCKS = ("startedAt", "acceptBy", "inputDueBy", "completeBy")
 _COUNTERS = ("candidateCount", "requestCount", "attemptsUsed")
-
-_Row = dict[str, Any]
-_Key = tuple[str, tuple[str, ...]]
-_Step = Callable[[_Row | None], _Row | None]
-
-
-def _conflict() -> ServiceFault:
-    return ServiceFault("restore_projection_conflict", 409)
 
 
 def _once(record: _Row, field: str, value: Any) -> None:
@@ -312,8 +314,9 @@ def _closed_request(row: _Row | None, after: ProviderDecisionState, agent: str) 
     if row is None:
         row = _new_request(after.requesterId, after.requestId)
         row["message_sha256"] = after.messageSha256
-    if row["message_sha256"] != after.messageSha256:
+    if row["message_sha256"] not in (None, after.messageSha256):
         raise _conflict()
+    row["message_sha256"] = after.messageSha256
     decision: _Row = {
         "requestId": after.requestId,
         "requesterAgentId": after.requesterId,
@@ -391,6 +394,7 @@ def _accepted_request(
         },
     )
     row["task_id"] = cap.taskRef.taskId
+    row["terms"] = row["terms"] or _terms(cap)
     if isinstance(cap, ApprovedTaskAcceptedCapsule):
         row["approval_id"] = cap.approval.approvalId
     return row
@@ -492,123 +496,202 @@ def _goal_work(row: _Row | None, after: GoalWorkState, agent: str) -> _Row:
     return row
 
 
-class ChildReplay:
+def _admitted(row: _Row | None, state: CapacityAccountingState) -> _Row:
+    """Add a request from its signed queue place, and apply the hold of that place."""
+    if state.decision is None or state.decisionRevision is None:
+        raise _conflict()
+    if row is None:
+        row = _new_request(state.requesterId, state.requestId) | {
+            "principal_id": state.principalId,
+            "request_sha256": state.requestSha256,
+            "received_at": state.receivedAt,
+            "accept_ends_at": state.acceptEndsAt,
+            "delete_by": state.deleteBy,
+            "decision": {
+                "requestId": state.requestId,
+                "requesterAgentId": state.requesterId,
+                "revision": state.decisionRevision,
+                "decision": state.decision,
+                **({} if state.decidedAt is None else {"decidedAt": state.decidedAt}),
+            },
+        }
+    if row["request_sha256"] not in (None, state.requestSha256):
+        raise _conflict()
+    row["reserved"] = state.reserved
+    return row
+
+
+def _place(row: _Row | None, held: bool) -> _Row | None:
+    """Move the queue place of a request with its job."""
+    if row is not None:
+        row["reserved"] = held
+    return row
+
+
+def _launched_task(row: _Row | None, cap: WorkerLaunchClaimedCapsule) -> _Row | None:
+    """Use the complete signed task row of the launch, when it is the newer one."""
+    if cap.controls is None:
+        return row
+    after = cap.controls.afterTask
+    if row is None or row["record"]["revision"] < cap.afterTaskRevision:
+        return copy.deepcopy(after)
+    if row["request_id"] != after["request_id"] or row["requester_id"] != after["requester_id"]:
+        raise _conflict()
+    return row
+
+
+def _close(record: _Row, lifecycle: str) -> None:
+    record["lifecycle"] = lifecycle
+    for field in ("progress", "waitReasons", "readyAt"):
+        record.pop(field, None)
+
+
+def _stopped_task(row: _Row | None, cap: StoppedCapsules) -> _Row | None:
+    """Record that the worker stopped, with the same task result as the source rule."""
+    if row is None:
+        return None
+    record = row["record"]
+    if record["revision"] >= cap.afterTaskRevision:
+        return row
+    record.update(revision=cap.afterTaskRevision, updatedAt=cap.stopRecordedAt)
+    record["executionObservation"] = {
+        "state": cap.executionState,
+        "sourceAgentId": cap.providerAgentId,
+        "observedAt": cap.stopRecordedAt,
+    }
+    if record["lifecycle"] != "open":
+        return row
+    if isinstance(cap, WorkerStoppedCapsule) and record["cancellation"]["state"] == "none":
+        _close(record, "completed" if cap.executionState == "completed" else "failed")
+    else:
+        record.update(progress="recovering", waitReasons=[])
+        record.pop("readyAt", None)
+    return row
+
+
+def _channel_task(row: _Row | None, after: JobChannelState, agent: str) -> _Row | None:
+    """Apply the task facts that a job change signed."""
+    if row is None:
+        return None
+    record = row["record"]
+    if record["revision"] >= after.taskRevision:
+        return row
+    if record["lifecycle"] not in ("open", after.taskLifecycle):
+        raise _conflict()
+    if record["cancellation"]["state"] != "none" and after.cancellationState == "none":
+        raise _conflict()
+    record["revision"] = after.taskRevision
+    record["executionObservation"] = {
+        "state": after.executionObservation,
+        "sourceAgentId": agent,
+    }
+    record["cancellation"]["state"] = after.cancellationState
+    if after.taskLifecycle != "open":
+        _close(record, after.taskLifecycle)
+    else:
+        record.update(progress=after.taskProgress, waitReasons=[])
+        record.pop("readyAt", None)
+    return row
+
+
+class ChildReplay(RowReplay):
     """Prepare the child-work rows before acquiring target SQL locks."""
 
-    def __init__(self, snapshot: RecoverySnapshot, workers: WorkerLaunchReplay) -> None:
-        """Apply each committed change, in intent order, to the row after its launch."""
-        self.deferred_count = 0
-        self._rows: dict[_Key, _Row] = {}
-        self._new: set[_Key] = set()
-        deadline = time.monotonic() + 300
-
-        def guard() -> None:
-            if time.monotonic() >= deadline:
-                raise ServiceFault("restore_projection_limit")
-
+    def __init__(self, snapshot: RecoverySnapshot) -> None:
+        """Apply each committed change to its row, in the order of the source."""
+        super().__init__(_KEYS)
         authority = snapshot.journal.checkpoint.authorityRef
-        # The owner reserves each intent under the row lock. Terminals can come later
-        # and in another order, so the intent gives the order of the source changes.
-        intents = {
-            str(signed.record.transactionId): signed.record.sequence
-            for signed in snapshot.journal.records
-            if signed.record.phase == "intent"
-        }
-        steps: dict[_Key, list[tuple[int, int, bool, _Step]]] = {}
-
-        def add(family: str, key: tuple[str, ...], step: _Step, *, counted: bool = True) -> None:
-            history = steps.setdefault((family, key), [])
-            history.append((order, len(history), counted, step))
-
+        order = intent_order(snapshot)
         for signed in snapshot.suffix:
-            guard()
+            self.guard()
             capsule = signed.record.data
-            if signed.record.phase != "commit":
+            if signed.record.phase != "commit" or authority.kind != "agent":
                 continue
-            order = intents.get(str(signed.record.transactionId), signed.record.sequence)
+            position = order.get(str(signed.record.transactionId), signed.record.sequence)
             if isinstance(capsule, ActionChangeCapsule):
                 plan = capsule.plan
                 if isinstance(plan, RequesterActionChangePlan):
-                    add("work_attempts", (plan.subjectId,), partial(_requester_claim, plan=plan))
-                continue
-            if not isinstance(capsule, CHILD_CAPSULE_TYPES):
-                continue
-            if authority.kind != "agent":
-                raise _conflict()
-            if not isinstance(capsule, ChildChangeCapsule):
-                if capsule.providerAgentId != authority.id:
-                    raise _conflict()
+                    claim = partial(_requester_claim, plan=plan)
+                    self.add("work_attempts", (plan.subjectId,), claim, order=position)
+            elif isinstance(capsule, ACCEPTED_CAPSULE_TYPES):
+                self._collect_accepted(position, capsule, authority.id)
+            elif isinstance(capsule, ChildChangeCapsule):
+                self._collect_child(position, capsule, authority.id)
+            elif replays_session(capsule):
+                self._collect_job(position, capsule, authority.id)
+        self.deferred_count = self.run(snapshot)
+
+    def _collect_accepted(
+        self, order: int, cap: TaskAcceptedCapsule | ApprovedTaskAcceptedCapsule, agent: str
+    ) -> None:
+        if cap.providerAgentId != agent:
+            raise _conflict()
+        request = (cap.requesterAgentId, cap.requestId)
+        self.add("work_requests", request, partial(_accepted_request, cap=cap), order=order)
+        self.add(
+            "work_tasks",
+            (cap.taskRef.taskId,),
+            partial(_accepted_task, cap=cap),
+            order=order,
+            revision=cap.initialTaskRevision,
+        )
+
+    def _collect_child(self, order: int, capsule: ChildChangeCapsule, agent: str) -> None:
+        after, operation = capsule.after, capsule.plan.operation
+        subject = (capsule.plan.subjectId,)
+        add = partial(self.add, order=order)
+        if isinstance(after, AttemptState):
+            attempt = partial(_attempt, after=after, operation=operation, agent=agent)
+            add("work_attempts", subject, attempt)
+            # One change is counted once, also when it has two rows.
+            search = partial(_search, after=after, operation=operation, agent=agent)
+            add("work_searches", (after.goalId, after.operationId), search, counted=False)
+        elif isinstance(after, DelegationState):
+            add("work_attempts", subject, partial(_delegation, after=after))
+        elif isinstance(after, ParentBindingState):
+            binding = partial(_binding, after=after)
+            add("work_tasks", subject, binding, revision=after.parentRevision)
+        elif isinstance(after, TaskCancellationState):
+            add(
+                "work_tasks",
+                subject,
+                partial(_cancellation, after=after),
+                revision=after.revision,
+            )
+        elif isinstance(after, GoalWorkState):
+            add("goal_work", subject, partial(_goal_work, after=after, agent=agent))
+        else:
+            key = (after.requesterId, after.requestId)
+            if after.withdrawalRecorded:
+                add("work_withdrawals", key, partial(_withdrawal, after=after))
+            before = capsule.plan.before
+            if isinstance(before, ProviderDecisionState) and before.revision > 0:
+                # Revision 0 is a withdrawal that came before its request.
+                add("work_requests", key, partial(_closed_request, after=after, agent=agent))
+
+    def _collect_job(self, order: int, capsule: object, agent: str) -> None:
+        """Add the task and request side of a job change; the session replay counts it."""
+        add = partial(self.add, order=order, counted=False)
+        state = capacity_state(capsule)
+        if state is not None:
+            request = (state.requesterId, state.requestId)
+            add("work_requests", request, partial(_admitted, state=state))
+        elif isinstance(capsule, WorkerLaunchClaimedCapsule) and capsule.controls is not None:
+            task = capsule.controls.afterTask
+            launched = partial(_launched_task, cap=capsule)
+            add("work_tasks", (task["task_id"],), launched, revision=capsule.afterTaskRevision)
+            request = (task["requester_id"], task["request_id"])
+            add("work_requests", request, partial(_place, held=False))
+        elif isinstance(capsule, StoppedCapsules):
+            stopped = partial(_stopped_task, cap=capsule)
+            subject = (capsule.taskRef.taskId,)
+            add("work_tasks", subject, stopped, revision=capsule.afterTaskRevision)
+            if not isinstance(capsule, WorkerStoppedCapsule):
                 request = (capsule.requesterAgentId, capsule.requestId)
-                add("work_requests", request, partial(_accepted_request, cap=capsule))
-                task = (capsule.taskRef.taskId,)
-                add("work_tasks", task, partial(_accepted_task, cap=capsule))
-                continue
-            after, operation = capsule.after, capsule.plan.operation
-            subject = (capsule.plan.subjectId,)
-            if isinstance(after, AttemptState):
-                add(
-                    "work_attempts",
-                    subject,
-                    partial(_attempt, after=after, operation=operation, agent=authority.id),
-                )
-                # One change is counted once, also when it has two rows.
-                add(
-                    "work_searches",
-                    (after.goalId, after.operationId),
-                    partial(_search, after=after, operation=operation, agent=authority.id),
-                    counted=False,
-                )
-            elif isinstance(after, DelegationState):
-                add("work_attempts", subject, partial(_delegation, after=after))
-            elif isinstance(after, ParentBindingState):
-                add("work_tasks", subject, partial(_binding, after=after))
-            elif isinstance(after, TaskCancellationState):
-                add("work_tasks", subject, partial(_cancellation, after=after))
-            elif isinstance(after, GoalWorkState):
-                add("goal_work", subject, partial(_goal_work, after=after, agent=authority.id))
-            else:
-                key = (after.requesterId, after.requestId)
-                if after.withdrawalRecorded:
-                    add("work_withdrawals", key, partial(_withdrawal, after=after))
-                before = capsule.plan.before
-                if isinstance(before, ProviderDecisionState) and before.revision > 0:
-                    # Revision 0 is a withdrawal that came before its request.
-                    add(
-                        "work_requests",
-                        key,
-                        partial(_closed_request, after=after, agent=authority.id),
-                    )
-        if not steps:
-            return
-        baseline: dict[_Key, _Row] = {}
-        for family, row in snapshot.baseline.baseline.iter_records():
-            guard()
-            if family in _KEYS and (found := self._key(family, row)) in steps:
-                baseline[found] = copy.deepcopy(workers.project(family, row))
-        for found in sorted(steps):
-            retained = baseline.get(found)
-            for _, _, counted, step in sorted(steps[found], key=lambda value: value[:2]):
-                guard()
-                result = step(retained)
-                if result is None:
-                    # The first fact of this subject is missing. Do not invent it.
-                    self.deferred_count += counted
-                else:
-                    retained = result
-            if retained is not None:
-                self._rows[found] = retained
-                if found not in baseline:
-                    self._new.add(found)
-
-    @staticmethod
-    def _key(family: str, row: _Row) -> _Key:
-        return family, tuple(row[column] for column in _KEYS[family])
-
-    def project(self, family: str, row: _Row) -> _Row:
-        """Return the replayed bookkeeping row; it permits no work."""
-        return self._rows.get(self._key(family, row), row) if family in _KEYS else row
-
-    def additions(self) -> Iterator[tuple[str, _Row]]:
-        """Yield subjects that started after the fenced baseline."""
-        for found in sorted(self._new):
-            yield found[0], self._rows[found]
+                add("work_requests", request, partial(_place, held=capsule.returnPending))
+        elif isinstance(capsule, SessionChangeCapsule) and isinstance(
+            capsule.after, JobChannelState
+        ):
+            after = capsule.after
+            channel = partial(_channel_task, after=after, agent=agent)
+            add("work_tasks", (after.taskId,), channel, revision=after.taskRevision)

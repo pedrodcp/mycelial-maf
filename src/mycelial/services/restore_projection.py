@@ -29,7 +29,6 @@ from mycelial.services.recovery_journal import (
     WorkerCheckpointCreatedCapsule,
     WorkerCheckpointQuarantinedCapsule,
     WorkerCheckpointStateRemovedCapsule,
-    WorkerLaunchClaimedCapsule,
 )
 from mycelial.services.restore_action_change_projection import ActionChangeReplay
 from mycelial.services.restore_action_projection import ACTION_CAPSULE_TYPES, ActionReplay
@@ -59,8 +58,8 @@ from mycelial.services.restore_quota_projection import QuotaReplay, quota_total
 from mycelial.services.restore_records import SUPPORTED_FAMILIES, validate_control_record
 from mycelial.services.restore_replay import RecoverySnapshot, read_recovery_snapshot
 from mycelial.services.restore_retention_projection import RETENTION_CAPSULE_TYPES, RetentionReplay
+from mycelial.services.restore_session_projection import SessionReplay, replays_session
 from mycelial.services.restore_storage_projection import StorageHolds
-from mycelial.services.restore_worker_projection import WorkerLaunchReplay
 from mycelial.services.settings import ServiceFault
 
 _DIGEST = r"^[0-9a-f]{64}$"
@@ -144,7 +143,7 @@ def _store_projection(
     allocations: AllocationReplay,
     actions: ActionReplay,
     checkpoints: CheckpointReplay,
-    workers: WorkerLaunchReplay,
+    sessions: SessionReplay,
     storage: StorageHolds,
     authority: AuthorityReplay,
     quotas: QuotaReplay,
@@ -192,12 +191,11 @@ def _store_projection(
                 # source SQL clock. A local observation time is not its history.
                 "recorded_at": None,
             }
-        elif isinstance(capsule, WorkerLaunchClaimedCapsule) and capsule.controls is not None:
-            continue
         elif (
             allocation_subject(capsule) is not None
             or quota_total(capsule) is not None
             or goal_state(capsule) is not None
+            or replays_session(capsule)
             or isinstance(
                 capsule,
                 (
@@ -263,8 +261,9 @@ def _store_projection(
             # Preserve the original known clock rather than replacing a denial
             # already present at the baseline with a later or invented clock.
             revocations.pop((record["issuer"], record["kind"], record["reference"]), None)
-        record = workers.project(family, actions.project(family, changes.project(family, record)))
-        record = checkpoints.project(family, children.project(family, record))
+        record = actions.project(family, changes.project(family, record))
+        record = sessions.project(family, children.project(family, record))
+        record = checkpoints.project(family, record)
         emit(
             family,
             retention.project(
@@ -294,9 +293,9 @@ def _store_projection(
     for family, record in children.additions():
         emit(family, record)
     for family, record in checkpoints.additions():
-        emit(family, record)
-    for family, record in workers.additions():
-        emit(family, record)
+        emit(family, sessions.project(family, record))
+    for family, record in sessions.additions():
+        emit(family, checkpoints.project(family, record))
     deferred += (
         retention.deferred_count
         + memberships.deferred_count
@@ -304,6 +303,7 @@ def _store_projection(
         + allocations.deferred_count
         + changes.deferred_count
         + children.deferred_count
+        + sessions.deferred_count
     )
     if fences and coordinators != 1:
         raise ServiceFault("restore_projection_conflict", 409)
@@ -389,8 +389,8 @@ def apply_restore_snapshot(
         storage = StorageHolds(snapshot)
         quotas = QuotaReplay(snapshot, storage)
         checkpoints = CheckpointReplay(snapshot, storage)
-        workers = WorkerLaunchReplay(snapshot, storage)
-        children = ChildReplay(snapshot, workers)
+        sessions = SessionReplay(snapshot, storage)
+        children = ChildReplay(snapshot)
         storage.finish()
         with open_restore_target(settings, write=True) as (connection, metadata):
             # Reuse the owning durable prefix/floor guard; a projection must not
@@ -406,7 +406,7 @@ def apply_restore_snapshot(
                 allocations,
                 actions,
                 checkpoints,
-                workers,
+                sessions,
                 storage,
                 authority,
                 quotas,
