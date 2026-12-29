@@ -620,6 +620,7 @@ def test_reader_accepts_agent_delivery_records_and_refuses_network_streams() -> 
             authorityRef=authority,
             streamId=STREAM,
             epoch=1,
+            identity_epoch=1,
             minimumHeadSequence=0,
             minimumHeadHash="0" * 64,
             recordKeys=[SimpleNamespace(keyId="record-1", publicKey=chain.public)],

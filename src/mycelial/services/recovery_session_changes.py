@@ -105,7 +105,12 @@ MIN_RECLAIM_RELAYS = 32
 def _transaction(profile: WorkCaptureProfile, change_id: str) -> str:
     value = profile.value
     return session_change_transaction_id(
-        value.authorityRef, value.streamId, value.epoch, value.serviceId, value.keyId, change_id
+        value.authorityRef,
+        value.streamId,
+        value.identity_epoch,
+        value.serviceId,
+        value.keyId,
+        change_id,
     )
 
 

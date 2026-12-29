@@ -119,7 +119,7 @@ class _Profile:
         return action_change_transaction_id(
             profile.authorityRef,
             profile.streamId,
-            profile.epoch,
+            profile.identity_epoch,
             profile.serviceId,
             profile.keyId,
             change_id,

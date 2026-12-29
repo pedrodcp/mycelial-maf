@@ -272,7 +272,7 @@ def revoke_captured(
                             "mycelial-recovery-revocation-v1",
                             profile.value.authorityRef.model_dump(),
                             profile.value.streamId,
-                            profile.value.epoch,
+                            profile.value.identity_epoch,
                             profile.value.serviceId,
                             profile.value.keyId,
                             target,

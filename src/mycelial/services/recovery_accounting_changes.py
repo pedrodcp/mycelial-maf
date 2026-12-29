@@ -78,7 +78,7 @@ class _Profile:
         return accounting_change_transaction_id(
             value.authorityRef,
             value.streamId,
-            value.epoch,
+            value.identity_epoch,
             value.serviceId,
             value.keyId,
             change,

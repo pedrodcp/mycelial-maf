@@ -50,6 +50,7 @@ from mycelial.services.recovery_journal import (
     DeliveryChangeIntent,
     DerivedCollectionPlanIntent,
     EpochOpenData,
+    EpochSealData,
     FileCollectionCompletionCapsule,
     FileCollectionPlanIntent,
     FileStagingCompletionCapsule,
@@ -117,6 +118,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_task_parent,
     validate_captured_task_parent,
     validate_derived_parent_record,
+    validate_epoch_step,
     validate_file_completion,
     validate_file_staging_parent,
     validate_received_completion,
@@ -741,7 +743,8 @@ def _read(
                     key is None
                     or record.authorityRef != authority
                     or record.streamId != profile.streamId
-                    or record.epoch != profile.epoch
+                    or not profile.identity_epoch <= record.epoch <= profile.epoch
+                    or record.identity_epoch != profile.identity_epoch
                     or record.sequence != len(records) + 1
                     or record.previousHash != previous
                     or signed.recordHash != digest(RECORD_DOMAIN, record)
@@ -752,9 +755,9 @@ def _read(
                     signed.recordHash != minimum_head_hash
                 ):
                     raise ServiceFault("restore_journal_unavailable")
-                if record.phase == "epoch_open":
-                    if record.sequence != 1 or not isinstance(record.data, EpochOpenData):
-                        raise ServiceFault("restore_journal_unavailable")
+                validate_epoch_step(record, records[-1].record if records else None)
+                if isinstance(record.data, (EpochOpenData, EpochSealData)):
+                    pass  # The step above joins each opening to the exact seal before it.
                 elif record.sequence == 1 or record.transactionId is None:
                     raise ServiceFault("restore_journal_unavailable")
                 elif record.phase == "intent":

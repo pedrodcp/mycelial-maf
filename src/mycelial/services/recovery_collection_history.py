@@ -133,7 +133,7 @@ def _verify(store: ControlStore, connection: Connection, content: UUID, history:
             or terminal.bindingSha256 != history.intent.bindingSha256
             or terminal.authorityRef != history.intent.authorityRef
             or terminal.streamId != history.intent.streamId
-            or terminal.epoch != history.intent.epoch
+            or terminal.epoch < history.intent.epoch
             or terminal.sequence <= history.intent.sequence
         ):
             raise ServiceFault("journal_capture_pending")

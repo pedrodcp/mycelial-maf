@@ -302,6 +302,9 @@ class AuthorityRegistration(JournalModel):
     baseline: BaselineRegistration | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # Set at the first rollover and never changed again. Epochs from this one up
+    # to the active one form one linked history. Absent means a single epoch.
+    firstEpoch: PositiveInt | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -315,10 +318,16 @@ class AuthorityRegistration(JournalModel):
             keys
         ):
             raise ValueError("journal_key_role_reuse")
+        linked = self.firstEpoch is not None
+        if self.firstEpoch is not None and (
+            self.firstEpoch >= self.activeEpoch or self.baseline is None
+        ):
+            raise ValueError("journal_invalid_epoch_link")
         if self.baseline is not None and (
             self.baseline.manifest.authorityRef != self.authorityRef
             or self.baseline.manifest.streamId != self.streamId
-            or self.baseline.manifest.epoch != self.activeEpoch
+            # A linked epoch opens from the baseline of the epoch that it closes.
+            or self.baseline.manifest.epoch != self.activeEpoch - int(linked)
         ):
             raise ValueError("baseline_identity_mismatch")
         return self
@@ -429,12 +438,23 @@ class ClientProfile(JournalModel):
     minimumCheckpointRevision: SafeInt
     minimumHeadSequence: SafeInt
     minimumHeadHash: Digest
+    firstEpoch: PositiveInt | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def identity_epoch(self) -> int:
+        """Return the epoch in stable transaction IDs, so a rollover never renews a spent one."""
+        return self.epoch if self.firstEpoch is None else self.firstEpoch
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject relative paths and key-role substitution."""
         if not Path(self.socketPath).is_absolute() or not Path(self.signingKeyFile).is_absolute():
             raise ValueError("journal_absolute_paths_required")
+        # The floor of a linked profile also bounds receipts of the closed epochs.
+        if self.firstEpoch is not None and (
+            self.firstEpoch >= self.epoch or self.minimumHeadSequence == 0
+        ):
+            raise ValueError("journal_invalid_epoch_link")
         keys = [*self.recordKeys, *self.checkpointKeys]
         if len({k.keyId for k in keys}) != len(keys) or len({k.publicKey for k in keys}) != len(
             keys
@@ -543,11 +563,31 @@ class FenceCapsule(JournalModel):
         return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
 
 
+class EpochLink(JournalModel):
+    """Name the fenced baseline that starts an epoch and what stayed unresolved."""
+
+    baselineHash: Digest
+    baselineHeadSequence: PositiveInt
+    schemaRevision: str = Field(min_length=5, max_length=64)
+    tableSetVersion: str = Field(min_length=1, max_length=64)
+    unresolvedCount: SafeInt
+
+
 class EpochOpenData(JournalModel):
     """Open a registered epoch without inventing a source baseline."""
 
     kind: Literal["epoch_open"] = "epoch_open"
     registryRevision: PositiveInt
+    link: EpochLink | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class EpochSealData(JournalModel):
+    """Close an epoch; a seal settles no intent and proves no stopped work."""
+
+    kind: Literal["epoch_seal"] = "epoch_seal"
+    registryRevision: PositiveInt
+    attestedBaselineHash: Digest | None
+    link: EpochLink
 
 
 class IdentityRevokedCapsule(JournalModel):
@@ -5536,12 +5576,14 @@ class JournalRecord(JournalModel):
     transactionId: TransactionId | None
     producerServiceId: Uuid | None
     producerKeyId: KeyId | None
-    phase: Literal["epoch_open", "intent", "commit"]
+    phase: Literal["epoch_open", "intent", "commit", "epoch_seal"]
     scopes: list[Scope] = Field(max_length=8)
     entities: list[EntityRef] = Field(max_length=64)
     bindingSha256: Digest
+    firstEpoch: PositiveInt | None = Field(default=None, exclude_if=lambda value: value is None)
     data: (
         EpochOpenData
+        | EpochSealData
         | IntentRequest
         | AccountingChangeIntent
         | ChildChangeIntent
@@ -5573,14 +5615,23 @@ class JournalRecord(JournalModel):
         | TaskAcceptanceIntent
     )
 
+    @property
+    def identity_epoch(self) -> int:
+        """Return the epoch that stable transaction IDs use in a linked history."""
+        return self.epoch if self.firstEpoch is None else self.firstEpoch
+
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject inconsistent phase, data, producer and transaction identities."""
         if self.scopes != sorted(set(self.scopes)):
             raise ValueError("journal_scopes_not_canonical")
-        if self.phase == "epoch_open":
+        if self.firstEpoch is not None and self.firstEpoch >= self.epoch:
+            raise ValueError("journal_invalid_epoch_link")
+        if self.phase in {"epoch_open", "epoch_seal"}:
             if (
-                not isinstance(self.data, EpochOpenData)
+                not isinstance(
+                    self.data, EpochOpenData if self.phase == "epoch_open" else EpochSealData
+                )
                 or self.transactionId is not None
                 or self.producerServiceId is not None
                 or self.producerKeyId is not None
@@ -5588,6 +5639,10 @@ class JournalRecord(JournalModel):
                 or self.entities
             ):
                 raise ValueError("journal_invalid_epoch_open")
+            if isinstance(self.data, EpochOpenData) and (
+                (self.data.link is None) != (self.firstEpoch is None)
+            ):
+                raise ValueError("journal_invalid_epoch_link")
         elif (
             self.transactionId is None
             or self.producerServiceId is None
@@ -5857,7 +5912,7 @@ class JournalRecord(JournalModel):
                     != membership_change_transaction_id(
                         self.authorityRef,
                         self.streamId,
-                        self.epoch,
+                        self.identity_epoch,
                         self.producerServiceId,
                         self.producerKeyId,
                         self.data.actorPrincipalId,
@@ -5878,7 +5933,7 @@ class JournalRecord(JournalModel):
                 != authority_change_transaction_id(
                     self.authorityRef,
                     self.streamId,
-                    self.epoch,
+                    self.identity_epoch,
                     self.producerServiceId,
                     self.producerKeyId,
                     self.data.changeId,
@@ -6014,7 +6069,7 @@ class JournalRecord(JournalModel):
             arguments = (
                 self.authorityRef,
                 self.streamId,
-                self.epoch,
+                self.identity_epoch,
                 self.producerServiceId,
                 self.producerKeyId,
                 self.entities[0].id,
@@ -6047,7 +6102,7 @@ class JournalRecord(JournalModel):
             != child_change_transaction_id(
                 self.authorityRef,
                 self.streamId,
-                self.epoch,
+                self.identity_epoch,
                 self.producerServiceId,
                 self.producerKeyId,
                 plan.changeId,
@@ -6067,7 +6122,7 @@ class JournalRecord(JournalModel):
             != session_change_transaction_id(
                 self.authorityRef,
                 self.streamId,
-                self.epoch,
+                self.identity_epoch,
                 self.producerServiceId,
                 self.producerKeyId,
                 plan.changeId,
@@ -6087,7 +6142,7 @@ class JournalRecord(JournalModel):
             != delivery_change_transaction_id(
                 self.authorityRef,
                 self.streamId,
-                self.epoch,
+                self.identity_epoch,
                 self.producerServiceId,
                 self.producerKeyId,
                 plan.changeId,
@@ -6105,7 +6160,7 @@ class JournalRecord(JournalModel):
             != action_change_transaction_id(
                 self.authorityRef,
                 self.streamId,
-                self.epoch,
+                self.identity_epoch,
                 self.producerServiceId,
                 self.producerKeyId,
                 plan.changeId,
@@ -6132,7 +6187,7 @@ class JournalRecord(JournalModel):
             != accounting_change_transaction_id(
                 self.authorityRef,
                 self.streamId,
-                self.epoch,
+                self.identity_epoch,
                 self.producerServiceId,
                 self.producerKeyId,
                 plan.changeId,
@@ -6382,7 +6437,7 @@ def validate_allocation_parent(
         or terminal.sequence >= child.sequence
         or terminal.authorityRef != child.authorityRef
         or terminal.streamId != child.streamId
-        or terminal.epoch != child.epoch
+        or terminal.epoch > child.epoch
         or terminal.producerServiceId != child.producerServiceId
         or terminal.producerKeyId != child.producerKeyId
         or capsule.allocationId != plan.replayFacts.parent.allocationId
@@ -6477,7 +6532,7 @@ class TransactionState(JournalModel):
             or terminal.bindingSha256 != self.intentReceipt.bindingSha256
             or terminal.authorityRef != self.intentReceipt.authorityRef
             or terminal.streamId != self.intentReceipt.streamId
-            or terminal.epoch != self.intentReceipt.epoch
+            or terminal.epoch < self.intentReceipt.epoch
             or terminal.sequence <= self.intentReceipt.sequence
         ):
             raise ValueError("journal_invalid_terminal_receipt")
@@ -7129,6 +7184,7 @@ class RecordPage(JournalModel):
         if self.afterSequence == 0 and self.previousHash != "0" * 64:
             raise ValueError("journal_invalid_predecessor")
         sequence, previous = self.afterSequence, self.previousHash
+        epoch = 1
         for signed in self.records:
             record = signed.record
             if (
@@ -7136,10 +7192,10 @@ class RecordPage(JournalModel):
                 or record.previousHash != previous
                 or record.authorityRef != self.authorityRef
                 or record.streamId != self.streamId
-                or record.epoch != self.epoch
+                or not epoch <= record.epoch <= self.epoch
             ):
                 raise ValueError("journal_invalid_record_page")
-            sequence, previous = record.sequence, signed.recordHash
+            sequence, previous, epoch = record.sequence, signed.recordHash, record.epoch
         if (
             sequence > self.headSequence
             or (sequence == self.headSequence and previous != self.headHash)
@@ -7630,6 +7686,29 @@ def _profile(path: Path) -> ClientProfile:
         raise ServiceFault("journal_invalid_request", 400) from None
 
 
+def validate_epoch_step(record: JournalRecord, previous: JournalRecord | None) -> None:
+    """Permit a new epoch only directly after the signed seal of the one before it."""
+    opening = record.data if isinstance(record.data, EpochOpenData) else None
+    if previous is None:
+        valid = record.phase != "epoch_seal" and record.firstEpoch is None
+    elif isinstance(previous.data, EpochSealData):
+        valid = (
+            opening is not None
+            and opening.link == previous.data.link
+            and opening.registryRevision == previous.data.registryRevision
+            and record.epoch == previous.epoch + 1
+            and record.firstEpoch == previous.identity_epoch
+        )
+    else:
+        valid = (
+            opening is None
+            and record.epoch == previous.epoch
+            and record.firstEpoch == previous.firstEpoch
+        )
+    if not valid:
+        raise ValueError("journal_invalid_epoch_link")
+
+
 def _registered_key(keys: list[KeyRegistration], identifier: str) -> KeyRegistration:
     key = next((value for value in keys if value.keyId == identifier), None)
     if key is None or key.state != "active":
@@ -7642,7 +7721,9 @@ def verify_append_receipt(profile: ClientProfile, receipt: AppendReceipt) -> Non
     if (
         receipt.authorityRef != profile.authorityRef
         or receipt.streamId != profile.streamId
-        or receipt.epoch != profile.epoch
+        or not profile.identity_epoch <= receipt.epoch <= profile.epoch
+        # A closed epoch cannot hold a record after the operator's accepted floor.
+        or (receipt.epoch < profile.epoch and receipt.sequence > profile.minimumHeadSequence)
     ):
         raise ServiceFault("journal_identity_mismatch", 403)
     key = _registered_key(profile.recordKeys, receipt.keyId)
@@ -7679,13 +7760,20 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
             profile.minimumHeadHash
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
-        if isinstance(record.data, EpochOpenData):
-            if record.sequence != 1 or record.bindingSha256 != digest(RECORD_DOMAIN, record.data):
+        if record.epoch < profile.identity_epoch or record.identity_epoch != (
+            profile.identity_epoch
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        if isinstance(record.data, (EpochOpenData, EpochSealData)):
+            linked = not isinstance(record.data, EpochOpenData) or record.data.link is not None
+            if (record.sequence == 1) == linked or record.bindingSha256 != digest(
+                RECORD_DOMAIN, record.data
+            ):
                 raise ServiceFault("journal_identity_mismatch", 403)
         elif isinstance(record.data, CAPSULE_TYPES):
             if record.data.transition_binding() != record.bindingSha256:
                 raise ServiceFault("journal_identity_mismatch", 403)
-        if record.phase != "epoch_open":
+        if record.phase not in {"epoch_open", "epoch_seal"}:
             if not record.entities:
                 raise ServiceFault("journal_identity_mismatch", 403)
             for entity in record.entities:
@@ -8030,7 +8118,8 @@ class JournalClient:
                 or len(result.content()) > request.limit
                 or result.baseline.manifest.authorityRef != profile.authorityRef
                 or result.baseline.manifest.streamId != profile.streamId
-                or result.baseline.manifest.epoch != profile.epoch
+                or result.baseline.manifest.epoch
+                != profile.epoch - int(profile.firstEpoch is not None)
             ):
                 raise ServiceFault("journal_identity_mismatch", 403)
             if result is None:
@@ -8654,8 +8743,7 @@ def validate_captured_task_parent(
         or completed.authorityRef != child.authorityRef
         or first.streamId != child.streamId
         or completed.streamId != child.streamId
-        or first.epoch != child.epoch
-        or completed.epoch != child.epoch
+        or not first.epoch <= completed.epoch <= child.epoch
         or not first.sequence < completed.sequence < child.sequence
         or not isinstance(child.data, (TaskDerivationPlanIntent, ReceivedCollectionIntent))
         or _utc_instant(capsule.boundAt) > _utc_instant(child.data.collectionPlan.collectedAt)
@@ -8674,7 +8762,7 @@ def validate_record_removal_parent(
     if not isinstance(parent.data, FirstRetentionBoundIntent) or (
         parent.authorityRef != removal.authorityRef
         or parent.streamId != removal.streamId
-        or parent.epoch != removal.epoch
+        or parent.epoch > removal.epoch
         or parent.producerServiceId != removal.producerServiceId
         or parent.producerKeyId != removal.producerKeyId
         or parent.sequence >= removal.sequence
@@ -8697,7 +8785,7 @@ def validate_record_removal_parent(
             or not parent.sequence < terminal.record.sequence < removal.sequence
             or terminal.record.authorityRef != removal.authorityRef
             or terminal.record.streamId != removal.streamId
-            or terminal.record.epoch != removal.epoch
+            or terminal.record.epoch > removal.epoch
             or terminal.record.producerServiceId != removal.producerServiceId
             or terminal.record.producerKeyId != removal.producerKeyId
         )

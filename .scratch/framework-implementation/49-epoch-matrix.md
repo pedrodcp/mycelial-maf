@@ -1,15 +1,16 @@
 # Epoch, replay and reconciliation matrix
 
 Ticket [49](issues/49-recovery-epoch-linkage-and-reconciliation.md) starts from
-`56c0892`. This file is the design step (exit criterion 1). It changes no code.
-Status: **Q1 decided** on 2026-12-29: gaps close only in a planned stop.
+`56c0892`. This file is the design step (exit criterion 1).
+Status: **Q1 decided** on 2026-12-29: gaps close only in a planned stop. The first
+part of work package 1 (seal and linked epochs) has code. Section 10 gives the rest.
 The basis is the
 [recovery design](31-design.md), the [source inventory](31-source-coverage.md) and
 [ADR 0002](../../docs/adr/0002-independent-recovery-evidence.md).
 
 Restored work stays disabled in every state below. Ticket 50 owns that boundary.
 
-## 1. What the code does today
+## 1. What the code did at the start of this ticket
 
 - An epoch can only be opened. `JournalCustodian._registry` refuses a changed
   epoch with `journal_epoch_mismatch`. The record phases `abort` and `epoch_seal`
@@ -19,7 +20,7 @@ Restored work stays disabled in every state below. Ticket 50 owns that boundary.
   maximum length of zero, and `stateRoot` is always `None`.
 - Receipts are bound to one epoch. `verify_append_receipt` refuses a receipt when
   its epoch differs from the epoch of the profile.
-- Most transaction IDs include the epoch number, and a parent record must be in the
+- Several transaction IDs include the epoch number, and a parent record must be in the
   same epoch as its child (section 9).
 - Enrollment rows pin the SHA-256 of the whole profile. A new epoch changes the
   profile, so each enrolled family would refuse it.
@@ -47,7 +48,7 @@ Restored work stays disabled in every state below. Ticket 50 owns that boundary.
 | E1 | `open` or `active` to `fenced` | cluster operator | `capture_fenced_baseline` fence: connections disabled, sessions ended, no prepared transaction | The source stays fenced. |
 | E2 | settle each unresolved intent | operator, during E1 | section 4 | Settled intents stay settled. A retry continues with the rest. |
 | E3 | `fenced` to `sealed` | custodian, for a registered operator revision | final head, unresolved list, baseline hash | The seal intent and terminal follow the registry proof (F5). A retry returns the same seal. |
-| E4 | `sealed` to `active`, epoch + 1 | custodian | signed `epoch_open` that names the old epoch, its seal hash, the baseline hash, the build and schema versions, and each carried obligation | Until E4 is durable, the old epoch is sealed and no epoch accepts records. |
+| E4 | `sealed` to `active`, epoch + 1 | custodian | signed `epoch_open` directly after the seal, with the same baseline hash, schema and table versions, and unresolved count | Until E4 is durable, the old epoch is sealed and no epoch accepts records. |
 | E5 | source changes its profile pins | operator, source still fenced | exact old and new profile digests, joined to the E4 record | One SQL transaction. The source cannot start with a mixed set of pins. |
 | E6 | source starts | operator | live checkpoint of the new epoch agrees with E4 and E5 | Startup refuses. |
 
@@ -164,43 +165,53 @@ and enables nothing.
 
 ## 9. History across epochs and growth of the custodian
 
-Two present rules would break at the first new epoch:
+Two of the old rules would break at the first new epoch:
 
-- Most transaction IDs are derived from the epoch number. The same action, claim or
-  first bound gets another ID in the next epoch, so a lookup by ID alone would not
-  see that it is already spent.
+- Several transaction IDs are derived from the epoch number: child, session,
+  delivery, action and accounting changes, membership and authority changes,
+  fences, revocations, deletions, and action claims. The same claim would get
+  another ID in the next epoch, and its spent ID would not be found.
 - A child record must have its parent in the same epoch with a lower sequence.
   A task that is open during E1 to E6 has its parent in the sealed epoch.
 
-So the custodian reads linked epochs as one history:
+So one stream has one linked history:
 
-- `epoch_open` continues the chain. Its `previousHash` is the seal hash of the old
-  epoch. Order is the pair (epoch, sequence).
-- Before the custodian accepts an intent, it derives the ID for the active epoch and
-  for each linked epoch. A match in any of them is the same transaction: an exact
-  retry gets the original receipt, and other content is refused.
-- A parent can be in a linked epoch. Its signature, hash and producer are checked in
-  the same way. The order check uses (epoch, sequence).
-- Retained receipts of a linked epoch stay valid through an explicit list in the
-  profile (epoch, final head, seal hash). A receipt above that head is refused. A
-  fresh reply from custody must always have the active epoch, so the two checks
-  are separate functions.
-- An empty list is left out of the profile, so the digest of a present profile
-  does not change.
+- `sequence` and `previousHash` continue across the epochs. The seal and the
+  `epoch_open` after it are ordinary links of the chain. The order check stays
+  "lower sequence", and a parent can be in an earlier epoch.
+- `firstEpoch` names the first epoch of the history. It is set at the first
+  rollover and never changes. IDs that contain an epoch always use this first
+  epoch, so a rollover never renews a spent ID. Before the first rollover the
+  field is absent, so the present records, digests and profile pins do not change.
+- The custodian keeps one ledger for the stream. An exact retry gets its original
+  receipt, and other content for the same ID is refused.
+- An unresolved intent stays in the ledger with its terminal reservation. It can
+  get its terminal in the new epoch.
+- A receipt of a closed epoch is valid only up to the head floor of the linked
+  profile (`minimumHeadSequence`). A profile without `firstEpoch` accepts only its
+  own epoch.
+- The checkpoint revision and hash continue. Each epoch has its own segments and
+  anchor. If one of them is missing or changed, the custodian does not start.
 
-After E4 the sealed segments move to a read-only archive with its own size limit.
-They no longer count toward the 100,000 live records. The custodian builds an index
-of transaction IDs and record hashes from the verified archive at startup, and
-reads a full record only when a check needs it. If the archive is missing or
-changed, the custodian refuses to start. No code deletes an archived epoch.
-Deletion would be a separate owner decision. The number of linked epochs is at
-most 64; at that limit a new epoch is refused.
+The operator starts a rollover with one registry revision: the next epoch number,
+`firstEpoch`, and the fenced baseline of the old epoch at the exact final head. A
+record that arrives after the fence refuses the rollover. The custodian commits the
+registry proof, then the seal, then the opening. A restart continues after the last
+durable step. After E6 the operator raises the registry head floor to the new head,
+as after any baseline.
+
+Closed epochs still count toward the limit of 100,000 records. A later part of work
+package 1 moves sealed segments to a read-only archive with its own size limit and
+an index of transaction IDs and record hashes. If the archive is missing or changed,
+the custodian refuses to start. No code deletes an archived epoch. Deletion would be
+a separate owner decision.
 
 ## 10. Work packages
 
 | WP | Content | Depends on Q1 |
 | --- | --- | --- |
-| 1 | Record types, seal, linked `epoch_open`, abort and carried obligations in the custodian and restore reader; linked epochs in the profile; spent IDs and parents across epochs; archive | no |
+| 1a | Record types, seal, linked `epoch_open` and carried intents in the custodian and restore reader; linked epochs in the profile; spent IDs and parents across epochs | no |
+| 1b | `abort` settlement (section 4) and the archive with its index (section 9) | no |
 | 2 | Replay of the deferred records, one pull request for each scope group | no |
 | 3 | Operator command for E1 to E6, profile pin change, one schema migration | yes |
 | 4 | Gap closure | yes |

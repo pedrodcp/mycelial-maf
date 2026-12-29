@@ -47,7 +47,8 @@ def fetch_current_baseline(
             if (
                 origin.authorityRef != checkpoint.authorityRef
                 or origin.streamId != checkpoint.streamId
-                or origin.epoch != checkpoint.epoch
+                # The client already required the exact epoch of its own profile.
+                or not checkpoint.epoch - 1 <= origin.epoch <= checkpoint.epoch
                 or origin.headSequence > checkpoint.headSequence
                 or (
                     origin.headSequence == checkpoint.headSequence

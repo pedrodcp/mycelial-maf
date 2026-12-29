@@ -1,0 +1,502 @@
+"""A new epoch continues one signed history and never renews a spent identity."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, cast
+from uuid import UUID, uuid4
+
+import pytest
+import rfc8785
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from pydantic import ValidationError
+
+from mycelial.services.recovery_baseline import STATE_DOMAIN, read_fenced_baseline
+from mycelial.services.recovery_journal import (
+    TERMINAL_RESERVE,
+    AppendReceipt,
+    AuthorityRef,
+    BaselineFence,
+    BaselineHeader,
+    BaselineManifest,
+    ClientProfile,
+    CustodianSettings,
+    EntityRef,
+    EpochOpenData,
+    EpochSealData,
+    FenceCapsule,
+    IntentRequest,
+    OperatorRegistry,
+    RecordPage,
+    RpcRequest,
+    TransactionState,
+    child_change_transaction_id,
+    verify_append_receipt,
+)
+from mycelial.services.recovery_journal_custodian import JournalCustodian
+from mycelial.services.restore_records import SUPPORTED_CATALOGS, SUPPORTED_FAMILIES
+from mycelial.services.settings import ServiceFault
+
+pytestmark = pytest.mark.skipif(
+    os.getuid() == 0, reason="custody refuses to run as root; the workflows use another user"
+)
+ZERO = "0" * 64
+
+
+def _public(key: Ed25519PrivateKey) -> str:
+    return base64.b64encode(key.public_key().public_bytes_raw()).decode()
+
+
+class _Custody:
+    """Drive the real custodian state machine on private local directories."""
+
+    def __init__(self, root: Path) -> None:
+        self.root, self.authority = root, str(uuid4())
+        self.stream, self.service, self.reader = str(uuid4()), str(uuid4()), str(uuid4())
+        self.keys = {name: Ed25519PrivateKey.generate() for name in ("record", "checkpoint")}
+        sources = [
+            {
+                "serviceId": service,
+                "uid": os.getuid() + offset,
+                "keyId": f"{role}-1",
+                "publicKey": _public(Ed25519PrivateKey.generate()),
+                "role": role,
+                "scopes": ["fencing"],
+                "state": "active",
+            }
+            for offset, role, service in (
+                (1, "producer", self.service),
+                (2, "reader", self.reader),
+            )
+        ]
+        for name in ("segments", "anchors", "baselines"):
+            (root / name).mkdir(mode=0o700)
+        for name, key in self.keys.items():
+            self._write(f"{name}.key", base64.b64encode(key.private_bytes_raw()))
+        self.registry: dict[str, Any] = {
+            "version": 1,
+            "registryRevision": 1,
+            "authorities": [
+                {
+                    "authorityRef": {"kind": "agent", "id": self.authority},
+                    "streamId": self.stream,
+                    "activeEpoch": 1,
+                    "recordKeys": [self._key("record")],
+                    "checkpointKeys": [self._key("checkpoint")],
+                    "sources": sources,
+                    "minimumCheckpointRevision": 0,
+                    "minimumHeadSequence": 0,
+                    "minimumHeadHash": ZERO,
+                }
+            ],
+        }
+        self.save()
+        self.custodian = self.open()
+
+    def _key(self, name: str) -> dict[str, str]:
+        return {"keyId": f"{name}-1", "publicKey": _public(self.keys[name]), "state": "active"}
+
+    def _write(self, name: str, content: bytes) -> None:
+        path = self.root / name
+        path.write_bytes(content)
+        path.chmod(0o600)
+
+    @property
+    def registration(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self.registry["authorities"][0])
+
+    def save(self) -> None:
+        self._write("registry.json", json.dumps(self.registry).encode())
+
+    def open(self) -> JournalCustodian:
+        return JournalCustodian(
+            CustodianSettings(
+                version=1,
+                socketPath="/tmp/unused.sock",  # noqa: S108 - the socket is never opened.
+                custodianUid=os.getuid(),
+                socketGroup=os.getgid(),
+                storageDirectory=str(self.root / "segments"),
+                anchorDirectory=str(self.root / "anchors"),
+                registryFile=str(self.root / "registry.json"),
+                recordKeyFile=str(self.root / "record.key"),
+                recordKeyId="record-1",
+                checkpointKeyFile=str(self.root / "checkpoint.key"),
+                checkpointKeyId="checkpoint-1",
+                totalBytes=TERMINAL_RESERVE * 8,
+                segmentBytes=1048576,
+                maximumConnections=1,
+                requestSeconds=1,
+                baselineDirectory=str(self.root / "baselines"),
+                baselineBytes=1048576,
+            )
+        )
+
+    def restart(self) -> None:
+        self.custodian.close()
+        self.custodian = self.open()
+
+    def call(self, operation: str, role: str = "producer", **values: Any) -> Any:
+        """Execute one operation for the exact source that the live registry names."""
+        registry = self.custodian._registry()
+        registration = registry.authorities[0]
+        source = next(value for value in registration.sources if value.role == role)
+        request = RpcRequest(
+            authorityRef=registration.authorityRef,
+            streamId=self.stream,
+            epoch=registration.activeEpoch,
+            registryRevision=registry.registryRevision,
+            serviceId=source.serviceId,
+            keyId=source.keyId,
+            operation=cast(Any, operation),
+            **values,
+        )
+        return self.custodian._execute(request, source, self.custodian._ledgers[self.stream])
+
+    def fence(self, generation: int) -> tuple[IntentRequest, dict[str, Any]]:
+        change: dict[str, Any] = {
+            "kind": "coordinator_fenced",
+            "beforeGeneration": generation,
+            "afterGeneration": generation + 1,
+            "holderId": str(uuid4()),
+        }
+        request = IntentRequest(
+            transactionId=str(uuid4()),
+            bindingSha256=hashlib.sha256(rfc8785.dumps(change)).hexdigest(),
+            scopes=["fencing"],
+            entities=[EntityRef(family="coordinator", id=self.authority)],
+        )
+        return request, change
+
+    def reserve(self, request: IntentRequest) -> AppendReceipt:
+        return cast(AppendReceipt, self.call("reserve", intent=request))
+
+    def commit(self, receipt: AppendReceipt, change: dict[str, Any]) -> AppendReceipt:
+        capsule = FenceCapsule(intentHash=receipt.recordHash, **change)
+        return cast(AppendReceipt, self.call("commit", receipt=receipt, capsule=capsule))
+
+    def register_baseline(self) -> None:
+        """Write a genuine minimal artifact at the present head and register its bytes."""
+        checkpoint = self.call("checkpoint", role="reader", challenge="e" * 64)
+        schema, catalogue = list(SUPPORTED_CATALOGS.items())[-1]
+        header = BaselineHeader(
+            enrollmentId=str(uuid4()),
+            authorityRef=AuthorityRef(kind="agent", id=self.authority),
+            streamId=self.stream,
+            epoch=checkpoint.epoch,
+            headSequence=checkpoint.headSequence,
+            headHash=checkpoint.headHash,
+            checkpointRevision=checkpoint.checkpointRevision,
+            schemaRevision=schema,
+            tableSetVersion=f"agent-{catalogue}",
+            fence=BaselineFence(databaseSha256="b" * 64, fencedAt="2026-12-29T00:00:00+00:00"),
+        )
+        prefix = rfc8785.dumps({"kind": "baseline_header", "header": header.model_dump()}) + b"\n"
+        record: dict[str, Any] = {
+            "singleton": True,
+            "instance_id": self.authority,
+            "kind": "agent",
+            "owner_id": str(uuid4()),
+            "network_id": str(uuid4()),
+        }
+        row = rfc8785.dumps({"family": "instance", "record": record}) + b"\n"
+        manifest = BaselineManifest(
+            **header.model_dump(),
+            rows=1,
+            recordBytes=len(prefix + row),
+            recordsSha256=hashlib.sha256(prefix + row).hexdigest(),
+            stateRoot=hashlib.sha256(STATE_DOMAIN + row).hexdigest(),
+            familyCounts={family: int(family == "instance") for family in SUPPORTED_FAMILIES},
+        )
+        trailer: dict[str, Any] = {"kind": "baseline_manifest", "manifest": manifest.model_dump()}
+        content = prefix + row + rfc8785.dumps(trailer) + b"\n"
+        sha256 = hashlib.sha256(content).hexdigest()
+        self._write(f"baselines/{sha256}.baseline.jsonl", content)
+        assert read_fenced_baseline(self.root / f"baselines/{sha256}.baseline.jsonl")
+        self.registration["baseline"] = {
+            "fileSha256": sha256,
+            "fileBytes": len(content),
+            "manifest": manifest.model_dump(),
+        }
+
+    def propose_next_epoch(self) -> None:
+        self.register_baseline()
+        self.registration.setdefault("firstEpoch", self.registration["activeEpoch"])
+        self.registration["activeEpoch"] += 1
+        self.registry["registryRevision"] += 1
+        self.save()
+
+    def records(self) -> list[Any]:
+        return [entry.signed.record for entry in self.custodian._ledgers[self.stream].entries]
+
+
+@pytest.fixture
+def custody(tmp_path: Path) -> Any:
+    value = _Custody(tmp_path)
+    try:
+        yield value
+    finally:
+        value.custodian.close()
+
+
+def _pending_and_committed(custody: _Custody) -> tuple[Any, Any]:
+    first, second = custody.fence(0), custody.fence(1)
+    pending = custody.reserve(first[0])
+    receipt = custody.reserve(second[0])
+    return (first, pending), (second, receipt, custody.commit(receipt, second[1]))
+
+
+def test_rollover_links_the_seal_the_baseline_and_the_open_intents(custody: _Custody) -> None:
+    (first, pending), (second, receipt, terminal) = _pending_and_committed(custody)
+    before = custody.call("checkpoint", role="reader", challenge="c" * 64)
+    custody.propose_next_epoch()
+    after = custody.call("checkpoint", role="reader", challenge="d" * 64)
+
+    *_, seal, opening = custody.records()
+    assert isinstance(seal.data, EpochSealData) and isinstance(opening.data, EpochOpenData)
+    assert (seal.epoch, opening.epoch, opening.firstEpoch) == (1, 2, 1)
+    assert seal.data.link == opening.data.link
+    assert seal.data.link.baselineHash == custody.registration["baseline"]["fileSha256"]
+    assert seal.data.link.baselineHeadSequence == terminal.sequence
+    assert seal.data.link.unresolvedCount == 1
+    assert opening.sequence == seal.sequence + 1 == terminal.sequence + 2
+    # Floors continue. A seal grants no coverage and settles no intent.
+    assert after.epoch == 2 and after.checkpointRevision == before.checkpointRevision + 2
+    assert after.headSequence == opening.sequence and after.unresolvedCount == 1
+    assert after.coverageScopes == [] and after.stateRoot is None
+
+    # Exact retries return the first receipts. Other content is refused.
+    assert custody.reserve(second[0]) == receipt
+    assert custody.commit(receipt, second[1]) == terminal
+    assert custody.reserve(first[0]) == pending
+    with pytest.raises(ServiceFault, match="journal_conflict"):
+        custody.reserve(first[0].model_copy(update={"bindingSha256": "f" * 64}))
+    # The carried intent takes its late terminal in the new epoch.
+    late = custody.commit(pending, first[1])
+    assert (pending.epoch, late.epoch) == (1, 2)
+    state = custody.call("transaction", transactionId=first[0].transactionId)
+    assert isinstance(state, TransactionState) and state.state == "committed"
+
+    custody.restart()
+    assert custody.call("transaction", transactionId=first[0].transactionId) == state
+    page = custody.call("records", role="reader", afterSequence=0, limit=64)
+    assert isinstance(page, RecordPage)
+    assert [item.record.epoch for item in page.records] == [1] * 5 + [2] * 2
+    names = {path.name for path in (custody.root / "anchors").iterdir()}
+    assert {f"{custody.stream}.{epoch}.anchor.json" for epoch in (1, 2)} <= names
+
+
+def test_a_baseline_of_the_closed_epoch_can_open_the_next_one(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    custody.register_baseline()
+    custody.registry["registryRevision"] += 1
+    custody.save()
+    custody.custodian._registry()
+    # Nothing was appended after its fence, so the same bytes still prove the head.
+    custody.registration.update(firstEpoch=1, activeEpoch=2)
+    custody.registry["registryRevision"] += 1
+    custody.save()
+    assert custody.call("checkpoint", role="reader", challenge="c" * 64).epoch == 2
+    # The next rollover needs a baseline of epoch 2 and refuses this one.
+    custody.registration["activeEpoch"] = 3
+    with pytest.raises(ValidationError, match="baseline_identity_mismatch"):
+        OperatorRegistry.model_validate(custody.registry)
+
+
+def test_a_second_rollover_keeps_the_first_epoch(custody: _Custody) -> None:
+    (first, pending), _ = _pending_and_committed(custody)
+    for epoch in (2, 3):
+        custody.propose_next_epoch()
+        assert custody.call("checkpoint", role="reader", challenge="c" * 64).epoch == epoch
+    custody.restart()
+    assert custody.reserve(first[0]) == pending
+    assert {record.firstEpoch for record in custody.records() if record.epoch == 3} == {1}
+    assert custody.call("checkpoint", role="reader", challenge="d" * 64).checkpointRevision == 5
+
+
+def _record_after_fence(custody: _Custody) -> None:
+    # The registry still names epoch 1 while a record arrives after the capture.
+    proposed = (custody.root / "registry.json").read_bytes()
+    current = json.loads(proposed)
+    registration = current["authorities"][0]
+    current["registryRevision"] -= 1
+    registration["activeEpoch"] = 1
+    del registration["firstEpoch"], registration["baseline"]
+    custody._write("registry.json", json.dumps(current).encode())
+    custody.reserve(custody.fence(5)[0])
+    custody._write("registry.json", proposed)
+
+
+def _skip_epoch(custody: _Custody) -> None:
+    # Keep the document itself valid, so the refusal comes from the retained floor.
+    registration = custody.registration
+    registration["activeEpoch"] = 3
+    registration["baseline"]["manifest"]["epoch"] = 2
+    custody.save()
+
+
+def _other_first(custody: _Custody) -> None:
+    custody.registration["firstEpoch"] = None
+    custody.registration["baseline"]["manifest"]["epoch"] = 2
+    custody.save()
+
+
+def _other_stream(custody: _Custody) -> None:
+    stream = str(uuid4())
+    custody.registration["streamId"] = stream
+    custody.registration["baseline"]["manifest"]["streamId"] = stream
+    custody.save()
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (_record_after_fence, "journal_unavailable"),
+        (_skip_epoch, "journal_epoch_mismatch"),
+        (_other_first, "journal_epoch_mismatch"),
+        (_other_stream, "journal_epoch_mismatch"),
+    ],
+)
+def test_refused_rollover_writes_no_boundary(
+    custody: _Custody, change: Callable[[_Custody], None], code: str
+) -> None:
+    _pending_and_committed(custody)
+    custody.propose_next_epoch()
+    change(custody)
+    for _ in range(2):
+        with pytest.raises(ServiceFault, match=code):
+            custody.custodian._registry()
+        assert all(record.phase != "epoch_seal" for record in custody.records())
+    assert not list((custody.root / "segments").glob("*.2.*"))
+
+
+def test_an_old_epoch_cannot_return(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    earlier = (custody.root / "registry.json").read_bytes()
+    custody.propose_next_epoch()
+    custody.custodian._registry()
+    old = json.loads(earlier)
+    old["registryRevision"] = custody.registry["registryRevision"] + 1
+    custody._write("registry.json", json.dumps(old).encode())
+    with pytest.raises(ServiceFault, match="journal_epoch_mismatch"):
+        custody.custodian._registry()
+
+
+def test_a_first_epoch_needs_a_retained_history(tmp_path: Path) -> None:
+    custody = _Custody(tmp_path)
+    try:
+        custody.custodian._registry()
+        custody.propose_next_epoch()
+        custody.custodian.close()
+        # Fresh empty storage may not adopt a registry that claims an older history.
+        for name in ("segments", "anchors"):
+            for path in (tmp_path / name).iterdir():
+                path.unlink()
+        with pytest.raises(ServiceFault, match="journal_epoch_mismatch"):
+            custody.open()
+    finally:
+        custody.custodian.close()
+
+
+@pytest.mark.parametrize("boundary", [0, 1])
+def test_interrupted_rollover_continues_from_its_last_durable_record(
+    custody: _Custody, monkeypatch: pytest.MonkeyPatch, boundary: int
+) -> None:
+    (first, pending), _ = _pending_and_committed(custody)
+    custody.propose_next_epoch()
+    append, calls = JournalCustodian._append, 0
+
+    def interrupt(self: JournalCustodian, *args: Any, **kwargs: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls > boundary:
+            raise OSError
+        append(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(JournalCustodian, "_append", interrupt)
+        with pytest.raises(OSError):
+            custody.custodian._registry()
+    # The same process cannot serve again after an uncertain boundary.
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        custody.custodian._registry()
+    if boundary:
+        # A later unrelated revision must not change the opening of the sealed epoch.
+        custody.registry["registryRevision"] += 1
+        custody.save()
+    custody.restart()
+    phases = [record.phase for record in custody.records()]
+    assert phases[-2:] == ["epoch_seal", "epoch_open"] and phases.count("epoch_seal") == 1
+    assert custody.reserve(first[0]) == pending
+
+
+@pytest.mark.parametrize("name", ["anchors/{}.1.anchor.json", "segments/{}.1.00000001.jsonl"])
+def test_lost_closed_epoch_refuses_to_start(custody: _Custody, name: str) -> None:
+    _pending_and_committed(custody)
+    custody.propose_next_epoch()
+    custody.custodian._registry()
+    custody.custodian.close()
+    (custody.root / name.format(custody.stream)).unlink()
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        custody.open()
+
+
+def _profile(custody: _Custody, **changes: Any) -> ClientProfile:
+    registry = OperatorRegistry.model_validate(custody.registry)
+    values: dict[str, Any] = {
+        "version": 1,
+        "socketPath": "/socket",
+        "custodianUid": 1,
+        "authorityRef": {"kind": "agent", "id": custody.authority},
+        "streamId": custody.stream,
+        "epoch": 1,
+        "registryRevision": 1,
+        "serviceId": custody.service,
+        "keyId": "producer-1",
+        "signingKeyFile": "/key",
+        "recordKeys": [key.model_dump() for key in registry.authorities[0].recordKeys],
+        "checkpointKeys": [key.model_dump() for key in registry.authorities[0].checkpointKeys],
+        "minimumCheckpointRevision": 0,
+        "minimumHeadSequence": 0,
+        "minimumHeadHash": ZERO,
+    }
+    return ClientProfile.model_validate(values | changes)
+
+
+def test_linked_profile_accepts_only_receipts_inside_the_closed_history(custody: _Custody) -> None:
+    (_, pending), (_, _, terminal) = _pending_and_committed(custody)
+    plain = _profile(custody)
+    # The digest that each enrollment pins stays the same until a rollover.
+    assert "firstEpoch" not in plain.model_dump()
+    linked = _profile(custody, epoch=2, firstEpoch=1, minimumHeadSequence=terminal.sequence)
+    for profile in (plain, linked):
+        verify_append_receipt(profile, terminal)
+    for profile in (
+        _profile(custody, epoch=2),
+        _profile(custody, epoch=3, firstEpoch=2, minimumHeadSequence=terminal.sequence),
+        _profile(custody, epoch=2, firstEpoch=1, minimumHeadSequence=pending.sequence),
+    ):
+        with pytest.raises(ServiceFault, match="journal_identity_mismatch"):
+            verify_append_receipt(profile, terminal)
+    for changes in ({"epoch": 2, "firstEpoch": 2}, {"epoch": 2, "firstEpoch": 1}):
+        with pytest.raises(ValidationError, match="journal_invalid_epoch_link"):
+            _profile(custody, **changes)
+
+
+def test_transaction_identity_is_the_same_after_a_rollover(custody: _Custody) -> None:
+    def identity(profile: ClientProfile) -> str:
+        return child_change_transaction_id(
+            profile.authorityRef,
+            profile.streamId,
+            profile.identity_epoch,
+            profile.serviceId,
+            profile.keyId,
+            str(UUID(int=1)),
+        )
+
+    linked = _profile(custody, epoch=4, firstEpoch=1, minimumHeadSequence=9)
+    assert identity(_profile(custody)) == identity(linked)
