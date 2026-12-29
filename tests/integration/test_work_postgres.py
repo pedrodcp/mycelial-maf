@@ -1165,8 +1165,9 @@ def request_with_disclosure(
 def decided(e: WorkEnvironment, request: UUID, *, seconds: float = 40) -> dict[str, Any]:
     """Wait for the provider's asynchronous answer; it ends within the request's own window.
 
-    An idle host answers in about 3 s and a loaded one in about 6 s. One failed peer
-    call adds its bounded time and one more poll, so a shorter wait measures the host.
+    An idle host answers in about 3 s and a loaded one in about 6 s. A restarted service
+    first waits for the end of the old ten-second lease, and one failed peer call adds its
+    bounded time and one more poll.
     """
     until = time.monotonic() + seconds
     while True:
