@@ -30,7 +30,9 @@ from mycelial.services.network_client import NetworkClient
 from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.policy_client import PolicyClient
 from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
+from mycelial.services.wire import PageRequest
 from mycelial.services.work_client import WorkClient
+from mycelial.services.worker_client import WorkerClient
 from mycelial.work import allocation_binding
 from tests.integration.test_disclosure_postgres import (
     DisclosureEnvironment,
@@ -1419,6 +1421,49 @@ def test_receiving_owner_approval_reserves_pending_until_exact_single_grant(
     assert e.approvals.read(approval_id)["state"] == "consumed"
     assert e.client.deliver(message, disclosure_receipt=permission) == receipt
     assert e.client.request(request_id)["taskRef"] == decision["taskRef"]
+
+
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
+def test_requester_reads_its_receipt_and_owner_pages_through_its_tasks(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    provider = UUID(e.settings.instance_id)
+    tls = e.disclosure.case[0].fixture.tls
+    owner = WorkerClient(e.settings.control_origin, provider, e.policies.session, tls=tls)
+    # The other member of the network: the provider's own agent identity.
+    other = WorkClient(e.settings.public_origin, provider, provider, e.provider, tls=tls)
+    try:
+        assert owner.tasks() == {"items": []}
+        accepted = []
+        for _ in range(2):
+            message, permission = request_with_disclosure(
+                e, accept_seconds=60, input_seconds=90, complete_seconds=180
+            )
+            receipt = e.client.deliver(message, disclosure_receipt=permission)
+            # The status path that the receipt names gives the same receipt again.
+            assert e.client.receipt(UUID(message["messageId"])) == receipt
+            decision = decided(e, UUID(message["payload"]["requestId"]))
+            accepted.append(decision["taskRef"]["taskId"])
+        with pytest.raises(ServiceFault, match="not_found"):
+            e.client.receipt(uuid4())
+        # Another member gets the same answer as for an unknown message.
+        with pytest.raises(ServiceFault, match="not_found"):
+            other.receipt(UUID(message["messageId"]))
+
+        assert [item["taskRef"]["taskId"] for item in owner.tasks()["items"]] == sorted(accepted)
+        first = owner.tasks(PageRequest(1))
+        second = owner.tasks(PageRequest(1, first["nextCursor"]))
+        assert [
+            item["taskRef"]["taskId"] for page in (first, second) for item in page["items"]
+        ] == sorted(accepted)
+        assert "nextCursor" not in second
+        assert first["items"][0] == owner.task(UUID(sorted(accepted)[0]))
+        with pytest.raises(ServiceFault, match="invalid_request"):
+            owner.tasks(PageRequest(1, "x" * 40))
+    finally:
+        other.close()
+        owner.close()
 
 
 def test_verified_token_needs_kind_scope_even_when_registry_grant_is_broader(

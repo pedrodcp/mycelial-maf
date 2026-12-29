@@ -183,12 +183,16 @@ restricted Linux isolation profile. Unknown supervisor stopping retains capacity
 ## Progress, results and restart
 
 Use the existing peer task-status SDK for requester-visible progress. Owners use
-`WorkerClient.task(task_id)` and `WorkerClient.result(task_id)` or:
+`WorkerClient.tasks()`, `WorkerClient.task(task_id)` and `WorkerClient.result(task_id)` or:
 
 ```text
+mycelial task list --profile <owner-profile> --url <control-origin> --agent-id <id> --limit 25 --json
 mycelial task show --profile <owner-profile> --url <control-origin> --agent-id <id> --task-id <id> --json
 mycelial task result --profile <owner-profile> --url <control-origin> --agent-id <id> --task-id <id> --output <new-private-file>
 ```
+
+`task list` gives the tasks in identifier order. A page can hold fewer tasks than the
+limit; use `--cursor` with its `nextCursor` until there is none.
 
 These call the specified owner task/result routes with fresh DPoP proofs. Result
 bytes are never returned merely because a caller knows the task ID; expired

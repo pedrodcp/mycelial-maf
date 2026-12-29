@@ -37,6 +37,7 @@ class WorkerClient:
         self.agent, self.session = agent, session
         self.base = f"{origin}v1/owner/agents/{agent}/tasks"
         self._http = IdentityHttp(tls, transport, request_deadline=10)
+        self._pages = IdentityHttp(tls, transport, response_limit=1048576, request_deadline=10)
         self._content = IdentityHttp(
             tls, transport, response_limit=16777216, binary_response=True, request_deadline=10
         )
@@ -57,6 +58,22 @@ class WorkerClient:
             result["taskRef"] != {"agentId": str(self.agent), "taskId": str(task)}
             or type(result["revision"]) is not int
         ):
+            raise ServiceFault("invalid_service_response")
+        return result
+
+    def tasks(self, page: PageRequest | None = None) -> dict[str, Any]:
+        """Read one bounded page of this owner's tasks; a cursor grants no authority."""
+        result = authenticated_request(
+            self._pages,
+            self.session,
+            "GET",
+            f"{self.base}?" + PageQuery(page or PageRequest()).query_string(directory=False),
+            "owner:records:read",
+            "TaskViewPage",
+            200,
+            None,
+        )
+        if any(item["taskRef"]["agentId"] != str(self.agent) for item in result["items"]):
             raise ServiceFault("invalid_service_response")
         return result
 
@@ -200,4 +217,5 @@ class WorkerClient:
     def close(self) -> None:
         """Close transports without revoking or closing caller-owned credentials."""
         self._http.close()
+        self._pages.close()
         self._content.close()

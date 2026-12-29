@@ -913,6 +913,44 @@ class DeliveryStore:
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
+    def read_peer_receipt(
+        self, identity: AuthenticatedIdentity, command_id: UUID
+    ) -> dict[str, Any]:
+        """Read only a message receipt of the calling peer; it tells nothing about the work.
+
+        Another peer's identifier has the same answer as an unknown one.
+        """
+        from mycelial.services.peer_access import require_peer
+
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                sender = require_peer(self.store, connection, identity, "peer:task:read")
+                row = (
+                    connection.execute(
+                        text(
+                            "SELECT receipt_id,receipt FROM control.inbox WHERE channel='message' "
+                            "AND principal_id=:principal AND source_id=:sender "
+                            "AND external_id=:command"
+                        ),
+                        {
+                            "principal": identity.principal_id,
+                            "sender": str(sender),
+                            "command": str(command_id),
+                        },
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if row is None:
+                    raise ServiceFault("not_found", 404)
+                # V5: a receipt is shown only after its delivery terminal is published.
+                self.store.delivery_changes.require_published(
+                    connection, "inbox", row["receipt_id"]
+                )
+                return dict(row["receipt"])
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
 
 def _utc(value: datetime) -> str:
     """Render a committed database instant as an explicit UTC clock."""
