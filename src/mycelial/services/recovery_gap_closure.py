@@ -7,7 +7,8 @@ the exact set before the source removes it.
 
 A closed gap releases no capacity, confirms no stop or effect and refunds no usage.
 A gap stays open when no source row explains it, and when a later change must extend
-the last signed state of its row (child work, sessions and deliveries).
+the last signed state of its row (sessions), or when the row still holds a queue place that
+only a signed change can release (deliveries).
 """
 
 from __future__ import annotations
@@ -76,6 +77,19 @@ _RULES = (
         ),
     ),
     _GapRule("recovery_action_change_health", "'gap_overflow'", "true", "gap_overflow"),
+    # A child change names its earlier state from the live row, not from an old record.
+    # A stop of a child still needs a signed record that agrees with the live row.
+    _GapRule(
+        "recovery_child_gaps",
+        "g.family,g.subject::text,g.first_change_id::text",
+        _owned(
+            {
+                "goal_work": ("goal_work", "action_id"),
+                "work_attempts": ("work_attempts", "action_id"),
+                "work_tasks": ("work_tasks", "task_id"),
+            }
+        ),
+    ),
     _GapRule(
         "recovery_checkpoint_bound_gaps",
         "g.checkpoint_id::text",

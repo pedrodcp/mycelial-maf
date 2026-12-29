@@ -649,9 +649,25 @@ local copy. Private configuration/work bodies are excluded. Partial downloads
 are not accepted. The original database and capture file are not needed after
 independent registration.
 
-A planned stop can also move the source to the next capture epoch. The operator SDK
-`recovery_epoch_operator` has one function for each step. Stop the agent after its last
-relay is published, then use them in this order:
+A planned stop can also move the source to the next capture epoch. Stop the agent after
+its last relay is published. Then run these commands as the Unix user of the registered
+restore reader, and do the custodian and agent steps between them:
+
+```bash
+mycelial epoch capture --operator operator.toml --exporter exporter.toml \
+  --reader /protected/reader.json --directory /protected/baselines
+# Copy the baseline file into the custodian's baseline directory.
+mycelial epoch propose --operator operator.toml --database NAME --baseline FILE \
+  --reader /protected/reader.json --registry /protected/registry.json --output next
+# Install next/registry.json for the custodian and next/reader.json for the reader.
+mycelial epoch activate --operator operator.toml --database NAME --baseline FILE \
+  --reader /protected/reader.json --profile /protected/producer.json --output profiles
+# Install the profiles, then start the agent.
+```
+
+`mycelial epoch release` lets the source start again without a new epoch. Give `activate`
+each enrolled producer profile. The commands use the operator SDK
+`recovery_epoch_operator`, which has one function for each step:
 
 1. `settle_open_intents` reads the fenced source and names the intents that never
    committed. All others stay unresolved. It refuses while a relay is not published.
@@ -670,12 +686,13 @@ transaction as the pins. These gaps close:
 - accounting gaps, when the goal, allocation, publisher or instance exists;
 - action gaps and the action overflow mark. A row whose signed change is missing stays
   denied, but it no longer blocks other actions;
+- child work gaps, when the task, attempt or goal work exists. A stop of a child still
+  needs a signed record that agrees with the live row;
 - shortened checkpoint bounds, when the checkpoint exists;
 - the marks for first records, consent, file staging and the file floor. The mark for
   first records stays while a content removal has no record.
 
-Gaps of child work, sessions and messages stay open for now, and so does each gap with no
-source row. A closed gap releases no capacity, confirms no stop and refunds no usage.
+Gaps of sessions and messages stay open for now, and so does each gap with no source row. A closed gap releases no capacity, confirms no stop and refunds no usage.
 Steps 1 and 3 also compare the full safe control state with the baseline. They refuse
 with `epoch_source_changed` when the source ran after its baseline.
 

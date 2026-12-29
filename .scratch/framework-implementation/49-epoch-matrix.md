@@ -111,15 +111,22 @@ missing proof for later changes. It cannot prove when or why the change occurred
 | first bounds, consent, file staging, file floor, record removal (flags) | the baseline holds each affected row; an unknown original clock stays unknown |
 | subject with no source row (for example an early withdrawal) | never by absence; the row moves to a signed tombstone that keeps the denial |
 
-Built so far (`recovery_gap_closure.py`): accounting, action, checkpoint bounds and the
-flags. `closedGaps` in the epoch link holds the count and the digest. The set comes from
+Built so far (`recovery_gap_closure.py`): accounting, action, child, checkpoint
+bounds and the flags. `closedGaps` in the epoch link holds the count and the digest. The set comes from
 the fenced source, because the baseline leaves gap tables out. Therefore the settle and
 activate steps first prove that the source still has the exact `stateRoot` of the
 baseline. A repeated activation after a lost release changes nothing.
 
-Still open: child, session and delivery gaps. Their next change can extend the last
-signed state of the row, and that state is old after a gap. So these need a new signed
-start for the row first. The removal flag and rows with no source also stay open.
+Child gaps close by deletion, because a child change takes its earlier state from the
+live row, and a stop of a child counts only when its signed record agrees with that row.
+Still open:
+
+- **Session gaps.** The next change extends the last signed state of the job, and that
+  state is old after a gap. The row needs a new signed start first. A decision gap also
+  holds its slot, and only launcher evidence can free it.
+- **Delivery gaps.** An expired event still holds its queue place. The gap is the only
+  mark of that place, so it must stay until a signed change releases the place.
+- The removal flag, and each gap with no source row.
 
 Closing a gap permits new captured changes. It does not release capacity, confirm a
 stop, confirm an effect or refund usage. After the record gap closes, a redelivered
@@ -305,8 +312,8 @@ Work package 3 has code in `recovery_epoch_operator.py`, with an installed test
 
 No schema migration is necessary: the pins change in the present columns, and no relay
 stays open across two epochs. During steps 3 and 5 the database has a connection limit
-of zero, which refuses every role that is not a superuser. Still to do: one command line
-for these steps.
+of zero, which refuses every role that is not a superuser. `mycelial epoch` has one
+command for each step (`epoch_cli.py`); the custodian and agent steps stay manual.
 
 Each package has unit tests first, then its own installed cases. The installed set
 covers source and baseline loss, custody outage and restart, evidence that is
