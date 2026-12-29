@@ -211,7 +211,7 @@ def test_a_goal_without_its_start_is_not_invented() -> None:
     assert row is None and replay.deferred_count == 1
 
 
-def test_a_plan_change_spends_its_revision_and_stays_deferred() -> None:
+def test_a_plan_change_spends_its_revision() -> None:
     plan = PlanAccountingState(
         goal=_goal(4, 3, revisions=1),
         attemptId=str(uuid4()),
@@ -224,4 +224,4 @@ def test_a_plan_change_spends_its_revision_and_stays_deferred() -> None:
     )
     replay, row = _replay([_change(_goal(3, 3), plan, "plan_begin")], _row(3, 3))
     assert row is not None and row["record"]["workBudget"]["revisionsUsed"] == 1
-    assert replay.deferred_count == 1
+    assert replay.deferred_count == 0

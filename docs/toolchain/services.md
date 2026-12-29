@@ -557,9 +557,9 @@ from `pg_attribute`, so a column added later is covered too. The triggers
 still refuse such updates if a role is mis-granted after startup. Control
 archives use table set `control-v81`.
 
-Delivery capture is producer evidence only. The custodian and the restore
-reader authenticate delivery records and count them as deferred; they never
-project them positively. The `delivery` scope stays uncovered, restored work
+Delivery capture is producer evidence only. The restore projection keeps the
+receipts, the uncertain sends and the queue places of these records. It sends
+and processes nothing. The `delivery` scope stays uncovered, restored work
 stays quarantined and `coverageScopes` stays empty.
 
 ### Relay reclaim

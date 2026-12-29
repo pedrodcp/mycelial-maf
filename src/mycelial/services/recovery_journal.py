@@ -4302,8 +4302,8 @@ class DeliveryChangeIntent(JournalModel):
 
     Delivery records are producer evidence only. They never grant coverage of
     the ``delivery`` scope; restored work stays quarantined (tickets 49 and 50).
-    The custodian and the restore reader authenticate them and count their
-    terminals as deferred; they never project them positively (decision 16).
+    The restore projection keeps their receipts and holds, and it sends and
+    processes nothing.
     """
 
     kind: Literal["delivery_change_planned"] = "delivery_change_planned"

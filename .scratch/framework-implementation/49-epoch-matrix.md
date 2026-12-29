@@ -150,7 +150,9 @@ Done in part: `accounting`. Signed storage and publisher totals are floors
 release. Signed goal states now join the allocation history
 (`restore_allocation_projection.py`), so a goal change between two allocations no longer
 stops the restore. A goal that started after the baseline gets a row with its signed
-facts only. Plan and renewal rows are still deferred.
+facts only. `restore_plan_projection.py` keeps plan attempts, spent steps, spent checks
+and renewals. A step that started after the baseline has no label, because its record has
+only the digest. Its operation identity shows that the work is spent.
 
 Done: `action` (`restore_action_change_projection.py`), except these deferred parts: a
 reconciled effect (its evidence is private) and the claim row of a copied configuration.
@@ -168,6 +170,16 @@ revision was missing. Now the newest signed counters are used, and a place in th
 stays held until a signed total of a later revision releases it. Only a signed stop makes a
 job stopped. A checkpoint that started a continued job stays used. The capacity rows of
 `accounting` are done here too.
+
+Done: `delivery` (`restore_delivery_projection.py`). A processed receipt stays processed,
+and a claimed send without a signed receipt stays uncertain. A new event has only digests
+of its publisher's names, so ticket 50 must compare those digests before it accepts the
+same event again. The queue counters release nothing.
+
+Done: `deletion` (`restore_retention_projection.py`), except contents that come from a task
+input (their first facts are not in the journal). A signed denial stays, and a replayed
+grant does not open a denial. A received copy gets its first clock, its deadline and its
+byte hold. A finished staging step only makes a deadline earlier.
 
 An unknown record kind makes its scope incomplete. `stateRoot` is the root of the
 complete projection, and publication replaces the old projection in one SQL

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import copy
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -746,35 +747,70 @@ def test_custodian_refuses_a_forged_or_foreign_parent(forged: str) -> None:
         _custodian_replay(chain)
 
 
-def test_restored_delivery_terminals_are_never_projected_positively() -> None:
-    """Decision 16: the projection counts delivery terminals as deferred."""
-    from mycelial.services.recovery_journal import (
-        FenceCapsule,
-        IdentityRevokedCapsule,
-        MembershipChangedCapsule,
-        WorkerCheckpointCreatedCapsule,
-        WorkerCheckpointStateRemovedCapsule,
-        WorkerLaunchClaimedCapsule,
-    )
-    from mycelial.services.restore_action_projection import ACTION_CAPSULE_TYPES
-    from mycelial.services.restore_allocation_projection import allocation_subject
-    from mycelial.services.restore_retention_projection import RETENTION_CAPSULE_TYPES
+def _replay(states: list[Any], rows: list[tuple[str, dict[str, Any]]]) -> list[Any]:
+    """Replay the states in their source order, with the terminals in the other order."""
+    from types import SimpleNamespace
+    from typing import cast
 
-    _, _, terminal = _event_chain()
-    capsule = terminal.record.data
-    assert allocation_subject(capsule) is None
-    # Every type the projection replays positively; anything else counts deferred.
-    positive = (
-        *RETENTION_CAPSULE_TYPES,
-        *ACTION_CAPSULE_TYPES,
-        FenceCapsule,
-        IdentityRevokedCapsule,
-        MembershipChangedCapsule,
-        WorkerCheckpointCreatedCapsule,
-        WorkerCheckpointStateRemovedCapsule,
-        WorkerLaunchClaimedCapsule,
+    from mycelial.services.recovery_journal import DeliveryChangeCapsule
+    from mycelial.services.restore_delivery_projection import DeliveryReplay
+    from mycelial.services.restore_records import validate_control_record
+    from mycelial.services.restore_replay import RecoverySnapshot
+
+    def record(phase: str, index: int) -> Any:
+        data = DeliveryChangeCapsule.model_construct(after=states[index])
+        fields = {"sequence": index, "phase": phase, "data": data, "transactionId": str(index)}
+        return SimpleNamespace(record=SimpleNamespace(**fields))
+
+    order = range(len(states))
+    commits = [record("commit", index) for index in reversed(order)]
+    journal = SimpleNamespace(records=[record("intent", index) for index in order] + commits)
+    baseline = SimpleNamespace(iter_records=lambda: iter(copy.deepcopy(rows)))
+    snapshot = SimpleNamespace(
+        suffix=commits, journal=journal, baseline=SimpleNamespace(baseline=baseline)
     )
-    assert not isinstance(capsule, positive)
+    replay = DeliveryReplay(cast(RecoverySnapshot, snapshot))
+    result = [(family, replay.project(family, copy.deepcopy(row))) for family, row in rows]
+    result.extend(replay.additions())
+    for family, row in result:
+        validate_control_record(family, row)
+    return result
+
+
+_USAGE = ("delivery_usage", {"singleton": True, "inbox": 2, "outbox": 1, "receipt_sequence": 3})
+
+
+def test_a_restored_receipt_stays_processed_and_keeps_its_place() -> None:
+    event = _event()
+    waiting = _replay([event], [_USAGE])
+    found = dict(waiting)
+    assert found["inbox"]["state"] == "pending"
+    assert (found["delivery_usage"]["inbox"], found["delivery_usage"]["outbox"]) == (3, 1)
+    assert found["delivery_usage"]["receipt_sequence"] == event.receiptSequence
+    assert found["delivery_publishers"]["inbox"] == 1
+    done = _processed(event)
+    rows = _replay([event, done], [_USAGE])
+    assert dict(rows)["inbox"]["state"] == "processed"
+    assert dict(rows)["delivery_usage"]["inbox"] == 2
+    assert dict(_replay([event], rows))["inbox"]["state"] == "processed"
+    # A place that the baseline held is not released by the replay.
+    held = dict(_replay([done], waiting))
+    assert (held["inbox"]["state"], held["delivery_usage"]["inbox"]) == ("processed", 3)
+    wrong = event.model_copy(update={"bodySha256": "9" * 64})
+    with pytest.raises(ServiceFault, match="^restore_projection_conflict$"):
+        _replay([wrong], rows)
+
+
+def test_a_restored_send_without_a_receipt_stays_uncertain() -> None:
+    intent = _outbox()
+    claimed = _claimed(intent)
+    rows = _replay([intent, claimed], [_USAGE])
+    assert dict(rows)["outbox"]["state"] == "uncertain"
+    assert dict(rows)["outbox"]["attempt_generation"] == 1
+    assert dict(rows)["delivery_usage"]["outbox"] == 2
+    assert dict(_replay([intent], rows))["outbox"]["state"] == "uncertain"
+    recorded = dict(_replay([_recorded(claimed)], rows))["outbox"]
+    assert recorded["state"] == "recorded" and recorded["receipt"]["commandId"] == intent.messageId
 
 
 # -- Queue-delta helper ------------------------------------------------------------

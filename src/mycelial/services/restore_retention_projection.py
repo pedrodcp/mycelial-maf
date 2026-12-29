@@ -18,14 +18,17 @@ from typing import Any
 
 from mycelial.services.recovery_journal import (
     CollectionPlanIntent,
+    ContentConsentCapsule,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     DerivedCollectionPlanIntent,
     FileCollectionCompletionCapsule,
     FileCollectionPlanIntent,
+    FileStagingCompletionCapsule,
     FirstRetentionBoundCapsule,
     OriginalCollectionPlan,
     OriginalRetentionFloorCapsule,
+    ReceivedCollectionCompletionCapsule,
     ReceivedCollectionIntent,
     RecordLocalRemovedCapsule,
     TaskDerivationPlanIntent,
@@ -41,6 +44,9 @@ RETENTION_CAPSULE_TYPES = (
     DeletionRemovalCapsule,
     OriginalRetentionFloorCapsule,
     FileCollectionCompletionCapsule,
+    ContentConsentCapsule,
+    FileStagingCompletionCapsule,
+    ReceivedCollectionCompletionCapsule,
 )
 
 
@@ -132,7 +138,7 @@ class RetentionReplay:
         task_contents = {
             signed.record.data.inputs.contentId
             for signed in records
-            if isinstance(signed.record.data, (TaskDerivationPlanIntent, ReceivedCollectionIntent))
+            if isinstance(signed.record.data, TaskDerivationPlanIntent)
             and signed.record.transactionId in committed
         }
         file_completions = {
@@ -141,6 +147,23 @@ class RetentionReplay:
             if signed.record.phase == "commit"
             and isinstance(signed.record.data, FileCollectionCompletionCapsule)
         }
+        received_intents = {
+            signed.record.transactionId: signed.record.sequence
+            for signed in records
+            if signed.record.phase == "intent"
+            and isinstance(signed.record.data, ReceivedCollectionIntent)
+        }
+        received: dict[str, tuple[int, ReceivedCollectionCompletionCapsule]] = {}
+        self._consents: dict[str, list[ContentConsentCapsule]] = {}
+        self._staging: dict[str, FileStagingCompletionCapsule] = {}
+        for signed in snapshot.suffix:
+            data = signed.record.data
+            if signed.record.phase != "commit":
+                continue
+            if isinstance(data, ContentConsentCapsule):
+                self._consents.setdefault(data.contentId, []).append(data)
+            elif isinstance(data, FileStagingCompletionCapsule):
+                self._staging[data.stagingPlan.stagingId] = data
         plans: dict[str, OriginalCollectionPlan] = {}
         creations: dict[
             str, CollectionPlanIntent | DerivedCollectionPlanIntent | FileCollectionPlanIntent
@@ -188,7 +211,15 @@ class RetentionReplay:
                     bindings[data.transition_binding()] = data
                 elif isinstance(data, DeletionRemovalCapsule):
                     removals.append(data)
-        if not obligations and not floors and not removals and not creations:
+                elif isinstance(data, ReceivedCollectionCompletionCapsule):
+                    if data.contentId in plans:
+                        raise _conflict()
+                    plans[data.contentId] = data.available_plan()
+                    received[data.contentId] = (
+                        received_intents.get(record.transactionId, 0),
+                        data,
+                    )
+        if not (obligations or floors or removals or creations or received or self._consents):
             return
 
         ledgers: dict[str, dict[str, Any]] = {}
@@ -208,10 +239,27 @@ class RetentionReplay:
             elif family == "artifacts":
                 files.add(row["artifact_id"])
 
+        for content, (sequence, completed) in received.items():
+            guard()
+            if content in ledgers:
+                continue
+            if (
+                sequence <= snapshot.baseline.baseline.manifest.headSequence
+                or content in files
+                or completed.collectionPlan.inputs.originalOwnerId != owner
+                or any(source not in ledgers for source in plans[content].sourceIds)
+            ):
+                # The first receipt started before the baseline, or its source is not
+                # here. Later contents that use it cannot make source rows.
+                task_contents.add(content)
+                self.deferred_count += 1
+                continue
+            self._add_received(completed, plans[content], origins, ledgers)
+
         for content, intent in creations.items():
             guard()
             if any(source in task_contents for source in intent.collectionPlan.sourceIds):
-                # The task-input parent remains an uncaptured observation.
+                # The first facts of this parent are not in the journal.
                 # Its descendants cannot manufacture recoverable source rows.
                 continue
             if (
@@ -259,6 +307,10 @@ class RetentionReplay:
                     "delete_by": None,
                     "reserved_bytes": completion.sizeBytes,
                 }
+
+        for content in self._consents:
+            if content not in origins:
+                self.deferred_count += len(self._consents[content])
 
         floor_index = _floor_index(floors)
         file_floor_index = _floor_index(
@@ -344,6 +396,59 @@ class RetentionReplay:
             for signed in snapshot.suffix
         )
 
+    def _add_received(
+        self,
+        completed: ReceivedCollectionCompletionCapsule,
+        plan: OriginalCollectionPlan,
+        origins: dict[str, dict[str, Any]],
+        ledgers: dict[str, dict[str, Any]],
+    ) -> None:
+        """Add the first clock and the byte hold of a received copy, never its bytes."""
+        content = completed.contentId
+        origins[content] = self._new_origins[content] = {
+            "artifact_id": content,
+            "content_sha256": plan.contentSha256,
+            "metadata_sha256": plan.metadataSha256,
+            "revision": 1,
+            # The source owner gives no control consent for a received copy.
+            "control_retention_allowed": False,
+        }
+        ledgers[content] = self._new_ledgers[content] = {
+            "content_id": content,
+            "content_class": plan.contentClass,
+            "collected_at": plan.collectedAt,
+            "delete_by": plan.effectiveDeleteBy,
+            "source_ids": list(plan.sourceIds),
+            "metadata_sha256": plan.metadataSha256,
+        }
+        self._new_files[content] = {
+            "artifact_id": content,
+            "token": None,
+            "size_bytes": completed.sizeBytes,
+            "content_sha256": plan.contentSha256,
+            "binding_sha256": completed.artifactBindingSha256,
+            "state": "available",
+            "due_by": None,
+            "delete_by": completed.effectiveDeleteBy,
+            "reserved_bytes": completed.sizeBytes,
+        }
+
+    def _consent(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Apply each newer consent decision; a replayed grant never opens a denial."""
+        for change in sorted(
+            self._consents.get(row["artifact_id"], []), key=lambda value: value.afterRevision
+        ):
+            if (row["content_sha256"], row["metadata_sha256"]) != (
+                change.contentSha256,
+                change.metadataSha256,
+            ):
+                raise _conflict()
+            if change.afterRevision >= row["revision"]:
+                row["revision"] = change.afterRevision
+                if not change.allowed:
+                    row["control_retention_allowed"] = False
+        return row
+
     @staticmethod
     def _match(
         ledger: dict[str, Any], origin: dict[str, Any] | None, capsule: DeletionObligationCapsule
@@ -371,6 +476,18 @@ class RetentionReplay:
             until = self._bounds[row["content_id"]]
             if until < _instant(row["delete_by"]):
                 row["delete_by"] = until.isoformat()
+        elif family == "origin_contents" and row["artifact_id"] in self._consents:
+            row = self._consent(row)
+        elif family == "artifacts" and row["token"] in self._staging:
+            # A finished staging step can only make the deadlines earlier. Its result
+            # does not release the bytes here.
+            step = self._staging[row["token"]]
+            for column, bound in (
+                ("due_by", step.effectiveDueBy),
+                ("delete_by", step.effectiveDeleteBy),
+            ):
+                if row[column] is None or _instant(bound) < _instant(row[column]):
+                    row[column] = bound
         elif family == "retention_removals" and row["kind"] == "registered_content":
             expected = self._removals.pop(row["record_key"], None)
             if expected is not None and not _same_removal(row, expected):
@@ -380,7 +497,7 @@ class RetentionReplay:
     def additions(self) -> Iterator[tuple[str, dict[str, Any]]]:
         """Yield confirmed new controls and observed proofs, never payloads or capacity."""
         for content in sorted(self._new_origins):
-            yield "origin_contents", self._new_origins[content]
+            yield "origin_contents", self.project("origin_contents", self._new_origins[content])
             yield "retained_contents", self.project("retained_contents", self._new_ledgers[content])
             if content in self._new_files:
                 yield "artifacts", self._new_files[content]

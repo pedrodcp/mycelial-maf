@@ -291,12 +291,6 @@ class AllocationReplay:
                 )
                 if data.plan.before is None:
                     submitted[state.goalId] = state
-                if data.plan.operation == "goal_renewal" or not isinstance(
-                    data.after, GoalAccountingState
-                ):
-                    # The goal advances. Its plan or renewal row has private or
-                    # missing facts, so that part of the change stays deferred.
-                    self.deferred_count += 1
             elif subject is not None:
                 affected.add(subject[0])
                 if isinstance(data, AllocationIssuedCapsule):

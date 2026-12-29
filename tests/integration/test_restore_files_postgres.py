@@ -248,14 +248,14 @@ def test_confirmed_file_controls_survive_source_loss_without_restoring_bytes(
                 ledgers[str(derived)]["delete_by"]
             ) <= datetime.fromisoformat(ledgers[str(newer)]["delete_by"])
             report = projected["projectionStatus"]
-            # A finished staging step has no restored control row. It stays deferred.
+            # A finished staging step can only make the deadline of its own row earlier.
             staged = sum(
                 entry["record"]["phase"] == "commit"
                 and entry["record"]["data"]["kind"] == "file_staging_finished"
                 and entry["record"]["sequence"] > report["baselineHeadSequence"]
                 for entry in prefix["records"]
             )
-            assert staged == 2 and report["deferredTransitions"] == staged
+            assert staged == 2 and report["deferredTransitions"] == 0
             assert report["unresolvedCount"] == 2 + len(prepaid)
             assert report["projectedRecords"] == captured.manifest.rows + 5
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
