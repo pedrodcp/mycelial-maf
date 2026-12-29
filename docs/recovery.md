@@ -724,6 +724,27 @@ yet, because the agent cannot read the gap of an operator's retention change.
 
 Coverage enables no restored work. Live reconciliation still gates it.
 
+### Live membership check
+
+After a projection, the operator can compare the restored members with the live network:
+`restore_reconciliation.reconcile_memberships(settings, client)`. Make the `NetworkClient`
+from a separate live identity with the scope `network:membership:verify`, for example a
+network administrator's session. The restore reader, the writer and the service roles do
+not get this credential.
+
+The check asks about the restored agent itself and each member that it observed. It
+stores one result for each:
+
+- `confirmed`: the network approves the member now, and its revision is not older than the
+  restored one;
+- `contradicted`: the member is unknown or not approved, the network is older than the
+  restored facts, or the source had denied this exact revision;
+- `unavailable`: there was no valid answer. This also replaces an earlier `confirmed`.
+
+`inspect_live_observations` reads the results with the restore reader. Each result has the
+network, the query, the time and the live revision. A new projection makes the earlier
+results invisible. The results are evidence only and enable no restored work.
+
 
 The operator SDK `restore_replay.read_recovery_snapshot(profile, directory)`
 joins this registered baseline to a later freshly challenged journal checkpoint.
