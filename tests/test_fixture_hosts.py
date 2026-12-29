@@ -50,12 +50,15 @@ def test_other_host_names_are_refused(monkeypatch: pytest.MonkeyPatch, value: st
         fixture_host()
 
 
-def test_origin_ports_stay_in_the_opened_range(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("address", ["127.0.0.1", "0.0.0.0"])  # noqa: S104
+def test_origin_ports_stay_in_the_opened_range(
+    monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
     monkeypatch.delenv(HOST_VARIABLE, raising=False)
     monkeypatch.setattr(identity_fixture, "_ORIGIN_PORTS", set())
     with socket.socket() as used:
         port = available_port()
-        used.bind(("127.0.0.1", port))
+        used.bind((address, port))
         used.listen()
         monkeypatch.setenv(PORTS_VARIABLE, f"{port}-{port}")
         with pytest.raises(RuntimeError, match="fixture_origin_ports_used"):

@@ -101,7 +101,8 @@ def origin_port() -> int:
             continue
         with socket.socket() as listener:
             try:
-                listener.bind((listen_address(), port))
+                # This fails too when a program uses the port on all interfaces.
+                listener.bind(("127.0.0.1", port))
             except OSError:
                 continue
         _ORIGIN_PORTS.add(port)
