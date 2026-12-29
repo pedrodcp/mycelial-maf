@@ -11,7 +11,7 @@ Updated: 2026-12-28
 ## Acceptance criteria
 
 - [ ] Run trusted-process functional flows on Linux and macOS with real PostgreSQL/Keycloak, and restricted-worker flows on the qualified Linux x86-64/cgroup v2/systemd profile.
-- [ ] Demonstrate separate owner management issuers, database credentials/clusters and artifact volumes, including a two-host TLS integration and explicit local-CA development topology.
+- [x] Demonstrate separate owner management issuers, database credentials/clusters and artifact volumes, including a two-host TLS integration and explicit local-CA development topology.
 - [ ] Exercise every specified API/SDK/CLI operation, role/profile, pagination/error/command identity/revision contract; network administration has no private owner-management rights.
 - [ ] Record exact configuration, images, lock, OS/kernel/runtime versions and repeatable startup/diagnostic procedures without embedded credentials.
 - [ ] Demonstrate bootstrap, migration, draining, backup/restore and operational degraded states; unsupported platform/isolation configurations cannot claim readiness.

@@ -11,7 +11,8 @@ The executable cross-owner example is the explicitly installed Linux compatibili
 harness below. Its three agent services run on one host. The checksum owner controls
 its own management issuer, PostgreSQL cluster, certificate authority and artifact
 volume. The other two owners share an issuer and a cluster, with separate database
-roles, service identities and artifact volumes. It does not qualify separate hosts,
+roles, service identities and artifact volumes. It does not qualify separate hosts (the
+[two-host guide](two-hosts.md) does that),
 restricted artifact staging, default resource/deadline performance or release
 readiness.
 
