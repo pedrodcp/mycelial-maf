@@ -117,15 +117,24 @@ the fenced source, because the baseline leaves gap tables out. Therefore the set
 activate steps first prove that the source still has the exact `stateRoot` of the
 baseline. A repeated activation after a lost release changes nothing.
 
+A session gap closes for a lost first job and for a lost decision job. The row keeps its
+queue place or its slot, so the closure frees nothing. The later stop needs evidence of the
+supervisor and is signed. It names the first launch, or the signed start of the decision, and
+does not invent the missed revocation.
+
+A message gap closes for a stop receipt, which the adoption sweep then records, and for an
+expired event whose missed expiry now has a signed record. The running agent makes that
+record when custody is back, and releases the queue place together with it. The gap stays
+until the planned stop, and an expired event with no signed receipt cannot get the record.
+
 Child gaps close by deletion, because a child change takes its earlier state from the
 live row, and a stop of a child counts only when its signed record agrees with that row.
 Still open:
 
-- **Session gaps.** The next change extends the last signed state of the job, and that
-  state is old after a gap. The row needs a new signed start first. A decision gap also
-  holds its slot, and only launcher evidence can free it.
-- **Delivery gaps.** An expired event still holds its queue place. The gap is the only
-  mark of that place, so it must stay until a signed change releases the place.
+- **Gaps of a continued job.** Its stop must extend the revocation that custody missed.
+  The row needs a new signed start first.
+- An expired event without the signed record of its expiry. Only its gap shows that it holds
+  a queue place. Retention cleanup leaves the same row state, but it releases the place.
 - The removal flag, and each gap with no source row.
 
 Closing a gap permits new captured changes. It does not release capacity, confirm a

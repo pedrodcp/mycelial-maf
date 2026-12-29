@@ -1195,7 +1195,7 @@ def test_ordinary_changes_must_extend_the_published_head() -> None:
     event = _event()
     processed = _processed(event)
     capture = _capture("/nonexistent/delivery-profile.json")
-    vars(capture)["require_published"] = lambda connection, family, row: DeliveryHead(
+    vars(capture)["require_published"] = lambda connection, family, row, **_: DeliveryHead(
         event, "1" * 64
     )
     connection = _Connection()

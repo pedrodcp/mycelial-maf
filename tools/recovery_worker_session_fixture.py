@@ -25,6 +25,7 @@ WorkerSessionMode = Literal[
     "checkpoint_after_terminal",
     "reconcile_stopped",
     "reconcile_lost_reply",
+    "reconcile_gapped",
     "reconcile_after_deadline",
     "reconcile_pause_after_intent",
     "reconcile_pause_before_terminal",
@@ -359,7 +360,30 @@ try:
         note_exit(observed)
         if observed.execution!='completed' or not observed.worker_instance:
             raise RuntimeError('worker_reconcile_fixture_exit_not_observed')
-        workers.interrupted(old.job_id)
+        if mode=='reconcile_gapped':
+            # Custody is lost only for the mandatory interruption.
+            reserve_session=JournalClient.reserve_session_change
+            def unavailable(client,intent):
+                raise ServiceFault('journal_unavailable')
+            JournalClient.reserve_session_change=unavailable
+            workers.interrupted(old.job_id)
+            JournalClient.reserve_session_change=reserve_session
+            try:
+                ExecutionRecovery(workers,compatibility_only=True).reconcile_stopped(
+                    old.job_id,ProcessOutcome('stopped',worker_instance=observed.worker_instance))
+            except ServiceFault as error:
+                refusal=error.code
+            else:
+                raise RuntimeError('worker_reconcile_fixture_gap_accepted')
+            print('WORKER_SESSION_BOUNDARY '+json.dumps({
+                'mode':mode,'phase':'gapped','jobId':str(old.job_id),'refusal':refusal}),flush=True)
+            deadline=time.monotonic()+45
+            while not Path('/tmp/worker-session-release').exists():
+                if time.monotonic()>=deadline:
+                    raise RuntimeError('worker_reconcile_fixture_gate_timeout')
+                time.sleep(.01)
+        else:
+            workers.interrupted(old.job_id)
         if mode=='reconcile_after_deadline':
             while datetime.now(UTC)<=datetime.fromisoformat(job['completeBy']):
                 time.sleep(.05)
@@ -577,6 +601,7 @@ def session_driver_command(
         "checkpoint_after_terminal",
         "reconcile_stopped",
         "reconcile_lost_reply",
+        "reconcile_gapped",
         "reconcile_after_deadline",
         "reconcile_pause_after_intent",
         "reconcile_pause_before_terminal",
