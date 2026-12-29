@@ -228,7 +228,7 @@ import json
 from pathlib import Path
 from mycelial.services.database import DatabasePools
 from mycelial.services.recovery_coverage import CoverageReporter
-from mycelial.services.settings import ServiceSettings
+from mycelial.services.settings import ServiceFault,ServiceSettings
 from mycelial.services.store import ControlStore
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json'})
@@ -238,6 +238,8 @@ try:
     reporter.report_due()
     reporter.report_due()
     print(json.dumps({'reported':sorted(reporter._reported)}))
+except ServiceFault as error:
+    print(json.dumps({'refused':error.code,'reported':sorted(reporter._reported)}))
 finally:
     pools.close()
 """
@@ -260,6 +262,12 @@ def _lose_the_delivery_scope(
         f"('inbox','{uuid4()}','{uuid4()}','{uuid4()}')",
     )
     reported = {"reported": ["accounting", "child", "delivery", "session"]}
+    # Without custody the report fails and stays due; the claim cannot end silently.
+    journal.stop_custodian()
+    waiting = run_captured_source_sdk(journal, volume, _REPORT)
+    assert waiting == {"refused": "journal_unavailable", "reported": []}
+    journal.start_custodian()
+    assert _checkpoint(journal).headSequence == checkpoint.headSequence
     # A new process repeats its report without a second record.
     for _ in range(2):
         assert run_captured_source_sdk(journal, volume, _REPORT) == reported
