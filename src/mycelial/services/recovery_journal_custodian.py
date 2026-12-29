@@ -71,7 +71,11 @@ from mycelial.services.recovery_journal import (
     CollectionPlanIntent,
     CollectionTransactionState,
     CommitFileCollectionRpcRequest,
+    CoverageLostData,
+    CoverageLostRpcRequest,
+    CoverageState,
     CustodianSettings,
+    CustodyData,
     DeletionRemovalCapsule,
     DeliveryChangeCapsule,
     DeliveryChangeIntent,
@@ -139,6 +143,7 @@ from mycelial.services.recovery_journal import (
     SignedAllocationPlanRequest,
     SignedBaselineReadRequest,
     SignedCollectionPlanRequest,
+    SignedCoverageLostRequest,
     SignedDerivedCollectionPlanRequest,
     SignedFileCollectionCommitRequest,
     SignedFileCollectionPlanRequest,
@@ -251,6 +256,8 @@ MAX_RECORDS = 100000
 MAX_FILES = 100000
 # Two signed boundary frames, a new anchor and its replacement at one rollover.
 EPOCH_LINK_BYTES = 40960
+# One signed coverage report is below this size, also with all eight scopes.
+COVERAGE_LOST_BYTES = 4096
 REGISTRY_DOMAIN = b"mycelial-recovery-journal-registry-v1\x00"
 REGISTRY_INTENT_DOMAIN = b"mycelial-recovery-registry-intent-v1\x00"
 REGISTRY_TERMINAL_DOMAIN = b"mycelial-recovery-registry-terminal-v1\x00"
@@ -260,6 +267,7 @@ REGISTRY_TEMP_NAME = re.compile(r"\.registry-[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a
 _REQUESTS = TypeAdapter(
     SignedRequest
     | SignedBaselineReadRequest
+    | SignedCoverageLostRequest
     | SignedCollectionPlanRequest
     | SignedDerivedCollectionPlanRequest
     | SignedFileCollectionPlanRequest
@@ -394,6 +402,8 @@ class _Ledger:
     # The checkpoint chain continues from the closed epoch, never from zero.
     checkpoint_base: tuple[int, str] = (0, ZERO_HASH)
     link: EpochLink | None = None
+    # The coverage reports of the present epoch, by sequence.
+    lost: list[tuple[int, frozenset[Scope]]] = field(default_factory=list)
 
     @property
     def first_epoch(self) -> int:
@@ -561,19 +571,26 @@ class JournalCustodian:
         *,
         additional_records: int = 0,
         additional_files: int = 0,
+        reports_delta: int = 0,
     ) -> None:
         pending = sum(ledger.unresolved for ledger in self._ledgers.values()) + pending_delta
+        # A full journal must still accept the end of each scope that it covers.
+        reports = reports_delta + sum(
+            len(self._covered_at(ledger, ledger.anchor.headSequence)[0])
+            for ledger in self._ledgers.values()
+        )
         records = sum(len(ledger.entries) for ledger in self._ledgers.values())
         # A terminal can require its own segment. File-producing writes and new
         # reservations must leave room for every remaining terminal.
-        file_reserve = pending if additional_files or pending_delta > 0 else 0
+        file_reserve = pending + reports if additional_files or pending_delta > 0 else 0
         if (
             pending < 0
-            or records + additional_records + pending > MAX_RECORDS
+            or records + additional_records + pending + reports > MAX_RECORDS
             or (
                 self._usage(additional_files=additional_files + file_reserve)
                 + additional
                 + pending * TERMINAL_RESERVE
+                + reports * COVERAGE_LOST_BYTES
                 + CHECKPOINT_RESERVE
                 > self.config.totalBytes
             )
@@ -624,7 +641,7 @@ class JournalCustodian:
             raise ServiceFault("journal_capacity_exceeded")
         current_bytes = len(canonical(self._floor)) if self._floor is not None else 0
         additional_bytes = max(0, floor_bytes - current_bytes) + proof_files * REGISTRY_PROOF_BYTES
-        records, boundary_files = 0, 0
+        records, boundary_files, reports = 0, 0, 0
         for registration in registry.authorities:
             ledger = self._ledgers.get(registration.streamId)
             if ledger is not None:
@@ -632,6 +649,7 @@ class JournalCustodian:
                     additional_bytes += EPOCH_LINK_BYTES
                     records += 2
                     boundary_files += 3
+                    reports += self._new_reports(ledger, registration)
                 continue
             genesis = self._genesis_entry(registration, proposed.registryRevision)
             frame_bytes = len(canonical(genesis)) + 1
@@ -651,7 +669,10 @@ class JournalCustodian:
         additional_files = proof_files + int(self._floor is None) + boundary_files
         if additional_files or additional_bytes:
             self._capacity(
-                additional_bytes, additional_records=records, additional_files=additional_files
+                additional_bytes,
+                additional_records=records,
+                additional_files=additional_files,
+                reports_delta=reports,
             )
 
     def _commit_registry_floor(self, registry: OperatorRegistry, proposed: _RegistryFloor) -> None:
@@ -982,6 +1003,7 @@ class JournalCustodian:
             tableSetVersion=manifest.tableSetVersion,
             unresolvedCount=ledger.unresolved - len(aborted),
             closedGaps=registration.closedGaps,
+            coverage=registration.coverage,
         )
         if (
             manifest.headSequence != head
@@ -992,7 +1014,12 @@ class JournalCustodian:
             )
         ):
             raise ServiceFault("journal_unavailable")
-        self._capacity(EPOCH_LINK_BYTES, additional_records=2, additional_files=3)
+        self._capacity(
+            EPOCH_LINK_BYTES,
+            additional_records=2,
+            additional_files=3,
+            reports_delta=self._new_reports(ledger, registration),
+        )
         try:
             if not isinstance(sealed, EpochSealData):
                 checkpoint = ledger.anchor.checkpoint
@@ -1019,7 +1046,7 @@ class JournalCustodian:
         ledger.anchor = ledger.anchor.model_copy(update={"epoch": epoch, "checkpoint": None})
         ledger.segments = []
 
-    def _boundary(self, ledger: _Ledger, data: EpochOpenData | EpochSealData) -> _StoredEntry:
+    def _boundary(self, ledger: _Ledger, data: CustodyData) -> _StoredEntry:
         first, epoch = ledger.first_epoch, ledger.anchor.epoch
         return self._entry(
             JournalRecord(
@@ -1086,8 +1113,12 @@ class JournalCustodian:
             )
         except ValueError:
             raise ServiceFault("journal_unavailable") from None
-        if isinstance(record.data, (EpochOpenData, EpochSealData)):
+        if isinstance(record.data, CustodyData):
             if entry.receipt or record.bindingSha256 != digest(RECORD_DOMAIN, record.data):
+                raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, CoverageLostData) and not (
+                set(record.data.scopes) <= self._covered_at(ledger, record.sequence - 1)[0]
+            ):
                 raise ServiceFault("journal_unavailable")
             if isinstance(record.data, EpochSealData):
                 self._aborted(ledger, record.data.abortedIntents)
@@ -1809,8 +1840,11 @@ class JournalCustodian:
         record = entry.signed.record
         ledger.entries.append(entry)
         ledger.scopes.update(record.scopes)
+        if isinstance(record.data, CoverageLostData):
+            ledger.lost.append((record.sequence, frozenset(record.data.scopes)))
         if isinstance(record.data, EpochOpenData):
             ledger.link = record.data.link
+            ledger.lost = []
             sealed = ledger.entries[-2].signed.record.data if len(ledger.entries) > 1 else None
             if isinstance(sealed, EpochSealData):
                 # The source kept nothing of these, so a later attempt may use the same
@@ -2003,7 +2037,9 @@ class JournalCustodian:
             )
         return _StoredEntry(signed=signed, receipt=receipt)
 
-    def _append(self, ledger: _Ledger, entry: _StoredEntry, *, pending_delta: int) -> None:
+    def _append(
+        self, ledger: _Ledger, entry: _StoredEntry, *, pending_delta: int, reports_delta: int = 0
+    ) -> None:
         if self._poisoned:
             raise ServiceFault("journal_unavailable")
         self._verify_entry(ledger, entry)
@@ -2023,6 +2059,7 @@ class JournalCustodian:
             pending_delta,
             additional_records=1,
             additional_files=int(new_file) + int(new_anchor),
+            reports_delta=reports_delta,
         )
         if new_file:
             index = len(ledger.segments) + 1
@@ -2061,6 +2098,43 @@ class JournalCustodian:
             raise
         finally:
             os.close(descriptor)
+
+    @staticmethod
+    def _covered_at(ledger: _Ledger, head: int) -> tuple[set[Scope], str | None]:
+        """Return what the present epoch covers at one of its own records."""
+        coverage = ledger.link.coverage if ledger.link is not None else None
+        if coverage is None:
+            return set(), None
+        covered = set(coverage.scopes)
+        for sequence, scopes in ledger.lost:
+            if sequence <= head:
+                covered -= scopes
+        return covered, coverage.stateRoot if covered else None
+
+    def _new_reports(self, ledger: _Ledger, registration: AuthorityRegistration) -> int:
+        """Count the change in reserved coverage reports when this epoch opens."""
+        coverage = registration.coverage
+        present, _ = self._covered_at(ledger, ledger.anchor.headSequence)
+        return (len(coverage.scopes) if coverage is not None else 0) - len(present)
+
+    def _coverage_lost(
+        self, request: CoverageLostRpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> CoverageState:
+        """Accept any scope from a registered producer, because a report only removes a claim."""
+        if source.role != "producer":
+            raise ServiceFault("journal_forbidden", 403)
+        covered, _ = self._covered_at(ledger, ledger.anchor.headSequence)
+        lost = covered & set(request.lostScopes)
+        if lost:
+            data = CoverageLostData(
+                scopes=sorted(lost),
+                reportedByServiceId=source.serviceId,
+                reportedByKeyId=source.keyId,
+            )
+            self._append(
+                ledger, self._boundary(ledger, data), pending_delta=0, reports_delta=-len(lost)
+            )
+        return CoverageState(epoch=ledger.anchor.epoch, coverageScopes=sorted(covered - lost))
 
     @staticmethod
     def _complete_at(ledger: _Ledger, head: int) -> tuple[int, int]:
@@ -2107,6 +2181,8 @@ class JournalCustodian:
             or digest(CHECKPOINT_DOMAIN, _unsigned(checkpoint)) != anchor.checkpointHash
             or checkpoint.completeThrough != complete
             or checkpoint.unresolvedCount != unresolved
+            or (set(checkpoint.coverageScopes), checkpoint.stateRoot)
+            != self._covered_at(ledger, checkpoint.headSequence)
             or (checkpoint.baselineHash is not None and checkpoint.baselineHash != baseline_hash)
         ):
             raise ServiceFault("journal_unavailable")
@@ -2115,6 +2191,7 @@ class JournalCustodian:
         complete, unresolved = self._complete_at(ledger, ledger.anchor.headSequence)
         if ledger.anchor.checkpointRevision >= MAX_SAFE:
             raise ServiceFault("journal_capacity_exceeded")
+        covered, state_root = self._covered_at(ledger, ledger.anchor.headSequence)
         # The invariant already reserves this bounded atomic-anchor workspace;
         # do not demand a second unreserved checkpoint allocation at a full spool.
         self._capacity(0)
@@ -2127,11 +2204,11 @@ class JournalCustodian:
             headSequence=ledger.anchor.headSequence,
             headHash=ledger.anchor.headHash,
             completeThrough=complete,
-            coverageScopes=[],
+            coverageScopes=sorted(covered),
             baselineHash=ledger.registration.baseline.fileSha256
             if ledger.registration.baseline
             else None,
-            stateRoot=None,
+            stateRoot=state_root,
             unresolvedCount=unresolved,
             previousCheckpointHash=ledger.anchor.checkpointHash,
             challenge=challenge,
@@ -2420,6 +2497,7 @@ class JournalCustodian:
         self,
         request: RpcRequest
         | ReadBaselineRpcRequest
+        | CoverageLostRpcRequest
         | ReserveCollectionPlanRpcRequest
         | ReserveDerivedCollectionPlanRpcRequest
         | ReserveFileCollectionPlanRpcRequest
@@ -2437,6 +2515,7 @@ class JournalCustodian:
         | JournalCheckpoint
         | RecordPage
         | BaselineChunk
+        | CoverageState
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
@@ -2466,6 +2545,8 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         if isinstance(request, ReadBaselineRpcRequest):
             return self._baseline_chunk(request, source, ledger)
+        if isinstance(request, CoverageLostRpcRequest):
+            return self._coverage_lost(request, source, ledger)
         if isinstance(request, ReserveCollectionPlanRpcRequest):
             return self._reserve_collection_plan(request, source, ledger)
         if isinstance(request, ReserveDerivedCollectionPlanRpcRequest):
@@ -4393,6 +4474,7 @@ class JournalCustodian:
         self,
         signed: SignedRequest
         | SignedBaselineReadRequest
+        | SignedCoverageLostRequest
         | SignedCollectionPlanRequest
         | SignedDerivedCollectionPlanRequest
         | SignedFileCollectionPlanRequest
@@ -4449,6 +4531,7 @@ class JournalCustodian:
             | JournalCheckpoint
             | RecordPage
             | BaselineChunk
+            | CoverageState
             | ReservedCollectionPlan
             | CollectionTransactionState
             | ReservedDerivedCollectionPlan

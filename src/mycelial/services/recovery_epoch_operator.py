@@ -27,6 +27,7 @@ from mycelial.services.recovery_baseline import (
     database_fingerprint,
     require_unchanged_source,
 )
+from mycelial.services.recovery_coverage import covered_scopes
 from mycelial.services.recovery_first_bound import receipt_trust
 from mycelial.services.recovery_gap_closure import closable_gaps, close_gaps
 from mycelial.services.recovery_journal import (
@@ -43,10 +44,12 @@ from mycelial.services.recovery_journal import (
     ClientProfile,
     ClosedGaps,
     DeliveryChangeIntent,
+    EpochCoverage,
     EpochOpenData,
     EpochSealData,
     IntentRequest,
     OperatorRegistry,
+    Scope,
     SessionChangeIntent,
     SignedRecord,
     TaskAcceptanceIntent,
@@ -81,6 +84,7 @@ class Settlement:
     aborted: tuple[str, ...]
     carried: tuple[str, ...]
     closed_gaps: ClosedGaps | None = None
+    covered: tuple[Scope, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -138,6 +142,11 @@ def propose_rollover(
                 ),
                 "abortedIntents": list(settlement.aborted),
                 "closedGaps": settlement.closed_gaps,
+                "coverage": EpochCoverage(
+                    scopes=list(settlement.covered), stateRoot=manifest.stateRoot
+                )
+                if settlement.covered
+                else None,
             }
             registration = registration.model_copy(update=changes)
         authorities.append(registration)
@@ -288,6 +297,17 @@ def _relayed(signed: SignedRecord) -> bool:
     )
 
 
+def _covered_after_closure(connection: Connection, gaps: ClosedGaps | None) -> tuple[Scope, ...]:
+    """Close the gaps as the activation will, read the coverage and undo every change."""
+    trial = connection.begin_nested()
+    try:
+        connection.execute(text("SET LOCAL session_replication_role='replica'"))
+        close_gaps(connection, gaps)
+        return tuple(covered_scopes(connection))
+    finally:
+        trial.rollback()
+
+
 def settle_open_intents(
     operator: DatabaseSettings,
     database: str,
@@ -320,6 +340,7 @@ def settle_open_intents(
         _require_published(connection, tables)
         require_unchanged_source(connection, baseline)
         gaps = closable_gaps(connection)
+        covered = _covered_after_closure(connection, gaps)
         if candidates and _has_gap(connection, tables):
             candidates = {}
         for table in tables:
@@ -340,6 +361,7 @@ def settle_open_intents(
         tuple(sorted(candidates)),
         tuple(signed.recordHash for signed in unresolved if signed.recordHash not in candidates),
         gaps,
+        covered,
     )
 
 
@@ -460,6 +482,11 @@ def activate_source(
             require_unchanged_source(connection, baseline)
             _change_pins(connection, tables, changes)
             close_gaps(connection, seal.link.closedGaps)
+            coverage = seal.link.coverage
+            if coverage is not None and not (
+                set(coverage.scopes) <= set(covered_scopes(connection))
+            ):
+                raise ServiceFault("epoch_coverage_mismatch", 409)
     return changes
 
 

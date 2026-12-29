@@ -700,9 +700,29 @@ The operator role must be a superuser of the dedicated cluster. Each step leaves
 source fenced when it fails. `release_source_fence` lets the source start again without
 a new epoch.
 
-Baseline capture and post-loss retrieval are implemented. A new epoch
-still attests no coverage. Complete mutation coverage, a current state root and live
-reconciliation still gate fresh restored work.
+### Covered scopes
+
+A new epoch can cover a scope. Then each later change of that scope has a signed record,
+or an open intent, up to the signed head. The first step finds the covered scopes, and
+the seal and the opening name them with the baseline's state root. A scope is covered
+only when:
+
+- the source has a schema that the capture matrices describe;
+- each producer of the scope is enrolled;
+- no gap of the scope stays open after the step that closes gaps.
+
+A checkpoint lists these scopes in `coverageScopes`, with the `stateRoot` of the baseline
+that opened the epoch. `propose` prints them as `coveredScopes`.
+
+The running agent looks for a new gap each 10 seconds. It reports the gap to custody,
+also after an outage, and custody signs a `coverage_lost` record. The scope is then
+uncovered until the next planned stop. A report can only remove a claim.
+
+There are two limits. The agent cannot report a gap that occurs just before the source is
+lost, so a restore must still check the live state. The `deletion` scope is never covered
+yet, because the agent cannot read the gap of an operator's retention change.
+
+Coverage enables no restored work. Live reconciliation still gates it.
 
 
 The operator SDK `restore_replay.read_recovery_snapshot(profile, directory)`

@@ -11,16 +11,17 @@ import secrets
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError
 
 from mycelial.cli import main
-from mycelial.services import epoch_cli
+from mycelial.services import epoch_cli, recovery_coverage
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.database import create_pool
 from mycelial.services.recovery_baseline import (
@@ -28,6 +29,7 @@ from mycelial.services.recovery_baseline import (
     capture_fenced_baseline,
     read_fenced_baseline,
 )
+from mycelial.services.recovery_coverage import covered_scopes, lost_scopes
 from mycelial.services.recovery_epoch_operator import (
     activate_source,
     propose_rollover,
@@ -50,7 +52,11 @@ from tools.recovery_baseline_fixture import (
     read_client_profile,
     read_verified_evidence,
 )
-from tools.recovery_capture_fixture import acquire_as_producer, source_profile
+from tools.recovery_capture_fixture import (
+    acquire_as_producer,
+    run_captured_source_sdk,
+    source_profile,
+)
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.restore_drill_fixture import RestoreDrillDatabase
 
@@ -158,9 +164,108 @@ def test_each_gap_closes_only_with_its_own_source_row() -> None:
                 for table in (*owned, "recovery_checkpoint_bound_gaps")
             ]
             assert left == [3, 6, 3, 1]
+            _check_the_scope_of_each_gap(connection, keys)
         pool.dispose()
     finally:
         source.close()
+
+
+def _check_the_scope_of_each_gap(connection: Connection, keys: Sequence[Any]) -> None:
+    """Enroll every producer, then open one gap at a time."""
+    assert covered_scopes(connection) == []
+    tables = sorted({table for names in recovery_coverage._ENROLLMENTS.values() for table in names})
+    for table in tables:
+        # Only the presence of the row matters here; activation checks its pin.
+        for name, column in keys:
+            if name == table and column != "singleton":
+                connection.execute(
+                    text(f'ALTER TABLE control.{table} ALTER "{column}" DROP NOT NULL')
+                )
+        connection.execute(text(f"INSERT INTO control.{table}(singleton) VALUES(true)"))  # noqa: S608
+    gaps = {
+        "recovery_accounting_gaps": {"accounting"},
+        "recovery_action_change_gaps": {"action"},
+        "recovery_child_gaps": {"accounting", "action", "child", "session"},
+        "recovery_session_gaps": {"accounting", "child", "session"},
+        "recovery_delivery_gaps": {"accounting", "delivery"},
+    }
+    marks = {
+        "retention_health SET quota_metadata_gap": {"accounting"},
+        "recovery_action_change_health SET gap_overflow": {"action"},
+    }
+    complete = {"accounting", "action", "child", "delivery", "fencing", "revocation", "session"}
+    for table in gaps:
+        connection.execute(text(f"DELETE FROM control.{table}"))  # noqa: S608
+    assert set(covered_scopes(connection)) == complete and not lost_scopes(connection)
+    values = {
+        "recovery_accounting_gaps": "'goals',:id,:id",
+        "recovery_action_change_gaps": ":id,'approvals',:id",
+        "recovery_child_gaps": "'work_tasks',:id,:id",
+        "recovery_session_gaps": "'worker_jobs',:id,:id",
+        "recovery_delivery_gaps": "'inbox',:id,:id,:id",
+    }
+    opened = [
+        (f"INSERT INTO control.{table} VALUES({values[table]})", scopes)  # noqa: S608
+        for table, scopes in gaps.items()
+    ] + [(f"UPDATE control.{mark}=true", scopes) for mark, scopes in marks.items()]
+    for statement, scopes in opened:
+        trial = connection.begin_nested()
+        connection.execute(text(statement), {"id": uuid4()} if ":id" in statement else {})
+        assert lost_scopes(connection) == scopes, statement
+        assert set(covered_scopes(connection)) == complete - scopes, statement
+        trial.rollback()
+    # An unknown schema covers nothing, and a missing producer covers no scope of its own.
+    trial = connection.begin_nested()
+    connection.execute(text("UPDATE control.alembic_version SET version_num='0104_unknown'"))
+    assert covered_scopes(connection) == [] and lost_scopes(connection) == complete
+    trial.rollback()
+    connection.execute(text("DELETE FROM control.recovery_revocation_enrollment"))
+    assert set(covered_scopes(connection)) == complete - {"revocation"}
+
+
+_REPORT = """
+import json
+from pathlib import Path
+from mycelial.services.database import DatabasePools
+from mycelial.services.recovery_coverage import CoverageReporter
+from mycelial.services.settings import ServiceSettings
+from mycelial.services.store import ControlStore
+settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
+settings=settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json'})
+pools=DatabasePools(settings.database,settings.kind)
+try:
+    reporter=CoverageReporter(ControlStore(pools,settings))
+    reporter.report_due()
+    reporter.report_due()
+    print(json.dumps({'reported':sorted(reporter._reported)}))
+finally:
+    pools.close()
+"""
+
+
+def _lose_the_delivery_scope(
+    journal: RecoveryJournalFixture, volume: str, operator: DatabaseSettings, name: str
+) -> None:
+    """Report a real gap with the runtime's own role and signed producer profile."""
+    checkpoint = _checkpoint(journal)
+    assert checkpoint.coverageScopes == ["delivery", "fencing"]
+    # The gaps that stayed open belong to scopes that this epoch never covered.
+    left = {"reported": ["accounting", "child", "session"]}
+    assert run_captured_source_sdk(journal, volume, _REPORT) == left
+    assert _checkpoint(journal).headSequence == checkpoint.headSequence
+    _as_operator(
+        operator,
+        name,
+        "INSERT INTO control.recovery_delivery_gaps VALUES "  # noqa: S608 -- fixed test SQL.
+        f"('inbox','{uuid4()}','{uuid4()}','{uuid4()}')",
+    )
+    reported = {"reported": ["accounting", "child", "delivery", "session"]}
+    # A new process repeats its report without a second record.
+    for _ in range(2):
+        assert run_captured_source_sdk(journal, volume, _REPORT) == reported
+        after = _checkpoint(journal)
+        assert (after.coverageScopes, after.stateRoot) == (["fencing"], checkpoint.stateRoot)
+        assert after.headSequence == checkpoint.headSequence + 1
 
 
 def _checkpoint(journal: RecoveryJournalFixture) -> JournalCheckpoint:
@@ -285,6 +390,9 @@ def _close_gaps_in_a_second_stop(
         f"INSERT INTO control.recovery_session_gaps VALUES('worker_jobs','{uuid4()}','{uuid4()}')",  # noqa: S608
         "UPDATE control.recovery_action_change_health SET gap_overflow=true",
         "UPDATE control.retention_health SET capture_gap=true",
+        # A second producer enrollment with the same pin gives a second covered scope.
+        "INSERT INTO control.recovery_delivery_enrollment "
+        "SELECT true,profile_sha256,'fixture',0 FROM control.recovery_capture_enrollment",
     )
     run = _Commands(journal, operator, exporter, directory, name)
     captured = read_fenced_baseline(Path(run("capture")["baseline"]))
@@ -303,12 +411,14 @@ def _close_gaps_in_a_second_stop(
     proposed = run("propose", captured)
     assert (proposed["closedGaps"], proposed["abortedIntents"]) == (3, 0)
     assert proposed["unresolvedIntents"] == 0
+    assert proposed["coveredScopes"] == ["delivery", "fencing"]
     install_captured_baseline(journal, captured, register=False)
     journal.replace_registry(run.output("propose", "registry.json"))
     before = read_client_profile(journal, "producer")
     link_client_profiles(journal, captured)
     opened = read_verified_evidence(journal)
     assert opened.checkpoint.epoch == 3
+    assert opened.checkpoint.stateRoot == captured.manifest.stateRoot
     linked_reader = read_client_profile(journal, "reader").model_dump(mode="json")
     assert run.output("propose", "reader.json") == linked_reader
     assert run("activate", captured, before)["epoch"] == 3
@@ -395,6 +505,7 @@ def test_a_planned_stop_moves_the_source_to_the_next_epoch(tmp_path: Path) -> No
             ]
             settlement = settle_open_intents(operator, name, captured, evidence)
             assert (settlement.aborted, settlement.carried) == ((orphan,), ())
+            assert settlement.covered == ("fencing",)
             assert _refuses_the_runtime(settings.database)
             before = read_client_profile(journal, "producer")
             # The pins cannot move before the custodian has opened the epoch.
@@ -437,15 +548,18 @@ def test_a_planned_stop_moves_the_source_to_the_next_epoch(tmp_path: Path) -> No
             _close_gaps_in_a_second_stop(
                 journal, settings.database, operator, exporter, directory, settings.instance_id
             )
+            _lose_the_delivery_scope(journal, volume, operator, name)
         final = read_verified_evidence(journal)
-        assert [(item.record.phase, item.record.epoch) for item in final.records[-6:]] == [
+        assert [(item.record.phase, item.record.epoch) for item in final.records[-7:]] == [
             ("epoch_seal", 1),
             ("epoch_open", 2),
             ("intent", 2),
             ("commit", 2),
             ("epoch_seal", 2),
             ("epoch_open", 3),
+            ("coverage_lost", 3),
         ]
+        assert final.checkpoint.coverageScopes == ["fencing"]
         assert final.checkpoint.unresolvedCount == 0
     finally:
         if source is not None:

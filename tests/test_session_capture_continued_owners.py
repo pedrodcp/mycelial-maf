@@ -1411,6 +1411,8 @@ def _read(monkeypatch: pytest.MonkeyPatch, journal: _Journal, *, signer: str | N
                 headSequence=len(records),
                 headHash=records[-1].recordHash,
                 completeThrough=cut - 1,
+                coverageScopes=[],
+                stateRoot=None,
                 unresolvedCount=len(intents) - len(commits),
                 challenge=challenge,
             )

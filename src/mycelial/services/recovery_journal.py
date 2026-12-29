@@ -291,6 +291,20 @@ class SourceRegistration(JournalModel):
         return all(entity.family in families for entity in entities)
 
 
+class EpochCoverage(JournalModel):
+    """Name the scopes that one fenced baseline and the records after it cover."""
+
+    scopes: list[Scope] = Field(min_length=1, max_length=8)
+    stateRoot: Digest
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep one canonical list."""
+        if self.scopes != sorted(set(self.scopes)):
+            raise ValueError("journal_scopes_not_canonical")
+        return self
+
+
 class ClosedGaps(JournalModel):
     """Count and digest the source gaps that one fenced baseline replaces."""
 
@@ -320,6 +334,7 @@ class AuthorityRegistration(JournalModel):
     # definitely rolled back. The seal of that epoch signs the list.
     abortedIntents: AbortedIntents = Field(default_factory=list, exclude_if=lambda value: not value)
     closedGaps: ClosedGaps | None = Field(default=None, exclude_if=lambda value: value is None)
+    coverage: EpochCoverage | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -351,6 +366,12 @@ class AuthorityRegistration(JournalModel):
             raise ValueError("journal_invalid_aborted_intents")
         if self.closedGaps is not None and not linked:
             raise ValueError("journal_invalid_closed_gaps")
+        if self.coverage is not None and (
+            not linked
+            or self.baseline is None
+            or self.coverage.stateRoot != self.baseline.manifest.stateRoot
+        ):
+            raise ValueError("journal_invalid_coverage")
         return self
 
 
@@ -594,6 +615,8 @@ class EpochLink(JournalModel):
     unresolvedCount: SafeInt
     # The capture gaps that this baseline replaces. The source removes exactly this set.
     closedGaps: ClosedGaps | None = Field(default=None, exclude_if=lambda value: value is None)
+    # A scope stays covered until the source reports a change without a record.
+    coverage: EpochCoverage | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class EpochOpenData(JournalModel):
@@ -622,6 +645,26 @@ class EpochSealData(JournalModel):
         if self.abortedIntents != sorted(set(self.abortedIntents)):
             raise ValueError("journal_invalid_aborted_intents")
         return self
+
+
+class CoverageLostData(JournalModel):
+    """End the coverage of scopes in which the source committed a change without a record."""
+
+    kind: Literal["coverage_lost"] = "coverage_lost"
+    scopes: list[Scope] = Field(min_length=1, max_length=8)
+    reportedByServiceId: Uuid
+    reportedByKeyId: KeyId
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep one canonical list."""
+        if self.scopes != sorted(set(self.scopes)):
+            raise ValueError("journal_scopes_not_canonical")
+        return self
+
+
+# The custodian itself signs these. No producer transaction owns them.
+CustodyData = EpochOpenData | EpochSealData | CoverageLostData
 
 
 class IdentityRevokedCapsule(JournalModel):
@@ -5610,7 +5653,7 @@ class JournalRecord(JournalModel):
     transactionId: TransactionId | None
     producerServiceId: Uuid | None
     producerKeyId: KeyId | None
-    phase: Literal["epoch_open", "intent", "commit", "epoch_seal"]
+    phase: Literal["epoch_open", "intent", "commit", "epoch_seal", "coverage_lost"]
     scopes: list[Scope] = Field(max_length=8)
     entities: list[EntityRef] = Field(max_length=64)
     bindingSha256: Digest
@@ -5618,6 +5661,7 @@ class JournalRecord(JournalModel):
     data: (
         EpochOpenData
         | EpochSealData
+        | CoverageLostData
         | IntentRequest
         | AccountingChangeIntent
         | ChildChangeIntent
@@ -5661,11 +5705,10 @@ class JournalRecord(JournalModel):
             raise ValueError("journal_scopes_not_canonical")
         if self.firstEpoch is not None and self.firstEpoch >= self.epoch:
             raise ValueError("journal_invalid_epoch_link")
-        if self.phase in {"epoch_open", "epoch_seal"}:
+        if self.phase in {"epoch_open", "epoch_seal", "coverage_lost"}:
             if (
-                not isinstance(
-                    self.data, EpochOpenData if self.phase == "epoch_open" else EpochSealData
-                )
+                not isinstance(self.data, CustodyData)
+                or self.data.kind != self.phase
                 or self.transactionId is not None
                 or self.producerServiceId is not None
                 or self.producerKeyId is not None
@@ -7163,7 +7206,13 @@ class AllocationObservationTransactionState(JournalModel):
 
 
 class JournalCheckpoint(JournalModel):
-    """Attest a challenged mechanical prefix, with no unqualified capture coverage."""
+    """Attest a challenged mechanical prefix and the scopes that it still covers.
+
+    ``stateRoot`` belongs to the baseline that opened this epoch, also after the
+    operator registers a later one. Coverage reaches only this head. A change without
+    a record just before the loss of the source cannot be reported, so a restore still
+    checks the live state.
+    """
 
     version: Version = 1
     authorityRef: AuthorityRef
@@ -7174,9 +7223,9 @@ class JournalCheckpoint(JournalModel):
     headSequence: SafeInt
     headHash: Digest
     completeThrough: SafeInt
-    coverageScopes: list[Scope] = Field(max_length=0)
+    coverageScopes: list[Scope] = Field(max_length=8)
     baselineHash: Digest | None = None
-    stateRoot: None = None
+    stateRoot: Digest | None = None
     unresolvedCount: SafeInt
     previousCheckpointHash: Digest
     challenge: Digest
@@ -7188,6 +7237,11 @@ class JournalCheckpoint(JournalModel):
         """Require coherent completeness and explicit UTC issuance."""
         if self.completeThrough > self.headSequence or self.unresolvedCount > self.headSequence:
             raise ValueError("journal_invalid_completeness")
+        if self.coverageScopes != sorted(set(self.coverageScopes)) or (
+            (self.stateRoot is None) != (not self.coverageScopes)
+            or (self.coverageScopes and self.baselineHash is None)
+        ):
+            raise ValueError("journal_invalid_coverage")
         if datetime.fromisoformat(self.issuedAt).utcoffset() != timedelta(0):
             raise ValueError("journal_timezone_required")
         return self
@@ -7336,6 +7390,35 @@ class SignedBaselineReadRequest(JournalModel):
 
     request: ReadBaselineRpcRequest
     signature: str
+
+
+class CoverageLostRpcRequest(JournalModel):
+    """Report scopes with a change that has no record; this can only reduce a claim."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["coverage_lost"]
+    lostScopes: list[Scope] = Field(min_length=1, max_length=8)
+
+
+class SignedCoverageLostRequest(JournalModel):
+    """Bind the reported scopes to their registered producer."""
+
+    request: CoverageLostRpcRequest
+    signature: str
+
+
+class CoverageState(JournalModel):
+    """Return the scopes that the present epoch still covers."""
+
+    kind: Literal["coverage_state"] = "coverage_state"
+    epoch: PositiveInt
+    coverageScopes: list[Scope] = Field(max_length=8)
 
 
 class ReserveCollectionPlanRpcRequest(JournalModel):
@@ -7540,6 +7623,7 @@ class RpcResponse(JournalModel):
         | JournalCheckpoint
         | RecordPage
         | BaselineChunk
+        | CoverageState
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
@@ -7724,7 +7808,7 @@ def validate_epoch_step(record: JournalRecord, previous: JournalRecord | None) -
     """Permit a new epoch only directly after the signed seal of the one before it."""
     opening = record.data if isinstance(record.data, EpochOpenData) else None
     if previous is None:
-        valid = record.phase != "epoch_seal" and record.firstEpoch is None
+        valid = record.phase not in {"epoch_seal", "coverage_lost"} and record.firstEpoch is None
     elif isinstance(previous.data, EpochSealData):
         valid = (
             opening is not None
@@ -7741,6 +7825,20 @@ def validate_epoch_step(record: JournalRecord, previous: JournalRecord | None) -
         )
     if not valid:
         raise ValueError("journal_invalid_epoch_link")
+
+
+def covered_by(records: Iterable[JournalRecord]) -> tuple[list[Scope], str | None]:
+    """Return the scopes and state root that a signed prefix still covers at its end."""
+    covered: set[Scope] = set()
+    root = None
+    for record in records:
+        if isinstance(record.data, EpochOpenData):
+            coverage = record.data.link.coverage if record.data.link is not None else None
+            covered = set(coverage.scopes) if coverage is not None else set()
+            root = coverage.stateRoot if coverage is not None else None
+        elif isinstance(record.data, CoverageLostData):
+            covered -= set(record.data.scopes)
+    return sorted(covered), root if covered else None
 
 
 def aborted_transactions(
@@ -7819,7 +7917,7 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
             profile.identity_epoch
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
-        if isinstance(record.data, (EpochOpenData, EpochSealData)):
+        if isinstance(record.data, CustodyData):
             linked = not isinstance(record.data, EpochOpenData) or record.data.link is not None
             if (record.sequence == 1) == linked or record.bindingSha256 != digest(
                 RECORD_DOMAIN, record.data
@@ -7828,7 +7926,7 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
         elif isinstance(record.data, CAPSULE_TYPES):
             if record.data.transition_binding() != record.bindingSha256:
                 raise ServiceFault("journal_identity_mismatch", 403)
-        if record.phase not in {"epoch_open", "epoch_seal"}:
+        if not isinstance(record.data, CustodyData):
             if not record.entities:
                 raise ServiceFault("journal_identity_mismatch", 403)
             for entity in record.entities:
@@ -7945,6 +8043,7 @@ class JournalClient:
         | JournalCheckpoint
         | RecordPage
         | BaselineChunk
+        | CoverageState
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
@@ -7988,6 +8087,7 @@ class JournalClient:
             request: (
                 RpcRequest
                 | ReadBaselineRpcRequest
+                | CoverageLostRpcRequest
                 | ReserveCollectionPlanRpcRequest
                 | ReserveDerivedCollectionPlanRpcRequest
                 | ReserveFileCollectionPlanRpcRequest
@@ -8000,6 +8100,8 @@ class JournalClient:
             )
             if operation == "baseline_chunk":
                 request = ReadBaselineRpcRequest.model_validate(value)
+            elif operation == "coverage_lost":
+                request = CoverageLostRpcRequest.model_validate(value)
             elif operation == "reserve_collection_plan":
                 request = ReserveCollectionPlanRpcRequest.model_validate(value)
             elif operation == "reserve_derived_collection_plan":
@@ -8034,6 +8136,7 @@ class JournalClient:
             envelope: (
                 SignedRequest
                 | SignedBaselineReadRequest
+                | SignedCoverageLostRequest
                 | SignedCollectionPlanRequest
                 | SignedDerivedCollectionPlanRequest
                 | SignedFileCollectionPlanRequest
@@ -8046,6 +8149,10 @@ class JournalClient:
             )
             if isinstance(request, ReadBaselineRpcRequest):
                 envelope = SignedBaselineReadRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, CoverageLostRpcRequest):
+                envelope = SignedCoverageLostRequest(
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
             elif isinstance(request, ReserveCollectionPlanRpcRequest):
@@ -8738,6 +8845,14 @@ class JournalClient:
         """Challenge current custody without inferring source capture coverage."""
         result = self._rpc("checkpoint", challenge=challenge)
         if not isinstance(result, JournalCheckpoint):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def report_coverage_lost(self, scopes: Iterable[Scope]) -> CoverageState:
+        """End the coverage of these scopes until the next epoch; a repeat changes nothing."""
+        lost = sorted(set(scopes))
+        result = self._rpc("coverage_lost", lostScopes=lost)
+        if not isinstance(result, CoverageState) or set(lost) & set(result.coverageScopes):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 
