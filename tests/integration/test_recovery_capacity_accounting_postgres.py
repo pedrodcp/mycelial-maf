@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -279,3 +280,101 @@ def test_confirmed_cancellation_cannot_reuse_pending_capacity_until_publication(
             e.client.deliver(competing, disclosure_receipt=competing_receipt)["state"] == "recorded"
         )
         assert owner.capacity()["pendingUsed"] == held["pendingUsed"]
+
+
+@pytest.mark.parametrize(
+    "work_environment",
+    [{**_PROFILE, "provider_acceptance_fault": "block_capacity_release_terminal"}],
+    indirect=True,
+)
+def test_capacity_release_is_published_once_after_outage_and_service_restarts(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+
+    def restart(*, faulty: bool) -> None:
+        fixture.docker("stop", "--time", "1", e.container)
+        e.container = start_service(
+            fixture,
+            e.settings,
+            os.environ["MYCELIAL_SERVICE_IMAGE"],
+            recovery_journal=journal,
+            accounting_journal=journal,
+            work_acceptance_fault="block_capacity_release_terminal" if faulty else None,
+        )
+
+    def until(ready: Callable[[], bool], reason: str) -> None:
+        deadline = time.monotonic() + 40
+        while not ready():
+            if time.monotonic() >= deadline:
+                pytest.fail(reason)
+            time.sleep(0.2)
+
+    original, receipt = _request(e)
+    request_id = UUID(original["payload"]["requestId"])
+    with closing(_owner(e)) as owner:
+        assert e.client.deliver(original, disclosure_receipt=receipt)["state"] == "recorded"
+        decision = published_decision(e, request_id)
+        assert decision["decision"] == "accepted"
+        held = owner.capacity()
+        cancellation = {
+            **original,
+            "kind": "task.cancel",
+            "messageId": str(uuid4()),
+            "sentAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "payload": {"taskRef": decision["taskRef"]},
+        }
+        assert e.client.deliver(cancellation)["state"] == "recorded"
+        intent = wait_capacity_boundary(fixture, e.container, intent=True)
+        assert intent["requestId"] == str(request_id)
+        transaction = intent["transactionId"]
+        assert owner.capacity()["revision"] == held["revision"]
+
+        # A service that ends before SQL keeps the hold and repeats the same intent.
+        restart(faulty=True)
+        assert wait_capacity_boundary(fixture, e.container, intent=True) == intent
+        assert owner.capacity()["revision"] == held["revision"]
+
+        # A service that ends before publication leaves the release pending.
+        allow_capacity_sql(fixture, e.container)
+        until(lambda: owner.capacity()["revision"] != held["revision"], "release_not_committed")
+        marker = wait_capacity_boundary(fixture, e.container)
+        assert marker == intent
+        released = owner.capacity()
+        assert released["pendingUsed"] == held["pendingUsed"] - 1
+        journal.stop_custodian()
+        try:
+            restart(faulty=True)
+            assert owner.capacity()["revision"] == released["revision"]
+        finally:
+            journal.start_custodian()
+        pending = journal.sdk("transaction", role="reader", transactionId=transaction)
+        assert pending["state"] == "pending" and pending["terminalReceipt"] is None
+        competing, competing_receipt = _request(e)
+        with pytest.raises(ServiceFault, match="temporarily_unavailable"):
+            e.client.deliver(competing, disclosure_receipt=competing_receipt)
+        assert owner.capacity()["revision"] == released["revision"]
+
+        restart(faulty=False)
+        until(
+            lambda: (
+                journal.sdk("transaction", role="reader", transactionId=transaction)["state"]
+                == "committed"
+            ),
+            "capacity_release_not_published",
+        )
+        assert owner.capacity()["revision"] == released["revision"]
+        assert (
+            e.client.deliver(competing, disclosure_receipt=competing_receipt)["state"] == "recorded"
+        )
+    records = [
+        item["record"]
+        for item in read_restore_prefix(journal)["records"]
+        if (item["record"]["data"].get("plan") or {}).get("operation")
+        == "work_reservation_released"
+        and item["record"]["data"]["plan"]["before"]["requestId"] == str(request_id)
+    ]
+    assert [record["phase"] for record in records] == ["intent", "commit"]
+    assert {record["transactionId"] for record in records} == {transaction}

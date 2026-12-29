@@ -44,6 +44,52 @@ It keeps its child and action proof. Ticket 44 owns numeric reservation
 accounting and dependent reuse. Tickets 45–48 own their action, child, session
 and delivery outcomes.
 
+## Fault coverage
+
+Each cell names the installed test. "Before SQL" ends the source after the signed intent.
+"Before publication" ends it after the SQL commit. "Outage" stops the custodian. "Retry" is
+the exact request again, from a new process or a restarted service. "Contender" is another use
+of the same slot or two retries at the same time. "Loss" destroys the source database and reads
+the independent records.
+
+| Row | Before SQL | Before publication | Outage | Retry and contender | Loss |
+| --- | --- | --- | --- | --- | --- |
+| A1 | inherited, first plan | inherited, receipts | inherited | inherited, committed issue | inherited |
+| A2 | allocation faults | allocation faults, narrowed claim | allocation faults, narrowed claim | allocation faults | allocation faults |
+| A3 | first observation | first observation, receipts | withdrawal, stopped task | withdrawal, stopped task | allocation faults |
+| A4 | allocation faults | allocation faults, receipts | allocation faults | allocation faults | allocation faults |
+| G1 | goal commands | goal commands, goal budget | goal commands, goal stop | goal commands | goal commands |
+| G2 | derived changes | derived changes | goal stop, full relay | derived changes | derived changes |
+| G3 | standing renewal | standing renewal | standing renewal | standing renewal | standing renewal |
+| P1 | condition retry, plan attempts | condition retry, plan attempts | plan attempts | plan attempts | plan attempts |
+| P2 | condition retry | condition retry, step hold | not repeated | condition retry, step hold | plan attempts |
+| P3 | plan attempts, subgoal checks | plan attempts, subgoal checks | plan attempts, subgoal checks | plan attempts, step hold | plan attempts, subgoal checks |
+| C1 | admission | admission | admission | admission | admission |
+| C2 | cancellation, release restarts | cancellation, release restarts | release restarts | release restarts | admission |
+| C4 | worker stop and return | worker stop and return | worker stop and return | worker stop and return | tickets 31 and 47 |
+
+- "Allocation faults" is `test_recovery_allocation_faults_postgres.py`.
+- Goal commands, goal stop, plan attempts, standing renewal, derived changes and subgoal checks
+  are in `test_recovery_accounting_faults_postgres.py`.
+- Admission, cancellation and release restarts are in
+  `test_recovery_capacity_accounting_postgres.py`.
+- The others are the older `test_recovery_*` files that the [validation record](44-validation.md)
+  lists.
+
+C3 changes no accounting state. Q1 to Q3 have their own cases. "Not repeated" means that another
+row checks the same code for that fault. The exhausted request budget (`goal_request_exhausted`)
+has a normal and a signed record check, but no interruption test. It uses the same mandatory
+path as an expired goal.
+
+Three limits are intended and visible in these tests:
+
+- An owner stop or an expired deadline during an outage keeps the denial. The missing proof
+  stays an explicit gap, and the goal stays closed.
+- A subgoal check that loses its outcome before SQL stays spent. A retry reports `checking` and
+  starts no second worker.
+- A revision block that waits for publication is completed by the service's relay publisher. An
+  owner call only sees it as pending.
+
 ## Exit criteria and evidence
 
 | Criterion | Boundary and check |

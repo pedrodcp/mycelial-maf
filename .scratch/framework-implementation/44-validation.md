@@ -773,15 +773,55 @@ the same production sources, tests and tools with this comparison.
 git diff --exit-code 959a2f2 HEAD -- . ':!.scratch/framework-implementation/**'
 ```
 
+## Fault matrix and lock time, 2026-12-29
+
+These cases close the two parts that stayed open: the faults of the goal, plan, allocation and
+capacity rows, and the time of the locked recheck. The product code did not change. The base is
+`develop` after PR 105. The machine is a Linux x86-64 container with four CPUs, Python 3.14.11,
+PostgreSQL 17.12 and Docker. Each case runs alone, with an image of the same source.
+
+```sh
+export MYCELIAL_RECOVERY_GOAL_ACCOUNTING_INTEGRATION=1
+export MYCELIAL_RECOVERY_ACCOUNTING_RECEIPTS_INTEGRATION=1
+export MYCELIAL_RECOVERY_CAPACITY_ACCOUNTING_INTEGRATION=1
+python -m pytest \
+  tests/integration/test_recovery_accounting_faults_postgres.py \
+  tests/integration/test_recovery_allocation_faults_postgres.py \
+  tests/integration/test_recovery_capacity_accounting_postgres.py
+```
+
+The nine cases of the first two files pass in one run of 788 seconds. After that run the stop case
+gets its expired deadline, and the allocation case gets the loss of its source database. These
+three cases pass in 207 seconds. The new capacity case passes in 117 seconds. The two older
+capacity cases do not change here; full run 52556303862 on GitHub passes them.
+
+The [fault coverage table](44-accounting-matrix.md#fault-coverage) names the case of each row.
+
+### Time of the locked recheck
+
+`test_full_capacity_recheck_stays_below_the_safety_lock_wait` fills the relay table to its limit
+of 4,096. It copies a real signed relay, so each row has a real size. It then runs the installed
+recheck five times under the storage lock. A second connection waits for the same lock, as a
+safety change does. The limit of that wait is one second.
+
+| Recheck | Rows | Largest row | Longest lock | Longest wait |
+| --- | --- | --- | --- | --- |
+| Released goals, with the count of pursued goals | 4,067 | 3,759 bytes | 0.22 s | 0.22 s |
+| Released plan steps | 4,058 | 5,977 bytes | 0.40 s | 0.40 s |
+
+Signature checks are not in these times, because they run before the lock. The copies have no
+valid signature of their own; the test therefore takes the expected digest from the database. The
+query planner has current statistics. A slower or busy database needs its own measurement.
+
 ## Evidence by exit criterion
 
 | Criterion | Verified evidence and remaining scope |
 | --- | --- |
-| 1. Finite matrix | The matrix identifies every owner group and the existing ticket 31 slices. Some quota owners still need implementation. |
-| 2. Ordering | Installed quota, planning, capacity and refund cases verify exact pending proof and blocked dependent use. Gap handling preserves mandatory expiry and deletion. Positive cleanup metadata and unbound quota owners remain open. |
-| 3. Behavior and source loss | TLS enrollment verifies a true SQL rollback, a competing denial and the same eligible fresh-proof retry. Capacity and quota source-loss cases remove disposable databases. The installed restore keeps authority in quarantine. Per-entry fault coverage is incomplete. |
-| 4. Data and privilege | Signed custody reads confirm typed numeric facts and absence of private endpoint and body values. The source roles and restore readers use separate keys. The expired-data and aggregate cases enforce the tested limits. Worst-case locked SQL timing remains unmeasured. |
-| 5. Checks and review | Native quality, serial Linux results and independent Standards and Spec reviews are recorded here. Blocking findings remain in the review record. |
+| 1. Finite matrix | The matrix identifies every owner group and the existing ticket 31 slices. The later follow-up completes the quota owners. |
+| 2. Ordering | Installed quota, planning, capacity and refund cases verify exact pending proof and blocked dependent use. Gap handling preserves mandatory expiry and deletion. The later follow-up completes cleanup metadata and quota owners. |
+| 3. Behavior and source loss | TLS enrollment verifies a true SQL rollback, a competing denial and the same eligible fresh-proof retry. Capacity and quota source-loss cases remove disposable databases. The installed restore keeps authority in quarantine. The fault coverage table names each entry. |
+| 4. Data and privilege | Signed custody reads confirm typed numeric facts and absence of private endpoint and body values. The source roles and restore readers use separate keys. The expired-data and aggregate cases enforce the tested limits. The locked recheck stays below its one-second limit. |
+| 5. Checks and review | Native quality, serial Linux results and independent Standards and Spec reviews are recorded here. The review record has no open finding. |
 | 6. Restore quarantine | The installed source-loss checks keep signed `coverageScopes` empty. The disk-loss case keeps restored work quarantined. |
 
 ## Coverage limits
