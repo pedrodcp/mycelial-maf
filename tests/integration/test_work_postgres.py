@@ -1162,7 +1162,12 @@ def request_with_disclosure(
     return message, UUID(receipt["receiptId"])
 
 
-def decided(e: WorkEnvironment, request: UUID, *, seconds: float = 12) -> dict[str, Any]:
+def decided(e: WorkEnvironment, request: UUID, *, seconds: float = 40) -> dict[str, Any]:
+    """Wait for the provider's asynchronous answer; it ends within the request's own window.
+
+    An idle host answers in about 3 s and a loaded one in about 6 s. One failed peer
+    call adds its bounded time and one more poll, so a shorter wait measures the host.
+    """
     until = time.monotonic() + seconds
     while True:
         result = e.client.request(request)
