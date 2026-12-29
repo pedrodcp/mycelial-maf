@@ -1,10 +1,10 @@
 # 49: Link capture epochs and reconcile restored state
 
 Type: task
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 31, 41, 42, 43, 44, 45, 46, 47, 48
 Milestone: M5
-Updated: 2026-11-23
+Updated: 2026-12-29
 
 **What to build:** Integrate the completed scope producers with trusted fenced
 baseline/epoch linkage, complete latest-state replay and authenticated live
@@ -39,3 +39,4 @@ retained; qualified epoch linkage and integrated reconciliation are the new exit
 - 2026-11-17: User-authorized split from31; breakdown shown before file creation. Deliberately follows producer tickets to avoid cyclic epoch/coverage prerequisites. No implementation started.
 - 2026-11-23: Ticket 48 decision 44 ([matrix](../48-delivery-matrix.md)): a V3 stop committed during a custody outage also sets the ticket 41 sticky record gap, so its redelivery stays refused 503 until this ticket closes that gap. Closing it must let the stop's after-gap receipt (decision 20) be recorded.
 - 2026-11-23: Issue [62](62-capture-relay-storage-reclaim.md) triage decision 2 deletes local relays once custody holds their terminals. Bounding the custodian's own journal growth belongs to this ticket's baseline/epoch work.
+- 2026-12-29: All blockers are done. Claimed from `56c0892`. The [epoch, replay and reconciliation matrix](../49-epoch-matrix.md) proposes the protocol for exit criterion 1. Question Q1 (when a gap may close) waits for the owner.

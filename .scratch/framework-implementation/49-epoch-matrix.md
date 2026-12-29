@@ -1,0 +1,189 @@
+# Epoch, replay and reconciliation matrix
+
+Ticket [49](issues/49-recovery-epoch-linkage-and-reconciliation.md) starts from
+`56c0892`. This file is the design step (exit criterion 1). It changes no code.
+Status: **proposed**. Decision Q1 needs the owner's answer before the work
+packages that depend on it start. The basis is the
+[recovery design](31-design.md), the [source inventory](31-source-coverage.md) and
+[ADR 0002](../../docs/adr/0002-independent-recovery-evidence.md).
+
+Restored work stays disabled in every state below. Ticket 50 owns that boundary.
+
+## 1. What the code does today
+
+- An epoch can only be opened. `JournalCustodian._registry` refuses a changed
+  epoch with `journal_epoch_mismatch`. The record phases `abort` and `epoch_seal`
+  of the design have no code.
+- A fenced baseline can be registered once in an epoch
+  (`_RegisteredFloor.baselineSha256`). It attests no scope: `coverageScopes` has a
+  maximum length of zero, and `stateRoot` is always `None`.
+- Receipts are bound to one epoch. `verify_append_receipt` refuses a receipt when
+  its epoch differs from the epoch of the profile.
+- Enrollment rows pin the SHA-256 of the whole profile. A new epoch changes the
+  profile, so each enrolled family would refuse it.
+- A mandatory change that commits without custody leaves a gap. No code closes a
+  gap.
+- `restore_projection.py` replays fences, identity denials, memberships, retention,
+  allocations, first actions, checkpoints and worker launches. It counts other
+  committed records as deferred.
+- The custodian and the restore reader hold at most 100,000 records.
+
+## 2. States of an epoch
+
+| State | Meaning | Coverage |
+| --- | --- | --- |
+| `open` | The stream accepts records. It has no qualified baseline. All present epochs are here. | none |
+| `fenced` | The source accepts no connection, and no prepared transaction exists. | none |
+| `sealed` | The last record is a signed `epoch_seal`. The epoch accepts no more records. | as attested before |
+| `active` | Opened from a sealed epoch with a registered baseline. It accepts records. | the attested scopes |
+| `quarantined` | Evidence is missing, old or contradictory. | none |
+
+## 3. Transitions
+
+| ID | From, to | Who | Required evidence | If interrupted |
+| --- | --- | --- | --- | --- |
+| E1 | `open` or `active` to `fenced` | cluster operator | `capture_fenced_baseline` fence: connections disabled, sessions ended, no prepared transaction | The source stays fenced. |
+| E2 | settle each unresolved intent | operator, during E1 | section 4 | Settled intents stay settled. A retry continues with the rest. |
+| E3 | `fenced` to `sealed` | custodian, for a registered operator revision | final head, unresolved list, baseline hash | The seal intent and terminal follow the registry proof (F5). A retry returns the same seal. |
+| E4 | `sealed` to `active`, epoch + 1 | custodian | signed `epoch_open` that names the old epoch, its seal hash, the baseline hash, the build and schema versions, and each carried obligation | Until E4 is durable, the old epoch is sealed and no epoch accepts records. |
+| E5 | source changes its profile pins | operator, source still fenced | exact old and new profile digests, joined to the E4 record | One SQL transaction. The source cannot start with a mixed set of pins. |
+| E6 | source starts | operator | live checkpoint of the new epoch agrees with E4 and E5 | Startup refuses. |
+
+Rules for each transition:
+
+- Epoch, registry revision, checkpoint revision and head floors only increase.
+  Each has its own floor.
+- The same request returns the same result. A different request for the same
+  epoch number is refused.
+- A backup key, a source-local outbox and a restored database cannot authorize E2
+  to E5.
+- The fence proves that no source transaction can commit. It does not prove that a
+  worker or an external effect stopped.
+
+## 4. Settling an intent (E2)
+
+Settlement reads the original primary database while it is fenced. A restored
+database is never enough.
+
+| Relay | Gap for the subject | Result |
+| --- | --- | --- |
+| Exact unpublished relay | any | `commit`: publish the exact capsule. |
+| None | no | `abort`: the owning transaction writes its relay in the same commit, and no old transaction can still commit. |
+| None | yes | `carried`: a mandatory change can commit without its relay. The outcome stays unknown. |
+| Contradictory | any | Stop. The epoch is not sealed. |
+| Primary database lost | unknown | `carried`. The outcome stays unknown. |
+
+`abort` never refunds usage and never releases an identity. A carried obligation
+keeps its reservation in the new epoch, and restore shows it as unresolved.
+
+## 5. Gaps
+
+A gap says "the source changed, and custody has no proof". The fenced baseline
+records the actual source state in independent custody, so it can replace the
+missing proof for later changes. It cannot prove when or why the change occurred.
+
+| Gap | Closes at activation when |
+| --- | --- |
+| child, session, delivery, accounting, action, checkpoint bounds | the subject is in the baseline, and the signed `epoch_open` names the closed gap set by count and digest |
+| first bounds, consent, file staging, file floor, record removal (flags) | the baseline holds each affected row; an unknown original clock stays unknown |
+| subject with no source row (for example an early withdrawal) | never by absence; the row moves to a signed tombstone that keeps the denial |
+
+Closing a gap permits new captured changes. It does not release capacity, confirm a
+stop, confirm an effect or refund usage. After the record gap closes, a redelivered
+stop records its after-gap receipt (ticket 48, decisions 20 and 44).
+
+**Q1. When may a gap close?**
+
+- **Planned stop (recommended).** Only E1 to E6 close gaps. The operator stops the
+  agent, and one command does the steps. Affected rows stay denied until then.
+- **While the agent runs.** A background task reads each affected row and records
+  its present state after custody returns. No stop is necessary. The proof then
+  comes from the live source, without a fence. That needs a change to ADR 0002
+  and new code for each gap family.
+
+## 6. Coverage
+
+A checkpoint may list a scope only when all these conditions agree:
+
+1. The source build and schema are in a fixed list for that scope's matrix:
+   [41](41-deletion-matrix.md), [42](42-revocation-matrix.md),
+   [43](43-fencing-matrix.md), [44](44-accounting-matrix.md),
+   [45](45-action-matrix.md), [46](46-child-matrix.md),
+   [47](47-session-matrix.md), [48](48-delivery-matrix.md).
+2. Every enrollment of the scope is present and has the pin of this epoch.
+3. The baseline is the one that `epoch_open` names.
+4. The history from that cut is contiguous.
+5. No gap of the scope is open. The source reports a new gap in a signed record as
+   soon as custody returns. From then the scope is uncovered until the next epoch.
+
+A gap that occurs just before source loss cannot be reported. So coverage always
+means "covered up to this head", and restore still checks live state (section 8).
+
+## 7. Replay
+
+Replay starts at the baseline and applies each later terminal. Each family uses
+the same rules: apply a terminal that is already in the baseline only once; match
+the before digest; keep the lower deadline and the higher usage; never use a
+missing row as evidence.
+
+| Scope | Records that are deferred today | Result in the projection |
+| --- | --- | --- |
+| `deletion` | consent, staging, received collection, private payload loss | denial and earliest bound; payload stays unavailable |
+| `revocation` | membership observations, policy activation | latest denial; no permission from an old grant |
+| `fencing` | none | next generation; old holder stays revoked |
+| `accounting` | goals, capacity, storage and publisher totals | highest cumulative usage; reservations stay held |
+| `action` | approvals, disclosures, later outcomes | consumed stays consumed; effect stays unknown |
+| `child` | acceptance and all child changes | identity stays spent; stop stays unconfirmed |
+| `session` | replacement, stop, return, continuation, decisions | sessions stay revoked; stop needs its evidence |
+| `delivery` | all delivery changes | receipt stays spent; pending send stays uncertain |
+
+An unknown record kind makes its scope incomplete. `stateRoot` is the root of the
+complete projection, and publication replaces the old projection in one SQL
+transaction. An accepted head never moves back.
+
+## 8. Live reconciliation
+
+A separate operator profile holds the reconciliation credentials. The restore
+reader, the writer and the service roles cannot use it. Each query has a time
+limit, a size limit and a fresh challenge where the protocol has one. Each result
+stores the exact identity, source pin, observation time and one of `confirmed`,
+`contradicted` or `unavailable`.
+
+| Dependency | Source | `unavailable` means |
+| --- | --- | --- |
+| identity, membership | live identity provider and network service | denied |
+| original owner, configuration copy | original authority | no copy permission |
+| worker stop | installed supervisor, by stable job ID | capacity stays held |
+| allocation, child task | the named peer, by original identity | reservation stays held |
+| external effect | installed adapter, by original action ID | effect stays unknown |
+
+A query never sends the business action again. A result is evidence for ticket 50
+and enables nothing.
+
+## 9. Growth of the custodian
+
+After E4 the sealed epoch moves to a read-only archive directory with its own
+size limit. It no longer counts toward the 100,000 live records. The custodian
+keeps its final head, seal and keys for receipt checks. No code deletes an archived
+epoch. Deletion would be a separate owner decision.
+
+Retained receipts of an old epoch stay valid through an explicit list of linked
+epochs in the profile (epoch, final head, seal hash). A receipt above the final
+head of its epoch is refused.
+
+## 10. Work packages
+
+| WP | Content | Needs Q1 |
+| --- | --- | --- |
+| 1 | Record types, seal, linked `epoch_open`, abort and carried obligations in the custodian and restore reader; linked epochs in the profile | no |
+| 2 | Replay of the deferred records, one pull request for each scope group | no |
+| 3 | Operator command for E1 to E6, profile pin change, one schema migration | yes |
+| 4 | Gap closure | yes |
+| 5 | Coverage attestation and `stateRoot` | yes |
+| 6 | Live reconciliation profile and queries | no |
+| 7 | Installed fault tests, control RPO, read-only RTO and reconciliation duration; review and validation record | yes |
+
+Each package has unit tests first, then its own installed cases. The installed set
+covers source and baseline loss, custody outage and restart, evidence that is
+missing, corrupt, old, or of another authority or epoch, activity during replay,
+and a failed publication of the target.
