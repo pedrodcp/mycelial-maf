@@ -111,6 +111,16 @@ missing proof for later changes. It cannot prove when or why the change occurred
 | first bounds, consent, file staging, file floor, record removal (flags) | the baseline holds each affected row; an unknown original clock stays unknown |
 | subject with no source row (for example an early withdrawal) | never by absence; the row moves to a signed tombstone that keeps the denial |
 
+Built so far (`recovery_gap_closure.py`): accounting, action, checkpoint bounds and the
+flags. `closedGaps` in the epoch link holds the count and the digest. The set comes from
+the fenced source, because the baseline leaves gap tables out. Therefore the settle and
+activate steps first prove that the source still has the exact `stateRoot` of the
+baseline. A repeated activation after a lost release changes nothing.
+
+Still open: child, session and delivery gaps. Their next change can extend the last
+signed state of the row, and that state is old after a gap. So these need a new signed
+start for the row first. The removal flag and rows with no source also stay open.
+
 Closing a gap permits new captured changes. It does not release capacity, confirm a
 stop, confirm an effect or refund usage. After the record gap closes, a redelivered
 stop records its after-gap receipt (ticket 48, decisions 20 and 44).

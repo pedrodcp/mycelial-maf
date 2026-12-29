@@ -1,0 +1,143 @@
+"""Close capture gaps that a fenced baseline replaces during a planned stop.
+
+A gap says that the source changed and that custody has no proof. The baseline
+holds the actual state of each source row, so it replaces the missing proof for
+later changes. It does not prove when or why the row changed. The custodian signs
+the exact set before the source removes it.
+
+A closed gap releases no capacity, confirms no stop or effect and refunds no usage.
+A gap stays open when no source row explains it, and when a later change must extend
+the last signed state of its row (child work, sessions and deliveries).
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+
+import rfc8785
+from sqlalchemy import Connection, text
+
+from mycelial.services.recovery_journal import MAX_CLOSED_GAPS, ClosedGaps
+from mycelial.services.settings import ServiceFault
+
+GAP_DOMAIN = b"mycelial-recovery-closed-gaps-v1\x00"
+
+
+@dataclass(frozen=True)
+class _GapRule:
+    """Name one fixed gap store, its identity columns and the rows that may close."""
+
+    table: str
+    identity: str
+    closable: str
+    # A flag is cleared in place. A row of a gap table is removed.
+    flag: str | None = None
+
+
+def _owned(families: dict[str, tuple[str, str]]) -> str:
+    """Require the owning source row of each family; an unknown family never closes."""
+    return " OR ".join(
+        f"(g.family='{family}' AND EXISTS(SELECT FROM control.{table} o "  # noqa: S608
+        f"WHERE o.{key}=g.subject))"
+        for family, (table, key) in families.items()
+    )
+
+
+_INSTANCE = "EXISTS(SELECT FROM control.instance i WHERE i.instance_id=g.subject)"
+
+_RULES = (
+    _GapRule(
+        "recovery_accounting_gaps",
+        "g.family,g.subject::text,g.first_change_id::text",
+        f"(g.family IN ('work_capacity','storage_usage') AND {_INSTANCE}) OR "
+        + _owned(
+            {
+                "goals": ("goals", "goal_id"),
+                "publication_usage": ("publication_usage", "principal_id"),
+                "request_allocations": ("request_allocations", "allocation_id"),
+            }
+        ),
+    ),
+    # The owning row names the change that it needs. Without that signed change it
+    # stays denied, so this only stops the gap from blocking other work.
+    _GapRule(
+        "recovery_action_change_gaps",
+        "g.family,g.subject::text,g.change_id::text",
+        _owned(
+            {
+                "approvals": ("approvals", "approval_id"),
+                "broker_actions": ("broker_actions", "action_id"),
+                "configuration_claims": ("configuration_claims", "claim_id"),
+                "disclosure_decisions": ("disclosure_decisions", "disclosure_id"),
+                "disclosure_sends": ("disclosure_sends", "action_id"),
+                "work_attempts": ("work_attempts", "action_id"),
+            }
+        ),
+    ),
+    _GapRule("recovery_action_change_health", "'gap_overflow'", "true", "gap_overflow"),
+    _GapRule(
+        "recovery_checkpoint_bound_gaps",
+        "g.checkpoint_id::text",
+        "EXISTS(SELECT FROM control.worker_checkpoints o WHERE o.checkpoint_id=g.checkpoint_id)",
+    ),
+    _GapRule("recovery_consent_health", "'capture_gap'", "true", "capture_gap"),
+    _GapRule("recovery_file_floor_health", "'capture_gap'", "true", "capture_gap"),
+    _GapRule("recovery_file_staging_health", "'capture_gap'", "true", "capture_gap"),
+    _GapRule("recovery_retention_enrollment", "g.record_kind", "true", "capture_gap"),
+    # An unrecorded removal left no source row to replace its proof.
+    _GapRule(
+        "retention_health",
+        "'capture_gap'",
+        "NOT EXISTS(SELECT FROM control.recovery_retention_records r WHERE r.removal_gap)",
+        "capture_gap",
+    ),
+)
+
+
+def _selected(rule: _GapRule) -> str:
+    return f"({rule.closable})" + ("" if rule.flag is None else f" AND g.{rule.flag}")
+
+
+def closable_gaps(connection: Connection) -> ClosedGaps | None:
+    """Name the exact gaps that the fenced state of this source can replace."""
+    identities: list[list[str]] = []
+    for rule in _RULES:
+        rows = connection.execute(
+            text(
+                f"SELECT {rule.identity} FROM control.{rule.table} g "  # noqa: S608 -- fixed rules only.
+                f"WHERE {_selected(rule)} LIMIT :limit"
+            ),
+            {"limit": MAX_CLOSED_GAPS + 1 - len(identities)},
+        )
+        identities.extend([rule.table, *map(str, row)] for row in rows)
+        if len(identities) > MAX_CLOSED_GAPS:
+            raise ServiceFault("epoch_gap_capacity_exceeded")
+    if not identities:
+        return None
+    return ClosedGaps(
+        count=len(identities),
+        sha256=hashlib.sha256(GAP_DOMAIN + rfc8785.dumps(sorted(identities))).hexdigest(),
+    )
+
+
+def close_gaps(connection: Connection, signed: ClosedGaps | None) -> None:
+    """Remove exactly the signed set; the caller holds the fence and one transaction.
+
+    The gap tables refuse a change from every runtime and migration role. The caller
+    must be the operator that also changes the profile pins.
+    """
+    if closable_gaps(connection) != signed:
+        raise ServiceFault("epoch_gap_mismatch", 409)
+    if signed is None:
+        return
+    closed = 0
+    for rule in _RULES:
+        statement = (
+            f"DELETE FROM control.{rule.table} g"  # noqa: S608 -- fixed rules only.
+            if rule.flag is None
+            else f"UPDATE control.{rule.table} g SET {rule.flag}=false"  # noqa: S608
+        )
+        closed += connection.execute(text(f"{statement} WHERE {_selected(rule)}")).rowcount
+    if closed != signed.count:
+        raise ServiceFault("epoch_gap_mismatch", 409)

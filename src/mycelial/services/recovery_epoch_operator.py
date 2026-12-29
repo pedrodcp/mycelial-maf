@@ -5,8 +5,9 @@ steps then settle the open intents, propose the registry revision that starts th
 rollover, and change the profile pins of the source. The custodian alone signs the
 epoch. Each step keeps the source fenced when it fails, and can run again.
 
-Nothing here reads a payload, publishes a relay, closes a gap or proves that a
-worker or an external effect stopped.
+The baseline replaces the missing proof of some capture gaps. The seal names that
+exact set, and only then does the source remove it. Nothing here reads a payload,
+publishes a relay or proves that a worker or an external effect stopped.
 """
 
 from __future__ import annotations
@@ -21,8 +22,13 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.database import create_pool
-from mycelial.services.recovery_baseline import FencedBaseline, database_fingerprint
+from mycelial.services.recovery_baseline import (
+    FencedBaseline,
+    database_fingerprint,
+    require_unchanged_source,
+)
 from mycelial.services.recovery_first_bound import receipt_trust
+from mycelial.services.recovery_gap_closure import closable_gaps, close_gaps
 from mycelial.services.recovery_journal import (
     MAX_ABORTED_INTENTS,
     AccountingChangeIntent,
@@ -35,6 +41,7 @@ from mycelial.services.recovery_journal import (
     BaselineRegistration,
     ChildChangeIntent,
     ClientProfile,
+    ClosedGaps,
     DeliveryChangeIntent,
     EpochOpenData,
     EpochSealData,
@@ -73,6 +80,7 @@ class Settlement:
 
     aborted: tuple[str, ...]
     carried: tuple[str, ...]
+    closed_gaps: ClosedGaps | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +137,7 @@ def propose_rollover(
                     manifest=manifest,
                 ),
                 "abortedIntents": list(settlement.aborted),
+                "closedGaps": settlement.closed_gaps,
             }
             registration = registration.model_copy(update=changes)
         authorities.append(registration)
@@ -309,6 +318,8 @@ def settle_open_intents(
     with _fenced_source(operator, database, baseline) as connection:
         tables = _columns(connection)
         _require_published(connection, tables)
+        require_unchanged_source(connection, baseline)
+        gaps = closable_gaps(connection)
         if candidates and _has_gap(connection, tables):
             candidates = {}
         for table in tables:
@@ -328,6 +339,7 @@ def settle_open_intents(
     return Settlement(
         tuple(sorted(candidates)),
         tuple(signed.recordHash for signed in unresolved if signed.recordHash not in candidates),
+        gaps,
     )
 
 
@@ -394,6 +406,27 @@ def _change_pins(
     return changed
 
 
+def _activated(
+    connection: Connection,
+    tables: dict[str, dict[str, str]],
+    changes: Sequence[ProfileChange],
+) -> bool:
+    """Find a commit of this same step whose release of the fence did not finish."""
+    known = "'{" + ",".join(_pin(value.after) for value in changes) + "}'"
+    pinned = [
+        table
+        for table, columns in tables.items()
+        if table.startswith("recovery_") and "profile_sha256" in columns
+    ]
+    return any(
+        _any(connection, f'SELECT 1 FROM control."{table}" WHERE profile_sha256=ANY({known})')  # noqa: S608
+        for table in pinned
+    ) and not any(
+        _any(connection, f'SELECT 1 FROM control."{table}" WHERE profile_sha256<>ALL({known})')  # noqa: S608
+        for table in pinned
+    )
+
+
 def activate_source(
     operator: DatabaseSettings,
     database: str,
@@ -403,7 +436,9 @@ def activate_source(
     *,
     connection_limit: int = -1,
 ) -> tuple[ProfileChange, ...]:
-    """Change every profile pin in one transaction, then let the source start.
+    """Change every profile pin and close the signed gaps in one transaction.
+
+    The source can start after that commit. A refusal changes nothing.
 
     ``profiles`` are the enrolled profiles of the closed epoch. ``evidence`` comes
     from a fresh checkpoint of the new epoch. The operator writes each returned
@@ -421,7 +456,10 @@ def activate_source(
     with _fenced_source(operator, database, baseline, release=connection_limit) as connection:
         tables = _columns(connection)
         _require_published(connection, tables)
-        _change_pins(connection, tables, changes)
+        if not _activated(connection, tables, changes):
+            require_unchanged_source(connection, baseline)
+            _change_pins(connection, tables, changes)
+            close_gaps(connection, seal.link.closedGaps)
     return changes
 
 

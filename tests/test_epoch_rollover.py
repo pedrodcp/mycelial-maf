@@ -348,6 +348,24 @@ def test_a_rolled_back_intent_is_settled_and_its_identity_can_be_used_again(
     assert custody.call("checkpoint", role="reader", challenge="d" * 64).unresolvedCount == 1
 
 
+def test_the_seal_and_the_opening_name_the_same_closed_gaps(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    custody.propose_next_epoch()
+    gaps = {"count": 2, "sha256": "a" * 64}
+    custody.registration["closedGaps"] = gaps
+    custody.save()
+    assert custody.call("checkpoint", role="reader", challenge="c" * 64).epoch == 2
+    seal, opening = custody.records()[-2:]
+    assert seal.data.link == opening.data.link
+    assert opening.data.link.closedGaps.model_dump() == gaps
+    custody.restart()
+    # A single epoch has no baseline link that could replace a gap.
+    for name in ("firstEpoch", "abortedIntents"):
+        custody.registration.pop(name, None)
+    with pytest.raises(ValidationError):
+        OperatorRegistry.model_validate(custody.registry)
+
+
 def test_only_an_open_intent_of_the_closing_epoch_can_be_settled(custody: _Custody) -> None:
     (_, pending), (_, committed, _) = _pending_and_committed(custody)
     _aborting(custody, committed.recordHash)

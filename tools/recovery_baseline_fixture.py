@@ -70,8 +70,12 @@ finally:
 """
 
 
-def install_captured_baseline(journal: RecoveryJournalFixture, captured: FencedBaseline) -> None:
+def install_captured_baseline(
+    journal: RecoveryJournalFixture, captured: FencedBaseline, *, register: bool = True
+) -> None:
     """Stage verified bytes and advance actual operator trust, with the daemon stopped.
+
+    Without ``register`` only the bytes are staged; a rollover then registers them.
 
     No producer can perform this operation: only this trusted fixture invokes a
     process as the custodian-volume operator. Credentials and custody keys are
@@ -102,6 +106,8 @@ def install_captured_baseline(journal: RecoveryJournalFixture, captured: FencedB
         )
     if result.returncode:
         raise RuntimeError("baseline_fixture_install_failed")
+    if not register:
+        return
     registry = journal.read_registry()
     authority = registry["authorities"][0]
     if authority["authorityRef"] != captured.manifest.authorityRef.model_dump():

@@ -94,6 +94,8 @@ TransactionId = Annotated[
 ]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 MAX_ABORTED_INTENTS = 256
+# One planned stop closes at most this many capture gaps.
+MAX_CLOSED_GAPS = 100000
 AbortedIntents = Annotated[list[Digest], Field(max_length=MAX_ABORTED_INTENTS)]
 KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Scope = Literal[
@@ -289,6 +291,13 @@ class SourceRegistration(JournalModel):
         return all(entity.family in families for entity in entities)
 
 
+class ClosedGaps(JournalModel):
+    """Count and digest the source gaps that one fenced baseline replaces."""
+
+    count: int = Field(ge=1, le=MAX_CLOSED_GAPS)
+    sha256: Digest
+
+
 class AuthorityRegistration(JournalModel):
     """Pin epochs and independent custody/checkpoint keys outside source storage."""
 
@@ -310,6 +319,7 @@ class AuthorityRegistration(JournalModel):
     # The operator names each intent of the closing epoch whose source transaction
     # definitely rolled back. The seal of that epoch signs the list.
     abortedIntents: AbortedIntents = Field(default_factory=list, exclude_if=lambda value: not value)
+    closedGaps: ClosedGaps | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -339,6 +349,8 @@ class AuthorityRegistration(JournalModel):
             not linked or self.abortedIntents != sorted(set(self.abortedIntents))
         ):
             raise ValueError("journal_invalid_aborted_intents")
+        if self.closedGaps is not None and not linked:
+            raise ValueError("journal_invalid_closed_gaps")
         return self
 
 
@@ -580,6 +592,8 @@ class EpochLink(JournalModel):
     schemaRevision: str = Field(min_length=5, max_length=64)
     tableSetVersion: str = Field(min_length=1, max_length=64)
     unresolvedCount: SafeInt
+    # The capture gaps that this baseline replaces. The source removes exactly this set.
+    closedGaps: ClosedGaps | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class EpochOpenData(JournalModel):

@@ -7,6 +7,7 @@ import platform
 import secrets
 import time
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -65,6 +66,112 @@ def _checkpoint(journal: RecoveryJournalFixture) -> JournalCheckpoint:
     return JournalCheckpoint.model_validate(
         journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
     )
+
+
+def _as_operator(operator: DatabaseSettings, name: str, *statements: str) -> list[Any]:
+    """Run fixed test SQL as the cluster operator, past the immutable gap triggers."""
+    pool = create_pool(operator.model_copy(update={"name": name}), 1, control=False)
+    try:
+        with pool.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role='replica'"))
+            return [connection.execute(text(statement)) for statement in statements]
+    finally:
+        pool.dispose()
+
+
+def _gap_count(operator: DatabaseSettings, name: str) -> dict[str, int]:
+    pool = create_pool(operator.model_copy(update={"name": name}), 1, control=False)
+    try:
+        with pool.connect() as connection:
+            return {
+                source: connection.execute(
+                    text(f"SELECT count(*) FROM control.{source}")  # noqa: S608 -- fixed.
+                ).scalar_one()
+                for source in (
+                    "recovery_accounting_gaps",
+                    "recovery_session_gaps",
+                    "recovery_action_change_health WHERE gap_overflow",
+                    "retention_health WHERE capture_gap",
+                )
+            }
+    finally:
+        pool.dispose()
+
+
+def _close_gaps_in_a_second_stop(
+    journal: RecoveryJournalFixture,
+    source: DatabaseSettings,
+    operator: DatabaseSettings,
+    exporter: DatabaseSettings,
+    directory: Path,
+    instance: str,
+) -> None:
+    """Close only the gaps that the baseline of epoch 2 replaces."""
+    name = source.name
+    _as_operator(
+        operator,
+        name,
+        # One subject has a source row. The other two have none and stay denied.
+        "INSERT INTO control.recovery_accounting_gaps VALUES "  # noqa: S608 -- fixed test SQL.
+        f"('storage_usage','{instance}','{uuid4()}'),('goals','{uuid4()}','{uuid4()}')",
+        f"INSERT INTO control.recovery_session_gaps VALUES('worker_jobs','{uuid4()}','{uuid4()}')",  # noqa: S608
+        "UPDATE control.recovery_action_change_health SET gap_overflow=true",
+        "UPDATE control.retention_health SET capture_gap=true",
+    )
+    captured = capture_fenced_baseline(
+        operator=operator,
+        exporter=exporter,
+        authority=AuthorityRef(kind="agent", id=instance),
+        checkpoint=_checkpoint(journal),
+        directory=directory,
+        enrollment_id=uuid4(),
+    )
+    evidence = read_verified_evidence(journal)
+    # A source that ran after its baseline is refused, although no record shows it.
+    release_source_fence(operator, name, captured)
+    before_change = "UPDATE control.storage_usage SET control_bytes=control_bytes{}1"
+    _as_operator(operator, name, before_change.format("+"))
+    _fence(operator, name, allowed=False)
+    with pytest.raises(ServiceFault, match="epoch_source_changed"):
+        settle_open_intents(operator, name, captured, evidence)
+    _fence(operator, name, allowed=True)
+    _as_operator(operator, name, before_change.format("-"))
+    _fence(operator, name, allowed=False)
+
+    settlement = settle_open_intents(operator, name, captured, evidence)
+    assert settlement.closed_gaps is not None and settlement.closed_gaps.count == 3
+    assert (settlement.aborted, settlement.carried) == ((), ())
+    before = read_client_profile(journal, "producer")
+    install_captured_baseline(journal, captured, register=False)
+    registry = OperatorRegistry.model_validate(journal.read_registry())
+    journal.replace_registry(
+        propose_rollover(registry, captured, settlement).model_dump(mode="json")
+    )
+    link_client_profiles(journal, captured)
+    opened = read_verified_evidence(journal)
+    assert opened.checkpoint.epoch == 3
+    (change,) = activate_source(operator, name, captured, opened, [before])
+    assert change.after == read_client_profile(journal, "producer")
+    assert _gap_count(operator, name) == {
+        "recovery_accounting_gaps": 1,
+        "recovery_session_gaps": 1,
+        "recovery_action_change_health WHERE gap_overflow": 0,
+        "retention_health WHERE capture_gap": 0,
+    }
+    # A lost release repeats only the release; the signed set is already gone.
+    _fence(operator, name, allowed=False)
+    assert activate_source(operator, name, captured, opened, [before]) == (change,)
+    assert not _refuses_the_runtime(source)
+
+
+def _fence(operator: DatabaseSettings, name: str, *, allowed: bool) -> None:
+    pool = create_pool(operator, 1, control=False)
+    try:
+        with pool.connect().execution_options(isolation_level="AUTOCOMMIT") as admin:
+            quoted = admin.dialect.identifier_preparer.quote(name)
+            admin.execute(text(f"ALTER DATABASE {quoted} ALLOW_CONNECTIONS {allowed}"))
+    finally:
+        pool.dispose()
 
 
 def test_a_planned_stop_moves_the_source_to_the_next_epoch(tmp_path: Path) -> None:
@@ -164,12 +271,17 @@ def test_a_planned_stop_moves_the_source_to_the_next_epoch(tmp_path: Path) -> No
                 time.sleep(2)
             assert second.get("fenced") is True, second
             assert second["generation"] == first["generation"] + 1
+            _close_gaps_in_a_second_stop(
+                journal, settings.database, operator, exporter, directory, settings.instance_id
+            )
         final = read_verified_evidence(journal)
-        assert [(item.record.phase, item.record.epoch) for item in final.records[-4:]] == [
+        assert [(item.record.phase, item.record.epoch) for item in final.records[-6:]] == [
             ("epoch_seal", 1),
             ("epoch_open", 2),
             ("intent", 2),
             ("commit", 2),
+            ("epoch_seal", 2),
+            ("epoch_open", 3),
         ]
         assert final.checkpoint.unresolvedCount == 0
     finally:
