@@ -11,15 +11,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Any
 
-import rfc8785
 from sqlalchemy import Engine
 
 from mycelial.services.database import create_pool
+from mycelial.services.operator_outputs import write_outputs
 from mycelial.services.settings import (
     ServiceFault,
     _read_file,
@@ -73,36 +72,6 @@ def _load(path: Path) -> Any:
     return decode_body(_read_file(path, _PROFILE_LIMIT, private=False, integrity=True))
 
 
-def _write_outputs(directory: Path, files: dict[str, Any]) -> None:
-    """Create a new private directory and durably write each file exactly once.
-
-    Files are created relative to the new directory's descriptor, so a path swap
-    cannot redirect them. A failure leaves the partial directory for the operator
-    to inspect; it is never reused because creation requires a new path.
-    """
-    try:
-        directory.mkdir(mode=0o700)
-    except FileExistsError:
-        raise ServiceFault("upgrade_output_exists", 400) from None
-    folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fchmod(folder, 0o700)
-        for name, value in files.items():
-            descriptor = os.open(
-                name,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                0o600,
-                dir_fd=folder,
-            )
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(rfc8785.dumps(value))
-                stream.flush()
-                os.fsync(stream.fileno())
-        os.fsync(folder)
-    finally:
-        os.close(folder)
-
-
 def _engine_for(database: Path) -> Engine:
     """Open one bounded pool from a runtime/read-only database reference file."""
     return create_pool(load_database_settings(database), 1, control=False)
@@ -118,13 +87,14 @@ def _plan(args: argparse.Namespace) -> tuple[int, Any]:
         _load(args.manifest),
         UpgradeChange(frozenset(args.change), runtime=args.runtime),
     )
-    _write_outputs(
+    write_outputs(
         args.output,
         {
             "work-contracts.json": plan.profile,
             "upgrade-plan.json": plan.record,
             "directory-capabilities.json": plan.publication,
         },
+        exists="upgrade_output_exists",
     )
     return 0, plan.record
 
@@ -163,12 +133,13 @@ def _activate(args: argparse.Namespace) -> tuple[int, Any]:
         replacements,
         versions,
     )
-    _write_outputs(
+    write_outputs(
         args.output,
         {
             "work-contracts.json": activation.profile,
             "directory-capabilities.json": activation.publication,
         },
+        exists="upgrade_output_exists",
     )
     return 0, activation.publication
 

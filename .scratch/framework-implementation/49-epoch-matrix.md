@@ -312,8 +312,8 @@ Work package 3 has code in `recovery_epoch_operator.py`, with an installed test
 
 No schema migration is necessary: the pins change in the present columns, and no relay
 stays open across two epochs. During steps 3 and 5 the database has a connection limit
-of zero, which refuses every role that is not a superuser. Still to do: one command line
-for these steps.
+of zero, which refuses every role that is not a superuser. `mycelial epoch` has one
+command for each step (`epoch_cli.py`); the custodian and agent steps stay manual.
 
 Each package has unit tests first, then its own installed cases. The installed set
 covers source and baseline loss, custody outage and restart, evidence that is

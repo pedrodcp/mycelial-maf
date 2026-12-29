@@ -649,9 +649,25 @@ local copy. Private configuration/work bodies are excluded. Partial downloads
 are not accepted. The original database and capture file are not needed after
 independent registration.
 
-A planned stop can also move the source to the next capture epoch. The operator SDK
-`recovery_epoch_operator` has one function for each step. Stop the agent after its last
-relay is published, then use them in this order:
+A planned stop can also move the source to the next capture epoch. Stop the agent after
+its last relay is published. Then run these commands as the Unix user of the registered
+restore reader, and do the custodian and agent steps between them:
+
+```bash
+mycelial epoch capture --operator operator.toml --exporter exporter.toml \
+  --reader /protected/reader.json --directory /protected/baselines
+# Copy the baseline file into the custodian's baseline directory.
+mycelial epoch propose --operator operator.toml --database NAME --baseline FILE \
+  --reader /protected/reader.json --registry /protected/registry.json --output next
+# Install next/registry.json for the custodian and next/reader.json for the reader.
+mycelial epoch activate --operator operator.toml --database NAME --baseline FILE \
+  --reader /protected/reader.json --profile /protected/producer.json --output profiles
+# Install the profiles, then start the agent.
+```
+
+`mycelial epoch release` lets the source start again without a new epoch. Give `activate`
+each enrolled producer profile. The commands use the operator SDK
+`recovery_epoch_operator`, which has one function for each step:
 
 1. `settle_open_intents` reads the fenced source and names the intents that never
    committed. All others stay unresolved. It refuses while a relay is not published.

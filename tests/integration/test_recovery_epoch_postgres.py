@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import os
 import platform
 import secrets
+import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -14,9 +19,15 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from mycelial.cli import main
+from mycelial.services import epoch_cli
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.database import create_pool
-from mycelial.services.recovery_baseline import capture_fenced_baseline
+from mycelial.services.recovery_baseline import (
+    FencedBaseline,
+    capture_fenced_baseline,
+    read_fenced_baseline,
+)
 from mycelial.services.recovery_epoch_operator import (
     activate_source,
     propose_rollover,
@@ -26,6 +37,7 @@ from mycelial.services.recovery_epoch_operator import (
 from mycelial.services.recovery_gap_closure import closable_gaps, close_gaps
 from mycelial.services.recovery_journal import (
     AuthorityRef,
+    ClientProfile,
     JournalCheckpoint,
     OperatorRegistry,
 )
@@ -86,6 +98,7 @@ def test_each_gap_closes_only_with_its_own_source_row() -> None:
         ],
     }
     source = RestoreDrillDatabase.start()
+    assert isinstance(source, RestoreDrillDatabase)
     try:
         settings, _ = source.provision(
             "gap_rules", owner=uuid4().int, agent=uuid4().int, network=uuid4().int
@@ -186,6 +199,73 @@ def _gap_count(operator: DatabaseSettings, name: str) -> dict[str, int]:
         pool.dispose()
 
 
+class _Commands:
+    """Run the operator commands on real files; only the socket read is replaced.
+
+    The reader's signed evidence comes from its own container, because custody
+    accepts only the registered Unix user.
+    """
+
+    def __init__(
+        self,
+        journal: RecoveryJournalFixture,
+        operator: DatabaseSettings,
+        exporter: DatabaseSettings,
+        directory: Path,
+        database: str,
+    ) -> None:
+        self.journal, self.directory, self.database = journal, directory, database
+        self.files = Path(tempfile.mkdtemp(dir=directory.parent))
+        for name, value in (("operator", operator), ("exporter", exporter)):
+            content = value.model_dump(mode="json", exclude_none=True)
+            write_private(
+                self.files / f"{name}.toml",
+                "".join(f"{key} = {json.dumps(item)}\n" for key, item in content.items()),
+            )
+
+    def output(self, operation: str, name: str) -> Any:
+        return json.loads((self.files / operation / name).read_text())
+
+    def __call__(
+        self,
+        operation: str,
+        baseline: FencedBaseline | None = None,
+        profile: ClientProfile | None = None,
+    ) -> dict[str, Any]:
+        files = self.files
+        arguments = ["epoch", operation, "--operator", str(files / "operator.toml")]
+        if operation != "release":
+            reader = files / f"reader-{uuid4()}.json"
+            value = read_client_profile(self.journal, "reader")
+            write_private(reader, value.model_dump_json())
+            arguments += ["--reader", str(reader)]
+        if operation == "capture":
+            arguments += ["--exporter", str(files / "exporter.toml")]
+            arguments += ["--directory", str(self.directory)]
+        if baseline is not None:
+            arguments += ["--database", self.database, "--baseline", str(baseline.path)]
+        if operation == "propose":
+            registry = files / "registry.json"
+            write_private(registry, json.dumps(self.journal.read_registry()))
+            arguments += ["--registry", str(registry)]
+        if profile is not None:
+            write_private(files / "producer.json", profile.model_dump_json())
+            arguments += ["--profile", str(files / "producer.json")]
+        if operation in {"propose", "activate"}:
+            arguments += ["--output", str(files / operation)]
+        printed = io.StringIO()
+        with (
+            pytest.MonkeyPatch.context() as patch,
+            contextlib.redirect_stdout(printed),
+        ):
+            patch.setattr(sys, "argv", ["mycelial", *arguments])
+            patch.setattr(epoch_cli, "_evidence", lambda path: read_verified_evidence(self.journal))
+            assert main() == 0
+        result = json.loads(printed.getvalue())
+        assert isinstance(result, dict)
+        return result
+
+
 def _close_gaps_in_a_second_stop(
     journal: RecoveryJournalFixture,
     source: DatabaseSettings,
@@ -206,17 +286,11 @@ def _close_gaps_in_a_second_stop(
         "UPDATE control.recovery_action_change_health SET gap_overflow=true",
         "UPDATE control.retention_health SET capture_gap=true",
     )
-    captured = capture_fenced_baseline(
-        operator=operator,
-        exporter=exporter,
-        authority=AuthorityRef(kind="agent", id=instance),
-        checkpoint=_checkpoint(journal),
-        directory=directory,
-        enrollment_id=uuid4(),
-    )
+    run = _Commands(journal, operator, exporter, directory, name)
+    captured = read_fenced_baseline(Path(run("capture")["baseline"]))
     evidence = read_verified_evidence(journal)
     # A source that ran after its baseline is refused, although no record shows it.
-    release_source_fence(operator, name, captured)
+    assert run("release", captured)["released"] is True
     before_change = "UPDATE control.storage_usage SET control_bytes=control_bytes{}1"
     _as_operator(operator, name, before_change.format("+"))
     _fence(operator, name, allowed=False)
@@ -226,20 +300,20 @@ def _close_gaps_in_a_second_stop(
     _as_operator(operator, name, before_change.format("-"))
     _fence(operator, name, allowed=False)
 
-    settlement = settle_open_intents(operator, name, captured, evidence)
-    assert settlement.closed_gaps is not None and settlement.closed_gaps.count == 3
-    assert (settlement.aborted, settlement.carried) == ((), ())
-    before = read_client_profile(journal, "producer")
+    proposed = run("propose", captured)
+    assert (proposed["closedGaps"], proposed["abortedIntents"]) == (3, 0)
+    assert proposed["unresolvedIntents"] == 0
     install_captured_baseline(journal, captured, register=False)
-    registry = OperatorRegistry.model_validate(journal.read_registry())
-    journal.replace_registry(
-        propose_rollover(registry, captured, settlement).model_dump(mode="json")
-    )
+    journal.replace_registry(run.output("propose", "registry.json"))
+    before = read_client_profile(journal, "producer")
     link_client_profiles(journal, captured)
     opened = read_verified_evidence(journal)
     assert opened.checkpoint.epoch == 3
-    (change,) = activate_source(operator, name, captured, opened, [before])
-    assert change.after == read_client_profile(journal, "producer")
+    linked_reader = read_client_profile(journal, "reader").model_dump(mode="json")
+    assert run.output("propose", "reader.json") == linked_reader
+    assert run("activate", captured, before)["epoch"] == 3
+    after = read_client_profile(journal, "producer")
+    assert run.output("activate", "profile-1.json") == after.model_dump(mode="json")
     assert _gap_count(operator, name) == {
         "recovery_accounting_gaps": 1,
         "recovery_session_gaps": 1,
@@ -248,7 +322,8 @@ def _close_gaps_in_a_second_stop(
     }
     # A lost release repeats only the release; the signed set is already gone.
     _fence(operator, name, allowed=False)
-    assert activate_source(operator, name, captured, opened, [before]) == (change,)
+    (change,) = activate_source(operator, name, captured, opened, [before])
+    assert change.after == after
     assert not _refuses_the_runtime(source)
 
 
