@@ -94,12 +94,49 @@ on a local machine.
 
 The complete record of all operations needs one more run after these changes.
 
+## Separate owners on one host
+
+`test_reference_collaboration.py` now gives the checksum owner its own management issuer,
+PostgreSQL cluster, certificate authority and artifact volume. The complete finite goal,
+with both reference capabilities, passes across this boundary. One local run, with the
+machine profile of the reference guide: passed in 337 seconds.
+
+The test also shows that these are refused: the owner sign-in of each other owner, the network
+administrator and an agent's peer token at owner management; a database login of the other
+cluster; and a connection without the certificate authority of the other owner. The
+[reference guide](../../docs/toolchain/reference-applications.md#running-the-cross-owner-example)
+describes the setup.
+
+A service that trusts an issuer for peer tokens only answered an owner request from that
+issuer with a service error (503). It now answers `unauthenticated` (401), as for each other
+wrong sign-in.
+
+This is one host. It does not replace the two-host part.
+
+## Operator states
+
+Each state has a real-service test in `tests/integration/`:
+
+| State | Test |
+| --- | --- |
+| Bootstrap | Each service fixture runs the operator commands. `test_private_runtime_pools_cannot_migrate_or_read_foreign_database`: the runtime role can't do the operator's work |
+| Migration from an older version | `test_live_authority.py`, `test_retention_sql_cleanup_postgres.py`, `test_network_retention_postgres.py`, `test_recovery_session_schema_postgres.py` |
+| Draining | `test_contract_draining_after_receipt_declines_even_while_owner_approval_waits`; `test_upgrade_settlement_postgres.py`: a new version starts only after the old work ended |
+| Backup | `test_backup_jobs_cli.py`: the installed command makes and checks an encrypted copy |
+| Restore | `test_restore_disk_loss.py`, `test_quarantine_restore_postgres.py`: a restored service only reads |
+| Lost database, wrong schema version, lost issuer | `test_installed_service_shows_each_outage_and_recovers` |
+| Full disk | `test_delivery_postgres.py`: diagnostics show `degraded` and new work stops |
+| Suspended membership | `test_live_authority.py`: diagnostics show `degraded` with the reason |
+| Unsupported isolation | `test_network_process_is_separate_and_restricted_profile_fails_readiness`, `test_real_rootless_confinement_is_required`. The configuration is invalid without a launcher |
+
+`test_installed_service_shows_each_outage_and_recovers` is new. With a lost database the
+installed service stays live, is not ready, and recovers without a restart. With another
+schema version, or without the issuer's keys, a start is refused before the service listens.
+
 ## Open parts
 
 | Part | Where it can run |
 | --- | --- |
 | Trusted-process flows on macOS with real PostgreSQL and Keycloak | A GitHub Intel Mac machine is a candidate. GitHub's Apple processor machines have no nested virtualization, so they cannot run Docker. The identity fixture accepts only Linux now. |
-| Separate owner issuers, databases and artifact volumes on one host | A GitHub Linux machine |
 | Two-host TLS integration | Two computers that reach each other |
 | Every API, SDK and command line operation | A GitHub Linux machine |
-| Bootstrap, migration, draining, backup, restore and degraded states | A GitHub Linux machine |

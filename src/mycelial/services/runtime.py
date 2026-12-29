@@ -288,7 +288,8 @@ class ServiceRuntime:
             else:
                 audiences = verifiers[issuer].profile.audiences - {trust.peer_audience}
                 if len(audiences) != 1:
-                    raise ServiceFault("identity_configuration_invalid")
+                    # This issuer signs peer tokens only, so it can't open this operation.
+                    raise ServiceFault("unauthenticated", 401)
                 audience = next(iter(audiences))
             resource = ResourceIdentity(
                 UUID(self.settings.instance_id),

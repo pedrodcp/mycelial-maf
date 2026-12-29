@@ -8,10 +8,12 @@ and standing goal examples use the same general-purpose collaboration interfaces
 The wheel still packages only `src/mycelial`; a test enforces that boundary.
 
 The executable cross-owner example is the explicitly installed Linux compatibility
-harness below. Its three agent services share a local PostgreSQL cluster and
-management realm, with separate agent database roles, service identities and
-artifact volumes. It does not qualify separate issuers/hosts, restricted artifact
-staging, default resource/deadline performance or release readiness.
+harness below. Its three agent services run on one host. The checksum owner controls
+its own management issuer, PostgreSQL cluster, certificate authority and artifact
+volume. The other two owners share an issuer and a cluster, with separate database
+roles, service identities and artifact volumes. It does not qualify separate hosts,
+restricted artifact staging, default resource/deadline performance or release
+readiness.
 
 ## Modules
 
@@ -183,7 +185,18 @@ The fixture provisions the exact immutable reference providers:
 | --- | --- | --- |
 | `…0402` | A | Requester, original synthetic inputs, root budgets and requester validators |
 | `…0501` | B | Exact pinned `profile.csv` v1 |
-| `…0502` | B | Exact pinned `checksum.bytes` v1; separately identified profile candidate that declines |
+| `…0502` | C | Exact pinned `checksum.bytes` v1; separately identified profile candidate that declines |
+
+Owner C is separately controlled. The run first shows the boundary:
+
+- **Two issuers.** The network's issuer signs the network and peer tokens of all agents.
+  Owner C trusts it for the peer audience only, and its own issuer for owner management.
+  Each control listener refuses the sign-in of each other owner, and of the network
+  administrator, with `unauthenticated`.
+- **Two clusters.** A login of one cluster, also the operator's, does not open the other.
+- **Two certificate authorities.** An agent reaches owner C only if its `peer_ca_file`
+  contains the certificates of both authorities. The network service needs the same file as
+  the `caFile` of its publisher profile. Without it, the connection fails.
 
 The declining publication has its own canonical contract digest. It never
 replaces either pinned Q7 publication. The finite method explicitly permits

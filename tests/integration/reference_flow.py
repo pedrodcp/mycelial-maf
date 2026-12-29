@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import ssl
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import httpx2
+import psycopg
+import pytest
 import rfc8785
 from sqlalchemy import Connection
 
+from mycelial.identity import create_dpop_proof
 from mycelial.policy import definition_reference
 from mycelial.services.artifact_transfer_client import (
     artifact_input_target,
@@ -18,9 +24,10 @@ from mycelial.services.artifact_transfer_client import (
 )
 from mycelial.services.disclosure_broker import DisclosureBroker, DisclosureScope
 from mycelial.services.origins import RegisteredContent
+from mycelial.services.policy_client import PolicyClient
 from mycelial.services.requester import WorkRequester, WorkSearchScope
-from mycelial.services.settings import ServiceFault
-from tests.integration.reference_environment import ReferenceEnvironment
+from mycelial.services.settings import DatabaseSettings, ServiceFault
+from tests.integration.reference_environment import CHECKSUM_AGENT, ReferenceEnvironment
 from tests.integration.test_artifact_transfer_postgres import (
     task_context,
     transfer_client,
@@ -55,6 +62,102 @@ def allow_reference_requests(demo: ReferenceEnvironment) -> None:
         )
     policies.register("policy", body, command_id=uuid4())
     policies.change("policy", definition_reference(body), active["revision"], command_id=uuid4())
+
+
+def assert_separate_owners(demo: ReferenceEnvironment) -> None:
+    """Show that the keys of one owner open nothing at the separately controlled owner."""
+    e = demo.work
+    base = e.disclosure.case[0]
+    network, separate = base.fixture, demo.checksum_owner
+    here, there = e.disclosure.policies, demo.checksum_policy
+    assert here.activations()["items"] and there.activations()["items"]
+
+    # Owner management: each control listener refuses the sign-in of each other owner,
+    # and of the administrator of the network.
+    with network.admin_login() as administrator:
+        for settings, foreign in (
+            (e.root_settings, there.session),
+            (e.settings, there.session),
+            (demo.checksum_settings, here.session),
+            (demo.checksum_settings, e.policies.session),
+            (e.root_settings, administrator),
+            (demo.checksum_settings, administrator),
+        ):
+            client = PolicyClient(
+                settings.control_origin, UUID(settings.instance_id), foreign, tls=network.tls
+            )
+            try:
+                with pytest.raises(ServiceFault, match="unauthenticated"):
+                    client.activations()
+            finally:
+                client.close()
+
+    # A known agent of the network issuer. This owner accepts only peer tokens from it.
+    uri = f"{demo.checksum_settings.control_origin}v1/owner/agents/{CHECKSUM_AGENT}/activations"
+    token = e.requester.fetch_token("peer:task:read")
+    proof = create_dpop_proof(e.requester.proof_key, "GET", uri, access_token=token.value)
+    with httpx2.Client(verify=network.tls, trust_env=False, timeout=5) as peer:
+        refused = peer.get(uri, headers={"Authorization": f"DPoP {token.value}", "DPoP": proof})
+    assert refused.status_code == 401 and refused.json()["code"] == "unauthenticated"
+
+    # Databases: another cluster, and no login of one cluster opens the other.
+    names = {}
+    for fixture, other, settings in (
+        (network, separate, e.root_settings),
+        (separate, network, demo.checksum_settings),
+    ):
+        for login in (settings.database, fixture.operator_settings()):
+            with psycopg.connect(**connection_values(login)) as connection:
+                row = connection.execute(
+                    "SELECT system_identifier::text FROM pg_control_system()"
+                    if login.role == "fixture_admin"
+                    else "SELECT current_user::text"
+                ).fetchone()
+            assert row is not None
+            names[login.role, fixture.issuer] = row[0]
+            crossed = login.model_copy(
+                update={
+                    "port": other.database_port,
+                    "name": "postgres",
+                    "ca_file": str(other.directory / "tls.crt"),
+                }
+            )
+            with pytest.raises(psycopg.OperationalError, match="password authentication failed"):
+                psycopg.connect(**connection_values(crossed))
+    assert names["fixture_admin", network.issuer] != names["fixture_admin", separate.issuer]
+
+    # Certificates: without an explicit authority of the other owner there is no connection.
+    for ca, origin in (
+        (network, demo.checksum_settings.public_origin),
+        (separate, e.root_settings.public_origin),
+    ):
+        trust = ssl.create_default_context(cafile=ca.directory / "tls.crt")
+        with (
+            httpx2.Client(verify=trust, trust_env=False, timeout=5) as anonymous,
+            pytest.raises(httpx2.ConnectError, match="CERTIFICATE_VERIFY_FAILED"),
+        ):
+            anonymous.get(origin)
+
+    volumes = [
+        Path(settings.artifact_volume or "")
+        for settings in (e.root_settings, e.settings, demo.checksum_settings)
+    ]
+    assert len(set(volumes)) == 3
+    assert volumes[2].is_relative_to(separate.directory)
+    assert not volumes[2].is_relative_to(network.directory)
+
+
+def connection_values(login: DatabaseSettings) -> dict[str, Any]:
+    return {
+        "host": login.host,
+        "port": login.port,
+        "dbname": login.name,
+        "user": login.role,
+        "password": Path(login.password_file).read_text(),
+        "sslmode": "verify-full",
+        "sslrootcert": login.ca_file,
+        "connect_timeout": 5,
+    }
 
 
 def requester(

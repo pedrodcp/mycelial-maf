@@ -38,7 +38,7 @@ from mycelial.work import allocation_binding
 from tests.integration.test_disclosure_postgres import (
     DisclosureEnvironment,
     activate_sharing,
-    scope_id,
+    realm_scope,
 )
 from tests.integration.test_disclosure_postgres import (
     disclosure_environment as _disclosure_environment,
@@ -47,7 +47,7 @@ from tests.integration.test_goals_postgres import allocation_case as _allocation
 from tests.integration.test_live_authority import environment as _authority_environment
 from tools.authority_fixture import PEER_AUDIENCE, AuthorityFixture
 from tools.human_fixture import HUMAN_AUDIENCE
-from tools.identity_fixture import client_config, write_private
+from tools.identity_fixture import IdentityFixture, client_config, write_private
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.restore_snapshot_fixture import SnapshotArchive
 from tools.service_fixture import start_service
@@ -88,10 +88,16 @@ def timestamp(value: datetime) -> str:
 def session(
     e: DisclosureEnvironment, audience: str, roles: tuple[str, ...]
 ) -> tuple[ServiceTokenClient, str]:
-    base = e.case[0]
+    return realm_session(e.case[0].fixture, audience, roles)
+
+
+def realm_session(
+    fixture: IdentityFixture, audience: str, roles: tuple[str, ...]
+) -> tuple[ServiceTokenClient, str]:
+    """Register one more service client in the realm of this fixture."""
     key = RSAKey.generate_key(2048, parameters={"kid": uuid4().hex})
     name = "work-" + uuid4().hex
-    scope_ids = {role: scope_id(base, role) for role in roles}
+    scope_ids = {role: realm_scope(fixture, role) for role in roles}
     configuration = client_config(name, key, framework=True)
     configuration["id"] = str(uuid4())
     defaults = list(roles[:3]) if audience != HUMAN_AUDIENCE else ["owner:records:read"]
@@ -99,21 +105,21 @@ def session(
     for mapper in configuration["protocolMappers"]:
         if mapper["protocolMapper"] == "oidc-audience-mapper":
             mapper["config"]["included.custom.audience"] = audience
-    base.fixture.operator_request("POST", "/clients", configuration)
+    fixture.operator_request("POST", "/clients", configuration)
     for role in roles:
         if role not in defaults:
-            base.fixture.operator_request(
+            fixture.operator_request(
                 "PUT", f"/clients/{configuration['id']}/optional-client-scopes/{scope_ids[role]}"
             )
-    account = base.fixture.operator_request(
+    account = fixture.operator_request(
         "GET", f"/clients/{configuration['id']}/service-account-user"
     )
     return ServiceTokenClient(
         name,
-        f"{base.fixture.issuer}/protocol/openid-connect/token",
+        f"{fixture.issuer}/protocol/openid-connect/token",
         key,
         ECKey.generate_key("P-256"),
-        tls=base.fixture.tls,
+        tls=fixture.tls,
     ), str(account["id"])
 
 
@@ -185,6 +191,7 @@ def configure_work_configuration_sources(
     operator: Engine,
     *,
     provider_principal: str | None = None,
+    ca_file: str | None = None,
 ) -> None:
     """Opt existing owner databases into the real network configuration exchange.
 
@@ -286,7 +293,7 @@ def configure_work_configuration_sources(
                 "tokenEndpoint": f"{fixture.issuer}/protocol/openid-connect/token",
                 "assertionKeyFile": str(assertion),
                 "proofKeyFile": str(proof),
-                "caFile": str(fixture.directory / "tls.crt"),
+                "caFile": ca_file or str(fixture.directory / "tls.crt"),
             }
         ),
     )
