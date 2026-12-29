@@ -19,6 +19,8 @@ Restored work stays disabled in every state below. Ticket 50 owns that boundary.
   maximum length of zero, and `stateRoot` is always `None`.
 - Receipts are bound to one epoch. `verify_append_receipt` refuses a receipt when
   its epoch differs from the epoch of the profile.
+- Most transaction IDs include the epoch number, and a parent record must be in the
+  same epoch as its child (section 9).
 - Enrollment rows pin the SHA-256 of the whole profile. A new epoch changes the
   profile, so each enrolled family would refuse it.
 - A mandatory change that commits without custody leaves a gap. No code closes a
@@ -160,22 +162,45 @@ stores the exact identity, source pin, observation time and one of `confirmed`,
 A query never sends the business action again. A result is evidence for ticket 50
 and enables nothing.
 
-## 9. Growth of the custodian
+## 9. History across epochs and growth of the custodian
 
-After E4 the sealed epoch moves to a read-only archive directory with its own
-size limit. It no longer counts toward the 100,000 live records. The custodian
-keeps its final head, seal and keys for receipt checks. No code deletes an archived
-epoch. Deletion would be a separate owner decision.
+Two present rules would break at the first new epoch:
 
-Retained receipts of an old epoch stay valid through an explicit list of linked
-epochs in the profile (epoch, final head, seal hash). A receipt above the final
-head of its epoch is refused.
+- Most transaction IDs are derived from the epoch number. The same action, claim or
+  first bound gets another ID in the next epoch, so a lookup by ID alone would not
+  see that it is already spent.
+- A child record must have its parent in the same epoch with a lower sequence.
+  A task that is open during E1 to E6 has its parent in the sealed epoch.
+
+So the custodian reads linked epochs as one history:
+
+- `epoch_open` continues the chain. Its `previousHash` is the seal hash of the old
+  epoch. Order is the pair (epoch, sequence).
+- Before the custodian accepts an intent, it derives the ID for the active epoch and
+  for each linked epoch. A match in any of them is the same transaction: an exact
+  retry gets the original receipt, and other content is refused.
+- A parent can be in a linked epoch. Its signature, hash and producer are checked in
+  the same way. The order check uses (epoch, sequence).
+- Retained receipts of a linked epoch stay valid through an explicit list in the
+  profile (epoch, final head, seal hash). A receipt above that head is refused. A
+  fresh reply from custody must always have the active epoch, so the two checks
+  are separate functions.
+- An empty list is left out of the profile, so the digest of a present profile
+  does not change.
+
+After E4 the sealed segments move to a read-only archive with its own size limit.
+They no longer count toward the 100,000 live records. The custodian builds an index
+of transaction IDs and record hashes from the verified archive at startup, and
+reads a full record only when a check needs it. If the archive is missing or
+changed, the custodian refuses to start. No code deletes an archived epoch.
+Deletion would be a separate owner decision. The number of linked epochs is at
+most 64; at that limit a new epoch is refused.
 
 ## 10. Work packages
 
 | WP | Content | Needs Q1 |
 | --- | --- | --- |
-| 1 | Record types, seal, linked `epoch_open`, abort and carried obligations in the custodian and restore reader; linked epochs in the profile | no |
+| 1 | Record types, seal, linked `epoch_open`, abort and carried obligations in the custodian and restore reader; linked epochs in the profile; spent IDs and parents across epochs; archive | no |
 | 2 | Replay of the deferred records, one pull request for each scope group | no |
 | 3 | Operator command for E1 to E6, profile pin change, one schema migration | yes |
 | 4 | Gap closure | yes |
