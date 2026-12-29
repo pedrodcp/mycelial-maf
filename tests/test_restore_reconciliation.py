@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from mycelial.identity import IdentityDenied
+from mycelial.services import restore_reconciliation
 from mycelial.services.restore_reconciliation import (
     QUERY_AGENTS,
     EffectAnswer,
@@ -18,9 +19,11 @@ from mycelial.services.restore_reconciliation import (
     _Child,
     _judge,
     _judge_child,
+    _judge_copy,
     _judge_effect,
     _query,
     _Restored,
+    reconcile_configuration_copies,
 )
 from mycelial.services.settings import ServiceFault
 
@@ -160,3 +163,93 @@ def test_an_effect_needs_one_answer_about_the_exact_action() -> None:
     for observed in (now - timedelta(hours=1), now + timedelta(hours=1)):
         assert _judge_effect(action, [answer("applied", observed_at=observed)]) == invalid
     assert _judge_effect(action, [answer("sent")]) == invalid
+
+
+def test_a_configuration_copy_keeps_its_original_owner_and_clocks() -> None:
+    now = datetime.now(UTC)
+    past, soon, later = (now + timedelta(hours=value) for value in (-1, 1, 2))
+    owner, recipient = str(uuid4()), str(uuid4())
+    copy = {
+        "source_owner_id": owner,
+        "recipient_principal_id": recipient,
+        "source_collected_at": past.isoformat(),
+        "source_original_delete_by": later.isoformat(),
+        "effective_delete_by": later.isoformat(),
+    }
+    live: dict[str, Any] = {
+        "originalOwnerId": owner,
+        "recipientPrincipalId": recipient,
+        "originalCollectedAt": past.isoformat().replace("+00:00", "Z"),
+        "originalDeleteBy": later.isoformat(),
+        "deleteBy": soon.isoformat(),
+        "state": "active",
+    }
+    unknown = dict.fromkeys(("originalCollectedAt", "originalDeleteBy", "deleteBy"))
+    assert _judge_copy(copy, live) == ("confirmed", "copy_active")
+    for change, reason in (
+        ({"originalOwnerId": str(uuid4())}, "owner_changed"),
+        ({"recipientPrincipalId": str(uuid4())}, "recipient_conflict"),
+        ({"originalCollectedAt": now.isoformat()}, "clock_conflict"),
+        ({"originalDeleteBy": soon.isoformat()}, "clock_conflict"),
+        ({**unknown, "state": "quarantined"}, "clock_unknown"),
+        ({"state": "expired"}, "copy_expired"),
+        ({"deleteBy": now.isoformat()}, "copy_expired"),
+        ({"state": "quarantined"}, "copy_not_active"),
+        ({"state": "policy_sync_required"}, "copy_not_active"),
+    ):
+        assert _judge_copy(copy, live | change) == ("contradicted", reason)
+    shorter = copy | {"effective_delete_by": now.isoformat()}
+    assert _judge_copy(shorter, live) == ("contradicted", "copy_expired")
+    legacy = copy | {"source_collected_at": None}
+    assert _judge_copy(legacy, live) == ("contradicted", "clock_unknown")
+
+
+def test_each_copy_is_asked_only_at_its_own_configured_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answered, silent, missing = uuid4(), uuid4(), uuid4()
+
+    def copy(agent: UUID) -> dict[str, Any]:
+        reference = {"name": "copy", "version": "1", "sha256": "a" * 64}
+        return {"body_id": str(uuid4()), "agent_id": str(agent), "source_owner_id": "o"} | reference
+
+    copies = [copy(answered), copy(silent), copy(missing), copy(answered)]
+    network, asked, stored = str(uuid4()), [], {}
+
+    def bounds(request: dict[str, Any], **_: Any) -> dict[str, Any]:
+        asked.append(request)
+        return {"originalOwnerId": "another"}
+
+    def refused(request: dict[str, Any], **_: Any) -> dict[str, Any]:
+        raise ServiceFault("definition_unavailable", 404)
+
+    def owner(agent: UUID, read: Any) -> Any:
+        return SimpleNamespace(agent=agent, base=f"https://{agent}/", retention=read)
+
+    monkeypatch.setattr(
+        restore_reconciliation,
+        "_copies",
+        lambda settings: (uuid4(), "b" * 64, network, copies, {copies[3]["body_id"]}),
+    )
+    monkeypatch.setattr(
+        restore_reconciliation,
+        "_store",
+        lambda *values: stored.update(
+            {str(row.subject): (row.outcome, row.reason) for row in values[-1]}
+        ),
+    )
+    monkeypatch.setattr(
+        restore_reconciliation, "inspect_live_observations", lambda *_: {"items": []}
+    )
+    owners = {answered: owner(answered, bounds), silent: owner(silent, refused)}
+    reconcile_configuration_copies(cast(Any, None), owners)
+    assert list(stored.values()) == [
+        ("contradicted", "owner_changed"),
+        ("unavailable", "owner_unavailable"),
+        ("unavailable", "owner_not_configured"),
+        ("contradicted", "restored_quarantine"),
+    ]
+    reference = {"name": "copy", "version": "1", "sha256": "a" * 64}
+    assert asked == [{"networkId": network, "configurationRef": reference}]
+    with pytest.raises(ServiceFault, match="restore_reconciliation_mismatch"):
+        reconcile_configuration_copies(cast(Any, None), {silent: owners[answered]})

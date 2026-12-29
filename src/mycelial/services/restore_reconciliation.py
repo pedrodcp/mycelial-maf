@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied
 from mycelial.launcher_http import LauncherClient, LauncherConnection
+from mycelial.services.configuration_claim_client import ConfigurationClaimClient
 from mycelial.services.delegation import task_settled, task_stopped
 from mycelial.services.network_client import MemberStatus, NetworkClient
 from mycelial.services.restore_quarantine import RestoreSettings, open_restore_target
@@ -30,6 +31,7 @@ from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.work_client import WorkClient
 
 Outcome = Literal["confirmed", "contradicted", "unavailable"]
+Dependency = Literal["membership", "worker_stop", "child", "external_effect", "configuration_copy"]
 MAX_SUBJECTS = 4096
 QUERY_AGENTS = 50
 RECONCILIATION_SECONDS = 120.0
@@ -517,9 +519,96 @@ def reconcile_effects(
         raise ServiceFault("restore_reconciliation_unavailable") from None
 
 
+def _copies(
+    settings: RestoreSettings,
+) -> tuple[UUID, str, str, list[dict[str, Any]], set[str]]:
+    """Read every restored configuration copy, and the copies that the source quarantined."""
+    with open_restore_target(settings) as (connection, metadata):
+        if metadata.authority_kind != "network":
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        restore = UUID(metadata.restore_id)
+        root = _projection_root(connection, restore)
+        copies = list(_records(connection, restore, "network_configuration_retention"))
+        quarantined = {
+            row["record_key"]
+            for row in _records(connection, restore, "retention_quarantine")
+            if row["kind"] == "network_configuration"
+        }
+    return restore, root, metadata.authority_id, copies, quarantined
+
+
+def _judge_copy(copy: dict[str, Any], live: dict[str, Any]) -> tuple[Outcome, str]:
+    """Require the original owner, recipient and clocks; the owner can only shorten them."""
+    if live["originalOwnerId"] != copy["source_owner_id"]:
+        return "contradicted", "owner_changed"
+    if live["recipientPrincipalId"] != copy["recipient_principal_id"]:
+        return "contradicted", "recipient_conflict"
+    for name, column in (
+        ("originalCollectedAt", "source_collected_at"),
+        ("originalDeleteBy", "source_original_delete_by"),
+    ):
+        # A copy or an owner without a known clock has no provable end.
+        if live[name] is None or copy[column] is None:
+            return "contradicted", "clock_unknown"
+        if datetime.fromisoformat(live[name]) != datetime.fromisoformat(copy[column]):
+            return "contradicted", "clock_conflict"
+    now = datetime.now(UTC)
+    if live["state"] == "expired" or now >= min(
+        datetime.fromisoformat(live["deleteBy"]),
+        datetime.fromisoformat(copy["effective_delete_by"]),
+    ):
+        return "contradicted", "copy_expired"
+    if live["state"] != "active":
+        return "contradicted", "copy_not_active"
+    return "confirmed", "copy_active"
+
+
+def reconcile_configuration_copies(
+    settings: RestoreSettings, owners: Mapping[UUID, ConfigurationClaimClient]
+) -> dict[str, Any]:
+    """Ask each original owner whether the restored network may still hold its copy.
+
+    ``owners`` has one operator-configured client for each source agent, with the identity
+    of the registered network service. The query reads the retention bounds. It makes no
+    copy claim, so a later publication still needs a fresh permission from the owner.
+    """
+    try:
+        restore, root, network, copies, quarantined = _copies(settings)
+        if any(agent != client.agent for agent, client in owners.items()):
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        deadline = time.monotonic() + RECONCILIATION_SECONDS
+        observations = []
+        for copy in copies:
+            client = owners.get(UUID(copy["agent_id"]))
+            outcome: tuple[Outcome, str] = (
+                "unavailable",
+                "owner_unavailable" if client is not None else "owner_not_configured",
+            )
+            if copy["body_id"] in quarantined:
+                outcome = ("contradicted", "restored_quarantine")
+            elif client is not None and time.monotonic() < deadline:
+                request = {
+                    "networkId": network,
+                    "configurationRef": {key: copy[key] for key in ("name", "version", "sha256")},
+                }
+                try:
+                    outcome = _judge_copy(copy, client.retention(request, deadline=deadline))
+                except IdentityDenied, ServiceFault:
+                    pass
+            subject = UUID(copy["body_id"])
+            observations.append(_Observation(subject, *outcome, uuid4(), datetime.now(UTC)))
+        source = hashlib.sha256(
+            rfc8785.dumps(sorted(client.base for client in owners.values()))
+        ).hexdigest()
+        _store(settings, restore, root, "configuration_copy", source, observations)
+        return inspect_live_observations(settings, "configuration_copy")
+    except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
+        raise ServiceFault("restore_reconciliation_unavailable") from None
+
+
 def inspect_live_observations(
     settings: RestoreSettings,
-    dependency: Literal["membership", "worker_stop", "child", "external_effect"],
+    dependency: Dependency,
     *,
     limit: int = 25,
     after: UUID | None = None,

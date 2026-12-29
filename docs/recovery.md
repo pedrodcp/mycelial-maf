@@ -761,6 +761,12 @@ or "not found" alone is not evidence. Answers that disagree are `contradicted`. 
 backup does not hold the adapter of an action, so a query returns nothing for an action
 that is not its own.
 
+`reconcile_configuration_copies(settings, owners)` is for a restored network. It asks each
+original owner whether the network may still hold its configuration copy, with the
+identity of the registered network service. `confirmed` needs the same owner, recipient
+and original clocks, and an active copy that is not expired. The query makes no copy
+claim: a new publication still needs a fresh permission.
+
 `inspect_live_observations` reads the results with the restore reader. Each result has its
 source, the time and, for a member, the live revision. A new projection makes the earlier
 results invisible. The results are evidence only and enable no restored work.
