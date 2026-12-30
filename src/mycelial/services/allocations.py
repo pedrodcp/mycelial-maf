@@ -34,6 +34,23 @@ ALLOCATION_BYTES = 8192
 ParentAuthority = tuple[dict[str, Any], float]
 
 
+def accepted_binding(terms: dict[str, Any], allocation: UUID, binding: dict[str, Any]) -> bool:
+    """Tell whether accepted terms name exactly this unit and its original request."""
+    return terms["requestUnitRef"]["allocationId"] == str(allocation) and all(
+        terms.get(key) == binding.get(key)
+        for key in (
+            "requestId",
+            "operationId",
+            "rootGoalRef",
+            "parentTaskRef",
+            "capabilityRef",
+            "acceptBy",
+            "completeBy",
+            "inputDueBy",
+        )
+    )
+
+
 class AllocationStore:
     """Serialize shared counters, identity bindings, claims and conservative reservations."""
 
@@ -743,22 +760,8 @@ class AllocationStore:
         if decision["decision"] == "accepted":
             view = client.task(UUID(decision["taskRef"]["taskId"]))
             terms = view["acceptedTerms"]
-            if (
-                terms != decision["acceptedTerms"]
-                or terms["requestUnitRef"]["allocationId"] != str(allocation)
-                or any(
-                    terms.get(key) != binding.get(key)
-                    for key in (
-                        "requestId",
-                        "operationId",
-                        "rootGoalRef",
-                        "parentTaskRef",
-                        "capabilityRef",
-                        "acceptBy",
-                        "completeBy",
-                        "inputDueBy",
-                    )
-                )
+            if terms != decision["acceptedTerms"] or not accepted_binding(
+                terms, allocation, binding
             ):
                 raise ServiceFault("invalid_service_response")
         if view is not None and binding["recipientAgentId"] == self.store.settings.instance_id:

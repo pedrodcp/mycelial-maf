@@ -240,6 +240,19 @@ def test_live_acceptance_is_independently_retained_without_releasing_held_work(
             },
         )
         assert denied_owner == {"error": "forbidden", "status": 403}
+        # A restored root reads the same provider; the next steps prove an unchanged record.
+        query = {"operation": "query", "allocationId": str(allocation)}
+        for operation, outcome in (
+            (before["binding"]["operationId"], ["contradicted", "child_active"]),
+            (str(uuid4()), ["contradicted", "identity_conflict"]),
+        ):
+            assert reconcile_as_producer(
+                journal,
+                source_volume,
+                network_volume,
+                peer_volume,
+                {**query, "binding": {**before["binding"], "operationId": operation}},
+            ) == {"query": outcome}
         interrupted = reconcile_as_producer(
             journal,
             source_volume,

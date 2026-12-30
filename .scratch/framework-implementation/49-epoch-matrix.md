@@ -261,14 +261,15 @@ stores the exact identity, source pin, observation time and one of `confirmed`,
 A query never sends the business action again. A result is evidence for ticket 50
 and enables nothing.
 
-Done: membership, worker stop, child requests, external effects and configuration copies
+Done: membership, worker stop, child requests, allocations, external effects and configuration copies
 (`restore_reconciliation.py`). The first two have installed tests. The answers of a peer
 and of an adapter, and the bounds of an owner, come from local stand-ins in the tests. The
 launcher has a read-only `/v1/observe` with its own observer certificates. The identity
 provider is checked only through the token of the reconciliation identity. A network
 asks for the retention bounds of a copy and claims nothing, so a new publication still needs
-a fresh permission. The allocation query is still to do: its present operation at the peer
-is a POST that changes the observation of the authority, so it is not a pure read.
+a fresh permission. The allocation query asks the provider of a held unit, because the
+provider lets the owner of the root goal read the original request. The live `reconcile`
+operation is not used: it is a POST that changes the observation of the authority.
 
 ## 9. History across epochs and growth of the custodian
 

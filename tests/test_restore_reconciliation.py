@@ -16,8 +16,10 @@ from mycelial.services.restore_reconciliation import (
     QUERY_AGENTS,
     EffectAnswer,
     SentAction,
+    _Allocation,
     _Child,
     _judge,
+    _judge_allocation,
     _judge_child,
     _judge_copy,
     _judge_effect,
@@ -253,3 +255,34 @@ def test_each_copy_is_asked_only_at_its_own_configured_owner(
     assert asked == [{"networkId": network, "configurationRef": reference}]
     with pytest.raises(ServiceFault, match="restore_reconciliation_mismatch"):
         reconcile_configuration_copies(cast(Any, None), {silent: owners[answered]})
+
+
+def test_a_unit_is_judged_only_by_the_request_that_it_paid_for() -> None:
+    requester, request, unit, task = uuid4(), uuid4(), uuid4(), str(uuid4())
+    binding = {"requestId": str(request), "operationId": "summarize", "completeBy": "later"}
+    terms = {**binding, "requestUnitRef": {"allocationId": str(unit)}}
+    decision: dict[str, Any] = {"decision": "accepted", "acceptedTerms": terms}
+    decision["taskRef"] = {"taskId": task}
+    asked: list[tuple[UUID, UUID | None]] = []
+
+    def read(identifier: UUID, *, requester: UUID | None = None) -> dict[str, Any]:
+        asked.append((identifier, requester))
+        return decision
+
+    client = cast(
+        Any, SimpleNamespace(request=read, task=lambda _: _view("completed", "completed"))
+    )
+    held = _Allocation(unit, uuid4(), requester, binding, task)
+    assert _judge_allocation(client, held) == ("confirmed", "child_settled")
+    assert asked == [(request, requester)]
+    # Another unit, other terms or another task never settle this unit.
+    conflict = ("contradicted", "identity_conflict")
+    assert _judge_allocation(client, replace(held, action=uuid4())) == conflict
+    changed = replace(held, binding={**binding, "operationId": "translate"})
+    assert _judge_allocation(client, changed) == conflict
+    assert _judge_allocation(client, replace(held, task=str(uuid4()))) == conflict
+    decision["decision"] = "pending"
+    assert _judge_allocation(client, held) == ("contradicted", "request_open")
+    decision["decision"] = "expired"
+    assert _judge_allocation(client, held) == conflict
+    assert _judge_allocation(client, replace(held, task=None)) == ("confirmed", "never_accepted")

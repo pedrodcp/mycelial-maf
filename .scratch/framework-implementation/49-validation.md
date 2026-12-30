@@ -120,7 +120,9 @@ result have the same clash (unit test only). Each kind of record now has its own
 - One case that has the custody outage and all steps of the planned stop together. The gaps
   above come from a real refusal or outage, and the operator's own closure code removes them
   without the other steps.
-- The answers of a peer, an adapter and an original owner in the live checks: local stand-ins.
-- Gaps of expired events without a signed receipt, the archive of closed epochs and the
-  allocation query, which are not built.
+- The answers of an adapter, an original owner and the provider of a child request in the live
+  checks: local stand-ins. One installed case asks a real provider about a held unit
+  (`test_recovery_accepted_reconciliation_postgres.py`).
+- Gaps of expired events without a signed receipt and the archive of closed epochs, which
+  are not built.
 - Standards and Spec review.

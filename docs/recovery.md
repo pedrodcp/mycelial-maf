@@ -753,6 +753,13 @@ sends no message, stop or second request. `confirmed` means that the peer never 
 the request, or that the task, its children and its outside effects ended. An unknown
 effect keeps the reservation held.
 
+`reconcile_allocations(settings, peers)` is for a restored owner of root goals. It asks the
+provider of each held unit about the original request, which that owner may read. The
+accepted terms must name the same unit, request and time limits. The query does not use the
+live `reconcile` operation, because that one records a new observation. No answer releases
+a unit. A unit that this agent holds for its own task has no live peer, so it stays
+`unavailable`.
+
 `reconcile_effects(settings, queries)` asks about each sent action with an unknown outside
 effect. The operator installs one read-only query for each adapter, with the original
 destination and account. A query looks up the original action and never sends it again.
