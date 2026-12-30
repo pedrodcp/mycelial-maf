@@ -41,7 +41,15 @@ did not run the real-service cases and did not measure a custodian near its reco
 | I-5 | P3 | `_alone` | An autovacuum worker counted as another connection. | Corrected: only other sessions count. |
 | I-6 | P3 | `settle_open_intents` | The search converted each row again for each candidate. | Corrected: one conversion for each row. |
 
-The author made these corrections and their tests; the reviewer did not see them again.
+A second independent reviewer read these corrections and found no P1:
+
+| ID | Severity | Location | Finding | Result |
+| --- | --- | --- | --- | --- |
+| J-1 | P2 | `release_source_fence` | An old proposal could still be installed after a release, and could sign an intent as aborted that the source then used. | Corrected: the checkpoint of the release ends each older proposal in custody. |
+| J-2 | P3 | `release_source_fence` | After a new capture, a plain release was accepted again for a source with closed profiles. | Corrected: the epoch of the enrollments is compared. |
+| J-3 | P3 | `_check_registry_capacity` | Almost full storage of an older version was refused at the first start. | Corrected: only a new revision needs the space. |
+| J-4 | P3 | `_load` | A stop after the creation of the opening file and before its write needed manual repair. | Corrected: an empty file of an epoch that is not open is written again. |
+| J-5 | P3 | `recovery_authority.py` | No test covered a hold that is stronger than its row. | Corrected: the SQL is compared with the Python rule in 450 cases. |
 
 ## Accepted limits
 

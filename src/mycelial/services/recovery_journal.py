@@ -330,6 +330,11 @@ class AuthorityRegistration(JournalModel):
     # Set at the first rollover and never changed again. Epochs from this one up
     # to the active one form one linked history. Absent means a single epoch.
     firstEpoch: PositiveInt | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The exact last checkpoint of the closing epoch that the proposal read. A release of
+    # the source takes a new one, so custody refuses each proposal that is older than it.
+    closingCheckpointRevision: PositiveInt | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # The operator names each intent of the closing epoch whose source transaction
     # definitely rolled back. The seal of that epoch signs the list.
     abortedIntents: AbortedIntents = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -364,6 +369,8 @@ class AuthorityRegistration(JournalModel):
             not linked or self.abortedIntents != sorted(set(self.abortedIntents))
         ):
             raise ValueError("journal_invalid_aborted_intents")
+        if self.closingCheckpointRevision is not None and not linked:
+            raise ValueError("journal_invalid_epoch_link")
         if self.closedGaps is not None and not linked:
             raise ValueError("journal_invalid_closed_gaps")
         if self.coverage is not None and (

@@ -22,8 +22,10 @@ from sqlalchemy.exc import DBAPIError
 
 from mycelial.cli import main
 from mycelial.services import epoch_cli, recovery_coverage
+from mycelial.services.authority import _DenialHold
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.database import create_pool
+from mycelial.services.recovery_authority import MOVE_HOLDS
 from mycelial.services.recovery_baseline import (
     FencedBaseline,
     capture_fenced_baseline,
@@ -168,9 +170,53 @@ def test_each_gap_closes_only_with_its_own_source_row() -> None:
             _check_the_receipts(connection, keys)
             _check_the_scope_of_each_gap(connection, keys)
             _check_the_blocked_authority(connection)
+            _check_each_moved_hold(connection)
         pool.dispose()
     finally:
         source.close()
+
+
+def _check_each_moved_hold(connection: Connection) -> None:
+    """Compare the SQL that moves a hold into its row with the rule in Python."""
+    states = ("unknown", "requested", "approved", "suspended", "removed")
+    cases = {
+        uuid4(): (row, hold)
+        for row in ((3, state, conflict) for state in states for conflict in (-1, 2, 3))
+        for hold in (
+            (revision, state, conflict)
+            for revision in (2, 3, 4)
+            for state in states
+            for conflict in (-1, revision)
+        )
+    }
+    insert = text(
+        "INSERT INTO control.membership_observations(agent_id,revision,state,blocked,"
+        "reason_code,logical_bytes,active,conflict_revision,recovery_hold,"
+        "recovery_hold_revision,recovery_hold_state,recovery_hold_conflict,"
+        "recovery_hold_expires_at) VALUES(:agent,:r,:s,true,'fixture',512,false,:c,true,"
+        ":hr,:hs,:hc,'-infinity')"
+    )
+    for agent, (row, hold) in cases.items():
+        values = dict(zip(("r", "s", "c", "hr", "hs", "hc"), (*row, *hold), strict=True))
+        connection.execute(insert, {"agent": agent, **values})
+    while connection.execute(text(MOVE_HOLDS)).rowcount:
+        pass
+    moved = connection.execute(
+        text(
+            "SELECT agent_id,revision,state,conflict_revision,blocked AND recovery_gap "
+            "AND NOT recovery_hold FROM control.membership_observations WHERE agent_id=ANY(:ids)"
+        ),
+        {"ids": list(cases)},
+    )
+    assert {row[0]: tuple(row[1:]) for row in moved} == {
+        agent: (joined.revision, joined.state, joined.conflict, True)
+        for agent, (row, hold) in cases.items()
+        for joined in [_DenialHold(*row).join(_DenialHold(*hold))]
+    }
+    connection.execute(
+        text("DELETE FROM control.membership_observations WHERE agent_id=ANY(:ids)"),
+        {"ids": list(cases)},
+    )
 
 
 def _check_the_blocked_authority(connection: Connection) -> None:
@@ -670,18 +716,30 @@ def _recapture_after_a_missed_activation(
     exporter: DatabaseSettings,
     directory: Path,
 ) -> None:
-    """Install an old proposal after a release, then bring the source to a later epoch."""
+    """Refuse an old proposal after a release, then recover a source that missed an epoch."""
     name = source.name
     run = _Commands(journal, operator, exporter, directory, name)
     old = read_fenced_baseline(Path(run("capture")["baseline"]))
     run("propose", old)
     assert run("release", old)["released"] is True
-    # The source runs again, and this change has no signed record.
+    install_captured_baseline(journal, old, register=False)
+    before = read_client_profile(journal, "producer")
+    present = journal.read_registry()
+    journal.replace_registry(run.output("propose", "registry.json"))
+    # The checkpoint of the release ended this proposal.
+    refused = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    assert refused == {"error": "journal_unavailable"}
+    journal.replace_registry(present)
+    assert _checkpoint(journal).epoch == before.epoch
+
+    # Another operator opens the database by hand between the proposal and the activation.
+    _fence(operator, name, allowed=False)
+    repeated = _Commands(journal, operator, exporter, directory, name)
+    repeated("propose", old)
+    _fence(operator, name, allowed=True)
     _as_operator(operator, name, "UPDATE control.storage_usage SET control_bytes=control_bytes+1")
     _fence(operator, name, allowed=False)
-    install_captured_baseline(journal, old, register=False)
-    journal.replace_registry(run.output("propose", "registry.json"))
-    before = read_client_profile(journal, "producer")
+    journal.replace_registry(repeated.output("propose", "registry.json"))
     link_client_profiles(journal, old)
     opened = read_verified_evidence(journal)
     assert opened.checkpoint.epoch == before.epoch + 1
@@ -694,6 +752,10 @@ def _recapture_after_a_missed_activation(
     assert run("release", old, None, "--recapture")["released"] is True
     again = _Commands(journal, operator, exporter, directory, name)
     captured = read_fenced_baseline(Path(again("capture")["baseline"]))
+    # The new baseline names the epoch of custody, but the source still has old profiles.
+    with pytest.raises(ServiceFault, match="epoch_already_open"):
+        release_source_fence(operator, name, captured, _checkpoint(journal))
+    assert _refuses_the_runtime(source)
     again("propose", captured)
     install_captured_baseline(journal, captured, register=False)
     journal.replace_registry(again.output("propose", "registry.json"))

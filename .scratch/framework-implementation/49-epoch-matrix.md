@@ -337,13 +337,14 @@ Work package 3 has code in `recovery_epoch_operator.py`, with an installed test
 3. `settle_open_intents` reads the fenced source. It refuses when a relay is not
    published (`epoch_relay_pending`); `release_source_fence` then lets the agent start
    and publish it. A release needs a fresh checkpoint. It refuses after the custodian has
-   opened the new epoch, and the operator discards each proposal that is older than it.
+   opened the new epoch. That checkpoint also ends each older proposal: a proposal names its own
+   checkpoint (`closingCheckpointRevision`), and custody accepts only its newest one.
 4. `propose_rollover` writes the next registry revision. The custodian operator installs
    it, and the custodian signs the seal and the opening.
 5. `activate_source` checks the signed opening, changes every profile pin in one SQL
    transaction, and then lets the source start. The operator installs the new profiles.
 
-If an old proposal was installed after a release, `activate_source` refuses the changed source.
+If the source changed after the proposal, `activate_source` refuses it.
 The operator then opens the fence only for a new capture (`release --recapture`) and does steps 2
 to 5 again. The source can be more than one epoch behind; its profiles go directly to the newest.
 

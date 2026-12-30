@@ -666,12 +666,13 @@ mycelial epoch activate --operator operator.toml --database NAME --baseline FILE
 ```
 
 `mycelial epoch release` (with the same `--operator`, `--database`, `--baseline` and `--reader`)
-lets the source start again without a new epoch. Then discard the output of `propose`: a
-proposal is valid only while the source stays fenced. The command refuses with
-`epoch_already_open` when the custodian has opened the new epoch, because the old profiles of
-the agent are then closed. Continue with `activate` in that case.
+lets the source start again without a new epoch. It also ends each earlier proposal: the custodian
+accepts a proposal only while no later checkpoint exists. So do not read custody between `propose`
+and the installation, or run `propose` again. If a refused proposal is installed, put the earlier
+registry back. The command refuses with `epoch_already_open` when the custodian has opened a later
+epoch than the profiles of the agent. Continue with `activate` in that case.
 
-If `activate` refuses with `epoch_source_changed`, an old proposal was installed after a release.
+If `activate` refuses with `epoch_source_changed`, the source changed after its baseline.
 Keep the agent stopped. Run `release --recapture`, then `capture`, `propose` and `activate` again
 with the present reader profile and the producer profiles that the agent still has.
 
@@ -716,8 +717,8 @@ source fenced when it fails.
 The custodian remembers each epoch that it opened (`openedEpoch` in `registry-floor.json`). It
 refuses to start when the files of such an epoch are missing, so lost files can never look like
 a new epoch. Restore the files; do not edit the floor. A stop between the durable write of a seal
-or an opening and its anchor is finished at the next start. A partly written or empty opening file
-is refused, and the operator must examine it. Upgrade the custodian first, and do not go back to
+or an opening and its anchor is finished at the next start, also when the opening file is still
+empty. A partly written opening is refused, and the operator must examine it. Upgrade the custodian first, and do not go back to
 an older version, because that version refuses the new field.
 
 ### Covered scopes

@@ -33,6 +33,7 @@ from mycelial.services.recovery_epoch_operator import (
     release_source_fence,
 )
 from mycelial.services.recovery_journal import (
+    CHECKPOINT_RESERVE,
     TERMINAL_RESERVE,
     AppendReceipt,
     AuthorityRef,
@@ -77,6 +78,7 @@ class _Custody:
 
     def __init__(self, root: Path) -> None:
         self.root, self.authority = root, str(uuid4())
+        self.total = TERMINAL_RESERVE * 8
         self.stream, self.service, self.reader = str(uuid4()), str(uuid4()), str(uuid4())
         self.keys = {name: Ed25519PrivateKey.generate() for name in ("record", "checkpoint")}
         sources = [
@@ -115,6 +117,7 @@ class _Custody:
                 }
             ],
         }
+        self.closing = 0
         self.save()
         self.custodian = self.open()
 
@@ -147,7 +150,7 @@ class _Custody:
                 recordKeyId="record-1",
                 checkpointKeyFile=str(self.root / "checkpoint.key"),
                 checkpointKeyId="checkpoint-1",
-                totalBytes=TERMINAL_RESERVE * 8,
+                totalBytes=self.total,
                 segmentBytes=1048576,
                 maximumConnections=1,
                 requestSeconds=1,
@@ -237,6 +240,7 @@ class _Custody:
         sha256 = hashlib.sha256(content).hexdigest()
         self._write(f"baselines/{sha256}.baseline.jsonl", content)
         assert read_fenced_baseline(self.root / f"baselines/{sha256}.baseline.jsonl")
+        self.closing = checkpoint.checkpointRevision
         self.registration["baseline"] = {
             "fileSha256": sha256,
             "fileBytes": len(content),
@@ -247,6 +251,7 @@ class _Custody:
         self.register_baseline()
         self.registration.setdefault("firstEpoch", self.registration["activeEpoch"])
         self.registration["activeEpoch"] += 1
+        self.registration["closingCheckpointRevision"] = self.closing
         self.registry["registryRevision"] += 1
         self.save()
 
@@ -317,7 +322,9 @@ def test_a_baseline_of_the_closed_epoch_can_open_the_next_one(custody: _Custody)
     custody.save()
     custody.custodian._registry()
     # Nothing was appended after its fence, so the same bytes still prove the head.
-    custody.registration.update(firstEpoch=1, activeEpoch=2)
+    custody.registration.update(
+        firstEpoch=1, activeEpoch=2, closingCheckpointRevision=custody.closing
+    )
     custody.registry["registryRevision"] += 1
     custody.save()
     assert custody.call("checkpoint", role="reader", challenge="c" * 64).epoch == 2
@@ -459,7 +466,8 @@ def _record_after_fence(custody: _Custody) -> None:
     registration = current["authorities"][0]
     current["registryRevision"] -= 1
     registration["activeEpoch"] = 1
-    del registration["firstEpoch"], registration["baseline"]
+    for name in ("firstEpoch", "baseline", "closingCheckpointRevision"):
+        del registration[name]
     custody._write("registry.json", json.dumps(current).encode())
     custody.reserve(custody.fence(5)[0])
     custody._write("registry.json", proposed)
@@ -475,6 +483,7 @@ def _skip_epoch(custody: _Custody) -> None:
 
 def _other_first(custody: _Custody) -> None:
     custody.registration["firstEpoch"] = None
+    del custody.registration["closingCheckpointRevision"]
     custody.registration["baseline"]["manifest"]["epoch"] = 2
     custody.save()
 
@@ -637,8 +646,55 @@ def test_a_durable_boundary_without_its_anchor_is_finished(
     custody.restart()
 
 
+def test_a_checkpoint_after_the_proposal_refuses_it(custody: _Custody) -> None:
+    (first, pending), _ = _pending_and_committed(custody)
+    custody.propose_next_epoch()
+    custody.registration["abortedIntents"] = [pending.recordHash]
+    proposed = json.loads(json.dumps(custody.registry))
+    old = json.loads(json.dumps(proposed))
+    old["registryRevision"] -= 1
+    for name in ("firstEpoch", "baseline", "abortedIntents", "closingCheckpointRevision"):
+        del old["authorities"][0][name]
+    old["authorities"][0]["activeEpoch"] = 1
+    custody.registry = old
+    custody.save()
+    # A release takes this checkpoint. The agent can then use its old reservation again.
+    custody.call("checkpoint", role="reader", challenge="f" * 64)
+    assert custody.reserve(first[0]) == pending
+    custody.registry = proposed
+    custody.save()
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        custody.custodian._registry()
+    # The refused proposal changed nothing, so the operator can put the old registry back.
+    custody.registry = old
+    custody.save()
+    assert custody.commit(pending, first[1]).phase == "commit"
+
+
+def test_a_full_older_storage_still_starts(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    custody.reserve(custody.fence(2)[0])
+    custody.custodian.close()
+    path = custody.root / "anchors/registry-floor.json"
+    floor = json.loads(path.read_bytes())
+    del floor["authorities"][0]["openedEpoch"]
+    path.write_bytes(rfc8785.dumps(floor))
+    used = sum(
+        item.stat().st_size
+        for name in ("segments", "anchors")
+        for item in (custody.root / name).iterdir()
+    )
+    # Each open intent keeps its terminal reserve. There is no byte for the new field.
+    custody.total = used + 2 * TERMINAL_RESERVE + CHECKPOINT_RESERVE
+    custody.custodian = custody.open()
+    assert "openedEpoch" not in json.loads(path.read_bytes())["authorities"][0]
+    custody.total += 64
+    custody.restart()
+    assert json.loads(path.read_bytes())["authorities"][0]["openedEpoch"] == 1
+
+
 @pytest.mark.parametrize("content", [b"", b"{"])
-def test_an_incomplete_opening_stays_refused(
+def test_only_an_empty_opening_file_starts_again(
     custody: _Custody, monkeypatch: pytest.MonkeyPatch, content: bytes
 ) -> None:
     _pending_and_committed(custody)
@@ -656,8 +712,12 @@ def test_an_incomplete_opening_stays_refused(
             custody.custodian._registry()
     custody.custodian.close()
     custody._write(f"segments/{custody.stream}.2.00000001.jsonl", content)
-    with pytest.raises(ServiceFault, match="journal_unavailable"):
-        custody.open()
+    if content:
+        with pytest.raises(ServiceFault, match="journal_unavailable"):
+            custody.open()
+        return
+    custody.custodian = custody.open()
+    assert [record.phase for record in custody.records()][-2:] == ["epoch_seal", "epoch_open"]
 
 
 def test_an_ordinary_record_without_its_anchor_stays_refused(
@@ -743,7 +803,6 @@ def _at_epoch(baseline: FencedBaseline, epoch: int) -> FencedBaseline:
     ("epoch", "recapture", "code"),
     [
         (2, False, "epoch_already_open"),
-        (1, True, "epoch_not_open"),
         (0, False, "epoch_journal_mismatch"),
     ],
 )
@@ -767,13 +826,14 @@ def test_the_operator_steps_name_one_exact_epoch(custody: _Custody) -> None:
     custody.register_baseline()
     pinned = custody.registration["baseline"]["fileSha256"]
     baseline = read_fenced_baseline(custody.root / f"baselines/{pinned}.baseline.jsonl")
-    proposed = propose_rollover(registry, baseline, Settlement((), ()))
+    settled = Settlement((), (), checkpoint_revision=custody.closing)
+    proposed = propose_rollover(registry, baseline, settled)
     custody.registry = proposed.model_dump()
     custody.save()
     # The custodian accepts the proposal as it is, and the same epoch only once.
     assert custody.call("checkpoint", role="reader", challenge="c" * 64).epoch == 2
     with pytest.raises(ServiceFault, match="epoch_registry_mismatch"):
-        propose_rollover(proposed, baseline, Settlement((), ()))
+        propose_rollover(proposed, baseline, settled)
     after = linked_profile(before, baseline, proposed.registryRevision)
     assert (after.epoch, after.identity_epoch) == (2, 1)
     assert (after.serviceId, after.keyId) == (before.serviceId, before.keyId)

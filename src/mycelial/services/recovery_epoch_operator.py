@@ -86,6 +86,8 @@ class Settlement:
     carried: tuple[str, ...]
     closed_gaps: ClosedGaps | None = None
     covered: tuple[Scope, ...] = ()
+    # Custody accepts the proposal only while this is its newest checkpoint.
+    checkpoint_revision: int | None = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +147,7 @@ def propose_rollover(
                     fileBytes=baseline.path.stat().st_size,
                     manifest=manifest,
                 ),
+                "closingCheckpointRevision": settlement.checkpoint_revision,
                 "abortedIntents": list(settlement.aborted),
                 "closedGaps": settlement.closed_gaps,
                 "coverage": EpochCoverage(
@@ -374,6 +377,7 @@ def settle_open_intents(
         tuple(signed.recordHash for signed in unresolved if signed.recordHash not in candidates),
         gaps,
         covered,
+        checkpoint.checkpointRevision,
     )
 
 
@@ -517,8 +521,8 @@ def release_source_fence(
     the profiles of the source are closed, so an agent that starts only makes new gaps.
     Then the fence opens only for the next baseline (``recapture``), with a stopped agent.
 
-    The next record of the source makes this baseline too old for a rollover. The
-    operator also discards each registry that was proposed from it.
+    That checkpoint also ends each earlier proposal, because custody accepts a proposal
+    only while its own checkpoint is the newest one.
     """
     if not -1 <= connection_limit <= 262143 or connection_limit == 0:
         raise ServiceFault("epoch_profile_mismatch", 400)
@@ -528,7 +532,19 @@ def release_source_fence(
         manifest.streamId,
     ) or checkpoint.epoch < manifest.epoch:
         raise ServiceFault("epoch_journal_mismatch", 409)
-    if (checkpoint.epoch > manifest.epoch) != recapture:
-        raise ServiceFault("epoch_already_open" if not recapture else "epoch_not_open", 409)
-    with _fenced_source(operator, database, baseline, release=connection_limit):
-        pass
+    if checkpoint.epoch > manifest.epoch and not recapture:
+        raise ServiceFault("epoch_already_open", 409)
+    with _fenced_source(operator, database, baseline, release=connection_limit) as connection:
+        # A baseline that was captured again names the new epoch, but the source still has
+        # the closed profiles.
+        if not recapture and any(
+            _any(
+                connection,
+                f'SELECT 1 FROM control."{table}" WHERE epoch<{int(checkpoint.epoch)}',  # noqa: S608
+            )
+            for table, columns in _columns(connection).items()
+            if table.startswith("recovery_")
+            and table.endswith("_enrollment")
+            and "epoch" in columns
+        ):
+            raise ServiceFault("epoch_already_open", 409)

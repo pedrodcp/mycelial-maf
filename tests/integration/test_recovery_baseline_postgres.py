@@ -168,7 +168,8 @@ def test_operator_fence_keeps_independent_baseline_after_source_loss(tmp_path: P
 
         # The same baseline opens the next epoch. Its history, the spent identity
         # and the unresolved generation stay visible to the installed clients.
-        open_linked_epoch(journal, captured)
+        latest = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+        open_linked_epoch(journal, captured, latest["checkpointRevision"])
         journal.restart_custodian()
         challenge = secrets.token_hex(32)
         stale = journal.sdk("checkpoint", role="reader", challenge=challenge)
