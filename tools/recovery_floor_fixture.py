@@ -101,6 +101,7 @@ def retention_operator_profile(
         "minimumHeadSequence": 0,
         "minimumHeadHash": "0" * 64,
     }
+    journal.operator_profiles.append(profile)
     data = settings.model_dump(mode="json")
     data["database"] = database.model_dump(mode="json")
     data["database"]["password_file"] = "/operator/database.password"  # noqa: S105 -- path.

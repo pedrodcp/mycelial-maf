@@ -23,12 +23,23 @@ from mycelial.services.recovery_epoch_operator import (
 )
 from mycelial.services.recovery_journal import (
     AuthorityRef,
+    ClientProfile,
+    EpochSealData,
     JournalCheckpoint,
     OperatorRegistry,
 )
 from mycelial.services.restore_projection import restore_projection_status
 from mycelial.services.restore_quarantine import RestoreSettings
 from mycelial.services.settings import DatabaseSettings
+from tests.integration.test_recovery_delivery_ingest_postgres import (
+    EXPIRY_SECONDS,
+    _changes,
+    _delivery_harness,
+    _gap,
+    _inbox,
+    _receive,
+    _subscribed_source,
+)
 from tools.identity_fixture import write_private
 from tools.recovery_baseline_fixture import (
     grant_reader_scopes,
@@ -96,13 +107,16 @@ def _planned_stop(
     settlement = settle_open_intents(
         operator, exporter.name, captured, read_verified_evidence(journal)
     )
-    before = read_client_profile(journal, "producer")
+    before = [
+        read_client_profile(journal, "producer"),
+        *(ClientProfile.model_validate(value) for value in journal.operator_profiles),
+    ]
     registry = OperatorRegistry.model_validate(journal.read_registry())
     journal.replace_registry(
         propose_rollover(registry, captured, settlement).model_dump(mode="json")
     )
     link_client_profiles(journal, captured)
-    activate_source(operator, exporter.name, captured, read_verified_evidence(journal), [before])
+    activate_source(operator, exporter.name, captured, read_verified_evidence(journal), before)
     return captured
 
 
@@ -255,3 +269,59 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
             if database is not None:
                 database.close()
         journal.close()
+
+
+def test_a_planned_stop_ends_the_gap_of_a_real_custody_outage(tmp_path: Path) -> None:
+    """Lose custody, return, sign the missed change, roll over and work in epoch 2."""
+    with _delivery_harness("epoch_outage") as h:
+        events, _ = _subscribed_source(h)
+        receipt = _receive(h, events, expires_in=EXPIRY_SECONDS)
+        _, _, total, publisher = _inbox(h, receipt)
+        time.sleep(EXPIRY_SECONDS + 0.5)
+        h.journal.stop_custodian()
+        assert h.call({"operation": "ingest_event"}) == {"processed": True}
+        assert _gap(h, receipt) is not None
+        assert _inbox(h, receipt)[2:] == (total, publisher)
+
+        h.journal.start_custodian()
+        # The agent signs the missed expiry, but it cannot remove the gap itself.
+        assert h.call({"operation": "ingest_event"}) == {"processed": True}
+        assert _inbox(h, receipt)[2:] == (total - 1, publisher - 1)
+        assert _gap(h, receipt) is not None
+
+        operator = h.source.operator_settings()
+        password = h.source.directory / "baseline-exporter.password"
+        write_private(password, secrets.token_urlsafe(32))
+        exporter = h.settings.database.model_copy(
+            update={"role": "baseline_exporter", "password_file": str(password)}
+        )
+        provision_backup_exporter(operator.model_copy(update={"name": exporter.name}), exporter)
+        _planned_stop(h.journal, operator, exporter, tmp_path / "baseline")
+
+        (seal,) = [
+            signed.record.data
+            for signed in read_verified_evidence(h.journal).records
+            if isinstance(signed.record.data, EpochSealData)
+        ]
+        assert seal.link.closedGaps is not None and seal.link.closedGaps.count == 1
+        # The scope that the outage damaged is covered again.
+        assert seal.link.coverage is not None and seal.link.coverage.scopes == ["delivery"]
+        assert _gap(h, receipt) is None
+        # The stop releases nothing again, and the next event has its own signed records.
+        assert _inbox(h, receipt)[2:] == (total - 1, publisher - 1)
+        following = _receive(h, events)
+        assert h.call({"operation": "ingest_event"}) == {"processed": True}
+        assert _changes(h, following) == [("receipt_recorded", True), ("event_ingested", True)]
+        assert _checkpoint(h.journal).epoch == 2
+        records = [signed.record for signed in read_verified_evidence(h.journal).records]
+        ended = {record.transactionId for record in records if record.phase == "commit"}
+        waiting = [
+            record
+            for record in records
+            if record.phase == "intent" and record.transactionId not in ended
+        ]
+        # Only the removals of data that did not expire yet stay open, across both epochs.
+        assert {record.epoch for record in waiting} == {1, 2}
+        assert {getattr(record.data, "kind", None) for record in waiting} == {
+            "record_removal_planned"
+        }
