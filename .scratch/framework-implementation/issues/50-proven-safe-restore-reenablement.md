@@ -1,10 +1,10 @@
 # 50: Enable proven-safe fresh work after restore
 
 Type: task
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 31, 41, 42, 43, 44, 45, 46, 47, 48, 49
 Milestone: M5
-Updated: 2026-11-23
+Updated: 2026-12-30
 
 **What to build:** Add explicit positive re-enablement only for operations whose
 complete dependency closure, current authority, accounting and effects are
@@ -27,3 +27,4 @@ proven safe after restore. Keep all other operations read-only or quarantined.
 ## Comments
 
 - 2026-11-17: Explicitly deferred out of31 by the user. Breakdown shown before file creation. No implementation started;31 remains safe with restored fresh work denied.
+- 2026-12-30: Design step in the [re-enablement matrix](../50-reenablement-matrix.md). No code enables restored work yet.

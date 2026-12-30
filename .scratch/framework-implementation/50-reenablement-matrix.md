@@ -1,0 +1,206 @@
+# Restore re-enablement matrix
+
+Ticket [50](issues/50-proven-safe-restore-reenablement.md) starts from `e32ebe2`.
+This file is the design step (exit criterion 1). No code enables restored work yet.
+Status: **Q1 is open** (section 9). The other choices are recommendations of the author.
+The basis is [ADR 0002](../../docs/adr/0002-independent-recovery-evidence.md), the
+[epoch matrix](49-epoch-matrix.md) and the limits in [its validation](49-validation.md).
+
+## 1. What the code has now
+
+- A restore target is a private database with only a `quarantine` schema. Its constraints
+  keep `ready`, `dispatchAllowed` and `egressAllowed` false. No service can start on it.
+- The projection has the latest signed state for each archived family. The live checks
+  record `confirmed`, `contradicted` or `unavailable` for memberships, stopped jobs,
+  children, allocations, effects and configuration copies.
+- The archived families have the same names and columns as the tables of a service. A
+  comparison with schema `0104_deletion_coverage` found only four families with a required
+  column that is not in the archive: `membership_observations.reason_code`,
+  `identity_revocations.reason_code`, `observations.record` and
+  `retention_quarantine.reason`. Three tables refer to `payload.deliveries`, whose body can
+  be empty.
+- `epoch_seal` can leave an open intent unresolved. The next epoch can start from any fenced
+  baseline of the same authority that the custodian operator registers.
+
+## 2. The method: a successor database
+
+The quarantine target stays as it is, and stays read-only. The operator builds a new,
+empty service database for the same agent ID: the **successor**. It gets only rows that are
+proven closed, all usage, and a list of held identities.
+
+| Source of a row | In the successor |
+| --- | --- |
+| Closed group: the root and each row joined to it are terminal, and no open intent names them | Copied with the same IDs, revisions, clocks and digests. Bodies are empty. |
+| Open or unproven group | Not copied. Each ID goes to `control.restored_holds`. The row stays readable in quarantine. |
+| Open intent in custody | Each ID that it names goes to `control.restored_holds`. |
+| Usage, reservations, counters, queue places, capacity | Copied at the projected value. Never lower. A held row keeps its charge. |
+| Denials, revocations, blocks, tombstones, deletion reports, quarantine | Copied. A reason that the archive does not have becomes the fixed text `restored`. |
+| Worker sessions, grants, approvals that are not consumed, sign-in proofs | Not copied. Their IDs are held. |
+| Principals | Copied with `enabled=false` (section 4). |
+| Policy and other activations | Copied as history. No activation slot is active. |
+| Coordinator | The projected generation, without a holder. The first claim uses a higher one. |
+
+Why held work stays out of the service tables: the background steps (`work.poll`,
+`workers.poll`, `goal_tracker.poll`, `coordinator.poll`) select rows from these tables. A row
+that is absent cannot be started by a step that someone forgot to change. A row that is only
+marked can.
+
+A held ID is not a free ID. A trigger on each root table refuses an insert with a held ID
+(`restored_identity_held`). So an old goal, message, request, action, allocation or approval
+can never be used again as if it were new.
+
+## 3. States
+
+| State | Meaning | Work |
+| --- | --- | --- |
+| `quarantined` | The restore target of ticket 31 to 49 | none |
+| `prepared` | The successor is filled in one transaction and accepts no connection | none |
+| `linked` | The old epoch is sealed; the next epoch has the successor as its baseline | none |
+| `active` | The successor accepts the service. No class is enabled | reads, and actions that only stop or deny |
+| `enabled` | One class has a current enablement row | that class |
+| `requarantined` | The check of a class failed, its time ended, or the operator disabled it | as `active` |
+
+Transitions and their evidence:
+
+| ID | From, to | Required evidence | If interrupted |
+| --- | --- | --- | --- |
+| R1 | `quarantined` to `prepared` | The projection agrees with the accepted head. A live checkpoint has the same head. Baseline, epoch and scopes are qualified. | The transaction rolls back. A new, empty database is necessary. |
+| R2 | `prepared` to `linked` | A fenced baseline of the successor, `epoch rollover` with no aborted intent from absence, and the exact last checkpoint revision | As in ticket 49: the old epoch is sealed, and no epoch accepts records until E4. |
+| R3 | `linked` to `active` | The profile pins of the new epoch, a new service key and certificate, and new client credentials | Startup refuses. |
+| R4 | `active` to `enabled` | Section 5, for one class, by an operator command | No row, no class. |
+| R5 | `enabled` to `requarantined` | None. A stop never needs proof. | The row stays disabled. |
+
+After R2 the old source cannot continue: custody refuses each record in the sealed epoch, and
+a mandatory change needs a record first. **R2 cannot be undone.** The command names the
+authority, the epoch and the head, and requires the operator to type the restore ID.
+
+If one record arrives between R1 and R2, the head differs and R2 refuses. The operator then
+projects again and makes a new successor.
+
+## 4. Identity, keys and policy
+
+- No archive row gives access. Each principal starts disabled.
+- The operator enables one principal with a registration that has a new client ID. Its issuer
+  and subject must equal the restored ones. An entry in `identity_revocations` for the
+  subject or the client always refuses.
+- The service has a new TLS key and a new custody signing key. The registry revokes the old
+  custody key at R2.
+- Membership is read live from the network service before R4, and then with the present 5 s
+  rule. A restored block stays until a newer signed observation permits the member.
+- The owner must register and activate the policy again after R3. The copy can show an older
+  policy as active, so a restored activation is history only. The new policy cannot increase
+  a ceiling, deadline or retention time of a restored row.
+
+## 5. Conditions for a class
+
+Each enablement row has: class, revision, operator revision, epoch, accepted head, projection
+root, policy digest, evidence digest, start time and end time. The longest time is 30 days.
+The default is 24 hours. A renewal does all checks again.
+
+| Class | Scopes that must be covered and qualified | Other evidence at R4 and at run time |
+| --- | --- | --- |
+| `configure` | `revocation`, `deletion` | enabled owner principal; storage not in quarantine |
+| `goals` | `configure` and `accounting`, `fencing`, `action` | active policy made after R3; no unknown quota state |
+| `receive` | `goals` and `delivery`, `revocation` | live approved membership of this agent and of the sender; event source registered again |
+| `execute` | `goals` and `session`, `child` | launcher answers; each restored job is confirmed as stopped, or its capacity stays held and other capacity is free |
+| `delegate` | `execute`, `receive` | live membership of the provider; each held child keeps its unit |
+| `external` | `goals` and `action` | new approval after R3; each unknown effect stays held with its charge |
+| `disclose` | `receive` and `deletion`, `action` | content that is newer than R3; its deadline is known |
+
+A class needs each class named in its row. A failure in one class does not stop a class that
+does not name it.
+
+## 6. The 65 operations
+
+"Old" means an identity from before the restore. "New" means an identity made after R3. A
+held old identity always gives `restored_identity_held` (409). An old body that is not in the
+archive gives the present `content unavailable` answer. Each write also needs all
+present checks; the class adds a condition and removes none.
+
+| Class | Operations | Old identity | New identity |
+| --- | --- | --- | --- |
+| Read, from `active` | `listOwnerGoals`, `readGoal`, `readGoalPlan`, `listGoalWork`, `listOwnerTasks`, `readOwnerTask`, `readTaskScheduling`, `ownerTaskRecovery`, `ownerTaskChildren`, `listOwnerApprovals`, `readApproval`, `readOwnerReceipt`, `listOwnerActivations`, `readDefinition`, `listOwnerObservations`, `readObservation`, `listOwnerPerformance`, `listOwnerValidations`, `readValidation`, `readDiagnostics`, `readOwnerCapacity`, `readRetentionStatus`, `previewRetentionCleanup`, `listDeletionReports`, `readDeletion` | closed: record without bodies | yes |
+| Read a body, from `active` | `readOwnerResult`, `readArtifactOwner`, `downloadArtifactOwner` | metadata only | yes |
+| `configure` | `registerDefinition`, `activateDefinition` | the body must come from the owner again, with the same digest | yes |
+| `goals` | `submitGoal`, `commandGoal`, `ingestOwnerEvent`, `declareArtifactOwner`, `uploadArtifactOwner` | no | yes |
+| `goals`; a stop needs only `active` | `commandTask`, `commandGoalWork`, `commandApproval` | no | yes |
+| `receive` | `receiveMessage`, `ingestEvent`, `declareArtifactPeer`, `uploadArtifactPeer` | a repeat of a closed message gets its first receipt | yes |
+| Read for a peer, needs `receive` | `readPeerReceipt`, `readRequest`, `readPeerTask`, `readArtifactPeer`, `downloadArtifactPeer` | closed: record without bodies | yes |
+| `delegate` | `allocateUnit`, `claimUnit`, `reconcileAllocation`, `parentDelegationAuthority` | `reconcileAllocation` can only observe or close | yes |
+| `disclose` | `requestDisclosure`, `claimDisclosure`, `readDisclosure`, `offerDisclosure` | no | yes |
+| `disclose` | `claimConfiguration`, `readConfigurationRetention` | retention time only | yes |
+| Denied in this ticket | `enrollAgent`, `verifyMembership`, `manageMembership`, `listMembership`, `listDirectory`, `publishEndpoint`, `publishCapability`, `getCapability` | no | no |
+
+The last row is the network service. Its archive can be restored for reading, but the epoch
+rollover and the covered scopes are made and tested for an agent only. Other agents would
+trust its answers, so an unproven one stays off.
+
+`execute` and `external` have no operation of their own. They gate the start of a worker job
+and the start of an external action.
+
+## 7. Checks at run time
+
+1. **At the entry.** The service refuses an operation when its class is not enabled
+   (`restored_operation_not_enabled`, 409).
+2. **In the transaction.** A trigger on each root table reads the enablement row with a
+   shared lock when a row is inserted or starts to run. `disable` updates the same row, so it
+   waits for a transaction that already passed, and stops each later one. The database clock
+   decides the end time.
+3. **Before I/O.** A send, a job start or an external action reads the gate again after its
+   claim. If the class is off, the claim stays held and is not repeated.
+4. **Between checks.** One background step compares the epoch, the head floor, the policy
+   digest, coverage and the live answers with the row. A difference, or no answer in 60 s,
+   disables the class. It never enables one.
+
+Work that only stops, denies, cancels, deletes at its deadline or publishes evidence is always
+permitted. An agent that was never restored has no gate row, and its behavior does not change.
+
+The gate stays for the life of the successor. To remove it is not part of this ticket.
+
+## 8. Denial cases
+
+| Dependency | Missing or old | Contradictory | Withdrawn between check and use |
+| --- | --- | --- | --- |
+| Epoch, head, baseline | R1, R2 refuse | R1, R2 refuse; an epoch other than the row disables all | step 4 disables; custody refuses the record |
+| Coverage of a scope | R4 refuses | R4 refuses | a gap disables the classes that need the scope |
+| Principal | request refused | revoked identity refused | present check in the transaction |
+| Membership | R4 refuses; 5 s rule | block stays | present online check |
+| Policy | no active slot, refused | digest differs, disabled | trigger and present policy check |
+| Payload or configuration body | content unavailable | digest differs, refused | present retention guard |
+| Launcher | R4 refuses `execute` | running job: capacity held, job stays unknown | step 4 disables `execute` |
+| Child or allocation | unit stays held | unit stays held | provider answer decides; no second claim |
+| External effect | charge and action stay held | stays held | no resend |
+| Usage | R1 refuses | higher value wins | present quota lock |
+| Enablement row | refused | two operators: one revision wins | shared lock, section 7 |
+
+Restart: the service reads the same rows. No class starts from memory, and an expired row
+stays expired.
+
+## 9. Choices
+
+| ID | Choice | State |
+| --- | --- | --- |
+| Q1 | After a restore, only new work can start. Old unfinished work stays held and readable. | For the owner. Recommended, because the archive does not have the plan and the inputs of such work. |
+| D1 | Same agent ID on a successor database, not a new agent | Recommended. A new ID would lose the limits, the revocations and the old message IDs. |
+| D2 | Held rows stay out of the service tables | Recommended, section 2 |
+| D3 | The network service stays denied | Recommended, section 6 |
+| D4 | End time of 24 h by default, 30 days at most | Recommended. It can be changed without a new schema. |
+
+If Q1 becomes "also continue old goals", the matrix gets one more class. It needs a new plan and
+new inputs from the owner for each goal, and the proof that no job, child or effect of the goal
+is unknown.
+
+## 10. Work packages
+
+1. **Gate.** Schema `0105`: `restored_holds`, `restore_enablements`, triggers and rights; the
+   entry check; the check before I/O. An agent without a restore behaves as before. Add the
+   schema to `QUALIFIED_SCHEMAS` only after the check of its changes.
+2. **Successor.** Group closure, copy, holds and usage in one transaction (R1), with the oracle
+   of ticket 49 as the comparison.
+3. **Link.** Baseline of the successor, rollover without the source, new keys and startup (R2, R3).
+4. **Operator commands.** `restore-prepare`, `restore-enable`, `restore-disable`,
+   `restore-gate-status`; background step 4.
+5. **Proof.** Destroy a real source volume, restore, enable, and do new work for each class
+   through SDK, API and CLI. Then the cases of section 8, concurrent enable and disable, and
+   restart.
+6. **Review.** Independent Standards and Spec review; validation file; map to A55, A77 and A82.
