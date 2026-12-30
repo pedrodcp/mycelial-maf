@@ -124,12 +124,9 @@ with channel.artifact(channel.input["artifactRef"]) as stream:  # read-only
 - **Broker.** Received inputs are readable but never forwardable. Protected
   operations accept only the context's `allowed_content_refs` (registered
   inputs), no longer anything in `job["inputRefs"]`.
-- **Restricted profile.** Not supported yet. A task with received input and a
-  container handler is refused at prepare time with
-  `restricted_artifact_input_unavailable`, and `JobChannel.artifact` refuses
-  inside restricted channels. Ticket
-  [56](../../.scratch/framework-implementation/issues/56-restricted-artifact-input.md)
-  owns the launcher upload API and `/input` staging.
+- **Restricted profile.** The agent sends the same verified bytes to the launcher, which
+  stages them in the worker's read-only `/input` mount under its own budgets. See
+  [received artifact input](restricted-workers.md#received-artifact-input).
 
 The installed compatibility seam is exercised by
 `tests/integration/test_worker_artifact_input_postgres.py` with

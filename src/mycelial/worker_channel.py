@@ -24,11 +24,12 @@ from mycelial.worker_limits import OUTPUT_BYTES as OUTPUT_BYTES
 
 _DECISION_CHANNEL: JobChannel | None = None
 
+ARTIFACT_FOLDER = "artifacts"
 ARTIFACT_MANIFEST = "manifest.json"
+ARTIFACT_MANIFEST_BYTES = 65536
 # Resolved by the worker entrypoint before handler code runs, so a handler's
 # chdir cannot redirect artifact lookups. None outside a trusted-process job.
 ARTIFACT_ROOT: Path | None = None
-_ARTIFACT_MANIFEST_BYTES = 65536
 _ARTIFACT_KEYS = ("ownerAgentId", "artifactId", "sha256")
 
 
@@ -95,8 +96,11 @@ def _require_utf8(content: bytes) -> None:
         raise ServiceFault("invalid_worker_frame", 400)
 
 
-def stage(value: Any, directory: Path) -> dict[str, Any]:
-    """Represent large job-local data by an opaque reference, never a supplied path."""
+def stage(value: Any, directory: Path, *, sealed: str | None = None) -> dict[str, Any]:
+    """Represent large job-local data by an opaque reference, never a supplied path.
+
+    ``sealed`` names one directory of the launcher that has its own budget.
+    """
     content = rfc8785.dumps(value)
     if len(content) <= FRAME_BYTES - 1024:
         return {"mode": "inline", "value": value}
@@ -112,6 +116,8 @@ def stage(value: Any, directory: Path) -> dict[str, Any]:
         with os.scandir(directory) as entries:
             for count, entry in enumerate(entries):
                 metadata = entry.stat(follow_symlinks=False)
+                if entry.name == sealed and stat.S_ISDIR(metadata.st_mode):
+                    continue
                 if count >= 256 or not stat.S_ISREG(metadata.st_mode):
                     raise ServiceFault("staging_limit_reached", 413)
                 total += metadata.st_size
@@ -353,19 +359,18 @@ class JobChannel:
         ``reference`` may be the artifact reference exactly as the task input
         names it (owner, artifact ID and SHA-256), or the job's local reference.
         Anything not staged for this job is refused. Handlers never see a path.
-        Restricted workers cannot receive artifact input yet.
+        A restricted worker reads them from its read-only input mount.
         """
-        if os.environ.get("MYCELIAL_RESTRICTED_CHANNEL") == "1":
-            raise ServiceFault("artifact_input_unavailable", 409)
-        folder = ARTIFACT_ROOT
+        restricted = os.environ.get("MYCELIAL_RESTRICTED_CHANNEL") == "1"
+        folder = Path("/input") / ARTIFACT_FOLDER if restricted else ARTIFACT_ROOT
         if folder is None:
             raise ServiceFault("artifact_input_unavailable", 404)
         try:
             manifest = decode_body(
                 _read_file(
                     folder / ARTIFACT_MANIFEST,
-                    _ARTIFACT_MANIFEST_BYTES,
-                    private=True,
+                    ARTIFACT_MANIFEST_BYTES,
+                    private=not restricted,
                     integrity=True,
                 )
             )

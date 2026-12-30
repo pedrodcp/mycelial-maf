@@ -281,7 +281,20 @@ def _require_complete_schema(connection: Connection) -> None:
         raise ServiceFault("migration_schema_mismatch", 409)
 
 
-def _require_stopped(connection: Connection) -> None:
+def lock_operator(connection: Connection) -> None:
+    """Admit one operator job on this database.
+
+    The lock belongs to the session, so it also covers the time between transactions. It
+    ends when the caller closes its engine or its process stops.
+    """
+    locked = connection.execute(
+        text("SELECT pg_try_advisory_lock(:lock)"), {"lock": _LOCK}
+    ).scalar_one()
+    if locked is not True:
+        raise ServiceFault("migration_in_progress", 409)
+
+
+def require_stopped(connection: Connection, code: str = "migration_service_connected") -> None:
     """Refuse while a login that can change service usage is still connected."""
     connected = connection.execute(
         text(
@@ -292,7 +305,7 @@ def _require_stopped(connection: Connection) -> None:
         )
     ).scalar_one()
     if connected:
-        raise ServiceFault("migration_service_connected", 409)
+        raise ServiceFault(code, 409)
 
 
 def _require_backup(
@@ -403,14 +416,7 @@ def run_migration(
                     is not True
                 ):
                     raise ServiceFault("operator_migrator_role_required")
-                # The lock belongs to the session: it also covers the time between batches.
-                if (
-                    connection.execute(
-                        text("SELECT pg_try_advisory_lock(:lock)"), {"lock": _LOCK}
-                    ).scalar_one()
-                    is not True
-                ):
-                    raise ServiceFault("migration_in_progress", 409)
+                lock_operator(connection)
                 connection.exec_driver_sql(f"SET statement_timeout='{_STEP_SECONDS}s'")
                 connection.exec_driver_sql("SET lock_timeout='10s'")
                 state = _observe(connection)
@@ -514,7 +520,7 @@ class _Job:
                 if stored != (CLOSED if self._open() else self.revision):
                     raise ServiceFault("migration_state_inconsistent")
             if self.state.populated and not self.online:
-                _require_stopped(self.connection)
+                require_stopped(self.connection)
             yield
 
     def _open(self) -> bool:

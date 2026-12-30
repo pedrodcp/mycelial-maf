@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import hashlib
 import os
 import signal
 import socket
@@ -16,6 +17,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from mycelial.services.settings import ServiceFault
 
 # Linux x86-64 numbers. Arguments are chosen to do nothing useful if a call is allowed.
 SYSCALLS: dict[str, tuple[int, ...]] = {
@@ -164,6 +167,55 @@ def surroundings(value: dict[str, Any]) -> dict[str, Any]:
             if any(word in name.upper() for word in ("SECRET", "TOKEN", "KEY", "PASS", "DOCKER"))
             and name != "GPG_KEY"
         ),
+    }
+
+
+def staged_input(channel: Any, references: list[dict[str, Any]]) -> dict[str, Any]:
+    """Read the staged files, then try to change them, add one, or leave the input mount."""
+    artifacts = Path("/input/artifacts")
+    names = sorted(path.name for path in artifacts.iterdir())
+    target = artifacts / names[0]
+    contents = []
+    for reference in references:
+        with channel.artifact(reference) as stream:
+            data = stream.read()
+        contents.append([len(data), hashlib.sha256(data).hexdigest()])
+    denied: dict[str, Callable[[], Any]] = {
+        "write": lambda: os.close(os.open(target, os.O_WRONLY)),
+        "truncate": lambda: os.truncate(target, 0),
+        "mode": lambda: target.chmod(0o777),
+        "folder_mode": lambda: artifacts.chmod(0o777),
+        "owner": lambda: os.chown(target, os.getuid(), os.getgid()),
+        "delete": target.unlink,
+        "rename": lambda: target.rename(artifacts / "renamed"),
+        "create": lambda: (artifacts / "new").write_bytes(b"x"),
+        "create_beside": lambda: Path("/input/new").write_bytes(b"x"),
+        "link": lambda: (artifacts / "link").symlink_to("/etc/passwd"),
+        "hard_link": lambda: os.link(target, "/output/hard"),
+    }
+    outcomes = {name: _outcome(action) for name, action in denied.items()}
+    refused = {}
+    first = references[0]
+    for name, reference in {
+        "path": {**first, "artifactId": "../../etc/passwd"},
+        "file_name": {**first, "artifactId": names[0]},
+        "digest": {**first, "sha256": "0" * 64},
+        "owner": {**first, "ownerAgentId": "00000000-0000-4000-8000-000000000999"},
+    }.items():
+        try:
+            channel.artifact(reference).close()
+            refused[name] = "ALLOWED"
+        except ServiceFault as error:
+            refused[name] = str(error)
+    # The parent of the mount is the worker's own image, not the launcher's directory.
+    above = sorted(entry.name for entry in Path("/input/..").iterdir())
+    return {
+        "contents": contents,
+        "files": len(names),
+        "outcomes": outcomes,
+        "refused": refused,
+        "above_is_root": above == sorted(entry.name for entry in Path("/").iterdir()),
+        "unchanged": sorted(path.name for path in artifacts.iterdir()) == names,
     }
 
 

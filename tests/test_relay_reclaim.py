@@ -103,6 +103,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         control_backup_v103,
         control_backup_v104,
         control_backup_v105,
+        control_backup_v107,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
@@ -130,6 +131,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0104_deletion_coverage,
         v0105_restore_gate,
         v0106_restored_event_holds,
+        v0107_administrator_recovery,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -138,6 +140,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0107_administrator_recovery", "0106_restored_event_holds"),
         ("0106_restored_event_holds", "0105_restore_gate"),
         ("0105_restore_gate", "0104_deletion_coverage"),
         ("0104_deletion_coverage", "0103_waiting_input_quarantine"),
@@ -221,6 +224,10 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     added = control_backup_v105.SOURCE_COLUMNS.keys() - control_backup_v104.SOURCE_COLUMNS.keys()
     assert added == {"restored_holds", "restore_state", "restore_enablements"}
     assert control_backup_v105.SOURCE_COLUMNS.items() >= control_backup_v104.SOURCE_COLUMNS.items()
+    assert control_backup_v107.TABLES[:-1] == control_backup_v105.TABLES
+    added = control_backup_v107.SOURCE_COLUMNS.keys() - control_backup_v105.SOURCE_COLUMNS.keys()
+    assert added == {"administrator_changes"}
+    assert control_backup_v107.SOURCE_COLUMNS.items() >= control_backup_v105.SOURCE_COLUMNS.items()
     for migration in (
         v0082_relay_reclaim,
         v0083_delivery_reclaim,
@@ -245,6 +252,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0104_deletion_coverage,
         v0105_restore_gate,
         v0106_restored_event_holds,
+        v0107_administrator_recovery,
     ):
         with pytest.raises(RuntimeError):
             migration.downgrade()

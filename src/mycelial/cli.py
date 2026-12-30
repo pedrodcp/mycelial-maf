@@ -18,6 +18,7 @@ from mycelial.identity.human import HumanLogin
 from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
 from mycelial.services import (
+    administrator_cli,
     approval_cli,
     artifact_cli,
     backup_cli,
@@ -85,6 +86,7 @@ def main() -> int:
     )
     server.add_argument("--config", type=Path, required=True)
     database_cli.register(commands)
+    administrator_cli.register(commands)
     diagnostics = commands.add_parser(
         "diagnostics", help="Inspect an authorised agent's safe state"
     )
@@ -137,6 +139,8 @@ def main() -> int:
         return restore_cli.execute(args)
     if args.command == "upgrade":
         return upgrade_cli.execute(args)
+    if args.command == "administrator":
+        return administrator_cli.execute(args)
     if args.command == "database":
         return database_cli.execute(args)
     if args.command == "serve":

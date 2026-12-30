@@ -182,7 +182,7 @@ class BaselineManifest(BaselineHeader):
     recordBytes: int = Field(ge=1, le=134217728)
     recordsSha256: Digest
     stateRoot: Digest
-    familyCounts: dict[str, SafeInt] = Field(max_length=84)
+    familyCounts: dict[str, SafeInt] = Field(max_length=85)
 
     @model_validator(mode="after")
     def valid_manifest(self) -> Self:

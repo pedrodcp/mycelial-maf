@@ -28,6 +28,7 @@ import rfc8785
 
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.worker_channel import (
+    ARTIFACT_FOLDER,
     ARTIFACT_MANIFEST,
     FRAME_BYTES,
     OUTPUT_BYTES,
@@ -111,23 +112,38 @@ def remove_job_root(root: Path) -> bool:
             return True
         if not root.exists():
             return True
-        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-        parent = os.open(root, flags)
-        try:
-            try:
-                sealed = os.open("artifacts", flags, dir_fd=parent)
-            except OSError:
-                # Absent, or replaced by a symlink/file: nothing of ours to unseal.
-                sealed = -1
-            if sealed >= 0:
-                try:
-                    os.fchmod(sealed, 0o700)
-                finally:
-                    os.close(sealed)
-        finally:
-            os.close(parent)
+        _unseal(root)
         shutil.rmtree(root)
         return True
+    except OSError:
+        return False
+
+
+def _unseal(root: Path) -> bool:
+    """Make ``root/artifacts`` writable again; False when it is absent or replaced."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    parent = os.open(root, flags)
+    try:
+        try:
+            sealed = os.open(ARTIFACT_FOLDER, flags, dir_fd=parent)
+        except OSError:
+            # Absent, or replaced by a symlink/file: nothing of ours to unseal.
+            return False
+        try:
+            os.fchmod(sealed, 0o700)
+        finally:
+            os.close(sealed)
+        return True
+    finally:
+        os.close(parent)
+
+
+def remove_artifacts(root: Path) -> bool:
+    """Delete only the staged input of one job root; False when something is left."""
+    try:
+        if _unseal(root):
+            shutil.rmtree(root / ARTIFACT_FOLDER)
+        return not os.path.lexists(root / ARTIFACT_FOLDER)
     except OSError:
         return False
 
@@ -150,7 +166,7 @@ def stage_inputs(
     counts against the 16 MiB JSON staging allowance. File names are generated
     here; nothing in task input or peer content chooses a path.
     """
-    folder = root / "artifacts"
+    folder = root / ARTIFACT_FOLDER
     folder.mkdir(mode=0o700)
     entries: list[Any] = []
     for item in inputs:

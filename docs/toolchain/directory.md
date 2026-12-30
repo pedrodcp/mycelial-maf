@@ -106,7 +106,8 @@ existing strict `private_key_jwt`/DPoP client.
 Administrators use the [human login profile](human-login.md) with a registered
 `network_admin` principal, the network audience, real MFA and `openid`,
 `network:membership:admin`, `network:membership:verify` scopes. Merely editing a
-local profile cannot establish this authority. Native refresh/proof material
+local profile cannot establish this authority. If the only administrator is lost, use the
+[offline recovery](administrator-recovery.md). Native refresh/proof material
 uses protected credential storage. `--ephemeral` explicitly performs browser
 login within an administrator command; there is no plaintext fallback.
 

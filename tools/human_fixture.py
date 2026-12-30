@@ -47,6 +47,7 @@ def execution(
 class HumanIdentityFixture(IdentityFixture):
     """Add a native public client, real MFA user and independently scoped service."""
 
+    human_username: str = "fixture-human"
     human_password: str = field(default_factory=lambda: secrets.token_urlsafe(32), repr=False)
     otp_secret: str = field(default_factory=lambda: secrets.token_hex(20), repr=False)
 
@@ -323,7 +324,10 @@ class BrowserFlow:
             if "username" in form.fields:
                 self.steps.append("password")
                 form.fields.update(
-                    {"username": "fixture-human", "password": self.fixture.human_password}
+                    {
+                        "username": self.fixture.human_username,
+                        "password": self.fixture.human_password,
+                    }
                 )
             elif "otp" in form.fields:
                 self.steps.append("otp")
