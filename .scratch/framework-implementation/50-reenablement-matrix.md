@@ -65,7 +65,7 @@ Transitions and their evidence:
 | ID | From, to | Required evidence | If interrupted |
 | --- | --- | --- | --- |
 | R1 | `quarantined` to `prepared` | The projection agrees with the accepted head. A live checkpoint has the same head. Baseline, epoch and scopes are qualified. | The transaction rolls back. A new, empty database is necessary. |
-| R2 | `prepared` to `linked` | A fenced baseline of the successor, `epoch rollover` with no aborted intent from absence, and the exact last checkpoint revision | As in ticket 49: the old epoch is sealed, and no epoch accepts records until E4. |
+| R2 | `prepared` to `linked` | A fenced baseline of the successor, `epoch rollover` with no aborted intent from absence (one exception: package 3 in section 10), and the exact last checkpoint revision | As in ticket 49: the old epoch is sealed, and no epoch accepts records until E4. |
 | R3 | `linked` to `active` | The profile pins of the new epoch, a new service key and certificate, and new client credentials | Startup refuses. |
 | R4 | `active` to `enabled` | Section 5, for one class, by an operator command | No row, no class. |
 | R5 | `enabled` to `requarantined` | None. A stop never needs proof. | The row stays disabled. |
@@ -217,7 +217,28 @@ is unknown.
      goal watches, and records of lost bodies. The operator or the owner registers them again.
    - The read of a live checkpoint (R1) is part of the command in package 4. `prepare_successor`
      compares the projection with the accepted head only.
-3. **Link.** Baseline of the successor, rollover without the source, new keys and startup (R2, R3).
+3. **Link (code done).** Baseline of the successor, rollover without the source, new keys and
+   startup (R2, R3): `restore_successor_link.py`. The exact rules:
+   - The successor must have the epoch, head sequence and head hash of the last checkpoint. If
+     not, the answer is `successor_head_changed`, and a new successor is necessary.
+   - Each active producer gets a new key, and the registry revokes the old key in the revision
+     that opens the epoch. A producer without a replacement is refused. A replacement keeps the
+     service identity and the scopes, and gets no new scope.
+   - The registry must already give the service each scope that it writes
+     (`successor_scope_missing`). Do this before R2, because R2 cannot be undone.
+   - The activation enrolls each producer in one transaction. Thus the new epoch covers the
+     scopes from its first change, and a service without a profile cannot start. The scopes
+     `deletion` and `revocation` are covered only when the two operators have a profile.
+   - An intent of the lost agent stays open, and its identities stay held. The one exception is an
+     open charge of storage or of a publisher. Custody accepts one open charge, thus it would
+     stop each later charge. R2 ends it only when it is in the closing epoch and the usage of
+     the successor is not less than the signed total from which it started. The successor takes
+     that total in R1, thus the end gives no space back.
+   - A second activation after the database is open is refused.
+   - The measurement of the disk is not copied. The operator must report the disk of the new
+     computer, or each new charge gets `storage_pressure`.
+   - The new service certificate and the new client credentials are steps of the operator. The
+     commands of package 4 must name them.
 4. **Operator commands.** `restore-prepare`, `restore-enable`, `restore-disable`,
    `restore-gate-status`; background step 4.
 5. **Proof.** Destroy a real source volume, restore, enable, and do new work for each class

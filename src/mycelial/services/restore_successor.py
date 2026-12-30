@@ -539,6 +539,26 @@ def _unknown(settings: RestoreSettings, status: dict[str, Any]) -> list[dict[str
     return result
 
 
+def _raise_usage(plan: Successor, unknown: Iterable[Mapping[str, Any]]) -> None:
+    """Keep the usage at least as high as the state that an open charge started from."""
+    for intent in unknown:
+        if intent.get("kind") != "accounting_change_planned":
+            continue
+        change = intent["plan"]
+        before = change["before"] or {}
+        if before.get("kind") not in {"storage", "publisher"}:
+            continue
+        family = "storage_usage" if before["kind"] == "storage" else "publication_usage"
+        subject = None if family == "storage_usage" else change["subjectId"]
+        rows = [row for row in plan.rows[family] if subject in {None, row.get("principal_id")}]
+        if not rows:
+            rows = [{"principal_id": subject, "control_bytes": 0, "payload_bytes": 0}]
+            plan.rows[family].extend(rows)
+        for row in rows:
+            row["control_bytes"] = max(row["control_bytes"], before["controlBytes"])
+            row["payload_bytes"] = max(row["payload_bytes"], before["payloadBytes"])
+
+
 def _later(settings: RestoreSettings, status: dict[str, Any]) -> list[dict[str, Any]]:
     """Read each accepted change after the baseline, also those that the projection left out."""
     with open_restore_target(settings) as (connection, metadata):
@@ -579,6 +599,7 @@ def prepare_successor(
             require_schema(connection, runtime=False)
             _require_empty(connection)
             plan = select_rows(records, unknown, later, required=_required(connection))
+            _raise_usage(plan, unknown)
             instance = plan.rows["instance"]
             if service.kind != "agent" or [
                 (row["instance_id"], row["kind"], row["owner_id"], row["network_id"])

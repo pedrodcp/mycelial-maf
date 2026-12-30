@@ -17,6 +17,7 @@ from mycelial.services.restore_successor import (
     NETWORK,
     NEVER,
     Successor,
+    _raise_usage,
     identities,
     narrow,
     select_rows,
@@ -238,3 +239,30 @@ def test_a_name_of_an_actor_joins_nothing() -> None:
     task = str(uuid4())
     record = {"agent_id": AGENT, "record": {"ownerId": OWNER, "steps": [{"taskIds": [task]}]}}
     assert list(identities(record)) == [("taskIds", task)]
+
+
+def test_an_open_charge_raises_the_usage_to_its_signed_start() -> None:
+    publisher = str(uuid4())
+    plan = Successor()
+    plan.rows["storage_usage"] = [{"control_bytes": 50, "payload_bytes": 900}]
+
+    def intent(kind: str, control: int, payload: int) -> dict[str, Any]:
+        before = {"kind": kind, "controlBytes": control, "payloadBytes": payload}
+        return {
+            "kind": "accounting_change_planned",
+            "plan": {"subjectId": publisher, "before": before},
+        }
+
+    _raise_usage(
+        plan,
+        [
+            intent("storage", 70, 800),
+            intent("publisher", 5, 6),
+            {"kind": "accounting_change_planned", "plan": {"before": None}},
+            {"kind": "record_removal_planned"},
+        ],
+    )
+    assert plan.rows["storage_usage"] == [{"control_bytes": 70, "payload_bytes": 900}]
+    assert plan.rows["publication_usage"] == [
+        {"principal_id": publisher, "control_bytes": 5, "payload_bytes": 6}
+    ]
