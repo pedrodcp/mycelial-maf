@@ -8,9 +8,11 @@ import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from sqlalchemy import Engine
+from pydantic import BaseModel
+from sqlalchemy import Connection, Engine, text
 
 from mycelial.services.database import create_pool, migrate
 from mycelial.services.operator import provision_database
@@ -48,6 +50,33 @@ def successor_database(
         yield settings.model_copy(update={"database": runtime}), engine
     finally:
         engine.dispose()
+
+
+def close_gate(connection: Connection) -> None:
+    """Make a live agent look restored, with no open class."""
+    connection.execute(
+        text(
+            "INSERT INTO control.restore_state(restore_id,backup_id,closed_epoch,head_sequence,"
+            "head_sha256,projection_sha256) VALUES (gen_random_uuid(),gen_random_uuid(),1,0,"
+            "repeat('a',64),repeat('a',64))"
+        )
+    )
+
+
+def _toml(value: Any) -> str:
+    if isinstance(value, dict):
+        fields = (f"{json.dumps(key)}={_toml(item)}" for key, item in value.items())
+        return "{" + ",".join(fields) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(map(_toml, value)) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def write_settings(path: Path, settings: BaseModel) -> Path:
+    """Write the settings file that an operator gives to a command."""
+    values = settings.model_dump(mode="json", exclude_none=True)
+    write_private(path, "".join(f"{key}={_toml(value)}\n" for key, value in values.items()))
+    return path
 
 
 _NEW_PRODUCER = """

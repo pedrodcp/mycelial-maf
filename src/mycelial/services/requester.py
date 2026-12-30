@@ -71,6 +71,7 @@ from mycelial.services.recovery_records import (
     verify_record_transaction,
 )
 from mycelial.services.recovery_work import acceptance_transaction
+from mycelial.services.restore_gate import require_restored_class
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
 from mycelial.services.wire import decode_body
@@ -1645,6 +1646,7 @@ class WorkRequester:
 
         def context(connection: Connection, opaque: object) -> DisclosureScope:
             scope = self._scope(connection, opaque, dispatch=True)
+            require_restored_class(connection, "delegate")
             current_search = self._load(connection, scope)
             if current_search is None:
                 raise ServiceFault("context_unavailable", 403)

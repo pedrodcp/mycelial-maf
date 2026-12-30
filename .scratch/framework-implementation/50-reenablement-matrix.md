@@ -239,8 +239,28 @@ is unknown.
      computer, or each new charge gets `storage_pressure`.
    - The new service certificate and the new client credentials are steps of the operator. The
      commands of package 4 must name them.
-4. **Operator commands.** `restore-prepare`, `restore-enable`, `restore-disable`,
-   `restore-gate-status`; background step 4.
+4. **Operator commands (code done).** `mycelial restore` with `prepare`, `link`, `activate`,
+   `principal`, `enable`, `disable` and `status`; the background step 4 of section 7:
+   `restore_cli.py` and `restore_enablement.py`. The exact rules:
+   - `prepare` reads a live checkpoint with the reader. A head that differs from the projection
+     is refused. `link` needs the restore ID again, because R2 has no way back.
+   - `activate` writes the profiles before it opens the database, because it cannot run twice.
+   - Each copied principal is disabled. `principal` lets one sign in again, but not one with a
+     revoked client. The first class needs an owner that can sign in.
+   - `enable` asks the live dependencies with the identities of the service, and then reads the
+     local facts in the transaction that writes the row. The operator gives the present
+     revision, thus only one of two operators can write.
+   - `goals` also needs an answer of custody that no charge of the service is open.
+   - A class that closes also closes each class that needs it. Each one needs its own checks to
+     open again.
+   - An agent without a launcher runs its workers itself, thus `execute` asks no launcher.
+     The capacity of a held job stays held, and the present admission decides on free capacity.
+   - The background step runs each 15 s. A contradiction closes a class at once. No answer for
+     60 s closes it too. It reads the membership of this agent only; each request checks
+     the sender as before.
+   - The check before I/O is in the send of an external action, in each part of a disclosure,
+     in a request to another agent, and in the guard of a running worker. The outbox has only
+     messages that stop work, thus it has no check.
 5. **Proof.** Destroy a real source volume, restore, enable, and do new work for each class
    through SDK, API and CLI. Then the cases of section 8, concurrent enable and disable, and
    restart.

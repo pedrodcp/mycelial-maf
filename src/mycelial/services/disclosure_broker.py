@@ -47,6 +47,7 @@ from mycelial.services.recovery_records import (
     publish_records,
     require_record,
 )
+from mycelial.services.restore_gate import require_restored_class
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
 
@@ -873,6 +874,7 @@ class DisclosureBroker:
                     if self.authority is None:
                         raise ServiceFault("disclosure_authority_unavailable")
                     self.authority.assert_current(connection, fresh)
+                    require_restored_class(connection, "disclose")
                     remote_ends.assert_current()
                     if datetime.now(UTC) >= min(ends, remote_ends.expires_at, local_ends):
                         raise ServiceFault("authority_expired", 403)

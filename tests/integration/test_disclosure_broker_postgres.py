@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import Connection
+from sqlalchemy import Connection, text
 
 from mycelial.services.origins import RegisteredContent
 from mycelial.services.settings import ServiceFault
@@ -24,6 +24,7 @@ from tests.integration.test_disclosure_postgres import (
 )
 from tests.integration.test_goals_postgres import allocation_case as _allocation_case
 from tests.integration.test_live_authority import environment as _authority_environment
+from tools.restore_successor_fixture import close_gate
 
 if TYPE_CHECKING:
     from mycelial.services.disclosure_broker import (
@@ -121,6 +122,37 @@ def test_online_claims_do_not_create_another_dispatch_after_lost_reply(
     assert sender.prepare(session, action, transfer, content.artifact_id, purpose="work") == offer
     assert sender.dispatch(session, action) == delivered
     assert observed == [content.data]
+
+
+def test_a_closed_class_stops_the_disclosure_of_a_restored_agent(
+    disclosure_environment: DisclosureEnvironment,
+) -> None:
+    e = disclosure_environment
+    activate_sharing(e)
+    content = registered(e)
+    observed: list[bytes] = []
+
+    def deliver(offer: DisclosureOffer, stream: DisclosureStream) -> None:
+        observed.append(stream.read(1))
+        with e.case[0].operator.begin() as connection:
+            close_gate(connection)
+        stream.read()
+        pytest.fail("a closed class released another chunk")
+
+    sender, session, recipient = broker(e, content, deliver)
+    action = uuid4()
+    offer = sender.prepare(session, action, uuid4(), content.artifact_id, purpose="work")
+    recipient.claim(offer)
+    try:
+        result = sender.dispatch(session, action)
+        assert result.state == "uncertain" and result.outcome == "unknown"
+        assert observed == [content.data[:1]]
+    finally:
+        with e.case[0].operator.begin() as connection:
+            connection.execute(text("DELETE FROM control.restore_state"))
+    # An open class later never gives the spent claim back.
+    assert sender.dispatch(session, action) == result
+    assert observed == [content.data[:1]]
 
 
 def test_partial_disclosure_stops_after_revocation_and_cannot_restart(

@@ -59,6 +59,7 @@ from mycelial.services.registered_bindings import (
     require_journal,
     snapshot_reference,
 )
+from mycelial.services.restore_gate import require_restored_class
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
@@ -1294,6 +1295,8 @@ class ProtectedBroker:
             ):
                 raise ServiceFault("dispatch_claim_unavailable", 403)
             check_disk(connection, dispatch=True)
+            # The class can close after the claim. The claim then stays held and is not repeated.
+            require_restored_class(connection, "external")
             return SendAuthority(secret, deadline)
 
     def _finish(

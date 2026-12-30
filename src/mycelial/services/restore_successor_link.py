@@ -314,8 +314,12 @@ def settle_successor(
     baseline: FencedBaseline,
     evidence: VerifiedRestoreEvidence,
     producers: SuccessorProducers,
+    *,
+    restore_id: UUID,
 ) -> Settlement:
     """Prove that the successor continues the exact accepted head, and find its coverage.
+
+    ``restore_id`` is the restore that the operator confirms: the next step has no way back.
 
     The successor cannot prove that an intent of the lost agent rolled back, so each intent
     stays open in the new epoch, and the successor holds its identities.
@@ -334,6 +338,11 @@ def settle_successor(
         raise ServiceFault("restore_successor_unsupported", 409)
     with _fenced_source(operator, database, baseline) as connection:
         _require_restored(connection, baseline)
+        if (
+            connection.execute(text("SELECT restore_id FROM control.restore_state")).scalar_one()
+            != restore_id
+        ):
+            raise ServiceFault("restore_id_not_confirmed", 409)
         _require_unenrolled(connection, _columns(connection))
         require_unchanged_source(connection, baseline)
         quota = _open_quota(connection, evidence)
@@ -406,6 +415,19 @@ def _registered_uids(
     return {name: source.uid for name, source in active.items()}
 
 
+def successor_profiles(
+    baseline: FencedBaseline, evidence: VerifiedRestoreEvidence, producers: SuccessorProducers
+) -> SuccessorProducers:
+    """Return the profiles of the epoch that custody opened from this baseline.
+
+    Save them before the activation: the database cannot be fenced again to repeat it.
+    """
+    _require_opening(baseline, evidence)
+    seal = evidence.records[baseline.manifest.headSequence].record.data
+    assert isinstance(seal, EpochSealData)  # noqa: S101 -- checked by the join above.
+    return producers.linked(baseline, seal.registryRevision)
+
+
 def activate_successor(
     operator: DatabaseSettings,
     database: str,
@@ -422,15 +444,14 @@ def activate_successor(
 
     ``evidence`` comes from a fresh checkpoint of the new epoch. Write each returned
     profile to its protected file before the service starts. A repeated call finishes a
-    release of the fence that failed. After the release, ``linked`` gives the same profiles.
+    release of the fence that failed. ``successor_profiles`` gives the same profiles.
     """
     if not -1 <= connection_limit <= 262143 or connection_limit == 0:
         raise ServiceFault("epoch_profile_mismatch", 400)
-    _require_opening(baseline, evidence)
+    linked = successor_profiles(baseline, evidence, producers)
     seal = evidence.records[baseline.manifest.headSequence].record.data
     assert isinstance(seal, EpochSealData)  # noqa: S101 -- checked by the join above.
     uids = _registered_uids(registry, baseline, producers)
-    linked = producers.linked(baseline, seal.registryRevision)
     with _fenced_source(operator, database, baseline, release=connection_limit) as connection:
         _require_restored(connection, baseline)
         tables = _columns(connection)

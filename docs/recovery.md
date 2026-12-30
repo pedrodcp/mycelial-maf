@@ -1043,3 +1043,69 @@ Worker and checkpoint storage holds compose unique new charges before applying
 aggregate floors. These controls are historical evidence, not permission to
 execute or proof of remaining capacity. Complete capture/ledgers and current live
 reconciliation remain required.
+
+## New work after a restore
+
+A restored target is read-only for ever. To do new work, build a new database (the successor) for the same
+agent. It gets the finished work and all usage. Unfinished work stays in quarantine, and its
+identities can never start again. The network service cannot do these steps.
+
+Run the commands as the operator, on the new computer. First create and migrate an empty database, and
+make a new key and a new profile for each producer of the lost agent. In the registry, the producer
+of the service needs every scope that it writes.
+
+```bash
+mycelial restore prepare --config restore.toml --operator operator.toml \
+  --service service.toml --reader /protected/reader.json
+mycelial epoch capture --operator operator.toml --exporter exporter.toml \
+  --reader /protected/reader.json --directory /protected/baselines
+# Copy the baseline file into the custodian's baseline directory.
+mycelial restore link --operator operator.toml --database NAME --baseline FILE \
+  --reader /protected/reader.json --registry /protected/registry.json --keys keys.json \
+  --journal-profile new/producer.json --confirm-restore-id ID --output next
+# Install next/registry.json and next/reader.json. This step has no way back.
+mycelial restore activate --operator operator.toml --database NAME --baseline FILE \
+  --reader /protected/reader.json --registry next/registry.json \
+  --journal-profile new/producer.json --runtime-role ROLE --output profiles
+# Install the profiles, report the disk of the new computer, and start the agent.
+mycelial restore principal --operator operator.toml --database NAME --principal-id ID
+mycelial restore status --operator operator.toml --database NAME
+mycelial restore enable --operator operator.toml --service service.toml \
+  --class configure --revision 0 --hours 24
+```
+
+Give `link` and `activate` the same profile options. Add `--accounting-profile`,
+`--action-profile`, `--authority-profile`, `--retention-operator-profile` and
+`--revocation-operator-profile` when these producers have their own profiles. The class
+`configure` needs both operator profiles, because it needs the scopes `deletion` and
+`revocation`. `keys.json` names each replaced key:
+
+```json
+{"version": 1, "keys": [{"oldKeyId": "producer-1", "keyId": "producer-2",
+  "publicKey": "BASE64", "uid": 10001}]}
+```
+
+`link` revokes the old keys. A copy of the lost computer can then write nothing. If `link` answers
+`successor_head_changed`, custody has a later record: project again and fill a new, empty database.
+Do not read custody between `link` and the installation of the registry. Give each person and each
+client a new secret at the identity provider, and give the service a new certificate, because the lost
+computer can still have the old ones.
+
+All work is closed at the start. Open each class in this order, with the revision that
+`status` shows:
+
+| Class | It permits | It also needs |
+| --- | --- | --- |
+| `configure` | definitions and activations | an owner that can sign in |
+| `goals` | new goals, approvals and files | a policy that the owner activated after the restore |
+| `external` | actions outside the agent | `goals` |
+| `execute` | worker jobs | `goals`, and the launcher when there is one |
+| `exchange` | events, messages and files with other agents | `goals`, and an approved membership |
+| `disclose` | to send content to other agents | `exchange` |
+| `delegate` | to give work to other agents | `disclose` and `execute` |
+
+A class closes at its end time (24 hours by default, 720 hours at most). `restore disable` closes it
+earlier and needs no proof. It also closes each class that needs the closed one. The running
+agent repeats the checks each 15 seconds. It closes a class when an answer contradicts it, or
+when there is no answer for 60 seconds. It never opens one. When a class is closed, the agent still permits to
+read, stop, deny and delete.

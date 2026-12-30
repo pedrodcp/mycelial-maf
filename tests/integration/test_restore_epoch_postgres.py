@@ -2,22 +2,28 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import platform
 import secrets
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, get_args
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from mycelial.cli import main
 from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference
+from mycelial.services import restore_cli
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.database import DatabasePools, create_pool
 from mycelial.services.operator import report_disk_usage
@@ -49,7 +55,6 @@ from mycelial.services.restore_quarantine import RestoreSettings
 from mycelial.services.restore_successor import prepare_successor
 from mycelial.services.restore_successor_link import (
     SuccessorProducers,
-    activate_successor,
     replace_producer_keys,
     settle_successor,
 )
@@ -85,6 +90,7 @@ from tools.restore_successor_fixture import (
     new_producer_key,
     successor_database,
     write_producer_files,
+    write_settings,
 )
 
 pytestmark = [
@@ -279,7 +285,9 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
             _wrong_evidence_changes_nothing(journal, client, restore, captured)
             again = client.snapshot()
             assert again["projectionStatus"]["projectionRoot"] == status["projectionRoot"]
-            successor = _fill_successor(target, restore, settings, fresh, again["projectionStatus"])
+            successor = _fill_successor(
+                journal, target, restore, settings, fresh, again["projectionStatus"]
+            )
         checkpoint = _checkpoint(journal)
         assert (checkpoint.epoch, checkpoint.coverageScopes) == (2, ["fencing"])
         print(
@@ -295,7 +303,9 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
         # The lost agent still holds the only place for an open charge.
         blocked = _reserve_charge(journal, control_bytes=LOST_BYTES)
         assert blocked == {"error": "journal_capture_pending"}
-        fourth = _link_successor(journal, target, successor, fresh, lost_charge)
+        fourth = _link_successor(
+            journal, target, successor, fresh, lost_charge, UUID(status["restoreId"])
+        )
         assert fourth.get("acquired") is True, fourth
         assert fourth["generation"] == third["generation"] + 1
         assert _checkpoint(journal).epoch == 3
@@ -349,12 +359,34 @@ def _reserve_charge(journal: RecoveryJournalFixture, *, control_bytes: int) -> d
     return journal.sdk("reserve_accounting", request=intent.model_dump(mode="json"))
 
 
+def _command(journal: RecoveryJournalFixture, *arguments: object) -> dict[str, Any]:
+    """Run one real command; only the read of custody uses the reader's own Unix user."""
+    printed, failed = io.StringIO(), io.StringIO()
+    with (
+        patch.object(sys, "argv", ["mycelial", "restore", *map(str, arguments)]),
+        patch.object(restore_cli, "_evidence", lambda _: read_verified_evidence(journal)),
+        redirect_stdout(printed),
+        redirect_stderr(failed),
+    ):
+        code = main()
+    if code:
+        return {"code": code, "error": failed.getvalue()}
+    value = json.loads(printed.getvalue())
+    assert isinstance(value, dict)
+    return value
+
+
+def _refused(code: str) -> dict[str, Any]:
+    return {"code": 5, "error": f"Restore operation failed: {code}.\n"}
+
+
 def _link_successor(
     journal: RecoveryJournalFixture,
     target: RestoreDrillDatabase,
     settings: ServiceSettings,
     directory: Path,
     lost_charge: dict[str, Any],
+    restore_id: UUID,
 ) -> dict[str, Any]:
     """Open the next epoch with the successor as its baseline and a new producer key."""
     operator = target.operator_settings()
@@ -383,7 +415,9 @@ def _link_successor(
     producers = SuccessorProducers(journal=profile)
     # One read only: the proposal must name the last checkpoint revision of the epoch.
     closing = read_verified_evidence(journal)
-    settlement = settle_successor(operator, name, captured, closing, producers)
+    settlement = settle_successor(
+        operator, name, captured, closing, producers, restore_id=restore_id
+    )
     # Only the open charge of the lost agent ends, or each later charge would wait for it.
     assert settlement.aborted == (lost_charge["recordHash"],)
     # Every producer of the service is enrolled. The two operators have no profile here.
@@ -392,7 +426,7 @@ def _link_successor(
     # With the profiles of the two operators, the new epoch covers every scope.
     people = [profile.model_copy(update={"keyId": f"person-{number}"}) for number in (1, 2)]
     complete = SuccessorProducers(profile, *people)
-    full = settle_successor(operator, name, captured, closing, complete)
+    full = settle_successor(operator, name, captured, closing, complete, restore_id=restore_id)
     assert full.covered == tuple(sorted(get_args(Scope)))
     proposed = propose_rollover(
         OperatorRegistry.model_validate(journal.read_registry()), captured, settlement
@@ -400,30 +434,68 @@ def _link_successor(
     with pytest.raises(ServiceFault, match="^successor_producer_mismatch$"):
         replace_producer_keys(proposed, captured, [], producers)
     registry = replace_producer_keys(proposed, captured, [key], producers)
-    journal.replace_registry(registry.model_dump(mode="json"))
+    # The command gives the same registry, and only for the exact restore.
+    protected = directory / "commands"
+    protected.mkdir(mode=0o700)
+    files = {
+        "registry": journal.read_registry(),
+        "reader": read_client_profile(journal, "reader").model_dump(mode="json"),
+        "journal-profile": profile.model_dump(mode="json"),
+        "keys": {
+            "version": 1,
+            "keys": [
+                {
+                    "oldKeyId": key.old_key_id,
+                    "keyId": key.key_id,
+                    "publicKey": key.public_key,
+                    "uid": key.uid,
+                }
+            ],
+        },
+    }
+    for file, value in files.items():
+        write_private(protected / f"{file}.json", json.dumps(value))
+    settings_file = write_settings(protected / "operator.toml", operator)
+    common = ["--operator", settings_file, "--database", name]
+    linking = [*common, "--baseline", captured.path]
+    for file in ("reader", "journal-profile"):
+        linking += [f"--{file}", protected / f"{file}.json"]
+    link = ["link", *linking, "--registry", protected / "registry.json"]
+    link += ["--keys", protected / "keys.json", "--output", protected / "next"]
+    assert _command(journal, *link, "--confirm-restore-id", uuid4()) == _refused(
+        "restore_id_not_confirmed"
+    )
+    report = _command(journal, *link, "--confirm-restore-id", restore_id)
+    assert (report["endedCharges"], report["coveredScopes"]) == (1, list(services)), report
+    written = json.loads((protected / "next" / "registry.json").read_text())
+    # The second read of custody made a later checkpoint, and nothing else differs.
+    closing_revision = written["authorities"][0].pop("closingCheckpointRevision")
+    expected = registry.model_dump(mode="json")
+    assert closing_revision > expected["authorities"][0].pop("closingCheckpointRevision")
+    assert written == expected
+    written["authorities"][0]["closingCheckpointRevision"] = closing_revision
+    journal.replace_registry(written)
     link_client_profiles(journal, captured)
-    evidence = read_verified_evidence(journal)
     # The key of the lost agent is revoked, also with the numbers of the new epoch.
     refused = journal.sdk("checkpoint", role="producer", challenge=secrets.token_hex(32))
     assert refused == {"error": "journal_identity_mismatch"}, refused
 
-    def activate() -> SuccessorProducers:
-        return activate_successor(
-            operator,
-            name,
-            captured,
-            evidence,
-            registry,
-            producers,
-            runtime_role=settings.database.role,
-            operator_role=operator.role,
-        )
-
-    linked = activate()
+    activate = ["activate", *linking, "--registry", protected / "next" / "registry.json"]
+    activate += ["--runtime-role", settings.database.role, "--output"]
+    done = _command(journal, *activate, protected / "profiles")
+    assert done == {"epoch": 3, "profiles": ["journal"]}, done
     # The database is open now, so a second activation changes nothing.
-    with pytest.raises(ServiceFault, match="^epoch_source_not_fenced$"):
-        activate()
-    write_producer_files(journal, {"profile.json": linked.journal.model_dump_json()})
+    again = _command(journal, *activate, protected / "again")
+    assert again == _refused("epoch_source_not_fenced")
+    linked = (protected / "profiles" / "journal.json").read_text()
+    assert (protected / "again" / "journal.json").read_text() == linked
+    write_producer_files(journal, {"profile.json": linked})
+    shown = _command(journal, "status", *common)
+    assert shown["restoreId"] == str(restore_id)
+    assert not any(value["open"] for value in shown["classes"].values())
+    absent = _command(journal, "principal", *common, "--principal-id", uuid4())
+    assert absent == {"code": 4, "error": "Restore operation failed: principal_not_found.\n"}
+    assert _command(journal, "disable", *common, "--class", "goals") == {"closed": []}
     with source_profile(journal, settings) as volume:
         # The measurement of the old disk does not count for the new one.
         assert acquire_as_producer(journal, volume).get("error") == "storage_pressure"
@@ -441,6 +513,7 @@ def _link_successor(
 
 
 def _fill_successor(
+    journal: RecoveryJournalFixture,
     target: RestoreDrillDatabase,
     restore: RestoreSettings,
     lost: ServiceSettings,
@@ -452,7 +525,16 @@ def _fill_successor(
         stranger = settings.model_copy(update={"owner_id": str(uuid4())})
         with pytest.raises(ServiceFault, match="^restore_successor_mismatch$"):
             prepare_successor(restore, engine, stranger, closed_epoch=2)
-        report = prepare_successor(restore, engine, settings, closed_epoch=2)
+        files = [
+            ("config", write_settings(directory / "restore.toml", restore)),
+            ("service", write_settings(directory / "service.toml", settings)),
+            ("operator", write_settings(directory / "operator.toml", target.operator_settings())),
+            ("reader", directory / "reader.json"),
+        ]
+        report = _command(
+            journal, "prepare", *(part for name, path in files for part in (f"--{name}", path))
+        )
+        assert report.get("epoch") == 2, report
         assert report["projectionRoot"] == accepted["projectionRoot"]
         assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
         assert (report["heldRecords"], report["heldReasons"]) == (0, {"intent:unknown": 1})
