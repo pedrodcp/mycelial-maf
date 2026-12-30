@@ -413,18 +413,31 @@ class AuthorityCapture:
                 self.lock(connection)
                 # Live queries have no caller that can redeliver the original
                 # observation. Keep an interrupted local hold explicit when its
-                # original attempt can no longer produce exact owning SQL.
+                # original attempt can no longer produce exact owning SQL. The row
+                # takes each higher floor of the hold, so a planned stop can close
+                # the gap without losing a denial that the agent already learned.
                 connection.execute(
                     text("""
-                    UPDATE control.membership_observations SET blocked=true,recovery_gap=true,
-                        reason_code=CASE WHEN state='approved' THEN 'authority_unavailable'
-                            ELSE reason_code END
-                    WHERE agent_id IN (
-                        SELECT agent_id FROM control.membership_observations
-                            WHERE recovery_hold AND NOT recovery_gap
-                                AND recovery_hold_expires_at<=clock_timestamp()
+                    UPDATE control.membership_observations o SET blocked=true,recovery_gap=true,
+                        revision=n.revision,state=n.state,conflict_revision=n.conflict,
+                        reason_code=CASE WHEN n.conflict>=n.revision THEN 'membership_conflict'
+                            WHEN n.state='approved' THEN 'authority_unavailable'
+                            ELSE 'membership_'||n.state END,
+                        recovery_hold=false,recovery_hold_revision=NULL,recovery_hold_state=NULL,
+                        recovery_hold_conflict=NULL,recovery_hold_expires_at=NULL
+                    FROM (
+                        SELECT agent_id,greatest(revision,recovery_hold_revision) AS revision,
+                            CASE WHEN 'removed' IN (state,recovery_hold_state) THEN 'removed'
+                                WHEN recovery_hold_revision>revision THEN recovery_hold_state
+                                ELSE state END AS state,
+                            greatest(conflict_revision,recovery_hold_conflict,
+                                CASE WHEN recovery_hold_revision=revision
+                                    AND recovery_hold_state<>state THEN revision END) AS conflict
+                            FROM control.membership_observations
+                            WHERE recovery_hold AND (recovery_gap
+                                OR recovery_hold_expires_at<=clock_timestamp())
                             ORDER BY recovery_hold_expires_at,agent_id LIMIT 32
-                    )
+                    ) n WHERE o.agent_id=n.agent_id
                     """)
                 )
                 changes = (

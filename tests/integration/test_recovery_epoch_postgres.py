@@ -167,9 +167,70 @@ def test_each_gap_closes_only_with_its_own_source_row() -> None:
             _check_the_lost_jobs(connection, keys)
             _check_the_receipts(connection, keys)
             _check_the_scope_of_each_gap(connection, keys)
+            _check_the_blocked_authority(connection)
         pool.dispose()
     finally:
         source.close()
+
+
+def _check_the_blocked_authority(connection: Connection) -> None:
+    """Close the gap of a denial, but keep the denial and each stronger hold."""
+    assert closable_gaps(connection) is None
+    connection.execute(text("UPDATE control.retention_health SET quota_metadata_gap=true"))
+    covered, stronger = uuid4(), uuid4()
+    for agent, revision in ((covered, 3), (stronger, 4)):
+        connection.execute(
+            text(
+                "INSERT INTO control.membership_observations(agent_id,revision,state,blocked,"
+                "reason_code,logical_bytes,active,conflict_revision,recovery_gap,recovery_hold,"
+                "recovery_hold_revision,recovery_hold_state,recovery_hold_conflict) "
+                "VALUES(:agent,3,'approved',true,'authority_unavailable',512,false,-1,true,true,"
+                ":revision,'approved',-1)"
+            ),
+            {"agent": agent, "revision": revision},
+        )
+    for slot, state in (("policy", "revoked"), ("limits", "active")):
+        activation = uuid4()
+        connection.execute(
+            text(
+                "INSERT INTO control.definition_activations(activation_id,record) "
+                "VALUES(:id,jsonb_build_object('state',CAST(:state AS text)))"
+            ),
+            {"id": activation, "state": state},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.activation_slots(slot,revision,activation_id,recovery_gap,"
+                "recovery_gap_change_id,recovery_gap_body_sha256) "
+                "VALUES(:slot,2,:id,true,:change,:digest) ON CONFLICT(slot) DO UPDATE SET "
+                "activation_id=EXCLUDED.activation_id,recovery_gap=true,"
+                "recovery_gap_change_id=EXCLUDED.recovery_gap_change_id,"
+                "recovery_gap_body_sha256=EXCLUDED.recovery_gap_body_sha256"
+            ),
+            {"slot": slot, "id": activation, "change": uuid4(), "digest": "a" * 64},
+        )
+    signed = closable_gaps(connection)
+    assert signed is not None and signed.count == 3
+    close_gaps(connection, signed)
+    assert closable_gaps(connection) is None
+    members = connection.execute(
+        text(
+            "SELECT agent_id,blocked,recovery_gap,recovery_hold "
+            "FROM control.membership_observations WHERE agent_id=ANY(:ids)"
+        ),
+        {"ids": [covered, stronger]},
+    ).all()
+    assert {tuple(row) for row in members} == {
+        (covered, True, False, False),
+        (stronger, True, True, True),
+    }
+    slots = connection.execute(
+        text(
+            "SELECT slot,recovery_gap,recovery_gap_change_id IS NULL "
+            "FROM control.activation_slots WHERE slot IN ('policy','limits')"
+        )
+    ).all()
+    assert {tuple(row) for row in slots} == {("policy", False, True), ("limits", True, False)}
 
 
 def _check_the_lost_jobs(connection: Connection, keys: Sequence[Any]) -> None:
@@ -501,14 +562,14 @@ class _Commands:
         operation: str,
         baseline: FencedBaseline | None = None,
         profile: ClientProfile | None = None,
+        *options: str,
     ) -> dict[str, Any]:
         files = self.files
-        arguments = ["epoch", operation, "--operator", str(files / "operator.toml")]
-        if operation != "release":
-            reader = files / f"reader-{uuid4()}.json"
-            value = read_client_profile(self.journal, "reader")
-            write_private(reader, value.model_dump_json())
-            arguments += ["--reader", str(reader)]
+        arguments = ["epoch", operation, "--operator", str(files / "operator.toml"), *options]
+        reader = files / f"reader-{uuid4()}.json"
+        value = read_client_profile(self.journal, "reader")
+        write_private(reader, value.model_dump_json())
+        arguments += ["--reader", str(reader)]
         if operation == "capture":
             arguments += ["--exporter", str(files / "exporter.toml")]
             arguments += ["--directory", str(self.directory)]
@@ -602,6 +663,46 @@ def _close_gaps_in_a_second_stop(
     assert not _refuses_the_runtime(source)
 
 
+def _recapture_after_a_missed_activation(
+    journal: RecoveryJournalFixture,
+    source: DatabaseSettings,
+    operator: DatabaseSettings,
+    exporter: DatabaseSettings,
+    directory: Path,
+) -> None:
+    """Install an old proposal after a release, then bring the source to a later epoch."""
+    name = source.name
+    run = _Commands(journal, operator, exporter, directory, name)
+    old = read_fenced_baseline(Path(run("capture")["baseline"]))
+    run("propose", old)
+    assert run("release", old)["released"] is True
+    # The source runs again, and this change has no signed record.
+    _as_operator(operator, name, "UPDATE control.storage_usage SET control_bytes=control_bytes+1")
+    _fence(operator, name, allowed=False)
+    install_captured_baseline(journal, old, register=False)
+    journal.replace_registry(run.output("propose", "registry.json"))
+    before = read_client_profile(journal, "producer")
+    link_client_profiles(journal, old)
+    opened = read_verified_evidence(journal)
+    assert opened.checkpoint.epoch == before.epoch + 1
+    with pytest.raises(ServiceFault, match="epoch_source_changed"):
+        activate_source(operator, name, old, opened, [before])
+    with pytest.raises(ServiceFault, match="epoch_already_open"):
+        release_source_fence(operator, name, old, opened.checkpoint)
+    assert _refuses_the_runtime(source)
+    # Only a new baseline of the present source ends this state.
+    assert run("release", old, None, "--recapture")["released"] is True
+    again = _Commands(journal, operator, exporter, directory, name)
+    captured = read_fenced_baseline(Path(again("capture")["baseline"]))
+    again("propose", captured)
+    install_captured_baseline(journal, captured, register=False)
+    journal.replace_registry(again.output("propose", "registry.json"))
+    link_client_profiles(journal, captured)
+    assert again("activate", captured, before)["epoch"] == before.epoch + 2
+    after = read_client_profile(journal, "producer")
+    assert again.output("activate", "profile-1.json") == after.model_dump(mode="json")
+
+
 def _fence(operator: DatabaseSettings, name: str, *, allowed: bool) -> None:
     pool = create_pool(operator, 1, control=False)
     try:
@@ -693,7 +794,7 @@ def test_a_planned_stop_moves_the_source_to_the_next_epoch(tmp_path: Path) -> No
             (change,) = activate_source(operator, name, captured, opened, [before])
             assert change.after == read_client_profile(journal, "producer")
             with pytest.raises(ServiceFault, match="epoch_source_not_fenced"):
-                release_source_fence(operator, name, captured)
+                release_source_fence(operator, name, captured, opened.checkpoint, recapture=True)
 
             pool = create_pool(settings.database, 1, control=False)
             with pool.connect() as connection:
@@ -714,18 +815,35 @@ def test_a_planned_stop_moves_the_source_to_the_next_epoch(tmp_path: Path) -> No
                 journal, settings.database, operator, exporter, directory, settings.instance_id
             )
             _lose_the_delivery_scope(journal, volume, operator, name)
-        final = read_verified_evidence(journal)
-        assert [(item.record.phase, item.record.epoch) for item in final.records[-7:]] == [
-            ("epoch_seal", 1),
-            ("epoch_open", 2),
-            ("intent", 2),
-            ("commit", 2),
-            ("epoch_seal", 2),
-            ("epoch_open", 3),
-            ("coverage_lost", 3),
-        ]
-        assert final.checkpoint.coverageScopes == ["fencing"]
-        assert final.checkpoint.unresolvedCount == 0
+            final = read_verified_evidence(journal)
+            assert [(item.record.phase, item.record.epoch) for item in final.records[-7:]] == [
+                ("epoch_seal", 1),
+                ("epoch_open", 2),
+                ("intent", 2),
+                ("commit", 2),
+                ("epoch_seal", 2),
+                ("epoch_open", 3),
+                ("coverage_lost", 3),
+            ]
+            assert final.checkpoint.coverageScopes == ["fencing"]
+            assert final.checkpoint.unresolvedCount == 0
+            _recapture_after_a_missed_activation(
+                journal, settings.database, operator, exporter, directory
+            )
+            # This source has only the profile of its lease, so remove the other test rows.
+            _as_operator(
+                operator,
+                name,
+                "DELETE FROM control.recovery_delivery_enrollment",
+                "DELETE FROM control.recovery_delivery_gaps",
+                "DELETE FROM control.recovery_accounting_gaps",
+                "DELETE FROM control.recovery_session_gaps",
+            )
+            deadline = time.monotonic() + 40
+            while (third := acquire_as_producer(journal, volume)).get("fenced") is not True:
+                assert time.monotonic() < deadline, third
+                time.sleep(2)
+            assert _checkpoint(journal).epoch == 5
     finally:
         if source is not None:
             source.close()

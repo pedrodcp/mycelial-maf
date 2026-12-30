@@ -665,8 +665,17 @@ mycelial epoch activate --operator operator.toml --database NAME --baseline FILE
 # Install the profiles, then start the agent.
 ```
 
-`mycelial epoch release` lets the source start again without a new epoch. Give `activate`
-each enrolled producer profile. The commands use the operator SDK
+`mycelial epoch release` (with the same `--operator`, `--database`, `--baseline` and `--reader`)
+lets the source start again without a new epoch. Then discard the output of `propose`: a
+proposal is valid only while the source stays fenced. The command refuses with
+`epoch_already_open` when the custodian has opened the new epoch, because the old profiles of
+the agent are then closed. Continue with `activate` in that case.
+
+If `activate` refuses with `epoch_source_changed`, an old proposal was installed after a release.
+Keep the agent stopped. Run `release --recapture`, then `capture`, `propose` and `activate` again
+with the present reader profile and the producer profiles that the agent still has.
+
+Give `activate` each enrolled producer profile. The commands use the operator SDK
 `recovery_epoch_operator`, which has one function for each step:
 
 1. `settle_open_intents` reads the fenced source and names the intents that never
@@ -690,15 +699,26 @@ transaction as the pins. These gaps close:
   needs a signed record that agrees with the live row;
 - shortened checkpoint bounds, when the checkpoint exists;
 - the marks for first records, consent, file staging and the file floor. The mark for
-  first records stays while a content removal has no record.
+  first records stays while a content removal has no record;
+- the mark for missing storage records. The baseline holds the totals;
+- a member that was blocked without a record. The member stays blocked, and only a new live
+  check with its own signed record permits it again;
+- a policy or limits revocation without a record. It stays revoked. The owner activates a
+  definition again with the revision that the slot shows.
 
 The gap of a lost worker or decision job closes too, but its hold stays until a signed stop with evidence of the supervisor. The gap of a stop receipt closes. The gap of an expired event closes after the running agent has signed the missed expiry, which also releases the queue place. Gaps of expired events without that record stay open for now, and so does each gap with no source row. A closed gap releases no capacity, confirms no stop and refunds no usage.
 Steps 1 and 3 also compare the full safe control state with the baseline. They refuse
 with `epoch_source_changed` when the source ran after its baseline.
 
 The operator role must be a superuser of the dedicated cluster. Each step leaves the
-source fenced when it fails. `release_source_fence` lets the source start again without
-a new epoch.
+source fenced when it fails.
+
+The custodian remembers each epoch that it opened (`openedEpoch` in `registry-floor.json`). It
+refuses to start when the files of such an epoch are missing, so lost files can never look like
+a new epoch. Restore the files; do not edit the floor. A stop between the durable write of a seal
+or an opening and its anchor is finished at the next start. A partly written or empty opening file
+is refused, and the operator must examine it. Upgrade the custodian first, and do not go back to
+an older version, because that version refuses the new field.
 
 ### Covered scopes
 

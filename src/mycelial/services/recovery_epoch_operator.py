@@ -48,6 +48,7 @@ from mycelial.services.recovery_journal import (
     EpochOpenData,
     EpochSealData,
     IntentRequest,
+    JournalCheckpoint,
     OperatorRegistry,
     Scope,
     SessionChangeIntent,
@@ -98,18 +99,22 @@ class ProfileChange:
 def linked_profile(
     profile: ClientProfile, baseline: FencedBaseline, registry_revision: int
 ) -> ClientProfile:
-    """Return the profile of the same producer for the epoch after this baseline."""
+    """Return the profile of the same producer for the epoch after this baseline.
+
+    The profile can be older than the epoch of the baseline when an earlier rollover
+    did not reach the source. The baseline still holds everything the source did.
+    """
     manifest = baseline.manifest
-    if (profile.authorityRef, profile.streamId, profile.epoch) != (
-        manifest.authorityRef,
-        manifest.streamId,
-        manifest.epoch,
-    ) or registry_revision <= profile.registryRevision:
+    if (
+        (profile.authorityRef, profile.streamId) != (manifest.authorityRef, manifest.streamId)
+        or profile.epoch > manifest.epoch
+        or registry_revision <= profile.registryRevision
+    ):
         raise ServiceFault("epoch_profile_mismatch", 409)
     return ClientProfile.model_validate(
         profile.model_dump()
         | {
-            "epoch": profile.epoch + 1,
+            "epoch": manifest.epoch + 1,
             "firstEpoch": profile.identity_epoch,
             "registryRevision": registry_revision,
             "minimumHeadSequence": manifest.headSequence,
@@ -177,8 +182,13 @@ def _database(admin: Connection, name: str, baseline: FencedBaseline) -> tuple[i
 
 
 def _alone(admin: Connection, oid: int) -> None:
+    # The workers of the server itself, such as autovacuum, change no row of the state.
     others = admin.execute(
-        text("SELECT count(*) FROM pg_stat_activity WHERE datid=:oid"), {"oid": oid}
+        text(
+            "SELECT count(*) FROM pg_stat_activity WHERE datid=:oid "
+            "AND backend_type NOT LIKE 'autovacuum%' AND backend_type<>'parallel worker'"
+        ),
+        {"oid": oid},
     ).scalar_one()
     if others > 1:
         raise ServiceFault("epoch_source_not_fenced", 409)
@@ -348,10 +358,12 @@ def settle_open_intents(
                 break
             traces = connection.execute(
                 text(
-                    f'SELECT DISTINCT c.hash FROM control."{table}" t '  # noqa: S608
+                    # Convert each row once, not once for each candidate.
+                    f"WITH t AS MATERIALIZED (SELECT to_jsonb(r)::text AS body "  # noqa: S608
+                    f'FROM control."{table}" r) SELECT DISTINCT c.hash FROM t '
                     "JOIN unnest(CAST(:hashes AS text[]),CAST(:transactions AS text[])) "
-                    "AS c(hash,transaction) ON strpos(to_jsonb(t)::text,c.hash)>0 "
-                    "OR strpos(to_jsonb(t)::text,c.transaction)>0"
+                    "AS c(hash,transaction) ON strpos(t.body,c.hash)>0 "
+                    "OR strpos(t.body,c.transaction)>0"
                 ),
                 {"hashes": list(candidates), "transactions": list(candidates.values())},
             ).scalars()
@@ -494,14 +506,29 @@ def release_source_fence(
     operator: DatabaseSettings,
     database: str,
     baseline: FencedBaseline,
+    checkpoint: JournalCheckpoint,
     *,
+    recapture: bool = False,
     connection_limit: int = -1,
 ) -> None:
     """Let the source start again without a rollover, for example to publish relays.
 
-    Its next record makes this baseline too old for a rollover.
+    ``checkpoint`` is fresh and comes from custody. After custody opened a later epoch,
+    the profiles of the source are closed, so an agent that starts only makes new gaps.
+    Then the fence opens only for the next baseline (``recapture``), with a stopped agent.
+
+    The next record of the source makes this baseline too old for a rollover. The
+    operator also discards each registry that was proposed from it.
     """
     if not -1 <= connection_limit <= 262143 or connection_limit == 0:
         raise ServiceFault("epoch_profile_mismatch", 400)
+    manifest = baseline.manifest
+    if (checkpoint.authorityRef, checkpoint.streamId) != (
+        manifest.authorityRef,
+        manifest.streamId,
+    ) or checkpoint.epoch < manifest.epoch:
+        raise ServiceFault("epoch_journal_mismatch", 409)
+    if (checkpoint.epoch > manifest.epoch) != recapture:
+        raise ServiceFault("epoch_already_open" if not recapture else "epoch_not_open", 409)
     with _fenced_source(operator, database, baseline, release=connection_limit):
         pass

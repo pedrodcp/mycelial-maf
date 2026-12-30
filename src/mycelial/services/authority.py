@@ -622,8 +622,15 @@ class AuthorityStore:
                 raise ServiceFault("journal_capture_pending")
             return self._check_replay(request, saved, self._receipt(connection, request))
 
-    def require_published(self, connection: Connection, agent: UUID, sequence: int) -> None:
-        """Bind the current local observation to its authenticated publication."""
+    def require_published(
+        self, connection: Connection, agent: UUID, sequence: int, *, permit: bool = True
+    ) -> None:
+        """Bind the current local observation to its authenticated publication.
+
+        A planned stop can close the gap of a denial that has no record. The fenced
+        baseline of the new epoch then holds that blocked row, and SQL permits no other
+        difference. ``permit=False`` accepts such a row as the start of a new change.
+        """
         relay = self.capture.require_current(connection, "membership_observations", agent, sequence)
         if relay is None:
             return
@@ -633,7 +640,7 @@ class AuthorityStore:
             not isinstance(capsule, MembershipObservedCapsule)
             or current is None
             or capsule.networkId != self.store.settings.network_id
-            or capsule.after != current.state
+            or (capsule.after != current.state and (permit or not current.state.blocked))
         ):
             raise ServiceFault("journal_capture_pending")
 
@@ -779,7 +786,9 @@ class AuthorityStore:
                         ):
                             raise ServiceFault("stale_membership_authority")
                         if enabled:
-                            self.require_published(connection, request.agent, sequence)
+                            self.require_published(
+                                connection, request.agent, sequence, permit=False
+                            )
                     needs_evidence = enabled and (
                         current is None
                         or current.state != after
@@ -806,7 +815,9 @@ class AuthorityStore:
                             enrollment_error = error
                     else:
                         if enabled and request.event is not None:
-                            self.require_published(connection, request.agent, sequence)
+                            self.require_published(
+                                connection, request.agent, sequence, permit=False
+                            )
                         self._write_observation(
                             connection,
                             request,

@@ -8,6 +8,7 @@ the exact set before the source removes it.
 A closed gap releases no capacity, confirms no stop or effect and refunds no usage.
 A gap stays open when no source row explains it, or while it is the only mark that a row still
 holds a queue place (an expired event without the signed record of its expiry).
+A closed gap also permits nothing: a blocked member and a revoked policy stay as they are.
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ class _GapRule:
     closable: str
     # A flag is cleared in place. A row of a gap table is removed.
     flag: str | None = None
+    # Other columns of a flag that a table constraint ties to it.
+    tied: tuple[str, ...] = ()
 
 
 def _owned(families: dict[str, tuple[str, str]]) -> str:
@@ -136,6 +139,37 @@ _RULES = (
         "NOT EXISTS(SELECT FROM control.recovery_retention_records r WHERE r.removal_gap)",
         "capture_gap",
     ),
+    # The missing record explained a charge or a removal. The baseline holds the totals.
+    _GapRule("retention_health", "'quota_metadata_gap'", "true", "quota_metadata_gap"),
+    # The member stays blocked, and only a new live check with its own record permits it
+    # again. A hold that is stronger than the row must first move into the row.
+    _GapRule(
+        "membership_observations",
+        "g.agent_id::text",
+        "g.blocked AND (NOT g.recovery_hold OR (g.revision>=g.recovery_hold_revision "
+        "AND g.conflict_revision>=g.recovery_hold_conflict "
+        "AND (g.recovery_hold_state<>'removed' OR g.state='removed') "
+        "AND (g.revision>g.recovery_hold_revision OR g.state=g.recovery_hold_state "
+        "OR g.conflict_revision=g.recovery_hold_revision)))",
+        "recovery_gap",
+        (
+            "recovery_hold=false",
+            "recovery_hold_revision=NULL",
+            "recovery_hold_state=NULL",
+            "recovery_hold_conflict=NULL",
+            "recovery_hold_expires_at=NULL",
+        ),
+    ),
+    # Only a revocation commits without its record. The slot stays revoked, and only a new
+    # activation with its own record replaces it.
+    _GapRule(
+        "activation_slots",
+        "g.slot,g.recovery_gap_change_id::text",
+        "EXISTS(SELECT FROM control.definition_activations a "
+        "WHERE a.activation_id=g.activation_id AND a.record->>'state'='revoked')",
+        "recovery_gap",
+        ("recovery_gap_change_id=NULL", "recovery_gap_body_sha256=NULL"),
+    ),
 )
 
 
@@ -180,7 +214,8 @@ def close_gaps(connection: Connection, signed: ClosedGaps | None) -> None:
         statement = (
             f"DELETE FROM control.{rule.table} g"  # noqa: S608 -- fixed rules only.
             if rule.flag is None
-            else f"UPDATE control.{rule.table} g SET {rule.flag}=false"  # noqa: S608
+            else f"UPDATE control.{rule.table} g SET "  # noqa: S608
+            + ",".join((f"{rule.flag}=false", *rule.tied))
         )
         closed += connection.execute(text(f"{statement} WHERE {_selected(rule)}")).rowcount
     if closed != signed.count:

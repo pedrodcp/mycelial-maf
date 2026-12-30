@@ -6,8 +6,12 @@ Blocked by: 49
 Milestone: M5
 Updated: 2026-12-30
 
-**What to build:** Closed epochs stay in the live files of the custodian and count toward its
-limit of 100,000 records. Move each sealed epoch to a read-only archive with its own size
+**Known limit until this ticket is done:** one custodian holds at most 100,000 records
+(`MAX_RECORDS`). The records of all its streams and all epochs count, closed ones too. At the
+limit the custodian refuses new records (`journal_capacity_exceeded`). A planned stop does not
+free space.
+
+**What to build:** Move each sealed epoch to a read-only archive with its own size
 limit. The design is in the [ticket 49 matrix](../49-epoch-matrix.md), section 9.
 
 ## Acceptance criteria
@@ -23,5 +27,5 @@ limit. The design is in the [ticket 49 matrix](../49-epoch-matrix.md), section 9
 
 ## Comments
 
-- 2026-12-30: Split from ticket 49 as the recommended option. The owner has the question and
-  can still move this work back.
+- 2026-12-30: Split from ticket 49. The project coordinator chose this, not the owner. The
+  owner can move the work back to ticket 49.

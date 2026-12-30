@@ -3,7 +3,7 @@
 ``capture`` fences the stopped source and writes its baseline. ``propose`` settles
 the open intents and writes the next registry. ``activate`` changes the source to the
 new epoch after the custodian has signed its opening. ``release`` lets the source
-start again without a new epoch.
+start again without a new epoch, and only while custody has not opened one.
 
 Run them as the Unix user of the registered restore reader. No command stops an
 agent, writes to custody or installs a file.
@@ -53,7 +53,6 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     release = operations.add_parser("release")
     for command in (capture, propose, activate, release):
         command.add_argument("--operator", type=Path, required=True)
-    for command in (capture, propose, activate):
         command.add_argument("--reader", type=Path, required=True)
     capture.add_argument("--exporter", type=Path, required=True)
     capture.add_argument("--directory", type=Path, required=True)
@@ -65,6 +64,11 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     activate.add_argument("--profile", type=Path, action="append", required=True)
     for command in (propose, activate):
         command.add_argument("--output", type=Path, required=True)
+    release.add_argument(
+        "--recapture",
+        action="store_true",
+        help="Open the fence only for a new baseline after an epoch that did not activate",
+    )
     for command in (activate, release):
         command.add_argument("--connection-limit", type=int, default=-1)
 
@@ -156,6 +160,8 @@ def _release(args: argparse.Namespace) -> dict[str, Any]:
         load_database_settings(args.operator),
         args.database,
         baseline,
+        _evidence(args.reader).checkpoint,
+        recapture=args.recapture,
         connection_limit=args.connection_limit,
     )
     return {"epoch": baseline.manifest.epoch, "released": True}

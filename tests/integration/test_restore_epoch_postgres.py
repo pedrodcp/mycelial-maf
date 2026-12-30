@@ -14,6 +14,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from mycelial.limits import reference_limits
+from mycelial.policy import definition_reference
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.recovery_baseline import FencedBaseline, capture_fenced_baseline
 from mycelial.services.recovery_epoch_operator import (
@@ -27,10 +29,12 @@ from mycelial.services.recovery_journal import (
     EpochSealData,
     JournalCheckpoint,
     OperatorRegistry,
+    PolicyActivationChangedCapsule,
 )
 from mycelial.services.restore_projection import restore_projection_status
 from mycelial.services.restore_quarantine import RestoreSettings
-from mycelial.services.settings import DatabaseSettings
+from mycelial.services.settings import DatabaseSettings, ServiceSettings
+from tests.integration.test_recovery_consent_postgres import _harness as _consent_harness
 from tests.integration.test_recovery_delivery_ingest_postgres import (
     EXPIRY_SECONDS,
     _changes,
@@ -197,13 +201,7 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
             agent=UUID(journal.authority_id).int,
             network=uuid4().int,
         )
-        password = source.directory / "baseline-exporter.password"
-        write_private(password, secrets.token_urlsafe(32))
-        exporter = settings.database.model_copy(
-            update={"role": "baseline_exporter", "password_file": str(password)}
-        )
-        operator = source.operator_settings()
-        provision_backup_exporter(operator.model_copy(update={"name": exporter.name}), exporter)
+        operator, exporter = _exporter(source, settings)
         with source_profile(journal, settings) as volume:
             first = acquire_as_producer(journal, volume)
             assert first.get("acquired") is True, first
@@ -271,6 +269,76 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
         journal.close()
 
 
+def _exporter(source: Any, settings: ServiceSettings) -> tuple[DatabaseSettings, DatabaseSettings]:
+    """Return the operator of the source and a new read-only exporter role."""
+    operator = source.operator_settings()
+    password = source.directory / "baseline-exporter.password"
+    write_private(password, secrets.token_urlsafe(32))
+    exporter = settings.database.model_copy(
+        update={"role": "baseline_exporter", "password_file": str(password)}
+    )
+    provision_backup_exporter(operator.model_copy(update={"name": exporter.name}), exporter)
+    return operator, exporter
+
+
+def _closed(journal: RecoveryJournalFixture) -> int:
+    seal = [
+        signed.record.data
+        for signed in read_verified_evidence(journal).records
+        if isinstance(signed.record.data, EpochSealData)
+    ][-1]
+    return 0 if seal.link.closedGaps is None else seal.link.closedGaps.count
+
+
+def test_a_policy_revoked_without_custody_can_be_replaced_after_a_stop(tmp_path: Path) -> None:
+    with _consent_harness(
+        "epoch_policy", captured_policy=False, capture_policy_authority=True
+    ) as h:
+
+        def command(kind: str, body: dict[str, Any], name: str, revision: int) -> dict[str, Any]:
+            return {
+                "operation": "activate_definition",
+                "command": {
+                    "commandId": str(uuid4()),
+                    "expectedRevision": revision,
+                    "kind": kind,
+                    "definitionRef": definition_reference(body),
+                    "command": name,
+                },
+            }
+
+        limits = reference_limits()
+        registration = {"commandId": str(uuid4()), "kind": "limits", "body": limits}
+        h.call({"operation": "register_configuration", "registration": registration})
+        assert h.call(command("limits", limits, "activate", 0)).get("revision") == 1
+        revoke = command("limits", limits, "revoke", 1)
+        pending = {"error": "journal_capture_pending", "status": 503}
+        h.journal.stop_custodian()
+        assert h.call(revoke) == pending
+        h.journal.start_custodian()
+        # The slot has its revocation, but no later command can use it.
+        assert h.call(command("limits", limits, "activate", 2)) == pending
+
+        operator, exporter = _exporter(h.source, h.settings)
+        h.operator.dispose()
+        _planned_stop(h.journal, operator, exporter, tmp_path / "baseline")
+        assert _closed(h.journal) == 1
+        # The stop activates nothing. The owner's next command starts at the revoked slot.
+        assert h.call(revoke) == {"error": "conflict", "status": 409}
+        activated = h.call(command("limits", limits, "activate", 2))
+        assert (activated.get("state"), activated.get("revision")) == ("active", 3), activated
+        change = [
+            signed.record.data
+            for signed in read_verified_evidence(h.journal).records
+            if isinstance(signed.record.data, PolicyActivationChangedCapsule)
+        ][-1]
+        assert change.before is not None
+        assert (change.before.state, change.before.revision) == ("revoked", 2)
+        assert (change.sequence, change.after.revision) == (2, 3)
+        revoked = h.call(command("limits", limits, "revoke", 3))
+        assert (revoked.get("state"), revoked.get("revision")) == ("revoked", 4), revoked
+
+
 def test_a_planned_stop_ends_the_gap_of_a_real_custody_outage(tmp_path: Path) -> None:
     """Lose custody, return, sign the missed change, roll over and work in epoch 2."""
     with _delivery_harness("epoch_outage") as h:
@@ -289,13 +357,7 @@ def test_a_planned_stop_ends_the_gap_of_a_real_custody_outage(tmp_path: Path) ->
         assert _inbox(h, receipt)[2:] == (total - 1, publisher - 1)
         assert _gap(h, receipt) is not None
 
-        operator = h.source.operator_settings()
-        password = h.source.directory / "baseline-exporter.password"
-        write_private(password, secrets.token_urlsafe(32))
-        exporter = h.settings.database.model_copy(
-            update={"role": "baseline_exporter", "password_file": str(password)}
-        )
-        provision_backup_exporter(operator.model_copy(update={"name": exporter.name}), exporter)
+        operator, exporter = _exporter(h.source, h.settings)
         _planned_stop(h.journal, operator, exporter, tmp_path / "baseline")
 
         (seal,) = [

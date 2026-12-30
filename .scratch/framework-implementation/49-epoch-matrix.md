@@ -108,6 +108,8 @@ missing proof for later changes. It cannot prove when or why the change occurred
 | Gap | Closes at activation when |
 | --- | --- |
 | child, session, delivery, accounting, action, checkpoint bounds | the subject is in the baseline, and the signed `epoch_open` names the closed gap set by count and digest |
+| membership, policy and limits | the row is blocked or revoked. It stays so; a new live check or a new activation, with its own record, starts at the row of the baseline. A stronger hold first moves into the row |
+| storage metadata (flag) | the baseline holds the totals |
 | first bounds, consent, file staging, file floor, record removal (flags) | the baseline holds each affected row; an unknown original clock stays unknown |
 | subject with no source row (for example an early withdrawal) | never by absence; the row moves to a signed tombstone that keeps the denial |
 
@@ -334,11 +336,21 @@ Work package 3 has code in `recovery_epoch_operator.py`, with an installed test
 2. `capture_fenced_baseline` fences the source and writes the baseline.
 3. `settle_open_intents` reads the fenced source. It refuses when a relay is not
    published (`epoch_relay_pending`); `release_source_fence` then lets the agent start
-   and publish it.
+   and publish it. A release needs a fresh checkpoint. It refuses after the custodian has
+   opened the new epoch, and the operator discards each proposal that is older than it.
 4. `propose_rollover` writes the next registry revision. The custodian operator installs
    it, and the custodian signs the seal and the opening.
 5. `activate_source` checks the signed opening, changes every profile pin in one SQL
    transaction, and then lets the source start. The operator installs the new profiles.
+
+If an old proposal was installed after a release, `activate_source` refuses the changed source.
+The operator then opens the fence only for a new capture (`release --recapture`) and does steps 2
+to 5 again. The source can be more than one epoch behind; its profiles go directly to the newest.
+
+The protected floor names each epoch whose signed opening is durable (`openedEpoch`). The custodian
+refuses to start when the files of such an epoch are missing. Only while the floor names a new epoch
+that is not open yet, exactly one signed boundary record may stand after the last anchor. The next
+start then writes that anchor. Any other record without an anchor, and a partial line, is refused.
 
 No schema migration is necessary: the pins change in the present columns, and no relay
 stays open across two epochs. During steps 3 and 5 the database has a connection limit

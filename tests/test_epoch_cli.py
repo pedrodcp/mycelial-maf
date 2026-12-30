@@ -20,7 +20,7 @@ def test_a_broken_baseline_stops_the_command_and_names_no_path(
     baseline.write_text("{}\n")
     baseline.chmod(0o600)
     arguments = ["--operator", str(tmp_path / "none"), "--database", "agent"]
-    arguments += ["--baseline", str(baseline)]
+    arguments += ["--baseline", str(baseline), "--reader", str(tmp_path / "none")]
     monkeypatch.setattr(sys, "argv", ["mycelial", "epoch", "release", *arguments])
     assert main() == 2
     printed = capsys.readouterr()
