@@ -63,6 +63,9 @@ last points to private JSON with `origin` (HTTPS), `ca_file`, `certificate`, and
 `private_key`. Provision only that agent's client key in its container. Register
 and activate the exact handler through the existing owner API/SDK/CLI.
 
+The [ticket 37 record](../../.scratch/framework-implementation/37-validation.md) lists the
+attacks that a real restricted worker made, the effect of each, and the tested platform.
+
 ## Confinement and channels
 
 Every fresh worker has a readonly image, UID/GID 65532, no capabilities,

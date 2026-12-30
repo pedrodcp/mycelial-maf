@@ -62,7 +62,10 @@ def decode_value(value: bytes, *, max_bytes: int = 1048576) -> Any:
     if not 1 <= max_bytes <= 16777216 or len(value) > max_bytes:
         raise ServiceFault("payload_too_large", 413)
     try:
-        result = json.loads(value, object_pairs_hook=_pairs, parse_constant=_constant)
+        # ``json.loads`` on bytes also accepts UTF-16 and UTF-32; the wire is UTF-8 only.
+        result = json.loads(
+            value.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant
+        )
         _require_canonical(result)
         return result
     except ValueError, TypeError, UnicodeError, RecursionError:
