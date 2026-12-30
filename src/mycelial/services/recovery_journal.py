@@ -182,14 +182,14 @@ class BaselineManifest(BaselineHeader):
     recordBytes: int = Field(ge=1, le=134217728)
     recordsSha256: Digest
     stateRoot: Digest
-    familyCounts: dict[str, SafeInt] = Field(max_length=83)
+    familyCounts: dict[str, SafeInt] = Field(max_length=84)
 
     @model_validator(mode="after")
     def valid_manifest(self) -> Self:
         """Account for every frozen family, including empty ones."""
-        from mycelial.services.restore_records import SUPPORTED_FAMILIES
+        from mycelial.services.restore_records import catalog_families
 
-        if set(self.familyCounts) != set(SUPPORTED_FAMILIES) or (
+        if set(self.familyCounts) != set(catalog_families(self.schemaRevision)) or (
             sum(self.familyCounts.values()) != self.rows or self.familyCounts["instance"] != 1
         ):
             raise ValueError("baseline_invalid_counts")

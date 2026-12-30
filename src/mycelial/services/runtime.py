@@ -42,6 +42,10 @@ class ServiceState(Protocol):
         """Require a current stored relationship for the selected resource."""
         ...
 
+    def require_entry(self, method: str, path: str) -> None:
+        """Refuse an operation that a restored agent cannot do yet."""
+        ...
+
     def check_identity_trust(self, issuer: str, kid: str, client: str, proof: str) -> None:
         """Recheck trusted clock and durable operator denials before each protected call."""
         ...
@@ -301,6 +305,9 @@ class ServiceRuntime:
             identity = verifiers[issuer].verify(
                 authorization, proof, method, resource, principal, nonce=None
             )
+            # A revoked membership must reach a restored agent in every state.
+            if scope != "network:membership:publish":
+                state.require_entry(method, path)
             return identity
         except IdentityUnavailable:
             raise ServiceFault("temporarily_unavailable") from None

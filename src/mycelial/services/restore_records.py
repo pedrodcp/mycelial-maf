@@ -19,7 +19,7 @@ import rfc8785
 
 from mycelial.services.backup_decryption import QuarantineArchiveMetadata
 from mycelial.services.control_backup_v29 import SCALAR_ENUMS, TIME_COLUMNS
-from mycelial.services.control_backup_v33 import TABLES
+from mycelial.services.control_backup_v105 import TABLES
 from mycelial.services.control_values import validate_control_value
 from mycelial.services.settings import ServiceFault
 
@@ -102,6 +102,7 @@ SUPPORTED_CATALOGS = {
     "0102_goal_markers": "control-v102",
     "0103_waiting_input_quarantine": "control-v103",
     "0104_deletion_coverage": "control-v104",
+    "0105_restore_gate": "control-v105",
 }
 _METADATA_COLUMNS = (
     "body_id",
@@ -117,6 +118,18 @@ _METADATA_COLUMNS = (
 )
 _TABLES = {table.name: table for table in TABLES}
 SUPPORTED_FAMILIES = (*_TABLES, "configuration_metadata")
+_FIRST_SCHEMA = {"restored_holds": "0105"}
+
+
+def catalog_families(schema_revision: str) -> tuple[str, ...]:
+    """Return the families of one archive or baseline; an older one lacks the later ones."""
+    return tuple(
+        family
+        for family in SUPPORTED_FAMILIES
+        if schema_revision[:4] >= _FIRST_SCHEMA.get(family, "0000")
+    )
+
+
 _TIME_COLUMNS = TIME_COLUMNS | {"source_collected_at", "source_original_delete_by", "registered_at"}
 _BOOL_COLUMNS = frozenset(
     """
@@ -368,7 +381,11 @@ class ControlRecordReader:
             raise _invalid()
         sources = sorted(
             [
-                *("control." + table.name for table in TABLES),
+                *(
+                    "control." + family
+                    for family in catalog_families(metadata.schema_revision)
+                    if family in _TABLES
+                ),
                 "payload.capability_bodies"
                 if metadata.authority_kind == "network"
                 else "payload.definition_bodies",
@@ -484,7 +501,7 @@ class ControlRecordReader:
                     body_phase = True
                     self._body(family, row)
                     continue
-                if not isinstance(family, str) or family not in SUPPORTED_FAMILIES or body_phase:
+                if family not in catalog_families(self.metadata.schema_revision) or body_phase:
                     raise _invalid()
                 position = SUPPORTED_FAMILIES.index(family)
                 if position < self._last_family:

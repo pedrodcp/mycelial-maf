@@ -5,7 +5,7 @@ from pathlib import Path
 import psycopg
 from psycopg import sql
 
-from mycelial.services.control_backup_v33 import TABLES
+from mycelial.services.control_backup_v105 import TABLES
 from mycelial.services.settings import DatabaseSettings, ServiceFault, read_secret
 
 # These are closed classified projections, never a schema-wide grant.

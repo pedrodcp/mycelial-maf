@@ -143,7 +143,7 @@ def test_record_restore_shortens_bounds_and_defers_missing_private_bodies() -> N
 
 def test_registered_older_baseline_preserves_its_exact_schema_and_catalogue() -> None:
     from mycelial.services.recovery_journal import BaselineRegistration
-    from mycelial.services.restore_records import SUPPORTED_FAMILIES
+    from mycelial.services.restore_records import catalog_families
 
     value: dict[str, Any] = {
         "fileSha256": "a" * 64,
@@ -171,7 +171,10 @@ def test_registered_older_baseline_preserves_its_exact_schema_and_catalogue() ->
             "recordBytes": 256,
             "recordsSha256": "c" * 64,
             "stateRoot": "d" * 64,
-            "familyCounts": {family: int(family == "instance") for family in SUPPORTED_FAMILIES},
+            "familyCounts": {
+                family: int(family == "instance")
+                for family in catalog_families("0063_recovery_received")
+            },
         },
     }
     assert BaselineRegistration.model_validate(value).model_dump() == value

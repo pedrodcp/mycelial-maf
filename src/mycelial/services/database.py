@@ -12,7 +12,7 @@ from uuid import UUID
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, Engine, create_engine, text
+from sqlalchemy import Connection, Engine, ExceptionContext, create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFault
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture
     from mycelial.services.recovery_action_changes import ActionChanges
 
-SCHEMA_REVISION = "0104_deletion_coverage"
+SCHEMA_REVISION = "0105_restore_gate"
 _DENIED_APPROVALS = "mycelial_denied_approvals"
 
 
@@ -35,7 +35,7 @@ def relay_reclaim_role(database: str) -> str:
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:
     """Use verified TLS, no overflow, fixed deadlines and parameter-redacted failures."""
-    return create_engine(
+    engine = create_engine(
         settings.url(),
         pool_size=size,
         max_overflow=0,
@@ -50,6 +50,17 @@ def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engi
             ),
         },
     )
+    event.listen(engine, "handle_error", _restore_refusal)
+    return engine
+
+
+def _restore_refusal(context: ExceptionContext) -> None:
+    """Report a refusal of the restore gate as itself, not as unavailable storage."""
+    from mycelial.services.restore_gate import restore_fault
+
+    fault = restore_fault(context.original_exception)
+    if fault is not None:
+        raise fault from None
 
 
 class RuntimePool:
