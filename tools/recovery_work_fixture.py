@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from tools.service_fixture import ServiceFixture
@@ -25,6 +26,7 @@ WorkAcceptanceFault = Literal[
     "observe_allocation_reconciliation",
     "without_worker_poll",
     "block_child_terminals",
+    "lose_stop_replies",
 ]
 
 _SERVICE = """
@@ -182,6 +184,22 @@ if mode=='without_worker_poll':
     def omit_unconfigured_worker_poll(self):
         return None
     WorkerStore.poll=omit_unconfigured_worker_poll
+if mode=='lose_stop_replies':
+    # The stop message leaves and the other agent answers, but this agent does not
+    # get the answer until the gate file exists. The marker names only the message.
+    from mycelial.services.work_client import WorkClient
+    deliver=WorkClient.deliver
+    def lossy_deliver(client,message,*,disclosure_receipt=None):
+        receipt=deliver(client,message,disclosure_receipt=disclosure_receipt)
+        if message['kind'] in {'work.withdraw','task.cancel'}:
+            lost=not Path('/tmp/stop-replies-allowed').exists()
+            print('WORK_STOP_ANSWERED '+json.dumps({'kind':message['kind'],
+                'messageId':message['messageId'],'receiptId':receipt['receiptId'],
+                'lost':lost}),flush=True)
+            if lost:
+                raise ServiceFault('temporarily_unavailable')
+        return receipt
+    WorkClient.deliver=lossy_deliver
 from mycelial.cli import main
 raise SystemExit(main())
 """
@@ -201,6 +219,7 @@ def acceptance_fault_command(point: WorkAcceptanceFault) -> tuple[list[str], lis
         "observe_allocation_reconciliation",
         "without_worker_poll",
         "block_child_terminals",
+        "lose_stop_replies",
     }:
         raise ValueError("invalid_work_acceptance_fixture_point")
     return ["--entrypoint", "python"], [
@@ -322,6 +341,43 @@ def wait_capacity_boundary(
             return value
         time.sleep(0.05)
     raise RuntimeError("work_capacity_fixture_boundary_not_observed")
+
+
+@dataclass(frozen=True)
+class AnsweredStop:
+    """One stop message that the other agent recorded and answered."""
+
+    kind: str
+    message_id: str
+    receipt_id: str
+    lost: bool
+
+
+def answered_stops(fixture: ServiceFixture, container: str) -> list[AnsweredStop]:
+    """List each stop message of a ``lose_stop_replies`` service, in the order of its answers."""
+    prefix = "WORK_STOP_ANSWERED "
+    return [
+        AnsweredStop(item["kind"], item["messageId"], item["receiptId"], item["lost"])
+        for item in (
+            json.loads(line.removeprefix(prefix))
+            for line in fixture.docker("logs", container).splitlines()
+            if line.startswith(prefix)
+        )
+    ]
+
+
+def allow_stop_replies(fixture: ServiceFixture, container: str) -> None:
+    """Let the ``lose_stop_replies`` service get each later answer."""
+    fixture.docker(
+        "exec",
+        "--user",
+        "10001:10001",
+        container,
+        "python",
+        "-I",
+        "-c",
+        "from pathlib import Path; Path('/tmp/stop-replies-allowed').touch(mode=0o600)",
+    )
 
 
 BLOCKABLE_CHILD_OPERATIONS = frozenset({"child_stop_intent", "child_observed"})

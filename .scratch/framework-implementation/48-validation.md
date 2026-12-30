@@ -157,13 +157,27 @@ receive, coordinator, ingest and requester files above; `T41H` =
 | IG p3-gap / p3 / p4 | `test_expired_event_commits_with_a_gap_and_keeps_its_slot_held`, `test_expired_event_with_custody_releases_after_its_terminal`, `test_cleanup_expires_a_pending_event_without_custody_and_publishes_its_removal` |
 | IQ lost / unsent | `test_lost_request_reply_leaves_one_spent_send_and_restart_never_resends`, `test_claimed_but_unsent_request_is_never_resent_after_restart` |
 
+Ticket 63 added these cases (dated 2026-12-30, [below](#ticket-63-the-proofs-that-were-unit-only)).
+`IS` = `test_recovery_delivery_stops_postgres.py`.
+
+| Short | Installed case |
+| --- | --- |
+| IR v1-peer | `test_v1_peer_event_terminal_precedes_the_receipt_and_an_outage_admits_nothing` |
+| IR v1-slot | `test_v1_two_processes_race_for_the_last_publisher_slot` |
+| IR v2-lost / v2-race | `test_v2_lost_answer_and_its_retry_keep_one_receipt`, `test_v2_race_of_one_message_keeps_one_receipt` |
+| IR v3-cancel | `test_v3_task_cancel_in_an_outage_gets_an_after_gap_receipt_after_a_planned_stop` |
+| IR v3-only | `test_v3_failure_of_only_the_delivery_record_stops_no_other_work` |
+| IC x1-exit | `test_x1_source_exit_in_the_middle_of_a_sweep_adopts_each_row_once` |
+| IQ report / restore | `test_deletion_report_counts_an_unknown_send_as_a_possible_remote_copy`, `test_a_restored_copy_keeps_the_send_spent_and_cannot_send_it_again` |
+| IS q3 / q4 | `test_q3_a_lost_answer_to_a_child_stop_keeps_the_child_state`, `test_q4_a_lost_answer_to_a_goal_stop_confirms_nothing` |
+
 ### Receive (V1–V5)
 
 | Row | N | O | S | R | C | L |
 | --- | --- | --- | --- | --- | --- | --- |
-| V1 | `UR::test_v1_event_receipt_reserves_before_sql_and_publishes_before_return`; IR v1 (owner SDK; terminal before the receipt) | `UR::test_v1_custody_outage_refuses_the_event_without_row_or_slot`; IR v1-outage | `UR::test_v1_interruption_before_sql_retries_with_the_same_key`, `UR::test_v1_cut_before_terminal_publishes_on_retry_and_returns_the_same_receipt`; IR v1-exit | `UR::test_v1_cut_before_terminal_publishes_on_retry_and_returns_the_same_receipt`; IR v1 (exact retry) | `UR::test_v1_concurrent_duplicate_and_last_publisher_slot_have_one_winner`, `UR::test_v1_new_slot_waits_for_the_publishers_release_terminal`; — installed | `UR::test_v1_spent_identity_is_never_readmitted`; IR v1-loss |
-| V2 | `UR::test_v2_message_receipt_is_processed_and_saved_with_a_net_zero_queue_delta`; IR v2 (`work.request`), IR task (`task.input`) | `UR::test_v2_prepare_inbox_reserves_after_the_first_bound_and_refuses_without_custody`; IR v2-outage | `UR::test_ordinary_receipt_without_reserved_intent_is_refused`; — installed | `UR::test_v2_lost_reply_retry_returns_the_same_receipt_after_publication`; IR v2, IR task (identical redelivery) | — (unit C is V1's; no installed duplicate race) | — |
-| V3 | `UR::test_v3_stop_receipt_is_saved_as_a_mandatory_safety_record`; IR task (`task.cancel`) | `UR::test_v3_stop_commits_with_a_gap_during_custody_outage`, `UR::test_v3_stop_without_inbox_row_keeps_a_deterministic_gap`, `UR::test_v3_failed_safety_receipt_still_commits_the_stop_with_a_gap`, `UR::test_v3_unknown_subject_gaps_are_bounded_per_principal`; IR v3-gap (outage part passes), IR v3-bound | `UR::test_v3_failed_safety_receipt_still_commits_the_stop_with_a_gap`; — installed | `UR::test_v3_redelivery_after_a_gap_records_the_after_gap_receipt`; IR task (cancel redelivery). Installed redelivery stays refused until ticket 49 (IR v3-gap, decision 44) | — | — |
+| V1 | `UR::test_v1_event_receipt_reserves_before_sql_and_publishes_before_return`; IR v1 (owner SDK; terminal before the receipt), IR v1-peer | `UR::test_v1_custody_outage_refuses_the_event_without_row_or_slot`; IR v1-outage, IR v1-peer | `UR::test_v1_interruption_before_sql_retries_with_the_same_key`, `UR::test_v1_cut_before_terminal_publishes_on_retry_and_returns_the_same_receipt`; IR v1-exit | `UR::test_v1_cut_before_terminal_publishes_on_retry_and_returns_the_same_receipt`; IR v1 (exact retry) | `UR::test_v1_concurrent_duplicate_and_last_publisher_slot_have_one_winner`, `UR::test_v1_new_slot_waits_for_the_publishers_release_terminal`; IR v1-slot | `UR::test_v1_spent_identity_is_never_readmitted`; IR v1-loss |
+| V2 | `UR::test_v2_message_receipt_is_processed_and_saved_with_a_net_zero_queue_delta`; IR v2 (`work.request`), IR task (`task.input`) | `UR::test_v2_prepare_inbox_reserves_after_the_first_bound_and_refuses_without_custody`; IR v2-outage | `UR::test_ordinary_receipt_without_reserved_intent_is_refused`; — installed | `UR::test_v2_lost_reply_retry_returns_the_same_receipt_after_publication`; IR v2, IR task (identical redelivery), IR v2-lost | IR v2-race (unit C is V1's) | — |
+| V3 | `UR::test_v3_stop_receipt_is_saved_as_a_mandatory_safety_record`; IR task (`task.cancel`) | `UR::test_v3_stop_commits_with_a_gap_during_custody_outage`, `UR::test_v3_stop_without_inbox_row_keeps_a_deterministic_gap`, `UR::test_v3_failed_safety_receipt_still_commits_the_stop_with_a_gap`, `UR::test_v3_unknown_subject_gaps_are_bounded_per_principal`; IR v3-gap (outage part passes), IR v3-bound, IR v3-cancel, IR v3-only | `UR::test_v3_failed_safety_receipt_still_commits_the_stop_with_a_gap`; — installed | `UR::test_v3_redelivery_after_a_gap_records_the_after_gap_receipt`; IR task (cancel redelivery). After a planned stop (ticket 49): IR v3-cancel; only the delivery record failed: IR v3-only | — | — |
 | V4 | `UR::test_v4_receive_publishes_the_receipt_terminal_before_acknowledgement`; IR v1, IR v2 | `UR::test_v4_known_receipt_is_denied_while_its_relay_cannot_publish`; — installed | n/a (guard) | IR v1, IR v2, IR task | `UR::test_v4_conflicting_event_digest_is_still_a_conflict`; IR v4v5 (409) | IR v1-loss |
 | V5 | `UR::test_v5_provider_acceptance_requires_the_published_inbox_receipt`; IR v4v5 (owner SDK read on the control origin) | `UR::test_v5_owner_receipt_read_is_denied_while_pending`; — installed | n/a | n/a | n/a | — |
 
@@ -191,19 +205,19 @@ receive, coordinator, ingest and requester files above; `T41H` =
 | Row | N | O | S | R | C | L |
 | --- | --- | --- | --- | --- | --- | --- |
 | Q1 | `UQ::test_unacknowledged_request_stays_spent_uncertain_and_is_never_resent`, `UQ::test_validated_receipt_binds_the_claimed_message_and_is_not_acceptance`; IQ lost | `UQ::test_custody_outage_before_the_claim_sends_nothing` | `UQ::test_claimed_but_unpublished_request_is_never_sent_even_after_custody_returns`, `UQ::test_interrupted_claim_sql_sends_nothing_and_the_exact_retry_sends_once`; IQ unsent | IQ lost, IQ unsent (no second send after restart) | n/a | `UQ::test_restored_spent_attempt_without_its_payload_is_never_sent_or_refunded` |
-| Q2 | `UQ::test_an_unknown_disclosure_outcome_is_always_uncertain`, `UQ::test_the_requester_dispatch_never_reads_the_disclosure_outcome`; IQ lost (`unknown` stays); `T45D` | `T45D::test_disclosure_send_needs_published_claim_and_never_replays_spent_transport` | n/a | n/a | n/a | `UQ::test_deletion_report_counts_an_unknown_disclosure_as_a_possible_remote_copy` |
-| Q3 | `UQ::test_child_stop_delivered_without_a_decision_stays_uncertain` | `UQ::test_child_stop_intent_gap_denies_the_send_during_and_after_an_outage` | n/a | `UQ::test_child_stop_lost_reply_keeps_the_child_state_and_resends_the_same_message`, `UQ::test_child_cancel_lost_reply_resends_the_same_cancel` | n/a | `UQ::test_removed_child_payload_never_proves_the_root_reconciled` |
-| Q4 | `UQ::test_root_cancel_lost_reply_stays_unconfirmed_and_resends_the_same_cancel` | `UQ::test_root_withdraw_gap_denies_the_send_during_and_after_an_outage` | n/a | `UQ::test_root_withdraw_lost_reply_keeps_the_root_state_and_resends_the_same_message` | n/a | — |
+| Q2 | `UQ::test_an_unknown_disclosure_outcome_is_always_uncertain`, `UQ::test_the_requester_dispatch_never_reads_the_disclosure_outcome`; IQ lost (`unknown` stays); `T45D` | `T45D::test_disclosure_send_needs_published_claim_and_never_replays_spent_transport` | n/a | n/a | n/a | `UQ::test_deletion_report_counts_an_unknown_disclosure_as_a_possible_remote_copy`; IQ report |
+| Q3 | `UQ::test_child_stop_delivered_without_a_decision_stays_uncertain` | `UQ::test_child_stop_intent_gap_denies_the_send_during_and_after_an_outage` | n/a | `UQ::test_child_stop_lost_reply_keeps_the_child_state_and_resends_the_same_message`, `UQ::test_child_cancel_lost_reply_resends_the_same_cancel`; IS q3 | n/a | `UQ::test_removed_child_payload_never_proves_the_root_reconciled` |
+| Q4 | `UQ::test_root_cancel_lost_reply_stays_unconfirmed_and_resends_the_same_cancel` | `UQ::test_root_withdraw_gap_denies_the_send_during_and_after_an_outage` | n/a | `UQ::test_root_withdraw_lost_reply_keeps_the_root_state_and_resends_the_same_message`; IS q4 | n/a | — |
 | Q5 | `UQ::test_only_an_authenticated_decision_resolves_an_unacknowledged_request`; IQ lost | n/a | n/a | n/a | n/a | `UQ::test_spent_attempt_projection_keeps_the_charge_and_the_uncertain_state` |
 
 ### Pre-loss and spent identities (X1–X5)
 
 | Row | N | O | S | R | C | L |
 | --- | --- | --- | --- | --- | --- | --- |
-| X1 | `U0::test_adoption_records_current_facts_without_original_custody`, `U0::test_adopted_inbox_rows_keep_digests_and_closed_facts_only`, `U0::test_adopted_outbox_rows_keep_claims_and_receipts_without_status_paths`; IC x1 (legacy inbox and outbox rows denied, adopted once, then processed and dispatched) | `U0::test_adoption_resumes_at_the_row_where_custody_failed` | n/a | `U0::test_adoption_sweep_is_bounded_in_rows_and_pages`, `U0::test_adoption_progresses_past_many_unfit_rows_and_serves_both_families`; IC x1 (restarted sweep adopts nothing). Mid-sweep restart: unit only | `U0::test_adoption_writes_each_row_once_under_the_storage_lock` | — |
+| X1 | `U0::test_adoption_records_current_facts_without_original_custody`, `U0::test_adopted_inbox_rows_keep_digests_and_closed_facts_only`, `U0::test_adopted_outbox_rows_keep_claims_and_receipts_without_status_paths`; IC x1 (legacy inbox and outbox rows denied, adopted once, then processed and dispatched) | `U0::test_adoption_resumes_at_the_row_where_custody_failed` | n/a | `U0::test_adoption_sweep_is_bounded_in_rows_and_pages`, `U0::test_adoption_progresses_past_many_unfit_rows_and_serves_both_families`; IC x1 (restarted sweep adopts nothing). Mid-sweep restart: IC x1-exit | `U0::test_adoption_writes_each_row_once_under_the_storage_lock` | — |
 | X2 | `U0::test_reader_accepts_agent_delivery_records_and_refuses_network_streams`, `U0::test_custodian_authenticates_each_parent_and_grants_no_coverage` | n/a | n/a | n/a | n/a | `U0::test_restore_reader_authenticates_the_parent_link`, `U0::test_restored_delivery_terminals_are_never_projected_positively`; IR v1-loss, IG p2 |
 | X3 | `UC::test_x3_no_transition_records_or_refunds_a_send_without_a_receipt` | n/a | n/a | n/a | n/a | `UC::test_x3_a_claim_without_receipt_restores_uncertain_and_held`; IC x3 |
-| X4 | `UQ::test_claimed_but_unpublished_request_is_never_sent_even_after_custody_returns` | n/a | IQ unsent | IQ unsent | n/a | `UQ::test_restored_spent_attempt_without_its_payload_is_never_sent_or_refunded`; — installed restore |
+| X4 | `UQ::test_claimed_but_unpublished_request_is_never_sent_even_after_custody_returns` | n/a | IQ unsent | IQ unsent | n/a | `UQ::test_restored_spent_attempt_without_its_payload_is_never_sent_or_refunded`; IQ restore |
 | X5 | `U0::test_only_a_validated_receipt_records_a_send_and_no_path_refunds`; IC d4 (lost reply keeps the slot) | IR v3-bound and IR v3-gap (the `{}` / refused stop is never "not delivered") | n/a | n/a | n/a | IC x3 |
 
 Least privilege (decision 22, S-1 follow-up): `U0::test_startup_probe_refuses_every_delivery_update_grant_but_terminal_receipt`,
@@ -213,25 +227,10 @@ IC grants: `GRANT UPDATE(row_id)` on `control.recovery_delivery_changes` makes
 relay-grant probe group, not `runtime_role_incompatible`); after the revoke it
 passes.
 
-Matrix-table installed cases not added, with the reason:
+Ticket 63 added the installed cases that this list named before (V1 peer event and last slot, V2
+lost reply and race, V3 cancel in an outage, X1 restart in a sweep, Q2, Q3, Q4 and X4). Still
+not added:
 
-- V1 peer event (`POST /v1/agents/{id}/events`): not done, because no
-  installed peer event publisher fixture exists; unit V1 tests cover the
-  shared `_receive_event` owner.
-- V1 concurrent last publisher slot: not done, because two concurrent fresh
-  source processes cannot be ordered on the rig without a fault seam; unit
-  only.
-- V2 lost 202 reply and duplicate `messageId` race: not done as separate
-  installed cases; the exact redelivery is covered (IR v2, IR task), the race
-  is unit only, and a lost reply needs a client-side fault seam.
-- V3 `task.cancel` during custody outage: not done, because its redelivery
-  is refused under decision 44 exactly like the withdrawal case; the normal
-  cancel is IR task.
-- X1 restart in the middle of a sweep: not done, because a sweep spans
-  128 inbox rows per call (16 per page); unit only.
-- Q2 deletion report, Q3/Q4 stop-send lost reply, X4 restore: not done
-  (WP4): they need a server-side stop-send fault seam, a deletion-report
-  fixture and a requester restore fixture. Unit only.
 - P1/D L restore with a live coordinator row: covered by IC x3 only.
 
 ## Defects found
@@ -301,8 +300,7 @@ path. It is verified as a fixture device, not as product behaviour.
 ## Not done or uncertain
 
 - D-1 is resolved by decision 44; the after-gap receipt (decision 20) has
-  no installed proof, because the installed custody outage always sets the
-  ticket 41 record gap too. It is unit only.
+  got its installed proof in ticket 63.
 - The final pass is not clean: triage items 4 (approved action, pre-existing
   ticket 41 harness gap), 5 (no native credential store) and 6 (15 s
   acceptance windows, pre-existing) are unresolved and explained above.
@@ -311,10 +309,46 @@ path. It is verified as a fixture device, not as product behaviour.
 - The four new files ran once each in the final pass. After `ef641a9` only
   the requester and capture files ran again as a whole; the receive,
   coordinator and ingest files did not need a fix and were not rerun.
-- WP4's installed items are unit only: Q2 deletion report, Q3/Q4 stop-send
-  lost reply (server-side fault seam), X4 restore.
-- The matrix-table cases listed above as "not done".
 - The first pass of the new files overlapped with diagnostic runs on the
   2-CPU-equivalent rig; it is superseded and not counted.
 - `delivery` stays uncovered, `coverageScopes` stays empty and restored work
   stays quarantined.
+
+## Ticket 63: the proofs that were unit only
+
+Date: 2026-12-30. Source: `src` at `0461beb`; ticket 63 changes tests and test tools only.
+Platform: Linux x86-64 cloud container, 4 CPUs, Python 3.14.11, PostgreSQL 17.12, Keycloak
+26.8.4, Docker. The ticket named the `mycelial-qualification` machine. That machine does not
+exist any more, so these results are valid for the container only.
+
+Configuration: the [recipe above](#environment-recipe) with an image of this source,
+`MYCELIAL_RECOVERY_DELIVERY_INTEGRATION=1`, `MYCELIAL_FIXTURE_DATABASE_MIB=512` and
+`MYCELIAL_FIXTURE_AGENT_CPUS=2`. Command: `python -m pytest <file> --tb=short --no-showlocals`.
+Cases with all services ran one at a time.
+
+| File | Result |
+| --- | --- |
+| `test_recovery_delivery_receive_postgres.py` | 16 passed, 484 s |
+| `test_recovery_delivery_coordinator_postgres.py` | 13 passed (two groups: 149 s and 61 s) |
+| `test_recovery_delivery_ingest_postgres.py` | 7 passed, 213 s |
+| `test_recovery_delivery_requester_postgres.py`, the two new cases | 2 passed, 225 s |
+| `test_recovery_delivery_stops_postgres.py` | 2 passed (calls 57 s and 36 s) |
+
+| Item | How the test makes the fault | What it shows |
+| --- | --- | --- |
+| 1. Peer event | A real peer agent sends the event over HTTPS | The custody record is there before the receipt. In an outage there is no row and no slot |
+| 2. Last publisher slot | Two processes wait on one held database row, then go together | One gets the slot; the other is refused |
+| 3. Lost answer | The client drops one complete answer (`tools/lossy_transport.py`) | The exact retry gets the same receipt: one row, one request, one confirmed change |
+| 3. Race of one message | Two connections send the same bytes together | Both get the same receipt, with one row and one confirmed change. The service had both before it answered one |
+| 4 and 5. Cancel in an outage | Custody is off; later a planned stop closes the gap (ticket 49) | The cancel works in the outage. After the planned stop, the redelivery records the after-gap receipt |
+| 5. Only the delivery record fails | The custodian does not accept the `delivery` scope | The stop works and other work continues. The redelivery stays refused until the gap is closed |
+| 6. Restart in a sweep | The process ends in the middle of a sweep of more than 128 rows | The next sweep continues, and each row is adopted one time |
+| 7. Q2 report | A send has no known result, then the content clock ends | The deletion report counts a possible remote copy |
+| 7. Q3 and Q4 | The sending service loses the answers to its stop messages | The child or goal state stays unconfirmed, and the same message goes again |
+| 7. X4 restore | The database is lost and rebuilt from a backup and custody | The send stays spent and uncertain; the message is not in the copy and cannot go again |
+
+Limits:
+
+- The service checks one application schema at a time. In the race, it can refuse one copy with
+  429 (`rate_limited`), and the test sends that copy again. The race is then in the later steps.
+- The test controls only when two messages leave the client, not their order in the service.

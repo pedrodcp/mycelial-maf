@@ -576,11 +576,9 @@ The cases live in:
 - P2–P4: `tests/integration/test_recovery_delivery_ingest_postgres.py`
 - Q1–Q5, X4, X5 (send part): `tests/integration/test_recovery_delivery_requester_postgres.py`
 
-WP4 covers these Q rows with unit tests only (`tests/test_delivery_capture_requester.py`),
-because they need fixtures that do not exist yet: the installed stop-send
-lost reply (Q3/Q4) needs a server-side fault seam, and the installed Q2
-deletion report and the X4 restore case need their own fixtures. They are
-listed as not done in the [validation record](48-validation.md).
+Ticket 63 added the installed cases that needed new test tools: the lost replies and races, and
+`tests/integration/test_recovery_delivery_stops_postgres.py` for the stop sends (Q3/Q4). See the
+[validation record](48-validation.md#ticket-63-the-proofs-that-were-unit-only).
 
 Every existing installed harness whose journal-profile agent receives
 messages or events or runs the coordinator registers the `accounting` and

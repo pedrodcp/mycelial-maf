@@ -80,7 +80,7 @@ class _Harness:
 
 
 @contextmanager
-def _harness(name: str) -> Iterator[_Harness]:
+def _harness(name: str, *, custody_bytes: int = 16777216) -> Iterator[_Harness]:
     """Start custody whose producer may record delivery and accounting scopes."""
     from mycelial.policy import parse_policy_toml
     from mycelial.services.database import create_pool
@@ -88,7 +88,7 @@ def _harness(name: str) -> Iterator[_Harness]:
     from tools.recovery_journal_fixture import RecoveryJournalFixture
     from tools.restore_drill_fixture import RestoreDrillDatabase
 
-    journal = RecoveryJournalFixture.start(total_bytes=16777216)
+    journal = RecoveryJournalFixture.start(total_bytes=custody_bytes)
     source = None
     operator = None
     try:
@@ -499,6 +499,53 @@ def test_x1_legacy_rows_are_adopted_once_then_processed_and_dispatched() -> None
         assert [r[1] for r in relays(h, "send_recorded")] == [True]
         assert len(records(h, "delivery_adopted")) == 3
         assert PAYLOAD not in json.dumps(records(h, "delivery_adopted"))
+
+
+def test_x1_source_exit_in_the_middle_of_a_sweep_adopts_each_row_once() -> None:
+    from mycelial.services.operator import register_event_source
+    from mycelial.services.recovery_delivery_changes import (
+        MAX_ADOPTION_BATCH,
+        MAX_ADOPTION_PAGES,
+    )
+
+    sweep = MAX_ADOPTION_BATCH * MAX_ADOPTION_PAGES // 2
+    count = MAX_ADOPTION_BATCH + sweep + 3
+    # Each open adoption reserves about 1.06 MiB of custody, and one page opens 16 of them.
+    with _harness("delivery_x1_restart", custody_bytes=67108864) as h:
+        register_event_source(
+            h.operator, h.principal, "legacy-source", "changed", "1", {"const": PAYLOAD}
+        )
+        event = {
+            "sourceId": "legacy-source",
+            "typeRef": {"name": "changed", "version": "1"},
+            "payload": PAYLOAD,
+        }
+        received: list[str] = []
+        # One call of the fixture may take 30 seconds.
+        for size in (count - count // 3 * 2, count // 3, count // 3):
+            events = [event | {"eventId": str(uuid4())} for _ in range(size)]
+            received += h.call(
+                {"operation": "receive_events", "events": events, "omitProfile": True}
+            )["receiptIds"]
+        assert len(set(received)) == count
+        usage = h.rows("SELECT inbox,outbox FROM control.delivery_usage")
+        exited = h.drive({"operation": "adopt", "interruptBeforeTerminal": "delivery_adopted"})
+        assert exited == {"interruptedBeforeTerminal": "delivery_adopted"}
+        # The first page is committed, and no row of it has its signed end.
+        first = relays(h, "delivery_adopted")
+        assert len(first) == MAX_ADOPTION_BATCH
+        assert not any(published for _, published in first)
+        # A new process starts from the beginning. It does not adopt the first page again.
+        assert h.drive({"operation": "adopt"})["adopted"] == sweep
+        assert h.drive({"operation": "adopt"})["adopted"] == 3
+        assert h.drive({"operation": "adopt"})["adopted"] == 0
+        assert h.drive({"operation": "publish_due"})["published"] is True
+        adopted = relays(h, "delivery_adopted")
+        assert all(published for _, published in adopted)
+        assert sorted(str(row) for row, _ in adopted) == sorted(received)
+        assert len(records(h, "delivery_adopted")) == count
+        # Adoption moves no queue counter.
+        assert h.rows("SELECT inbox,outbox FROM control.delivery_usage") == usage
 
 
 # -- Least privilege on delivery evidence (decision 22) ----------------------------

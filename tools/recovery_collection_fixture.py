@@ -128,7 +128,20 @@ try:
             lock_revision=revision,mutate=mutate)
     elif value['operation']=='receive_event':
         from mycelial.services.delivery import DeliveryStore
-        result=DeliveryStore(store).receive_event(identity,rfc8785.dumps(value['event']))
+        deliveries=DeliveryStore(store)
+        if 'startAt' in value:
+            # A shared clock time: separate processes race with the same operation.
+            import time
+            pause=value['startAt']-time.time()
+            if not 0<pause<=30:
+                raise SystemExit(10)
+            time.sleep(pause)
+        result=deliveries.receive_event(identity,rfc8785.dumps(value['event']))
+    elif value['operation']=='receive_events':
+        from mycelial.services.delivery import DeliveryStore
+        deliveries=DeliveryStore(store)
+        result={'receiptIds':[deliveries.receive_event(identity,rfc8785.dumps(event))['receiptId']
+                              for event in value['events']]}
     elif value['operation']=='membership_event':
         from mycelial.services.authority import AuthorityStore
         result=AuthorityStore(store).receive_event(identity,rfc8785.dumps(value['event']))
