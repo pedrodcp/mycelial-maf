@@ -33,36 +33,27 @@ class RetentionLedger:
 
     def bound(self, connection: Connection, artifact: UUID) -> datetime:
         """Return the earliest current local limit across the immutable flat lineage."""
-        own = (
-            connection.execute(
-                text("SELECT * FROM control.retained_contents WHERE content_id=:id"),
-                {"id": artifact},
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if own is None:
-            raise ServiceFault("source_evidence_missing", 409)
-        ids = set(own["source_ids"]) | {artifact}
-        if len(ids) > 64:
-            raise ServiceFault("source_evidence_missing", 409)
         rows = list(
             connection.execute(
                 text(
-                    "SELECT r.*,o.metadata_sha256 AS registered_digest "
-                    "FROM control.retained_contents r JOIN control.origin_contents o "
-                    "ON o.artifact_id=r.content_id WHERE r.content_id=ANY(:ids) LIMIT 64"
+                    "SELECT r.*,o.metadata_sha256 AS registered_digest,own.source_ids AS lineage,"
+                    "(SELECT control.retention_bound(:id)) AS operator_bound "
+                    "FROM control.retained_contents own JOIN control.retained_contents r "
+                    "ON r.content_id=ANY(own.source_ids || own.content_id) "
+                    "JOIN control.origin_contents o ON o.artifact_id=r.content_id "
+                    "WHERE own.content_id=:id LIMIT 65"
                 ),
-                {"ids": list(ids)},
+                {"id": artifact},
             ).mappings()
         )
-        if len(rows) != len(ids):
+        if not rows:
+            raise ServiceFault("source_evidence_missing", 409)
+        ids = set(rows[0]["lineage"]) | {artifact}
+        if len(ids) > 64 or len(rows) != len(ids):
             raise ServiceFault("source_evidence_missing", 409)
         if any(row["metadata_sha256"] != row["registered_digest"] for row in rows):
             raise ServiceFault("source_evidence_missing", 409)
-        operator_bound = connection.execute(
-            text("SELECT control.retention_bound(:id)"), {"id": artifact}
-        ).scalar_one_or_none()
+        operator_bound = rows[0]["operator_bound"]
         if not isinstance(operator_bound, datetime):
             raise ServiceFault("source_evidence_missing", 409)
         runtime_bound = min(

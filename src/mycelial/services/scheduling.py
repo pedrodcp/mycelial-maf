@@ -141,7 +141,7 @@ class WorkScheduler:
                 self.work._advance_task(connection, task)
                 handler, _ = self.workers._requirements(connection, task, request, pinned=False)
             handler.process.content()
-            validate_instance(handler.registration["inputSchema"], task["input"])
+            validate_instance(handler.registration["inputSchema"], task["input"], subject=task_id)
             permit = self.work._membership(task["requester_id"])
             with self.store.pools.ordinary.begin() as connection:
                 self.work.fence(connection, generation)

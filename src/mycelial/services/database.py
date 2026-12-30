@@ -168,33 +168,33 @@ def _build_is_compatible(connection: Connection, revision: str) -> bool:
     )
 
 
+_RUNTIME_STATE = text("""
+    SELECT (SELECT version_num FROM control.alembic_version),
+      current_setting('synchronous_commit')='on' AND current_setting('fsync')='on'
+        AND current_setting('full_page_writes')='on',
+      (SELECT NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole
+         AND NOT r.rolreplication
+         AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid)
+         AND NOT r.rolbypassrls
+         AND NOT has_database_privilege(current_user,current_database(),'CREATE')
+         AND NOT has_database_privilege(current_user,current_database(),'TEMPORARY')
+         AND NOT has_schema_privilege(current_user,'control','CREATE')
+         AND NOT has_schema_privilege(current_user,'payload','CREATE')
+         AND NOT has_schema_privilege(current_user,'public','CREATE')
+       FROM pg_roles r WHERE r.rolname=current_user)
+""")
+
+
 def require_schema(connection: Connection, *, runtime: bool) -> None:
     """Deny incompatible schemas, privileged runtime roles or unsafe transaction settings."""
-    revision = connection.execute(
-        text("SELECT version_num FROM control.alembic_version")
-    ).scalar_one()
+    # One statement: each guarded transaction asks this, often while it holds a lock.
+    revision, durable, safe = connection.execute(_RUNTIME_STATE).one()
     if revision != SCHEMA_REVISION and not (runtime and _build_is_compatible(connection, revision)):
         raise ServiceFault("schema_incompatible")
-    for setting in ("synchronous_commit", "fsync", "full_page_writes"):
-        if connection.exec_driver_sql(f"SHOW {setting}").scalar_one() != "on":
-            raise ServiceFault("unsafe_database_durability")
-    if runtime:
-        safe = connection.execute(
-            text("""
-            SELECT NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole
-              AND NOT r.rolreplication
-              AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid)
-              AND NOT r.rolbypassrls
-              AND NOT has_database_privilege(current_user,current_database(),'CREATE')
-              AND NOT has_database_privilege(current_user,current_database(),'TEMPORARY')
-              AND NOT has_schema_privilege(current_user,'control','CREATE')
-              AND NOT has_schema_privilege(current_user,'payload','CREATE')
-              AND NOT has_schema_privilege(current_user,'public','CREATE')
-            FROM pg_roles r WHERE r.rolname=current_user
-        """)
-        ).scalar_one()
-        if safe is not True:
-            raise ServiceFault("runtime_database_role_overprivileged")
+    if durable is not True:
+        raise ServiceFault("unsafe_database_durability")
+    if runtime and safe is not True:
+        raise ServiceFault("runtime_database_role_overprivileged")
 
 
 def migrate(settings: DatabaseSettings) -> None:

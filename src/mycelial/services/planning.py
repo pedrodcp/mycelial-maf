@@ -713,7 +713,7 @@ class PlanningStore:
                     definition = self.policy.require_definition(
                         connection, "goal_type", row["record"]["goalTypeRef"], pinned=True
                     )
-                validate_instance(definition["inputSchema"], value)
+                validate_instance(definition["inputSchema"], value, subject=goal)
 
                 def condition(
                     check: dict[str, str],
@@ -1999,11 +1999,11 @@ class PlanningStore:
         # Revalidate retained input permission/content; staged data cannot be
         # substituted or outlive its original authority between prepare and send.
         goal = self._goal(connection, run["goal_id"])
-        self._validate_scopes(connection, graph, opaque.step_id, goal, outputs)
+        supplied = self._validate_scopes(connection, graph, opaque.step_id, goal, outputs)
         content = decode_body(OriginStore(self.store).load(connection, row["artifact_id"]).data)
         if content.get("inputDelivery") != {
             "mode": "inline",
-            "input": bind_inputs(graph, opaque.step_id, self._input(connection, goal), outputs),
+            "input": bind_inputs(graph, opaque.step_id, supplied, outputs),
         }:
             raise ServiceFault("plan_input_mismatch", 403)
 
@@ -2157,7 +2157,7 @@ class PlanningStore:
         capture.publish(key)
         state = "matched"
         try:
-            validate_instance(definition["inputSchema"], value["input"])
+            validate_instance(definition["inputSchema"], value["input"], subject=goal)
             for index, check in enumerate(references):
                 if self.decisions.catalog.decision(check).registration["role"] != "goal_check":
                     raise ServiceFault("goal_check_unavailable", 403)
@@ -2262,14 +2262,15 @@ class PlanningStore:
         identifier: str,
         goal: dict[str, Any],
         outputs: dict[str, Any],
-    ) -> None:
-        """Validate root and every enclosing subgoal input before any capability dispatch."""
+    ) -> Any:
+        """Validate root and every enclosing subgoal input, then return the root input."""
         by_id = {step["stepId"]: step for step in graph.steps}
         value = self._input(connection, goal)
         definition = self.policy.require_definition(
             connection, "goal_type", goal["record"]["goalTypeRef"], pinned=True
         )
-        validate_instance(definition["inputSchema"], value)
+        # Each guard asks again. The same bytes of the same goal need no new helper.
+        validate_instance(definition["inputSchema"], value, subject=goal["goal_id"])
         while identifier in graph.parents:
             identifier = graph.parents[identifier]
             parent = by_id[identifier]
@@ -2277,8 +2278,11 @@ class PlanningStore:
                 connection, "goal_type", parent["goalTypeRef"], pinned=True
             )
             validate_instance(
-                definition["inputSchema"], bind_inputs(graph, identifier, value, outputs)
+                definition["inputSchema"],
+                bind_inputs(graph, identifier, value, outputs),
+                subject=goal["goal_id"],
             )
+        return value
 
     @staticmethod
     def _release_step(connection: Connection, attempt: UUID, identifier: str) -> None:

@@ -179,7 +179,7 @@ class AllocationObservationCapture:
         self,
         allocations: AllocationStore,
         *,
-        reconciliation: tuple[MembershipPermit, MembershipPermit] | None = None,
+        reconciliation: tuple[MembershipPermit, ...] | None = None,
     ) -> None:
         """Reuse the actual owning source, provider checks and goal authority locks."""
         self.allocations, self.store, self.goals = allocations, allocations.store, allocations.goals

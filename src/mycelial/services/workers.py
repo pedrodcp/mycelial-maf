@@ -501,7 +501,7 @@ class WorkerStore:
                 _, value = recovery.validate(connection, task, handler)
         permit = self.work._membership(task["requester_id"])
         handler.process.content()
-        validate_instance(handler.registration["inputSchema"], task["input"])
+        validate_instance(handler.registration["inputSchema"], task["input"], subject=task_id)
         if recovery is not None:
             recovery.validate_state(value)
         with self.store.pools.ordinary.begin() as connection:

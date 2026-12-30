@@ -24,6 +24,8 @@ from mycelial.identity.models import IdentityUnavailable
 # Streamed artifacts (tickets 34 and 58): one artifact object within one transfer.
 UPLOAD_BYTES = 67108864
 UPLOAD_SECONDS = 120
+ADDRESS_SECONDS = 30
+ADDRESS_LIMIT = 64
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,9 @@ class IdentityHttp:
         self._source_slots = threading.BoundedSemaphore(4)
         self._state_lock = threading.Lock()
         self._closed = False
+        # Host and port -> end of use and addresses. An address is only a place to
+        # connect: every connection still proves the configured name by certificate.
+        self._known: dict[tuple[str, int], tuple[float, list[str]]] = {}
 
     def close(self) -> None:
         """Reject fresh requests and join bounded, cancellable in-flight operations."""
@@ -360,6 +365,33 @@ class IdentityHttp:
         # Each request closes its own async pool; no loop-bound connection is reused.
         return asyncio.run(self._request(method, uri, data, content, headers, deadline))
 
+    async def _addresses(self, uri: httpx2.URL, *, reuse: bool) -> tuple[list[str], bool]:
+        """Return the numeric addresses, and whether an earlier lookup found them."""
+        # Injected transports do not open sockets. Real connections use numeric
+        # addresses, so HTTPX cannot start an uncancellable resolver thread.
+        if self._transport is not None:
+            return [uri.host], False
+        try:
+            address = ipaddress.ip_address(uri.host)
+        except ValueError:
+            pass
+        else:
+            if getattr(address, "scope_id", None) is not None:
+                raise IdentityUnavailable("identity_resolution_failed")
+            return [str(address)], False
+        key = (uri.host, uri.port or 443)
+        with self._state_lock:
+            until, addresses = self._known.get(key, (0.0, []))
+            if reuse and time.monotonic() < until:
+                return addresses, True
+            self._known.pop(key, None)
+        addresses = await _resolve_addresses(*key)
+        with self._state_lock:
+            if len(self._known) >= ADDRESS_LIMIT:
+                self._known.clear()
+            self._known[key] = (time.monotonic() + ADDRESS_SECONDS, addresses)
+        return addresses, False
+
     async def _request(
         self,
         method: str,
@@ -373,13 +405,6 @@ class IdentityHttp:
             # Unlike inactivity timeouts, this cancels a continuously trickling peer.
             async with asyncio.timeout(max(0, deadline - time.monotonic())):
                 original = httpx2.URL(uri)
-                # Injected transports do not open sockets. Real connections use numeric
-                # addresses, so HTTPX cannot start an uncancellable resolver thread.
-                addresses = (
-                    [original.host]
-                    if self._transport is not None
-                    else await _resolve_addresses(original.host, original.port or 443)
-                )
                 async with httpx2.AsyncClient(
                     verify=self._tls,
                     transport=self._transport,
@@ -390,27 +415,32 @@ class IdentityHttp:
                     ),
                     limits=httpx2.Limits(max_connections=1, max_keepalive_connections=0),
                 ) as client:
-                    for address in addresses:
-                        try:
-                            async with client.stream(
-                                method,
-                                original.copy_with(host=address),
-                                data=data,
-                                content=content,
-                                headers={
-                                    "Accept-Encoding": "identity",
-                                    **(headers or {}),
-                                    "Host": original.netloc.decode("ascii"),
-                                },
-                                extensions={"sni_hostname": original.host},
-                            ) as response:
-                                return await _read_response(
-                                    response, self._response_limit, binary=self._binary_response
-                                )
-                        except httpx2.ConnectError, httpx2.ConnectTimeout:
-                            # Only failures before HTTP dispatch may try another
-                            # address. Never retry uncertain POST delivery here.
-                            continue
+                    for reuse in (True, False):
+                        addresses, known = await self._addresses(original, reuse=reuse)
+                        for address in addresses:
+                            try:
+                                async with client.stream(
+                                    method,
+                                    original.copy_with(host=address),
+                                    data=data,
+                                    content=content,
+                                    headers={
+                                        "Accept-Encoding": "identity",
+                                        **(headers or {}),
+                                        "Host": original.netloc.decode("ascii"),
+                                    },
+                                    extensions={"sni_hostname": original.host},
+                                ) as response:
+                                    return await _read_response(
+                                        response, self._response_limit, binary=self._binary_response
+                                    )
+                            except httpx2.ConnectError, httpx2.ConnectTimeout:
+                                # Only failures before HTTP dispatch may try another
+                                # address. Never retry uncertain POST delivery here.
+                                continue
+                        # A known address can be old. Look it up again, but only once.
+                        if not known:
+                            break
                     raise IdentityUnavailable("identity_endpoint_unavailable")
         except TimeoutError, OSError, httpx2.HTTPError, ValueError, UnicodeError, RecursionError:
             raise IdentityUnavailable("identity_endpoint_unavailable") from None

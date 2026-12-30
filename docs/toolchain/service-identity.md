@@ -144,6 +144,13 @@ shutdown. Connections use those numeric addresses while preserving the original
 HTTP Host, TLS SNI and certificate hostname through the locked transport's
 `sni_hostname` extension. Only pre-dispatch connection failures may try another
 address; a failed/uncertain HTTP exchange is never retried by this adapter.
+
+An adapter uses the found addresses again for 30 seconds, for at most 64 names. An address is
+only a place to connect: each connection still proves the configured name by certificate. If no
+known address accepts a connection, the adapter looks the name up again, once. A numeric address
+needs no helper. The [protected broker](broker.md) does not reuse an answer, because there each
+answer must pass the destination rules.
+
 No more than four network requests/resolver helpers run per adapter. The real
 localhost TLS regression continuously trickles headers and must deny before its
 test tolerance of 5.8 seconds; a stalled-resolver system-boundary regression also

@@ -150,7 +150,7 @@ class AllocationClosure:
         connection: Connection,
         identity: AuthenticatedIdentity,
         binding: dict[str, Any],
-        permits: tuple[MembershipPermit, MembershipPermit],
+        permits: tuple[MembershipPermit, ...],
     ) -> None:
         self.allocations._peer(
             connection, identity, "peer:budget:allocate", binding["requesterAgentId"]
@@ -169,7 +169,7 @@ class AllocationClosure:
         self,
         identity: AuthenticatedIdentity,
         binding: dict[str, Any],
-        permits: tuple[MembershipPermit, MembershipPermit],
+        permits: tuple[MembershipPermit, ...],
         client: JournalClient,
         closure: _Closure,
     ) -> None:
@@ -204,7 +204,7 @@ class AllocationClosure:
         self,
         identity: AuthenticatedIdentity,
         binding: dict[str, Any],
-        permits: tuple[MembershipPermit, MembershipPermit],
+        permits: tuple[MembershipPermit, ...],
         parent: ParentAuthority | None,
     ) -> None:
         """Resume pending facts, then close at most 64 unchanged expired issued units."""

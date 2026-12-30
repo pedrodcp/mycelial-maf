@@ -139,18 +139,15 @@ class AllocationStore:
                 ).scalar_one()
             )
 
-    def _members(self, binding: dict[str, Any]) -> tuple[MembershipPermit, MembershipPermit]:
+    def _members(self, binding: dict[str, Any]) -> tuple[MembershipPermit, ...]:
         if self.authority is None:
             raise ServiceFault("allocation_authority_unavailable")
         local = self.goals.agent
-        return (
-            self.authority.verify(UUID(binding["requesterAgentId"]), local),
-            self.authority.verify(UUID(binding["recipientAgentId"]), local),
-        )
+        # One fresh query for all participants. The permit holds only if each is approved.
+        requester, recipient = UUID(binding["requesterAgentId"]), UUID(binding["recipientAgentId"])
+        return (self.authority.verify(requester, recipient, local),)
 
-    def _current(
-        self, connection: Connection, permits: tuple[MembershipPermit, MembershipPermit]
-    ) -> None:
+    def _current(self, connection: Connection, permits: tuple[MembershipPermit, ...]) -> None:
         if self.authority is None:
             raise ServiceFault("allocation_authority_unavailable")
         for permit in permits:

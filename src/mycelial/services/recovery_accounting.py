@@ -366,7 +366,7 @@ class AllocationCapture:
         identity: AuthenticatedIdentity,
         binding: dict[str, Any],
         goal: UUID,
-        permits: tuple[MembershipPermit, MembershipPermit],
+        permits: tuple[MembershipPermit, ...],
         parent_state: ParentAuthority | None,
     ) -> None:
         """Publish the exact provider decision that allows the child to use the parent."""
