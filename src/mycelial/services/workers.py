@@ -131,13 +131,14 @@ from mycelial.trusted_process import (
     remove_job_root,
 )
 from mycelial.worker_channel import OUTPUT_BYTES
+from mycelial.worker_limits import ARTIFACT_INPUT_BYTES
 
 if TYPE_CHECKING:
     from mycelial.services.recovery import CheckpointLaunch
 
 
 # Contract maximum for one job's staged artifact input.
-MAX_ARTIFACT_INPUT_BYTES = 67108864
+MAX_ARTIFACT_INPUT_BYTES = ARTIFACT_INPUT_BYTES
 # A task page ends early at one of these limits, below the client's own limits.
 PAGE_SECONDS = 5
 PAGE_BYTES = 786432
@@ -510,9 +511,6 @@ class WorkerStore:
             handler, limits = self._requirements(connection, task, request, pinned=False)
             input_refs, reference_expiry = self._registered_inputs(connection, task, input_refs)
             received = self._received_inputs(connection, task, request)
-            if received and isinstance(handler.process, InstalledContainer):
-                # Restricted /input staging needs the launcher upload API (ticket 56).
-                raise ServiceFault("restricted_artifact_input_unavailable", 409)
             self.work._current(connection, permit)
             previous = None
             if recovery is not None:
@@ -1072,23 +1070,25 @@ class WorkerStore:
                 self.work._save_task(connection, task)
             dispatch_attempted = True
             constraints = _request_constraints(request)
+            try:
+                inputs = self._staged_inputs(session, task_id)
+            except ServiceFault as error:
+                # No process exists yet: this is a launch that never started.
+                raise WorkerNotStarted(error.code, error.status) from None
             if isinstance(handler.process, InstalledContainer):
                 if self.restricted is None:
                     raise ServiceFault("restricted_profile_unavailable")
+                # The launcher holds the copies and the budget of a restricted job.
                 outcome = self.restricted.run(
                     handler.process,
                     job,
                     value,
                     guard=lambda: self.guard(session),
                     action=lambda proposal: self.action(session, proposal),
+                    inputs=inputs,
                     constraints=constraints,
                 )
             else:
-                try:
-                    inputs = self._staged_inputs(session, task_id)
-                except ServiceFault as error:
-                    # No process exists yet: this is a launch that never started.
-                    raise WorkerNotStarted(error.code, error.status) from None
                 reservation = (
                     self.staging.reserve(sum(item.size for item in inputs))
                     if self.staging is not None

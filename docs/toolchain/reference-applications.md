@@ -130,8 +130,9 @@ At run time the handler reads the received artifact through
 `JobChannel.artifact` and applies the requester's constraints from
 `JobChannel.constraints` (`maxRows`, `maxColumns`, `maxInputBytes`), which may
 only tighten the contract maxima. A rejection exits without echoing input, so the
-requester sees the fixed `worker_failed` outcome. Restricted-container
-execution is not available yet ([ticket 56](../../.scratch/framework-implementation/issues/56-restricted-artifact-input.md)).
+requester sees the fixed `worker_failed` outcome. A restricted
+worker reads its input in the same way ([guide](restricted-workers.md#received-artifact-input)),
+but this example runs only trusted workers.
 
 ## Fixtures
 
@@ -304,7 +305,7 @@ inventory method is `read → reserve → confirm`. Both use application-validat
 dependency edges. No emergency, device, warehouse or production action is sent.
 These are design probes, not installed production integrations.
 
-Restricted artifact input (56), separate-owner topology qualification (34), broad
+This example with restricted workers, separate-owner topology qualification (34), broad
 security/outage/isolation gates (35–37), workload/soak (38–39), recovery capture and
 release evidence remain independent. No whole acceptance ID is established by
 this component example. Exact final commands, configuration, results, failures

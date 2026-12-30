@@ -279,11 +279,15 @@ def test_stopping_or_expiry_removes_input_after_the_handler_reads_it(
     assert list(root.iterdir()) == []
 
 
-def test_restricted_channel_refuses_artifact_input(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_restricted_channel_reads_only_from_its_input_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, reference = sealed_folder(tmp_path, b"original", b"original")
     monkeypatch.setenv("MYCELIAL_RESTRICTED_CHANNEL", "1")
+    monkeypatch.setattr(worker_channel, "ARTIFACT_ROOT", folder)
     channel = JobChannel(FrameStream(str(uuid4()), 1), {})
     with pytest.raises(ServiceFault, match="artifact_input_unavailable"):
-        channel.artifact(ref(b"x"))
+        channel.artifact(reference)
 
 
 def test_staging_budget_bounds_total_bytes_and_releases_on_exit(tmp_path: Path) -> None:

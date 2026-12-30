@@ -2,6 +2,8 @@
 
 FRAME_BYTES = 1048576
 OUTPUT_BYTES = 16777216
+# All received artifacts of one job together.
+ARTIFACT_INPUT_BYTES = 67108864
 
 
 def decision_seconds(role: str) -> int:

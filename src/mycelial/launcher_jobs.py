@@ -11,6 +11,7 @@ import struct
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,9 +21,17 @@ import rfc8785
 
 from mycelial.launcher import InstalledContainer, LauncherCatalog
 from mycelial.launcher_engine import RootlessEngine
+from mycelial.launcher_inputs import UPLOAD_PREFIX, LauncherInputs, declared_artifacts
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_value
-from mycelial.worker_channel import FRAME_BYTES, OUTPUT_BYTES, FrameStream, initial_frame, stage
+from mycelial.worker_channel import (
+    ARTIFACT_FOLDER,
+    FRAME_BYTES,
+    OUTPUT_BYTES,
+    FrameStream,
+    initial_frame,
+    stage,
+)
 from mycelial.worker_limits import decision_seconds
 
 
@@ -38,9 +47,11 @@ class LauncherJob:
         value: Any,
         *,
         constraints: dict[str, Any] | None = None,
+        cleanup: Callable[[Path], None] = lambda directory: None,
     ) -> None:
         """Create one stable engine identity; never retry an uncertain create/start."""
         self.engine, self.handler, self.job, self.directory = engine, handler, job, directory
+        self.cleanup = cleanup
         self.stream = FrameStream(job["jobId"], job["generation"])
         self.token = secrets.token_urlsafe(32)
         self.events: queue.Queue[dict[str, Any]] = queue.Queue(32)
@@ -75,7 +86,7 @@ class LauncherJob:
         )
 
     def _frame(self, kind: str, value: Any) -> bytes:
-        payload = stage(value, self.directory)
+        payload = stage(value, self.directory, sealed=ARTIFACT_FOLDER)
         if payload["mode"] == "staged":
             (self.directory / payload["artifactId"]).chmod(0o444)
         return self.stream.encode(kind, payload)
@@ -306,6 +317,9 @@ class LauncherJob:
                 evidence.write(rfc8785.dumps(self.outcome))
                 evidence.flush()
                 os.fsync(evidence.fileno())
+            # A container with an unknown state can still read its input, so the
+            # staged artifacts stay until the engine reports that it stopped.
+            self.cleanup(self.directory)
         self.finished.set()
         if self.process is not None:
             self.process.terminate()
@@ -315,7 +329,14 @@ class LauncherJob:
 class Launcher:
     """Bound admission and preserve stable job identities across launcher restarts."""
 
-    def __init__(self, catalog: LauncherCatalog, engine: RootlessEngine, directory: Path) -> None:
+    def __init__(
+        self,
+        catalog: LauncherCatalog,
+        engine: RootlessEngine,
+        directory: Path,
+        *,
+        transfers: int = 2,
+    ) -> None:
         """Require a private operator state directory separate from runtime/worker storage."""
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         metadata = directory.stat()
@@ -325,9 +346,10 @@ class Launcher:
         self.jobs: dict[str, LauncherJob] = {}
         self.lock = threading.Lock()
         self.readiness_lock = threading.Lock()
+        self.inputs = LauncherInputs(directory, transfers)
         self.unreconciled = any(
             entry.is_dir()
-            and not entry.name.startswith("probe-")
+            and not entry.name.startswith(("probe-", UPLOAD_PREFIX))
             and not (entry / ".stopped").is_file()
             for entry in directory.iterdir()
         )
@@ -348,15 +370,10 @@ class Launcher:
                 self.engine.ready(handler, directory)
             self.verified_at = time.monotonic()
 
-    def launch(self, agent: str, body: dict[str, Any]) -> dict[str, str]:
-        """Authorise identity/catalog before allocating a bounded durable launch intent."""
-        if (
-            set(body) - {"constraints"} != {"job", "input"}
-            or not isinstance(body["job"], dict)
-            or not isinstance(body.get("constraints", {}), dict)
-        ):
+    def _select(self, agent: str, job: Any) -> InstalledContainer:
+        """Require an installed handler and this agent's own current job."""
+        if not isinstance(job, dict):
             raise ServiceFault("invalid_request", 400)
-        job = body["job"]
         handler = self.catalog.select(job)
         remaining = (datetime.fromisoformat(job["completeBy"]) - datetime.now(UTC)).total_seconds()
         if (
@@ -365,9 +382,63 @@ class Launcher:
             or job["state"] not in {"starting", "running"}
         ):
             raise ServiceFault("job_authority_unavailable", 403)
-        if job["inputRefs"]:
-            # Ticket 26 owns remote artifact transport. This boundary receives
-            # the runtime's already-authorised input bytes, never remote paths.
+        return handler
+
+    def _admit(self, artifacts: int = 0) -> None:
+        """Bound one more job, its artifacts and the disk; the caller holds the lock."""
+        active = self.creating + sum(
+            not item.finished.is_set()
+            or "worker_instance" not in item.outcome
+            or not item.events.empty()
+            for item in self.jobs.values()
+        )
+        if active >= 64 or len(list(self.directory.iterdir())) >= 4096:
+            raise ServiceFault("busy", 429)
+        disk = os.statvfs(self.directory)
+        needed = (active + 1) * OUTPUT_BYTES + self.inputs.reserved + artifacts + 4194304
+        if disk.f_bavail * disk.f_frsize < needed:
+            raise ServiceFault("storage_pressure")
+
+    def stage(self, agent: str, body: dict[str, Any]) -> dict[str, bool]:
+        """Reserve space for the received artifacts of one exact job, before its launch."""
+        if set(body) != {"job", "artifacts"}:
+            raise ServiceFault("invalid_request", 400)
+        job = body["job"]
+        self._select(agent, job)
+        if job["role"] != "capability":
+            raise ServiceFault("job_authority_unavailable", 403)
+        entries, size = declared_artifacts(job, body["artifacts"])
+        if not self.admission.acquire(blocking=False):
+            raise ServiceFault("busy", 429)
+        try:
+            self.ready()
+            key = hashlib.sha256((agent + job["jobId"]).encode()).hexdigest()
+            with self.lock:
+                if (self.directory / key).exists():
+                    raise ServiceFault("job_already_dispatched", 409)
+                self._admit(size)
+                self.inputs.open(agent, key, job, entries, size)
+            return {"staging": True}
+        finally:
+            self.admission.release()
+
+    def launch(self, agent: str, body: dict[str, Any]) -> dict[str, str]:
+        """Authorise identity/catalog before allocating a bounded durable launch intent.
+
+        ``artifacts`` is the number of files that the runtime staged for this job.
+        It is required when the job lists input references: a reference without
+        staged bytes is only a name, and the worker cannot open it.
+        """
+        if (
+            set(body) - {"constraints", "artifacts"} != {"job", "input"}
+            or not isinstance(body["job"], dict)
+            or not isinstance(body.get("constraints", {}), dict)
+            or type(body.get("artifacts", 0)) is not int
+        ):
+            raise ServiceFault("invalid_request", 400)
+        job, count = body["job"], body.get("artifacts", 0)
+        handler = self._select(agent, job)
+        if job["inputRefs"] and "artifacts" not in body:
             raise ServiceFault("invalid_request", 400)
         if not self.admission.acquire(blocking=False):
             raise ServiceFault("busy", 429)
@@ -375,27 +446,16 @@ class Launcher:
             self.ready()
             key = hashlib.sha256((agent + job["jobId"]).encode()).hexdigest()
             with self.lock:
-                active = sum(
-                    not item.finished.is_set()
-                    or "worker_instance" not in item.outcome
-                    or not item.events.empty()
-                    for item in self.jobs.values()
-                )
-                if active + self.creating >= 64 or len(list(self.directory.iterdir())) >= 4096:
-                    raise ServiceFault("busy", 429)
-                disk = os.statvfs(self.directory)
-                if (
-                    disk.f_bavail * disk.f_frsize
-                    < (active + self.creating + 1) * OUTPUT_BYTES + 4194304
-                ):
-                    raise ServiceFault("storage_pressure")
+                self._admit()
                 directory = self.directory / key
-                try:
+                # The new directory is the exclusive intent. fsync the parent before
+                # any engine interaction so restart cannot silently repeat a launch.
+                if directory.exists():
+                    raise ServiceFault("job_already_dispatched", 409)
+                if count or self.inputs.holds(key):
+                    self.inputs.launch(key, job, count, directory)
+                else:
                     directory.mkdir(mode=0o700)
-                except FileExistsError:
-                    raise ServiceFault("job_already_dispatched", 409) from None
-                # mkdir is the exclusive intent. fsync the parent before any
-                # engine interaction so restart cannot silently repeat a launch.
                 descriptor = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
                 try:
                     os.fsync(descriptor)
@@ -410,6 +470,7 @@ class Launcher:
                     directory,
                     body["input"],
                     constraints=body.get("constraints"),
+                    cleanup=self.inputs.stopped,
                 )
             except BaseException:
                 # Any ambiguous engine create consumes capacity until operator
@@ -428,6 +489,20 @@ class Launcher:
             return {"session": launched.token}
         finally:
             self.admission.release()
+
+    def upload(
+        self,
+        agent: str,
+        identifier: str,
+        generation: int,
+        index: int,
+        length: int,
+        read: Callable[[int], bytes],
+    ) -> dict[str, bool]:
+        """Receive the next artifact of a job that this same certificate staged."""
+        key = hashlib.sha256((agent + identifier).encode()).hexdigest()
+        self.inputs.receive(key, generation, index, length, read)
+        return {"stored": True}
 
     def close_job(self, agent: str, identifier: str) -> dict[str, Any]:
         """Fence delayed launch by certificate-bound stable job ID, even without a session.
@@ -449,6 +524,7 @@ class Launcher:
                 None,
             )
             directory = self.directory / key
+            self.inputs.discard(key)
             if existing is None:
                 if not directory.exists():
                     if len(list(self.directory.iterdir())) >= 4096:

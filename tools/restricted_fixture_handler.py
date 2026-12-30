@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -36,6 +37,12 @@ def main() -> None:
                 "reasonCode": "fixture_checked",
             }
         )
+    elif mode == "plain_echo" and "artifactRef" in channel.input:
+        with channel.artifact(channel.input["artifactRef"]) as stream:
+            content = stream.read()
+        channel.result({"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)})
+    elif mode == "staged_input":
+        channel.result(hostile_handler.staged_input(channel, channel.input["artifactRefs"]))
     elif mode == "plain_echo":
         channel.result(channel.input)
     elif mode == "checkpoint":

@@ -11,9 +11,13 @@ on:
       - docs/toolchain/images.lock.json
       - src/mycelial/launcher*.py
       - src/mycelial/_restricted_entrypoint.py
+      - src/mycelial/trusted_process.py
+      - src/mycelial/worker_channel.py
+      - src/mycelial/worker_limits.py
       - src/mycelial/services/worker*.py
       - tests/integration/test_hostile_workers.py
       - tests/integration/test_restricted_workers*.py
+      - tests/test_launcher_inputs.py
       - tools/hostile_handler.py
       - tools/restricted*.py
       - tools/service_image.py
