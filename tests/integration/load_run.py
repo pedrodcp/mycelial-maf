@@ -287,8 +287,13 @@ def seconds(value: Any) -> float | None:
     return datetime.fromisoformat(value).timestamp() if value else None
 
 
-def collect_tasks(topology: LoadTopology, begin: float, end: float) -> list[Task]:
+def collect_tasks(
+    topology: LoadTopology, found: dict[str, list[dict[str, Any]]], begin: float, end: float
+) -> list[Task]:
     """Join both sides of each work request that was sent in the measured window."""
+    released: dict[str, float] = {}
+    for send in found["released"]:
+        released.setdefault(send["request"], send["at"])
     decisions: dict[str, tuple[LoadAgent, dict[str, Any]]] = {}
     for provider in topology.providers:
         with provider.operator.begin() as connection:
@@ -314,11 +319,11 @@ def collect_tasks(topology: LoadTopology, begin: float, end: float) -> list[Task
                 sent = seconds(attempt["record"].get("dispatchedAt"))
                 if sent is None or not begin <= sent < end:
                     continue
-                found = decisions.get(str(attempt["request_id"]))
-                if found is None:
+                joined = decisions.get(str(attempt["request_id"]))
+                if joined is None:
                     tasks.append(Task(str(attempt["provider_id"]), sent, "none"))
                     continue
-                provider, answer = found
+                provider, answer = joined
                 decision, task, job = answer["decision"], answer["task"], answer["job"]
                 state = decision["decision"]
                 tasks.append(
@@ -333,6 +338,7 @@ def collect_tasks(topology: LoadTopology, begin: float, end: float) -> list[Task
                         else None,
                         seconds(task["acceptedTerms"]["completeBy"]) if task else None,
                         task["lifecycle"] if task else None,
+                        released.get(str(attempt["request_id"])),
                     )
                 )
     return tasks
@@ -476,7 +482,7 @@ def build_records(
         membership=timed(window("membership", "sent")),
         status_burst=timed(found["status_burst"]),
         reassessments=collect_reassessments(topology, found, start, end),
-        tasks=collect_tasks(topology, start, end),
+        tasks=collect_tasks(topology, found, start, end),
         request_seconds=[row["seconds"] for row in window("accepted")],
         goals=Counter(row["outcome"] for row in window("goal", "started")),
         errors=Counter(row["code"] for row in window("error")),

@@ -82,6 +82,20 @@ def fault_code(error: Exception) -> str:
     return error.code if isinstance(error, ServiceFault) else type(error).__name__
 
 
+class TimedWorkClient(WorkClient):
+    """Record when each work request leaves, after all permission checks of the requester."""
+
+    record: Recorder
+
+    def deliver(
+        self, message: dict[str, Any], *, disclosure_receipt: UUID | None = None
+    ) -> dict[str, Any]:
+        """Record the time first, and then send the unchanged message."""
+        if message["kind"] == "work.request":
+            self.record.write("released", request=message["payload"]["requestId"])
+        return super().deliver(message, disclosure_receipt=disclosure_receipt)
+
+
 class Agent:
     """Hold the installed stores and clients of one agent."""
 
@@ -140,9 +154,11 @@ class Agent:
             self.peers = PeerAuthorityClients(store)
             for identifier, origin in settings.peer_authorities.items():
                 if UUID(identifier) != self.identifier:
-                    self.clients[UUID(identifier)] = WorkClient(
+                    client = TimedWorkClient(
                         origin, UUID(identifier), self.identifier, self.peers.session, tls=tls
                     )
+                    client.record = record
+                    self.clients[UUID(identifier)] = client
             self.units = AllocationClient(
                 settings.public_origin, self.identifier, self.peers.session, tls=tls
             )

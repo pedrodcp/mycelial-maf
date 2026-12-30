@@ -84,13 +84,14 @@ How the times are measured:
 | Check | From | To |
 | --- | --- | --- |
 | Event receipt | The client sends the event | The client has the receipt. A repeat after a refusal counts too |
-| Acceptance | The requester records the send of the request | The provider records its decision |
+| Acceptance | All permission checks of the requester passed, and it starts to send | The provider records its decision |
 | Dispatch | The provider accepts, and a slot is free | The provider records the start of the job |
 | Reassessment | The agent stores the event | The controller sees the completed evaluation |
 | Membership | The client asks | The client has the answer |
 
-`requestToKnownAcceptanceSeconds` has no limit in the plan. It also includes the permission
-checks before the send. `rate_limited` and `busy` are published limits, not errors: the caller
+`claimToDecisionSeconds` and `requestToKnownAcceptanceSeconds` have no limit in the plan. The
+first starts when the requester stores its claim, thus it includes the last permission checks
+before the send. The second starts when the agent decides to ask for work. `rate_limited` and `busy` are published limits, not errors: the caller
 waits and asks again.
 
 ## Limits of this test

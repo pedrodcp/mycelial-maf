@@ -56,6 +56,9 @@ class Task:
     ended: float | None = None
     complete_by: float | None = None
     lifecycle: str | None = None
+    # All permission checks passed, and the requester starts to send. ``sent`` is earlier:
+    # the requester stores its claim, and then does the last checks.
+    released: float | None = None
 
 
 @dataclass
@@ -190,7 +193,13 @@ def evaluate(profile: LoadProfile, records: RunRecords, *, slots: int) -> dict[s
     """Return the complete report of one run: statistics, categories and all checks."""
     seconds = records.end - records.begin
     accepted = [task for task in records.tasks if task.decision == "accepted"]
-    acceptance = [task.decided - task.sent for task in records.tasks if task.decided is not None]
+    decided_tasks = [task for task in records.tasks if task.decided is not None]
+    acceptance = [
+        task.decided - task.released
+        for task in decided_tasks
+        if task.decided is not None and task.released is not None
+    ]
+    claimed = [task.decided - task.sent for task in decided_tasks if task.decided is not None]
     free, blocked = dispatch_waits(records.tasks, slots)
     evaluated = [done - receipt for receipt, done in records.reassessments if done is not None]
     receipts = [elapsed for _, elapsed, outcome in records.events if outcome == "ok"]
@@ -235,6 +244,11 @@ def evaluate(profile: LoadProfile, records: RunRecords, *, slots: int) -> dict[s
         at_most(
             "requests without a decision",
             sum(task.decided is None for task in records.tasks),
+            0,
+        ),
+        at_most(
+            "decisions without a send time",
+            sum(task.released is None for task in decided_tasks),
             0,
         ),
         at_most("dispatch with a free slot p95", dispatch["p95"], 2, " s"),
@@ -299,6 +313,7 @@ def evaluate(profile: LoadProfile, records: RunRecords, *, slots: int) -> dict[s
         "statistics": {
             "eventReceiptSeconds": receipt,
             "acceptanceSeconds": decided,
+            "claimToDecisionSeconds": summary(claimed),
             "requestToKnownAcceptanceSeconds": summary(records.request_seconds),
             "dispatchFreeSeconds": dispatch,
             "dispatchBlockedSeconds": summary(blocked),
