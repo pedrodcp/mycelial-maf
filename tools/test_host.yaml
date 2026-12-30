@@ -1,0 +1,124 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  One rented Linux computer for the MAF load tests, with a stop each night.
+  Delete this stack after the tests: that removes all of it. Guide: docs/toolchain/rented-host.md
+
+Parameters:
+  StopHour:
+    Type: Number
+    Description: Hour of the day when AWS stops the computer, each day, in the time zone below.
+    Default: 22
+    MinValue: 0
+    MaxValue: 23
+  TimeZone:
+    Type: String
+    Default: Europe/Lisbon
+  Commit:
+    Type: String
+    Description: Branch or full commit of the public repository to install.
+    Default: develop
+    AllowedPattern: "[A-Za-z0-9][A-Za-z0-9._/-]*"
+  InstanceType:
+    Type: String
+    Description: The test plan needs 24 or more processors and 64 GiB or more of memory.
+    Default: c7i.8xlarge
+    AllowedValues: [c7i.8xlarge, c6i.8xlarge, m7i.8xlarge]
+  Image:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Description: The current Ubuntu 24.04 image of Canonical. Do not change it.
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+
+Resources:
+  # No inbound rule: nothing on the internet can open a connection to the computer.
+  NoInbound:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: MAF test computer, no inbound connection
+
+  # The computer can only talk to Session Manager. It has no right to change this AWS account.
+  HostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  HostProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref HostRole]
+
+  Host:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref InstanceType
+      ImageId: !Ref Image
+      IamInstanceProfile: !Ref HostProfile
+      SecurityGroupIds: [!GetAtt NoInbound.GroupId]
+      InstanceInitiatedShutdownBehavior: stop
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 200
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: maf-test-host
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          exec > >(tee -a /var/log/maf-test-host.log) 2>&1
+          systemd-run --on-active=2h --unit=maf-setup-limit systemctl poweroff
+          git clone https://github.com/pedrodcp/mycelial-maf.git /home/ubuntu/mycelial-maf
+          git -C /home/ubuntu/mycelial-maf checkout "${Commit}"
+          chown -R ubuntu:ubuntu /home/ubuntu/mycelial-maf
+          bash /home/ubuntu/mycelial-maf/tools/test_host.sh
+          systemctl stop maf-setup-limit.timer
+
+  StopRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref AWS::AccountId }
+      Policies:
+        - PolicyName: stop-this-computer
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ec2:StopInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Host}
+
+  StopEachDay:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: Stop the MAF test computer each day
+      ScheduleExpression: !Sub cron(0 ${StopHour} * * ? *)
+      ScheduleExpressionTimezone: !Ref TimeZone
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:stopInstances
+        RoleArn: !GetAtt StopRole.Arn
+        Input: !Sub '{"InstanceIds":["${Host}"]}'
+
+Outputs:
+  Connect:
+    Description: Open a terminal on the computer in the browser.
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/systems-manager/session-manager/${Host}?region=${AWS::Region}
