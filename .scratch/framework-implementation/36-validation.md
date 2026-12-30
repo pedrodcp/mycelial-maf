@@ -83,6 +83,10 @@ that size.
 | `pytest tests/integration/test_recovery_epoch_postgres.py` | 2 passed in 94 seconds |
 | `pytest tests/integration/test_restore_replay_oracle_postgres.py` | 5 passed in 478 seconds |
 | `pytest tests/integration/test_restore_new_work_postgres.py -k rebuilt_provider` | 1 passed in 395 seconds |
+| [Full run 52732219442](https://github.com/pedrodcp/mycelial-maf/actions/runs/52732219442) of all real tests, commit 5c1dbee | 14 of 16 groups passed. 1000 tests passed, 4 failed, 8 skipped |
+
+The 4 failed tests are the ones of the section above. They pass on the container after the
+repair. The full run was not repeated with the repair, or with the changes of tickets 53 and 56.
 
 The new files use the switch `MYCELIAL_SEEDED_FAULT_INTEGRATION=1`. The first run of seed 1 failed
 because the test did not expect that the deadline ends a task whose run is unknown. MAF was
