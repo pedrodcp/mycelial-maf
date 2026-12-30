@@ -16,7 +16,14 @@ from mycelial.services import (
     recovery_journal_archive,
     recovery_journal_custodian,
 )
-from mycelial.services.recovery_journal import CustodianSettings
+from mycelial.services.recovery_journal import (
+    REQUEST_DOMAIN,
+    TERMINAL_RESERVE,
+    CustodianSettings,
+    RpcResponse,
+    canonical,
+    digest,
+)
 from mycelial.services.recovery_journal_custodian import JournalCustodian
 from mycelial.services.settings import ServiceFault
 from tests.test_epoch_rollover import _aborting, _Custody
@@ -181,7 +188,54 @@ def test_custody_accepts_only_a_history_that_a_restore_can_read(
     with pytest.raises(ServiceFault, match="journal_capacity_exceeded"):
         custody.reserve(custody.fence(9)[0])
     monkeypatch.setattr(recovery_journal_custodian, "MAX_HISTORY_RECORDS", full + 2)
-    custody.reserve(custody.fence(9)[0])
+    receipt = custody.reserve(custody.fence(9)[0])
+    # The archived segments count toward the size too, and a restart finds the same size.
+    segments = [path for path in custody.root.rglob("*.jsonl") if path.parent.name != "baselines"]
+    assert ledger.size == sum(path.stat().st_size for path in segments)
+    custody.restart()
+    ledger = custody.custodian._ledgers[custody.stream]
+    assert ledger.size == sum(path.stat().st_size for path in segments)
+    monkeypatch.setattr(recovery_journal_custodian, "MAX_HISTORY_RECORDS", full + 9)
+    need = ledger.size + (ledger.transactions.unresolved + 1) * TERMINAL_RESERVE
+    monkeypatch.setattr(recovery_journal_custodian, "MAX_HISTORY_BYTES", need)
+    with pytest.raises(ServiceFault, match="journal_capacity_exceeded"):
+        custody.reserve(custody.fence(9)[0])
+    monkeypatch.setattr(recovery_journal_custodian, "MAX_HISTORY_BYTES", need + 4096)
+    assert custody.reserve(custody.fence(9)[0]).sequence == receipt.sequence + 1
+
+
+def test_a_page_holds_as_many_records_as_fit_in_one_frame(
+    custody: _Custody, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _history(custody)
+    _with_archive(custody)
+    ledger = custody.custodian._ledgers[custody.stream]
+    total = len(ledger.entries)
+
+    def page(count: int) -> tuple[int, int]:
+        request, source = custody.request("records", "reader", afterSequence=0, limit=count)
+        result = custody.custodian._records(request, source, ledger)
+        frame = RpcResponse(
+            requestHash=digest(REQUEST_DOMAIN, request),
+            keyId="record-1",
+            result=result,
+            signature="A" * 88,
+        )
+        return len(result.records), len(canonical(frame))
+
+    sizes = [page(count)[1] for count in range(1, total + 1)]
+    request, source = custody.request("records", "reader", afterSequence=0, limit=64)
+    for count, size in enumerate(sizes, 1):
+        # One byte decides if the last record is still in the page.
+        for limit, expected in ((size, count), (size - 1, count - 1)):
+            with monkeypatch.context() as patch:
+                patch.setattr(recovery_journal_custodian, "MAX_FRAME", limit)
+                if expected:
+                    found = custody.custodian._records(request, source, ledger)
+                    assert len(found.records) == expected
+                else:
+                    with pytest.raises(ServiceFault, match="journal_capacity_exceeded"):
+                        custody.custodian._records(request, source, ledger)
 
 
 class _Stop(BaseException):

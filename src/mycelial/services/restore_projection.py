@@ -22,6 +22,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.recovery_journal import (
+    MAX_HISTORY_RECORDS,
     ActionChangeCapsule,
     DeliveryChangeCapsule,
     FenceCapsule,
@@ -76,45 +77,49 @@ class _Projection(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     baseline_hash: str = Field(pattern=_DIGEST)
-    baseline_head_sequence: int = Field(ge=0, le=100000)
-    head_sequence: int = Field(ge=0, le=100000)
+    baseline_head_sequence: int = Field(ge=0, le=MAX_HISTORY_RECORDS)
+    head_sequence: int = Field(ge=0, le=MAX_HISTORY_RECORDS)
     head_hash: str = Field(pattern=_DIGEST)
     checkpoint_revision: int = Field(ge=0, le=9007199254740991)
     projection_root: str = Field(pattern=_DIGEST)
-    projected_records: int = Field(ge=1, le=100000)
-    deferred_transitions: int = Field(ge=0, le=100000)
-    pending_at_baseline: int = Field(ge=0, le=100000)
-    unresolved_count: int = Field(ge=0, le=100000)
-    latest_head_sequence: int = Field(ge=0, le=100000)
+    projected_records: int = Field(ge=1, le=MAX_PROJECTION_ROWS)
+    deferred_transitions: int = Field(ge=0, le=MAX_HISTORY_RECORDS)
+    pending_at_baseline: int = Field(ge=0, le=MAX_HISTORY_RECORDS)
+    unresolved_count: int = Field(ge=0, le=MAX_HISTORY_RECORDS)
+    latest_head_sequence: int = Field(ge=0, le=MAX_HISTORY_RECORDS)
     latest_head_hash: str = Field(pattern=_DIGEST)
 
 
 def _create_projection(connection: Connection, reader: str) -> None:
     """Give only the separately configured reader SELECT access to passive records."""
     connection.execute(
-        text("""
+        text(f"""
         CREATE TABLE IF NOT EXISTS quarantine.projection_state (
             restore_id uuid PRIMARY KEY REFERENCES quarantine.recovery_state(restore_id),
-            baseline_hash varchar(64) NOT NULL CHECK(baseline_hash ~ '^[0-9a-f]{64}$'),
+            baseline_hash varchar(64) NOT NULL CHECK(baseline_hash ~ '^[0-9a-f]{{64}}$'),
             baseline_head_sequence bigint NOT NULL
-                CHECK(baseline_head_sequence BETWEEN 0 AND 100000),
-            head_sequence bigint NOT NULL CHECK(head_sequence BETWEEN 0 AND 100000),
-            head_hash varchar(64) NOT NULL CHECK(head_hash ~ '^[0-9a-f]{64}$'),
+                CHECK(baseline_head_sequence BETWEEN 0 AND {MAX_HISTORY_RECORDS}),
+            head_sequence bigint NOT NULL CHECK(head_sequence BETWEEN 0 AND {MAX_HISTORY_RECORDS}),
+            head_hash varchar(64) NOT NULL CHECK(head_hash ~ '^[0-9a-f]{{64}}$'),
             checkpoint_revision bigint NOT NULL CHECK(checkpoint_revision>=0),
-            projection_root varchar(64) NOT NULL CHECK(projection_root ~ '^[0-9a-f]{64}$'),
-            projected_records bigint NOT NULL CHECK(projected_records BETWEEN 1 AND 100000),
-            deferred_transitions bigint NOT NULL CHECK(deferred_transitions BETWEEN 0 AND 100000),
-            pending_at_baseline bigint NOT NULL CHECK(pending_at_baseline BETWEEN 0 AND 100000),
-            unresolved_count bigint NOT NULL CHECK(unresolved_count BETWEEN 0 AND 100000)
+            projection_root varchar(64) NOT NULL CHECK(projection_root ~ '^[0-9a-f]{{64}}$'),
+            projected_records bigint NOT NULL
+                CHECK(projected_records BETWEEN 1 AND {MAX_PROJECTION_ROWS}),
+            deferred_transitions bigint NOT NULL
+                CHECK(deferred_transitions BETWEEN 0 AND {MAX_HISTORY_RECORDS}),
+            pending_at_baseline bigint NOT NULL
+                CHECK(pending_at_baseline BETWEEN 0 AND {MAX_HISTORY_RECORDS}),
+            unresolved_count bigint NOT NULL
+                CHECK(unresolved_count BETWEEN 0 AND {MAX_HISTORY_RECORDS})
         )
     """)
     )
     connection.execute(
-        text("""
+        text(f"""
         CREATE TABLE IF NOT EXISTS quarantine.projection_records (
             restore_id uuid NOT NULL REFERENCES quarantine.projection_state(restore_id)
                 DEFERRABLE INITIALLY DEFERRED,
-            ordinal bigint NOT NULL CHECK(ordinal BETWEEN 1 AND 100000),
+            ordinal bigint NOT NULL CHECK(ordinal BETWEEN 1 AND {MAX_PROJECTION_ROWS}),
             family text NOT NULL, record jsonb NOT NULL CHECK(jsonb_typeof(record)='object'
                 AND octet_length(record::text)<=2097152),
             PRIMARY KEY(restore_id,ordinal)
@@ -470,7 +475,7 @@ def inspect_restore_projection(
             raise ServiceFault("invalid_restore_cursor", 400)
         expected_root, position = cursor.split(".")
         after = int(position)
-        if after > 100000:
+        if after > MAX_PROJECTION_ROWS:
             raise ServiceFault("invalid_restore_cursor", 400)
     try:
         with open_restore_target(settings) as (connection, metadata):

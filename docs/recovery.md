@@ -186,7 +186,7 @@ from genesis to that checkpoint, including signed intent/terminal relationships.
 It pins the reader profile, stream and epoch and persists monotonically accepted
 head/hash/checkpoint floors in separate quarantine tables. A missing prefix,
 different authority, changed profile or rollback fails closed. Reads are bounded
-to 100,000 records, 128 MiB of encoded records and 120 seconds. Source capture
+to 300,000 records, 512 MiB of encoded records and 30 minutes. Source capture
 coverage and a trusted baseline remain separate requirements.
 
 `inspect_restore_denials(settings, ...)` exposes bounded committed evidence.
@@ -753,8 +753,10 @@ An open intent of a closed epoch stays in memory until its end, and it keeps its
 live limit. An older version of the custodian cannot read an archive, so do not go back after the
 first move.
 
-A restore reads the complete history of the agent, also the archived epochs. It accepts at most
-100,000 records, so the custodian also refuses a record that makes the complete history longer.
+A restore and a planned stop read the complete history of the agent, also the archived epochs.
+They accept at most 300,000 records and 512 MiB. The computer that does this work needs about
+3 GiB of free memory for a history of this size. The custodian refuses a record that makes the
+history of one agent longer, because a restore could not read it again.
 
 ### Covered scopes
 

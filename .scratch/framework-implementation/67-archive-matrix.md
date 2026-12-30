@@ -4,7 +4,7 @@ A closed epoch is a full record book. Today the custodian keeps each old book op
 This design puts a full book in a locked cabinet with a card index. The desk stays free, and the
 custodian can still find each old line.
 
-Status: packages 1 to 4 are built. Package 5 (a longer history in a restore) is open.
+Status: complete.
 
 ## 1. Measured start point
 
@@ -79,10 +79,14 @@ that nothing changed since then.
 A reader still gets each record page from sequence 1. The custodian reads old pages from the
 archive. So a restore verifies the full linked history.
 
-The restore has its own limits: 100,000 records, 128 MiB and 120 seconds. One page of 64 records
-takes about 0.2 seconds, so the time limit comes first. A longer history could then not be
-restored. Until package 5 raises these limits, custody refuses a record that makes the complete
-history longer than 100,000 records (`MAX_HISTORY_RECORDS`).
+The restore has its own limits, because it holds the history in memory: 300,000 records, 512 MiB
+and 30 minutes. It uses the same identity lookup as the custodian, so no rule searches through all
+records. Custody refuses a record that makes the history of one agent longer than these limits
+(`MAX_HISTORY_RECORDS`, `MAX_HISTORY_BYTES`), because a restore could not read it again.
+
+Before this ticket, the limits were 100,000 records, 128 MiB and 120 seconds, but custody did not
+apply them. One page of 64 records took 0.2 seconds, so a history of about 35,000 records already
+takes all the time (calculated).
 
 ## 8. Limits and choices
 
@@ -107,11 +111,21 @@ One process, 98,001 of the smallest records:
 The first start with the archive also moves the epoch: 177 seconds in total. The archive has
 148 MiB of segments and an index of 19 MiB.
 
+A restore read of 280,015 records in 8 epochs (427 MiB): 9 minutes, 1.4 GiB of memory. The
+database accepted 300,000 records of this size in 18 seconds.
+
 ## 10. Work packages
 
 1. Done: one lookup for identities, with a comparison test.
 2. Done: archive files, index, manifest and the move, with a stop at each step.
 3. Done: start checks and record pages from the archive.
 4. Done: operator guide, tests with real services, and the measurement.
-5. Open: the restore reads a longer history, then `MAX_HISTORY_RECORDS` can grow. After it, a
-   separate review of all packages.
+5. Done: the restore reads a longer history.
+
+## 11. Limits
+
+- An agent stops at 300,000 records or 512 MiB in its complete history. A longer life needs a
+  restore that does not hold all records in memory. That is a new design.
+- The measurements use the smallest records on one Linux computer. The custodian and the reader ran
+  in one process, so there is no network time.
+- A separate person or program has not reviewed these packages.
