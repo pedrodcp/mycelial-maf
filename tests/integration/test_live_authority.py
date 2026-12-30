@@ -562,7 +562,7 @@ def test_clock_trust_failure_blocks_fresh_identity_authority(
     e = environment
     future = time.time() + 30
     with monkeypatch.context() as patch:
-        patch.setattr("mycelial.services.store.time.time", lambda: future)
+        patch.setattr("mycelial.services.database.time.time", lambda: future)
         with pytest.raises(ServiceFault, match="untrustworthy_clock"):
             e.authority.store.check_identity_trust(e.fixture.issuer, "issuer", "agent", "proof")
 
