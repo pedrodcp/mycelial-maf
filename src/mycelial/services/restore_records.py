@@ -19,7 +19,7 @@ import rfc8785
 
 from mycelial.services.backup_decryption import QuarantineArchiveMetadata
 from mycelial.services.control_backup_v29 import SCALAR_ENUMS, TIME_COLUMNS
-from mycelial.services.control_backup_v105 import TABLES
+from mycelial.services.control_backup_v107 import TABLES
 from mycelial.services.control_values import validate_control_value
 from mycelial.services.settings import ServiceFault
 
@@ -105,6 +105,7 @@ SUPPORTED_CATALOGS = {
     "0105_restore_gate": "control-v105",
     # Schema 106 changes one function only, so the table set stays the same.
     "0106_restored_event_holds": "control-v105",
+    "0107_administrator_recovery": "control-v107",
 }
 _METADATA_COLUMNS = (
     "body_id",
@@ -120,7 +121,7 @@ _METADATA_COLUMNS = (
 )
 _TABLES = {table.name: table for table in TABLES}
 SUPPORTED_FAMILIES = (*_TABLES, "configuration_metadata")
-_FIRST_SCHEMA = {"restored_holds": "0105"}
+_FIRST_SCHEMA = {"restored_holds": "0105", "administrator_changes": "0107"}
 
 
 def catalog_families(schema_revision: str) -> tuple[str, ...]:

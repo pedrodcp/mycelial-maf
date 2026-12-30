@@ -10,8 +10,8 @@ installation files. They never restart a service, edit an installed file in
 place, publish to the network or execute handler code.
 
 This slice covers capability draining and the dependency blast radius. The
-[schema migration guide](migrations.md) covers database changes. Sole-administrator
-recovery is tracked separately (see the ticket).
+[schema migration guide](migrations.md) covers database changes. The
+[administrator recovery guide](administrator-recovery.md) covers a lost network administrator.
 
 ## Dependency manifest
 

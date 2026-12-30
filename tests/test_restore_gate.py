@@ -55,10 +55,10 @@ def test_only_the_two_refusals_of_the_gate_are_named() -> None:
 
 
 def test_an_older_archive_has_no_family_of_held_identities() -> None:
-    assert catalog_families("0105_restore_gate") == SUPPORTED_FAMILIES
-    assert set(SUPPORTED_FAMILIES) - set(catalog_families("0104_deletion_coverage")) == {
-        "restored_holds"
-    }
+    assert catalog_families("0107_administrator_recovery") == SUPPORTED_FAMILIES
+    present = set(catalog_families("0105_restore_gate"))
+    assert set(SUPPORTED_FAMILIES) - present == {"administrator_changes"}
+    assert present - set(catalog_families("0104_deletion_coverage")) == {"restored_holds"}
 
 
 @pytest.mark.parametrize(

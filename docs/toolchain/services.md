@@ -716,6 +716,10 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0104_deletion_coverage`) uses `control-v104`, all also with the same tables.
 Schema 105 (`0105_restore_gate`) uses `control-v105`, which adds the table `restored_holds`.
 Schema 106 keeps this table set. It lets the gate know an event again by the digests of its names.
+Schema 107 (`0107_administrator_recovery`) uses `control-v107`, which adds the table
+`administrator_changes`: the history of each [administrator recovery](administrator-recovery.md).
+Upgrade the custodian before the service: an older custodian refuses the signed summary of a
+planned stop with this table.
 Schema 103 only removes the quarantine rows that cleanup made for a task that waited
 for its input. A received input without a known clock stays in quarantine. Schema 104
 adds one function that tells the running agent if a deletion change has no record.

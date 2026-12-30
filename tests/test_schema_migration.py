@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 
 from mycelial.services import schema_migration
-from mycelial.services.control_backup_v105 import SOURCE_COLUMNS
+from mycelial.services.control_backup_v107 import SOURCE_COLUMNS
 from mycelial.services.database import SCHEMA_REVISION
+from mycelial.services.recovery_journal import BaselineManifest
+from mycelial.services.restore_records import SUPPORTED_FAMILIES
 from mycelial.services.settings import ServiceFault
 from tools.schema_drill import write_revisions
 
@@ -17,6 +19,11 @@ def test_each_protected_value_exists_in_the_reviewed_schema() -> None:
     for group in (schema_migration._USAGE, schema_migration._IDENTITIES):
         for table, columns in group.items():
             assert set(columns) <= set(SOURCE_COLUMNS[table]), table
+
+
+def test_a_baseline_can_count_each_family() -> None:
+    limits = BaselineManifest.model_fields["familyCounts"].metadata
+    assert [limit.max_length for limit in limits] == [len(SUPPORTED_FAMILIES)]
 
 
 def test_each_new_revision_names_its_phase_and_the_build_knows_the_newest() -> None:

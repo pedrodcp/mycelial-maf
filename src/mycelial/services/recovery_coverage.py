@@ -31,7 +31,7 @@ COVERAGE_POLL_SECONDS = 10.0
 
 # The capture matrices of tickets 41 to 48 describe these exact schemas. Add a new
 # schema only after a check that each of its new changes has a record or a gap.
-QUALIFIED_SCHEMAS = frozenset({"0106_restored_event_holds"})
+QUALIFIED_SCHEMAS = frozenset({"0107_administrator_recovery"})
 
 _ENROLLMENTS: dict[Scope, tuple[str, ...]] = {
     "accounting": (

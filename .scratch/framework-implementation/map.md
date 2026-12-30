@@ -106,7 +106,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [50: Enable proven-safe fresh work after restore](issues/50-proven-safe-restore-reenablement.md) | M5 |31,41–49 | done |
 | [51: Run locked expand/backfill/contract schema migrations](issues/51-locked-schema-migrations.md) | M6 | 32 | done |
 | [52: Exercise image rollback, forward repair and drain/migration faults](issues/52-image-rollback-and-forward-repair.md) | M6 | 32, 51 | done |
-| [53: Recover sole-administrator access offline](issues/53-sole-admin-recovery.md) | M6 | 32 | ready-for-agent |
+| [53: Recover sole-administrator access offline](issues/53-sole-admin-recovery.md) | M6 | 32 | done |
 | [54: Commit received artifacts as task-bound provider inputs](issues/54-received-artifact-ingress.md) | M5 | 26, 29 | done |
 | [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md) | M5 | 54 | done |
 | [56: Stage received artifacts into restricted worker /input](issues/56-restricted-artifact-input.md) | M5 | 55 | ready-for-agent |
