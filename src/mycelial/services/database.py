@@ -6,12 +6,9 @@ import hashlib
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
-from alembic import command
-from alembic.config import Config
 from sqlalchemy import Connection, Engine, ExceptionContext, create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -154,12 +151,29 @@ class DatabasePools:
         self.control.dispose()
 
 
+def _build_is_compatible(connection: Connection, revision: str) -> bool:
+    """Ask the migration job's record whether only expand steps separate this build."""
+    if connection.execute(
+        text("SELECT to_regclass('migration.compatible_builds') IS NULL")
+    ).scalar_one():
+        return False
+    return bool(
+        connection.execute(
+            text(
+                "SELECT EXISTS(SELECT FROM migration.compatible_builds "
+                "WHERE schema_revision=:schema AND build_revision=:build)"
+            ),
+            {"schema": revision, "build": SCHEMA_REVISION},
+        ).scalar_one()
+    )
+
+
 def require_schema(connection: Connection, *, runtime: bool) -> None:
     """Deny incompatible schemas, privileged runtime roles or unsafe transaction settings."""
     revision = connection.execute(
         text("SELECT version_num FROM control.alembic_version")
     ).scalar_one()
-    if revision != SCHEMA_REVISION:
+    if revision != SCHEMA_REVISION and not (runtime and _build_is_compatible(connection, revision)):
         raise ServiceFault("schema_incompatible")
     for setting in ("synchronous_commit", "fsync", "full_page_writes"):
         if connection.exec_driver_sql(f"SHOW {setting}").scalar_one() != "on":
@@ -184,26 +198,11 @@ def require_schema(connection: Connection, *, runtime: bool) -> None:
 
 
 def migrate(settings: DatabaseSettings) -> None:
-    """Run forward Alembic migration under one per-database operator lock."""
-    engine = create_pool(settings, 1, control=False)
-    try:
-        with engine.begin() as connection:
-            if (
-                connection.execute(
-                    text("SELECT has_database_privilege(current_user,current_database(),'CREATE')")
-                ).scalar_one()
-                is not True
-            ):
-                raise ServiceFault("operator_migrator_role_required")
-            connection.execute(text("SELECT pg_advisory_xact_lock(73194504)"))
-            connection.execute(text("CREATE SCHEMA IF NOT EXISTS control"))
-            connection.execute(text("REVOKE ALL ON SCHEMA control FROM PUBLIC"))
-            config = Config()
-            config.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
-            config.attributes["connection"] = connection
-            command.upgrade(config, "head")
-            require_schema(connection, runtime=False)
-    except SQLAlchemyError, RuntimeError:
-        raise ServiceFault("operator_migration_failed") from None
-    finally:
-        engine.dispose()
+    """Migrate an empty database, or check a current one.
+
+    A database with a service identity also needs a backup:
+    use ``schema_migration.run_migration``.
+    """
+    from mycelial.services.schema_migration import run_migration
+
+    run_migration(settings)

@@ -398,7 +398,11 @@ def test_pre31_legacy_capability_upgrade_never_invents_copy_provenance() -> None
             )
             legacy_body = connection.execute(text("SELECT * FROM payload.capability_bodies")).one()
             legacy_identity = connection.execute(text("SELECT * FROM control.capabilities")).one()
-        migrate(migrator)
+        # A database with a service identity needs a backup of its own old build, which
+        # this build cannot make. This test is about the steps, not about the job.
+        with operator.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config, "head")
         with operator.begin() as connection:
             configure_retention(connection, settings)
             grant_runtime(connection, runtime.role)

@@ -368,7 +368,11 @@ def test_operator_migrates_an_empty_database_with_the_installed_command(
         )
         return done.returncode, done.stdout + done.stderr
 
-    assert migrate("runtime") == (7, "Service operation failed: operator_migrator_role_required.\n")
+    assert migrate("runtime") == (
+        7,
+        "Database operation failed: operator_migrator_role_required.\n",
+    )
     # A second start finds nothing to change.
-    for _ in range(2):
-        assert migrate("migrator") == (0, "Schema migration complete.\n")
+    for status in ("migrated", "current"):
+        code, output = migrate("migrator")
+        assert (code, json.loads(output)["status"]) == (0, status)
