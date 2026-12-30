@@ -93,6 +93,13 @@ try:
         # Preserve this SDK call's own acknowledgement. Later bookkeeping must
         # not hide an unsafe earlier success by failing independently.
         result={'allocation':record}
+    elif value['operation']=='query':
+        # The restored root asks its provider directly and records no observation.
+        from mycelial.services.restore_reconciliation import _Allocation,_judge_allocation
+        binding=value['binding']
+        provider,requester=(UUID(binding[key]) for key in ('recipientAgentId','requesterAgentId'))
+        result={'query':_judge_allocation(remote[provider],_Allocation(
+            UUID(value['allocationId']),provider,requester,binding,None))}
     elif value['operation']=='inspect':
         owner=identity(value['ownerIdentity'])
         goal=UUID(value['goalId'])

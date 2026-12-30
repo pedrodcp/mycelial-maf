@@ -12,11 +12,11 @@ A 4-CPU cloud container with real PostgreSQL, Keycloak and custody containers, a
 `MYCELIAL_FIXTURE_DATABASE_MIB=512`, `MYCELIAL_FIXTURE_AGENT_CPUS=2` and
 `MYCELIAL_AGE_BINARY`. The cases run one at a time. This is no reference-host result.
 
-## Installed results (2026-12-29)
+## Installed results (2026-12-29 and 2026-12-30)
 
 | Command (`pytest -q -s`) and switch | Result |
 | --- | --- |
-| `test_restore_epoch_postgres.py`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 1 passed, 58 s |
+| `test_restore_epoch_postgres.py`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 2 passed, 131 s |
 | `test_recovery_epoch_postgres.py -k planned`, same switch | 1 passed, 47 s |
 | `test_recovery_session_decisions_postgres.py -k degrade`, `MYCELIAL_RECOVERY_SESSION_INTEGRATION=1` | 1 passed, 29 s |
 | `test_restore_replay_oracle_postgres.py`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 2 passed |
@@ -25,6 +25,7 @@ A 4-CPU cloud container with real PostgreSQL, Keycloak and custody containers, a
 | `test_recovery_worker_reconcile_postgres.py -k closed_gap`, `MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION=1` | 1 passed, 114 s |
 | `test_restore_reconciliation_postgres.py -k current_approval`, `MYCELIAL_RESTORE_RECONCILIATION_INTEGRATION=1` | 1 passed, 59 s |
 | `test_restore_reconciliation_postgres.py -k direct`, same switch | 1 passed, 7 s |
+| `test_recovery_accepted_reconciliation_postgres.py -k "independently and retry"`, `MYCELIAL_RECOVERY_ACCEPTED_RECONCILIATION_INTEGRATION=1` | 1 passed, 188 s |
 | `test_restore_membership_postgres.py`, `MYCELIAL_RECOVERY_MEMBERSHIP_REPLAY_INTEGRATION=1` | 1 passed, 56 s |
 
 ## Loss of a source in its second epoch
@@ -115,12 +116,19 @@ input and its result used one charge ID, because both records have the task ID. 
 the second charge, so a job that finished its work was recorded as lost. In the code, a broker action and its
 result have the same clash (unit test only). Each kind of record now has its own charge ID.
 
+## Outage and planned stop in one case
+
+`test_a_planned_stop_ends_the_gap_of_a_real_custody_outage` stops custody while an event expires.
+The agent records a gap and keeps the queue place. When custody is back, the agent signs the
+missed expiry and releases the place once. The planned stop then closes that one gap, covers the
+delivery scope again and opens epoch 2, where the next event has its own signed records. Only the
+planned removals of data that did not expire yet stay open across the stop.
+
 ## Not covered yet
 
-- One case that has the custody outage and all steps of the planned stop together. The gaps
-  above come from a real refusal or outage, and the operator's own closure code removes them
-  without the other steps.
-- The answers of a peer, an adapter and an original owner in the live checks: local stand-ins.
-- Gaps of expired events without a signed receipt, the archive of closed epochs and the
-  allocation query, which are not built.
+- The answers of an adapter, an original owner and the provider of a child request in the live
+  checks: local stand-ins. One installed case asks a real provider about a held unit
+  (`test_recovery_accepted_reconciliation_postgres.py`).
+- Gaps of expired events without a signed receipt and the archive of closed epochs, which
+  are not built.
 - Standards and Spec review.

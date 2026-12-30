@@ -30,6 +30,7 @@ from mycelial.services.restore_reconciliation import (
     EffectAnswer,
     SentAction,
     inspect_live_observations,
+    reconcile_allocations,
     reconcile_children,
     reconcile_effects,
     reconcile_memberships,
@@ -278,6 +279,37 @@ def _check_children(settings: RestoreSettings, agent: UUID) -> None:
     }
     with pytest.raises(ServiceFault, match="restore_reconciliation_mismatch"):
         reconcile_children(settings, {silent: peers[answered]})
+
+    def unit(provider: UUID, *, held: bool = True) -> tuple[str, tuple[str, dict[str, Any]]]:
+        identifier = str(uuid4())
+        binding = {
+            "requestId": str(uuid4()),
+            "requesterAgentId": str(uuid4()),
+            "recipientAgentId": str(provider),
+        }
+        record = {"binding": binding, "acceptanceObservation": {"state": "unknown"}}
+        row = {"allocation_id": identifier, "reservation_held": held, "record": record}
+        return identifier, ("request_allocations", row)
+
+    units = [unit(answered), unit(silent), unit(missing), unit(answered, held=False)]
+    _project(settings, ROOTS[1], [row for _, row in units])
+    asked: list[tuple[str, str]] = []
+
+    def declined(identifier: UUID, *, requester: UUID) -> Any:
+        asked.append((str(identifier), str(requester)))
+        return {"decision": "declined"}
+
+    def unknown(identifier: UUID, *, requester: UUID) -> Any:
+        raise ServiceFault("not_found", 404)
+
+    owners = {answered: peer(answered, declined), silent: peer(silent, unknown)}
+    assert _outcomes(reconcile_allocations(settings, owners)) == {
+        units[0][0]: ("confirmed", "never_accepted"),
+        units[1][0]: ("unavailable", "peer_unavailable"),
+        units[2][0]: ("unavailable", "peer_not_configured"),
+    }
+    binding = units[0][1][1]["record"]["binding"]
+    assert asked == [(binding["requestId"], binding["requesterAgentId"])]
 
 
 def _check_effects(settings: RestoreSettings) -> None:

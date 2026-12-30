@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied
 from mycelial.launcher_http import LauncherClient, LauncherConnection
+from mycelial.services.allocations import accepted_binding
 from mycelial.services.configuration_claim_client import ConfigurationClaimClient
 from mycelial.services.delegation import task_settled, task_stopped
 from mycelial.services.network_client import MemberStatus, NetworkClient
@@ -31,7 +32,9 @@ from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.work_client import WorkClient
 
 Outcome = Literal["confirmed", "contradicted", "unavailable"]
-Dependency = Literal["membership", "worker_stop", "child", "external_effect", "configuration_copy"]
+Dependency = Literal[
+    "membership", "worker_stop", "child", "allocation", "external_effect", "configuration_copy"
+]
 MAX_SUBJECTS = 4096
 QUERY_AGENTS = 50
 RECONCILIATION_SECONDS = 120.0
@@ -352,15 +355,20 @@ def _open_children(settings: RestoreSettings) -> tuple[UUID, str, str, list[_Chi
 
 def _judge_child(client: WorkClient, child: _Child) -> tuple[Outcome, str]:
     """Read the peer's decision and task; send no message, stop or second request."""
-    decision = client.request(child.request)
+    return _judge_decision(client, client.request(child.request), child.task)
+
+
+def _judge_decision(
+    client: WorkClient, decision: dict[str, Any], known: str | None
+) -> tuple[Outcome, str]:
     if decision["decision"] == "pending":
         return "contradicted", "request_open"
     if decision["decision"] != "accepted":
-        if child.task is not None:
+        if known is not None:
             return "contradicted", "identity_conflict"
         return "confirmed", "never_accepted"
     task = decision["taskRef"]["taskId"]
-    if child.task is not None and child.task != task:
+    if known is not None and known != task:
         return "contradicted", "identity_conflict"
     view = client.task(UUID(task))
     if not task_stopped(view):
@@ -368,6 +376,52 @@ def _judge_child(client: WorkClient, child: _Child) -> tuple[Outcome, str]:
     if not task_settled(view):
         return "contradicted", "child_effect_unknown"
     return "confirmed", "child_settled"
+
+
+@dataclass(frozen=True)
+class _Allocation:
+    """Name one restored unit to its provider by the original request identity."""
+
+    action: UUID
+    provider: UUID
+    requester: UUID
+    binding: dict[str, Any]
+    task: str | None
+
+
+def _held_allocations(settings: RestoreSettings) -> tuple[UUID, str, str, list[_Allocation]]:
+    """Read every unit of this root authority that still holds its reservation."""
+    with open_restore_target(settings) as (connection, metadata):
+        if metadata.authority_kind != "agent":
+            raise ServiceFault("restore_reconciliation_mismatch", 409)
+        restore = UUID(metadata.restore_id)
+        root = _projection_root(connection, restore)
+        held = []
+        for row in _records(connection, restore, "request_allocations"):
+            if not row["reservation_held"]:
+                continue
+            binding = row["record"]["binding"]
+            reference = row["record"]["acceptanceObservation"].get("taskRef")
+            held.append(
+                _Allocation(
+                    UUID(row["allocation_id"]),
+                    UUID(binding["recipientAgentId"]),
+                    UUID(binding["requesterAgentId"]),
+                    binding,
+                    reference["taskId"] if reference is not None else None,
+                )
+            )
+    return restore, root, metadata.authority_id, held
+
+
+def _judge_allocation(client: WorkClient, held: _Allocation) -> tuple[Outcome, str]:
+    """Read the provider's own decision as the root owner; charge and claim nothing."""
+    decision = client.request(UUID(held.binding["requestId"]), requester=held.requester)
+    if decision["decision"] == "accepted" and not accepted_binding(
+        decision["acceptedTerms"], held.action, held.binding
+    ):
+        return "contradicted", "identity_conflict"
+    return _judge_decision(client, decision, held.task)
 
 
 def reconcile_children(
@@ -379,8 +433,31 @@ def reconcile_children(
     only the requester of the original request. A peer that does not know a request
     proves nothing, so the reservation stays held.
     """
+    return _reconcile_peers(settings, peers, "child", _open_children, _judge_child)
+
+
+def reconcile_allocations(
+    settings: RestoreSettings, peers: Mapping[UUID, WorkClient]
+) -> dict[str, Any]:
+    """Ask each provider about the units that this restored root authority still holds.
+
+    The provider lets the owner of the root goal read the original request. The query
+    does not use the reconcile operation of the authority, because that one records a
+    new observation. No answer releases a unit or gives one back.
+    """
+    return _reconcile_peers(settings, peers, "allocation", _held_allocations, _judge_allocation)
+
+
+def _reconcile_peers[Subject: (_Child, _Allocation)](
+    settings: RestoreSettings,
+    peers: Mapping[UUID, WorkClient],
+    dependency: Dependency,
+    read: Callable[[RestoreSettings], tuple[UUID, str, str, list[Subject]]],
+    judge: Callable[[WorkClient, Subject], tuple[Outcome, str]],
+) -> dict[str, Any]:
+    """Ask within one deadline; a failed or missing peer changes only its own answers."""
     try:
-        restore, root, authority, children = _open_children(settings)
+        restore, root, authority, children = read(settings)
         if any(
             provider != client.provider or str(client.requester) != authority
             for provider, client in peers.items()
@@ -396,15 +473,15 @@ def reconcile_children(
             )
             if client is not None and time.monotonic() < deadline:
                 try:
-                    outcome = _judge_child(client, child)
+                    outcome = judge(client, child)
                 except IdentityDenied, ServiceFault:
                     pass
             observations.append(_Observation(child.action, *outcome, uuid4(), datetime.now(UTC)))
         source = hashlib.sha256(
             rfc8785.dumps(sorted([str(key), value.origin] for key, value in peers.items()))
         ).hexdigest()
-        _store(settings, restore, root, "child", source, observations)
-        return inspect_live_observations(settings, "child")
+        _store(settings, restore, root, dependency, source, observations)
+        return inspect_live_observations(settings, dependency)
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
         raise ServiceFault("restore_reconciliation_unavailable") from None
 

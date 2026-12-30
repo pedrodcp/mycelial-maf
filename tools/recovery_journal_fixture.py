@@ -170,6 +170,8 @@ class RecoveryJournalFixture:
     total_bytes: int = 16777216
     volumes: list[str] = field(default_factory=list)
     authority_kind: Literal["agent", "network", "identity"] = "agent"
+    # The public profiles of the retention operators, which a planned stop must also change.
+    operator_profiles: list[dict[str, Any]] = field(default_factory=list)
 
     def _run(
         self,
