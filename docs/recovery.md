@@ -719,8 +719,8 @@ also after an outage, and custody signs a `coverage_lost` record. The scope is t
 uncovered until the next planned stop. A report can only remove a claim.
 
 There are two limits. The agent cannot report a gap that occurs just before the source is
-lost, so a restore must still check the live state. The `deletion` scope is never covered
-yet, because the agent cannot read the gap of an operator's retention change.
+lost, so a restore must still check the live state. The `deletion` scope first needs one recorded
+change of the retention periods by the operator, and a removal without a record ends it for good.
 
 Coverage enables no restored work. Live reconciliation still gates it.
 

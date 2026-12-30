@@ -124,6 +124,9 @@ _RULES = (
     ),
     _GapRule("recovery_consent_health", "'capture_gap'", "true", "capture_gap"),
     _GapRule("recovery_file_floor_health", "'capture_gap'", "true", "capture_gap"),
+    # The baseline holds the shortened periods. Without the row, a repeat of the operation
+    # is a new one with its own record.
+    _GapRule("recovery_retention_floor_operations", "g.operation_id::text", "g.local_gap"),
     _GapRule("recovery_file_staging_health", "'capture_gap'", "true", "capture_gap"),
     _GapRule("recovery_retention_enrollment", "g.record_kind", "true", "capture_gap"),
     # An unrecorded removal left no source row to replace its proof.
