@@ -106,7 +106,11 @@ def test_suspended_peer_cannot_reserve_inbox_capture_quota(
 
 
 def _setup(
-    e: WorkEnvironment, *, require_approval: bool = False, seconds: int = 60
+    e: WorkEnvironment,
+    *,
+    require_approval: bool = False,
+    seconds: int = 60,
+    content_seconds: int = 300,
 ) -> dict[str, Any]:
     base, _goals, owner, _peer, _provider, goal = e.disclosure.case
     policy = e.disclosure.policies.read(e.source_policy["definitionRef"])["body"]
@@ -130,7 +134,7 @@ def _setup(
         "operation": "register",
         "principalId": str(owner.principal_id),
         "contentId": content,
-        "deleteBy": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+        "deleteBy": (datetime.now(UTC) + timedelta(seconds=content_seconds)).isoformat(),
         "body": {
             "decisionMetadata": {"format": "json", "size": 10},
             "inputDelivery": {"mode": "deferred", "inputRequired": True},

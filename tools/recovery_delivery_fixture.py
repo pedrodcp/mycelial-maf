@@ -62,7 +62,7 @@ DELIVERY_OPERATIONS: frozenset[str] = frozenset(
 )
 TRANSPORTS: frozenset[str] = frozenset({"deliver", "lost_reply", "invalid"})
 INTERRUPTIBLE: frozenset[str] = frozenset(
-    {"inbox_processed", "intent_enqueued", "send_claimed", "send_recorded"}
+    {"delivery_adopted", "inbox_processed", "intent_enqueued", "send_claimed", "send_recorded"}
 )
 MAX_RESPONSE_BYTES = 65_536
 
@@ -262,7 +262,9 @@ def delivery_call(
 ) -> dict[str, Any]:
     """Run one coordinator operation in a fresh installed source process."""
     _validate(request)
-    result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
+    result = journal._run(
+        *_arguments(journal, volume), content=json.dumps(request), check=False, timeout=120
+    )
     allowed = {0, 7, 8} if request.get("interruptBeforeTerminal") else {0, 7}
     if result.returncode not in allowed:
         raise AssertionError(result.stderr)

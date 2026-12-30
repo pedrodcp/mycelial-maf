@@ -1,10 +1,10 @@
 # 63: Add the installed delivery proofs that are unit only
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 48
 Milestone: M5
-Updated: 2026-11-23
+Updated: 2026-12-30
 
 **What to build:** Ticket [48](48-recovery-delivery-capture.md) verified every
 delivery matrix row with unit tests. Some proofs have no installed
@@ -32,15 +32,24 @@ the seams and the installed cases. It changes no capture behaviour.
 
 ## Finite exit criteria
 
-- [ ] Add the installed seams or fixtures that items 1–7 need, as test tools
+- [x] Add the installed seams or fixtures that items 1–7 need, as test tools
   only, with no new production path.
-- [ ] Add one installed case for each item, gated by
+- [x] Add one installed case for each item, gated by
   `MYCELIAL_RECOVERY_DELIVERY_INTEGRATION=1`, or record why an item cannot
   have one.
-- [ ] Run the cases on the `mycelial-qualification` Linux VM and record exact
-  commands, configuration, results and durations in `48-validation.md`.
+- [x] Run the cases on the `mycelial-qualification` Linux VM and record exact
+  commands, configuration, results and durations in `48-validation.md`. (That
+  VM does not exist any more. The cases ran in a Linux x86-64 container.)
+
+## Answer
+
+Each of the seven items has at least one installed case. No `src` file changed.
+Commands, results and limits: [validation record](../48-validation.md#ticket-63-the-proofs-that-were-unit-only).
+
+PR: [#149](https://github.com/pedrodcp/mycelial-maf/pull/149)
 
 ## Comments
 
 - 2026-11-23: Split from ticket 48 exit criterion 3 by the user's choice to
   close ticket 48 after PR #52. No implementation started.
+- 2026-12-30: Done. See the answer above.

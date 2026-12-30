@@ -69,7 +69,7 @@ class CapturedRoot:
     credentials: ServiceTokenClient
 
 
-def _root(e: WorkEnvironment) -> CapturedRoot:
+def _root(e: WorkEnvironment, *, effect: str = "require_approval") -> CapturedRoot:
     """Install approval-gated root criteria and a goal through the installed owner API."""
     base, _goals, owner, _peer, _provider, _goal = e.disclosure.case
     fixture = base.fixture
@@ -106,7 +106,7 @@ def _root(e: WorkEnvironment) -> CapturedRoot:
             ruleId="goal-echo",
             operations=["work.request"],
             when={"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
-            effect="require_approval",
+            effect=effect,
             reasonCode="owner_policy",
         )
     )
