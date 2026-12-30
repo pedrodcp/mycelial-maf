@@ -103,6 +103,6 @@ mistakes of a migration, not a hostile operator.
 - A backfill always closes the service, also after an `expand` step.
 - `migration_backup_before_stop` uses the lease of the coordinator and the stored proofs of
   requests. Stop the service before the backup; do not rely on this check.
-- The drill of an image rollback is [ticket 52](../../.scratch/framework-implementation/issues/52-image-rollback-and-forward-repair.md).
+- For the way back to an older image, see [Roll back an image](upgrades.md#roll-back-an-image).
 
 Evidence: [51-validation.md](../../.scratch/framework-implementation/51-validation.md).
