@@ -651,7 +651,9 @@ class JournalCustodian:
         self, registry: OperatorRegistry, proposed: _RegistryFloor, *, proof_files: int
     ) -> None:
         """Budget the revision and all unopened streams without using terminal reservations."""
-        floor_bytes = len(canonical(_opened(proposed)))
+        # Only a new revision must also have space for its later openings.
+        revised = self._floor is None or proposed.registryRevision > self._floor.registryRevision
+        floor_bytes = len(canonical(_opened(proposed) if revised else proposed))
         if floor_bytes > MAX_FRAME:
             raise ServiceFault("journal_capacity_exceeded")
         current_bytes = len(canonical(self._floor)) if self._floor is not None else 0
@@ -869,7 +871,8 @@ class JournalCustodian:
                 closing = advancing.get(registration.streamId)
                 if prior_baseline is None or closing is not None:
                     # The fenced baseline must name the exact final head. A record
-                    # appended after the fence refuses the baseline and the rollover.
+                    # appended after the fence refuses the baseline and the rollover. A
+                    # release of the fence takes a checkpoint, which refuses it too.
                     raw = self._read_owned(
                         self.anchors,
                         self._prefix(
@@ -886,6 +889,10 @@ class JournalCustodian:
                         baseline.manifest.headSequence != anchor.headSequence
                         or baseline.manifest.headHash != anchor.headHash
                         or baseline.manifest.checkpointRevision > anchor.checkpointRevision
+                        or (
+                            closing is not None
+                            and registration.closingCheckpointRevision != anchor.checkpointRevision
+                        )
                     ):
                         raise ServiceFault("journal_unavailable")
         # Restore anchored reservations before charging new registry evidence.
@@ -1974,13 +1981,15 @@ class JournalCustodian:
             if raw is None:
                 if epoch != active or (floor.openedEpoch or 0) >= epoch:
                     raise ServiceFault("journal_unavailable")
+                if opening and len(names) == 1 and self._discard_empty(names[0]):
+                    names = []
                 if names and opening:
                     if epoch != first:
                         self._start_epoch(ledger, epoch)
                     head = len(ledger.entries)
                     self._load_epoch(ledger, ledger.anchor, names, boundary=EpochOpenData)
                     if len(ledger.entries) != head + 1:
-                        # An empty or partial file is no signed opening.
+                        # Only a complete record is a signed opening.
                         raise ServiceFault("journal_unavailable")
                     break
                 if names:
@@ -2015,6 +2024,18 @@ class JournalCustodian:
                 attested = checkpoint.baselineHash if checkpoint else None
             self._validate_checkpoint(ledger, attested)
         self._ledgers[registration.streamId] = ledger
+
+    def _discard_empty(self, name: str) -> bool:
+        """Remove the file of an opening whose write never started; it holds no evidence."""
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.storage)
+        try:
+            if self._regular(descriptor).st_size:
+                return False
+        finally:
+            os.close(descriptor)
+        os.unlink(name, dir_fd=self.storage)
+        os.fsync(self.storage)
+        return True
 
     def _segment_names(self, stream: str, epoch: int) -> list[str]:
         """List the contiguous segments of one epoch within the finite file bound."""

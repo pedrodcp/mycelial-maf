@@ -212,7 +212,9 @@ for role in ('producer','reader'):
 """
 
 
-def open_linked_epoch(journal: RecoveryJournalFixture, captured: FencedBaseline) -> dict[str, Any]:
+def open_linked_epoch(
+    journal: RecoveryJournalFixture, captured: FencedBaseline, checkpoint_revision: int
+) -> dict[str, Any]:
     """Start the next epoch from an installed baseline and return its operator registry."""
     registry = journal.read_registry()
     authority = registry["authorities"][0]
@@ -220,6 +222,7 @@ def open_linked_epoch(journal: RecoveryJournalFixture, captured: FencedBaseline)
         raise RuntimeError("baseline_fixture_wrong_baseline")
     authority.setdefault("firstEpoch", authority["activeEpoch"])
     authority["activeEpoch"] += 1
+    authority["closingCheckpointRevision"] = checkpoint_revision
     registry["registryRevision"] += 1
     journal.replace_registry(registry)
     return registry
