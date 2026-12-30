@@ -8,11 +8,15 @@ An unanchored suffix is preserved and rejected, never inferred to be a rollback.
 from __future__ import annotations
 
 import base64
+import contextlib
 import fcntl
+import hashlib
 import os
 import re
 import socket
+import sqlite3
 import stat
+import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,7 +31,10 @@ from mycelial.services.recovery_allocation_limit_history import (
     require_no_pending_limits,
     validate_limit_parent,
 )
-from mycelial.services.recovery_allocation_limit_types import require_inherited_limits
+from mycelial.services.recovery_allocation_limit_types import (
+    AllocationLimitsState,
+    require_inherited_limits,
+)
 from mycelial.services.recovery_baseline import FencedBaseline, read_fenced_baseline
 from mycelial.services.recovery_delivery_change_types import DeliveryChangePlan
 from mycelial.services.recovery_journal import (
@@ -35,6 +42,7 @@ from mycelial.services.recovery_journal import (
     CHECKPOINT_DOMAIN,
     CHECKPOINT_RESERVE,
     MAX_FRAME,
+    MAX_HISTORY_RECORDS,
     MAX_SAFE,
     RECEIPT_DOMAIN,
     RECORD_DOMAIN,
@@ -99,7 +107,6 @@ from mycelial.services.recovery_journal import (
     JournalRecord,
     KeyId,
     OperatorRegistry,
-    OriginalRetentionFloorCapsule,
     OriginalRetentionFloorIntent,
     PositiveInt,
     ReadBaselineRpcRequest,
@@ -234,6 +241,22 @@ from mycelial.services.recovery_journal import (
     worker_session_transaction_id,
     worker_stop_transaction_id,
 )
+from mycelial.services.recovery_journal_archive import (
+    ARCHIVE_DOMAIN,
+    MANIFEST_BYTES,
+    ArchivedEpoch,
+    ArchiveDirectory,
+    ArchiveManifest,
+    StreamArchive,
+    manifest_name,
+    write_epoch,
+)
+from mycelial.services.recovery_journal_ledger import (
+    Entries,
+    StoredEntry,
+    Transaction,
+    Transactions,
+)
 from mycelial.services.recovery_session_change_types import (
     CheckpointState,
     JobChannelState,
@@ -282,11 +305,6 @@ _REQUESTS = TypeAdapter(
 
 class _Closed(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-
-class _StoredEntry(_Closed):
-    signed: SignedRecord
-    receipt: AppendReceipt | None = None
 
 
 class _Anchor(_Closed):
@@ -398,18 +416,12 @@ class _RegistryProof(_Closed):
 
 
 @dataclass
-class _Transaction:
-    intent: _StoredEntry
-    terminal: _StoredEntry | None = None
-
-
-@dataclass
 class _Ledger:
     registration: AuthorityRegistration
     anchor: _Anchor
-    entries: list[_StoredEntry]
-    transactions: dict[str, _Transaction]
-    segments: list[str]
+    entries: Entries = field(default_factory=Entries)
+    transactions: Transactions = field(default_factory=Transactions)
+    segments: list[str] = field(default_factory=list)
     scopes: set[Scope] = field(default_factory=set)
     pending_quota: dict[str, tuple[str | None, str | None, str | None]] = field(
         default_factory=dict
@@ -419,15 +431,23 @@ class _Ledger:
     link: EpochLink | None = None
     # The coverage reports of the present epoch, by sequence.
     lost: list[tuple[int, frozenset[Scope]]] = field(default_factory=list)
+    archive: StreamArchive | None = None
+    # The archived intents that were still open at the end of the last archived epoch.
+    carried: int = 0
+
+    @property
+    def held(self) -> int:
+        """Count the records that this process holds, which is what the live limit bounds."""
+        return self.entries.live + self.carried
 
     @property
     def first_epoch(self) -> int:
         """Return the first epoch of the linked history held by this ledger."""
         return self.entries[-1].signed.record.identity_epoch if self.entries else self.anchor.epoch
 
-    @property
-    def unresolved(self) -> int:
-        return sum(transaction.terminal is None for transaction in self.transactions.values())
+
+def _epoch(entry: StoredEntry) -> int:
+    return entry.signed.record.epoch
 
 
 def _unsigned(model: BaseModel) -> dict[str, Any]:
@@ -454,6 +474,17 @@ class JournalCustodian:
         self.baseline_storage = (
             secure_directory(Path(config.baselineDirectory)) if config.baselineDirectory else None
         )
+        self.archive = (
+            ArchiveDirectory(
+                Path(config.archiveDirectory),
+                secure_directory(Path(config.archiveDirectory)),
+                config.archiveBytes,
+            )
+            if config.archiveDirectory
+            else None
+        )
+        # Each stream tries its archive one time after a start or a rollover.
+        self._unarchived: set[str] = set()
         self._baseline_cache: dict[str, tuple[tuple[int, ...], FencedBaseline]] = {}
         self._closed = False
         self._poisoned = False
@@ -588,19 +619,23 @@ class JournalCustodian:
         additional_files: int = 0,
         reports_delta: int = 0,
     ) -> None:
-        pending = sum(ledger.unresolved for ledger in self._ledgers.values()) + pending_delta
+        pending = (
+            sum(ledger.transactions.unresolved for ledger in self._ledgers.values()) + pending_delta
+        )
         # A full journal must still accept the end of each scope that it covers.
         reports = reports_delta + sum(
             len(self._covered_at(ledger, ledger.anchor.headSequence)[0])
             for ledger in self._ledgers.values()
         )
-        records = sum(len(ledger.entries) for ledger in self._ledgers.values())
+        records = sum(ledger.held for ledger in self._ledgers.values())
+        history = sum(len(ledger.entries) for ledger in self._ledgers.values())
         # A terminal can require its own segment. File-producing writes and new
         # reservations must leave room for every remaining terminal.
         file_reserve = pending + reports if additional_files or pending_delta > 0 else 0
         if (
             pending < 0
             or records + additional_records + pending + reports > MAX_RECORDS
+            or history + additional_records + pending + reports > MAX_HISTORY_RECORDS
             or (
                 self._usage(additional_files=additional_files + file_reserve)
                 + additional
@@ -805,7 +840,9 @@ class JournalCustodian:
             raw = self._read_owned(self.anchors, "registry-floor.json", MAX_FRAME)
             if raw is not None:
                 self._floor = _RegistryFloor.model_validate_json(raw)
-            elif self._usage() > os.fstat(self.lock).st_size:
+            elif self._usage() > os.fstat(self.lock).st_size or (
+                self.archive is not None and self.archive.names()
+            ):
                 # An absent independent anchor cannot bless surviving old storage.
                 raise ServiceFault("journal_unavailable")
         advancing: dict[str, int] = {}
@@ -923,6 +960,10 @@ class JournalCustodian:
             self._registration_floor(self._ledgers[key])
             self._validate_baseline_head(self._ledgers[key])
         self._record_openings()
+        for registration in registry.authorities:
+            if registration.streamId in self._unarchived:
+                self._unarchived.discard(registration.streamId)
+                self._archive_closed(registration, registry.registryRevision)
         self._capacity(0)
         if starting:
             # A prior process can exit after renaming an anchor, before its
@@ -1008,7 +1049,7 @@ class JournalCustodian:
         manifest = self._registered_baseline(ledger.registration).manifest
         if (
             not 1 <= manifest.headSequence <= ledger.anchor.headSequence
-            or ledger.entries[manifest.headSequence - 1].signed.recordHash != manifest.headHash
+            or ledger.entries.hash_at(manifest.headSequence) != manifest.headHash
         ):
             raise ServiceFault("journal_unavailable")
         if ledger.link is not None and (
@@ -1023,7 +1064,7 @@ class JournalCustodian:
             return aborted_transactions(
                 hashes,
                 ledger.anchor.epoch,
-                (tx.intent.signed for tx in ledger.transactions.values() if tx.terminal is None),
+                (tx.intent.signed for _, tx in ledger.transactions.open()),
             )
         except ValueError:
             raise ServiceFault("journal_unavailable") from None
@@ -1049,13 +1090,13 @@ class JournalCustodian:
             baselineHeadSequence=manifest.headSequence,
             schemaRevision=manifest.schemaRevision,
             tableSetVersion=manifest.tableSetVersion,
-            unresolvedCount=ledger.unresolved - len(aborted),
+            unresolvedCount=ledger.transactions.unresolved - len(aborted),
             closedGaps=registration.closedGaps,
             coverage=registration.coverage,
         )
         if (
             manifest.headSequence != head
-            or ledger.entries[head - 1].signed.recordHash != manifest.headHash
+            or ledger.entries.hash_at(head) != manifest.headHash
             or (
                 isinstance(sealed, EpochSealData)
                 and (sealed.link, sealed.abortedIntents) != (link, registration.abortedIntents)
@@ -1083,6 +1124,7 @@ class JournalCustodian:
             # under a later registry revision.
             opening = EpochOpenData(registryRevision=sealed.registryRevision, link=link)
             self._append(ledger, self._boundary(ledger, opening), pending_delta=0)
+            self._unarchived.add(registration.streamId)
         except BaseException:
             self._poisoned = True
             raise
@@ -1094,7 +1136,7 @@ class JournalCustodian:
         ledger.anchor = ledger.anchor.model_copy(update={"epoch": epoch, "checkpoint": None})
         ledger.segments = []
 
-    def _boundary(self, ledger: _Ledger, data: CustodyData) -> _StoredEntry:
+    def _boundary(self, ledger: _Ledger, data: CustodyData) -> StoredEntry:
         first, epoch = ledger.first_epoch, ledger.anchor.epoch
         return self._entry(
             JournalRecord(
@@ -1135,10 +1177,10 @@ class JournalCustodian:
     def _anchor_name(self, ledger: _Ledger) -> str:
         return self._prefix(ledger.registration.streamId, ledger.anchor.epoch) + ".anchor.json"
 
-    def _verify_entry(self, ledger: _Ledger, entry: _StoredEntry) -> None:
+    def _verify_entry(self, ledger: _Ledger, entry: StoredEntry) -> None:
         signed, record = entry.signed, entry.signed.record
         expected_sequence = len(ledger.entries) + 1
-        previous = ledger.entries[-1].signed.recordHash if ledger.entries else ZERO_HASH
+        previous = ledger.entries.hash_at(len(ledger.entries)) if ledger.entries else ZERO_HASH
         registration = ledger.registration
         if (
             record.authorityRef != registration.authorityRef
@@ -1250,16 +1292,11 @@ class JournalCustodian:
                 try:
                     validate_limit_parent(
                         record,
-                        (
-                            tx.intent.signed
-                            for tx in ledger.transactions.values()
-                            if tx.terminal is None
-                        ),
-                        (
-                            tx.terminal.signed
-                            for tx in ledger.transactions.values()
-                            if tx.terminal is not None
-                        ),
+                        (tx.intent.signed for _, tx in ledger.transactions.open()),
+                        # Only an allocation before-state has a parent in this history.
+                        ledger.transactions.terminals_naming(before.allocationId)
+                        if isinstance(before := record.data.plan.before, AllocationLimitsState)
+                        else (),
                     )
                 except ValueError:
                     raise ServiceFault("journal_conflict", 409) from None
@@ -1596,15 +1633,11 @@ class JournalCustodian:
             claim_record = claim.terminal.signed.record
         try:
             require_no_pending_limits(
-                (tx.intent.signed for tx in ledger.transactions.values() if tx.terminal is None),
+                (tx.intent.signed for _, tx in ledger.transactions.open()),
                 observation.allocationId,
             )
             limits = latest_limit_state(
-                (
-                    tx.terminal.signed
-                    for tx in ledger.transactions.values()
-                    if tx.terminal is not None
-                ),
+                ledger.transactions.terminals_naming(observation.allocationId),
                 observation.allocationId,
             )
             validate_allocation_observation_records(
@@ -1619,14 +1652,12 @@ class JournalCustodian:
     ) -> None:
         """Require the current committed task-accounting head, not a historical fork."""
         heads = [
-            transaction.terminal.signed
-            for transaction in ledger.transactions.values()
-            if transaction.terminal is not None
-            and isinstance(
-                transaction.terminal.signed.record.data,
-                (AllocationObservedCapsule, AllocationTaskReconciledCapsule),
+            signed
+            for signed in ledger.transactions.terminals_naming(capsule.allocationId)
+            if isinstance(
+                signed.record.data, (AllocationObservedCapsule, AllocationTaskReconciledCapsule)
             )
-            and transaction.terminal.signed.record.data.allocationId == capsule.allocationId
+            and signed.record.data.allocationId == capsule.allocationId
         ]
         if not heads:
             raise ServiceFault("journal_conflict", 409)
@@ -1642,16 +1673,11 @@ class JournalCustodian:
             raise ServiceFault("journal_conflict", 409)
         try:
             require_no_pending_limits(
-                (tx.intent.signed for tx in ledger.transactions.values() if tx.terminal is None),
+                (tx.intent.signed for _, tx in ledger.transactions.open()),
                 capsule.allocationId,
             )
             limits = latest_limit_state(
-                (
-                    tx.terminal.signed
-                    for tx in ledger.transactions.values()
-                    if tx.terminal is not None
-                ),
-                capsule.allocationId,
+                ledger.transactions.terminals_naming(capsule.allocationId), capsule.allocationId
             )
             if limits is not None and limits.anchorRecordHash != parent.recordHash:
                 limits = None
@@ -1735,18 +1761,7 @@ class JournalCustodian:
         task parent has no ledger record and is deliberately not joined here.
         """
         JournalCustodian._captured_task_parent(ledger, record)
-        floors = tuple(
-            value.terminal.signed.record.data
-            for value in ledger.transactions.values()
-            if value.terminal is not None
-            and isinstance(value.terminal.signed.record.data, OriginalRetentionFloorCapsule)
-        )
-        removed = {
-            value.terminal.signed.record.data.contentId
-            for value in ledger.transactions.values()
-            if value.terminal is not None
-            and isinstance(value.terminal.signed.record.data, DeletionRemovalCapsule)
-        }
+        floors = ledger.transactions.retention_floors()
         parents: list[JournalRecord] = []
         for binding in planned.collectionPlan.sourceBindings:
             parent = (
@@ -1766,7 +1781,12 @@ class JournalCustodian:
                     received_collection_transaction_id(record.authorityRef, binding.contentId)
                 )
             )
-            if parent is None or parent.terminal is None or binding.contentId in removed:
+            removed = any(
+                isinstance(signed.record.data, DeletionRemovalCapsule)
+                and signed.record.data.contentId == binding.contentId
+                for signed in ledger.transactions.terminals_naming(binding.contentId)
+            )
+            if parent is None or parent.terminal is None or removed:
                 raise ServiceFault("journal_conflict", 409)
             try:
                 if isinstance(parent.intent.signed.record.data, ReceivedCollectionIntent):
@@ -1835,17 +1855,12 @@ class JournalCustodian:
             raise ServiceFault("journal_conflict", 409)
         try:
             require_no_pending_limits(
-                (tx.intent.signed for tx in ledger.transactions.values() if tx.terminal is None),
+                (tx.intent.signed for _, tx in ledger.transactions.open()),
                 parent.allocationId,
             )
             validate_allocation_parent(allocation, record, transaction.terminal.signed)
             limits = latest_limit_state(
-                (
-                    tx.terminal.signed
-                    for tx in ledger.transactions.values()
-                    if tx.terminal is not None
-                ),
-                parent.allocationId,
+                ledger.transactions.terminals_naming(parent.allocationId), parent.allocationId
             )
             if limits is not None:
                 require_inherited_limits(limits.numericLimits, plan.replayFacts.numericLimits)
@@ -1884,7 +1899,7 @@ class JournalCustodian:
             raise ServiceFault("journal_conflict", 409) from None
 
     @staticmethod
-    def _remember(ledger: _Ledger, entry: _StoredEntry) -> None:
+    def _remember(ledger: _Ledger, entry: StoredEntry) -> None:
         record = entry.signed.record
         ledger.entries.append(entry)
         ledger.scopes.update(record.scopes)
@@ -1899,31 +1914,34 @@ class JournalCustodian:
                 # stable identity with a new intent. The checkpoints of the closed
                 # epoch still count them.
                 hashes = set(sealed.abortedIntents)
-                for identifier in [
-                    identifier
-                    for identifier, value in ledger.transactions.items()
-                    if value.intent.signed.recordHash in hashes
-                ]:
-                    del ledger.transactions[identifier]
-                    ledger.pending_quota.pop(identifier, None)
+                for identifier, value in ledger.transactions.open():
+                    if value.intent.signed.recordHash in hashes:
+                        ledger.transactions.abort(identifier)
+                        ledger.pending_quota.pop(identifier, None)
         if record.phase == "intent" and record.transactionId is not None:
-            ledger.transactions[record.transactionId] = _Transaction(entry)
-            if isinstance(record.data, AccountingChangeIntent) and record.data.plan.family in {
-                "storage_usage",
-                "publication_usage",
-            }:
-                ledger.pending_quota[record.transactionId] = (
-                    record.producerServiceId,
-                    record.producerKeyId,
-                    record.data.plan.ownerOperationId,
-                )
+            JournalCustodian._begin(ledger, record.transactionId, entry)
         elif record.phase == "commit" and record.transactionId is not None:
-            ledger.transactions[record.transactionId].terminal = entry
+            ledger.transactions.finish(record.transactionId, entry)
             ledger.pending_quota.pop(record.transactionId, None)
+
+    @staticmethod
+    def _begin(ledger: _Ledger, identifier: str, entry: StoredEntry) -> None:
+        """Hold an open intent and its quota reservation."""
+        record = entry.signed.record
+        ledger.transactions.begin(identifier, entry)
+        if isinstance(record.data, AccountingChangeIntent) and record.data.plan.family in {
+            "storage_usage",
+            "publication_usage",
+        }:
+            ledger.pending_quota[identifier] = (
+                record.producerServiceId,
+                record.producerKeyId,
+                record.data.plan.ownerOperationId,
+            )
 
     def _genesis_entry(
         self, registration: AuthorityRegistration, registry_revision: int
-    ) -> _StoredEntry:
+    ) -> StoredEntry:
         """Use identical signed genesis bytes for capacity checks and publication."""
         data = EpochOpenData(registryRevision=registry_revision)
         return self._entry(
@@ -1967,11 +1985,13 @@ class JournalCustodian:
             _Anchor(
                 streamId=registration.streamId, epoch=first, headSequence=0, headHash=ZERO_HASH
             ),
-            [],
-            {},
-            [],
         )
-        for epoch in range(first, active + 1):
+        present = first
+        archived = self._load_archive(registration, first, active)
+        if archived is not None:
+            ledger = archived
+            present = ledger.anchor.epoch + 1
+        for epoch in range(present, active + 1):
             raw = self._read_owned(
                 self.anchors,
                 self._prefix(registration.streamId, epoch) + ".anchor.json",
@@ -2024,6 +2044,166 @@ class JournalCustodian:
                 attested = checkpoint.baselineHash if checkpoint else None
             self._validate_checkpoint(ledger, attested)
         self._ledgers[registration.streamId] = ledger
+        self._unarchived.add(registration.streamId)
+
+    def _load_archive(
+        self, registration: AuthorityRegistration, first: int, active: int
+    ) -> _Ledger | None:
+        """Verify every archived epoch, and continue after the last one.
+
+        A signed manifest proves that the copy is complete. So a live segment that is
+        still present after an interrupted move is only a second copy, and it can go.
+        """
+        manifests: list[tuple[str, ArchiveManifest]] = []
+        anchor: _Anchor | None = None
+        for epoch in range(first, active):
+            prefix = self._prefix(registration.streamId, epoch)
+            raw = self._read_owned(self.anchors, manifest_name(prefix), MANIFEST_BYTES)
+            if raw is None:
+                break
+            try:
+                manifest = ArchiveManifest.model_validate_json(raw)
+            except ValidationError:
+                raise ServiceFault("journal_unavailable") from None
+            key = next(
+                (key for key in registration.recordKeys if key.keyId == manifest.keyId), None
+            )
+            pinned = self._read_owned(self.anchors, prefix + ".anchor.json", CHECKPOINT_RESERVE)
+            if key is None or pinned is None or canonical(manifest) != raw:
+                raise ServiceFault("journal_unavailable")
+            verify(key.publicKey, ARCHIVE_DOMAIN, _unsigned(manifest), manifest.signature)
+            anchor = _Anchor.model_validate_json(pinned)
+            if (
+                (manifest.streamId, manifest.epoch) != (registration.streamId, epoch)
+                or hashlib.sha256(pinned).hexdigest() != manifest.anchorSha256
+                or (anchor.streamId, anchor.epoch) != (registration.streamId, epoch)
+                or (anchor.headSequence, anchor.headHash)
+                != (manifest.headSequence, manifest.headHash)
+            ):
+                raise ServiceFault("journal_unavailable")
+            manifests.append((prefix, manifest))
+        if anchor is None:
+            return None
+        if self.archive is None:
+            raise ServiceFault("journal_unavailable")
+        archive = StreamArchive(
+            [ArchivedEpoch(self.archive, prefix, manifest) for prefix, manifest in manifests]
+        )
+        for _, manifest in manifests:
+            self._discard_live_copy(registration.streamId, manifest.epoch)
+        ledger = _Ledger(
+            registration,
+            anchor,
+            Entries(archive),
+            Transactions(archive),
+            scopes=set(manifests[-1][1].scopes),
+            archive=archive,
+        )
+        for entry in archive.open_intents():
+            if entry.signed.record.transactionId is None:
+                raise ServiceFault("journal_unavailable")
+            self._begin(ledger, entry.signed.record.transactionId, entry)
+            ledger.carried += 1
+        return ledger
+
+    def _discard_live_copy(self, stream: str, epoch: int) -> None:
+        """Remove the live segments of an epoch whose archive is verified."""
+        names = self._segment_names(stream, epoch)
+        # Keep the numbers contiguous at each step, so that a stop here can continue.
+        for name in reversed(names):
+            os.unlink(name, dir_fd=self.storage)
+        if names:
+            os.fsync(self.storage)
+
+    def _archive_closed(self, registration: AuthorityRegistration, registry_revision: int) -> None:
+        """Move each closed epoch to the archive, the oldest first.
+
+        An epoch without space in the archive stays live, and the custodian continues.
+        """
+        stream = registration.streamId
+        floor = next(
+            value
+            for value in (self._floor.authorities if self._floor else [])
+            if value.streamId == stream
+        )
+        if self.archive is None or floor.openedEpoch != registration.activeEpoch:
+            return
+        ledger = self._ledgers[stream]
+        first = ledger.archive.epochs[-1].manifest.epoch + 1 if ledger.archive else None
+        moved = False
+        for epoch in range(
+            first or registration.firstEpoch or registration.activeEpoch, registration.activeEpoch
+        ):
+            try:
+                self._capacity(MANIFEST_BYTES, additional_files=1)
+                self._archive_epoch(ledger, epoch)
+            except (OSError, sqlite3.Error, ServiceFault) as fault:
+                if self._poisoned or (
+                    isinstance(fault, ServiceFault) and fault.code != "journal_capacity_exceeded"
+                ):
+                    self._poisoned = True
+                    raise
+                # The live files are still complete, so a full archive stops no work.
+                with contextlib.suppress(OSError):
+                    self.archive.discard(self._prefix(stream, epoch))
+                print("journal_archive_deferred", file=sys.stderr, flush=True)
+                break
+            moved = True
+        if not moved:
+            return
+        # Read the result as the next start would, before any request depends on it.
+        del self._ledgers[stream]
+        if ledger.archive is not None:
+            ledger.archive.close()
+        try:
+            self._load(registration, registry_revision, allow_genesis=False)
+        except BaseException:
+            self._poisoned = True
+            raise
+        self._unarchived.discard(stream)
+
+    def _archive_epoch(self, ledger: _Ledger, epoch: int) -> None:
+        """Copy one closed epoch, then sign the manifest that makes the copy valid."""
+        if self.archive is None:
+            raise ServiceFault("journal_unavailable")
+        stream = ledger.registration.streamId
+        prefix = self._prefix(stream, epoch)
+        pinned = self._read_owned(self.anchors, prefix + ".anchor.json", CHECKPOINT_RESERVE)
+        if pinned is None:
+            raise ServiceFault("journal_unavailable")
+        anchor = _Anchor.model_validate_json(pinned)
+        records = [entry for entry in ledger.entries.present() if _epoch(entry) <= epoch]
+        scopes = {scope for entry in records for scope in entry.signed.record.scopes}
+        if ledger.archive is not None:
+            scopes.update(ledger.archive.epochs[-1].manifest.scopes)
+        present = [entry for entry in records if _epoch(entry) == epoch]
+        head = anchor.headSequence
+        finished, waiting = ledger.transactions.closed_at(present[0].signed.record.sequence, head)
+        index = write_epoch(
+            self.archive,
+            self.storage,
+            prefix,
+            self._segment_names(stream, epoch),
+            present,
+            finished,
+            waiting,
+        )
+        manifest = ArchiveManifest(
+            streamId=stream,
+            epoch=epoch,
+            firstSequence=present[0].signed.record.sequence,
+            headSequence=head,
+            headHash=anchor.headHash,
+            anchorSha256=hashlib.sha256(pinned).hexdigest(),
+            indexSha256=index,
+            scopes=sorted(scopes),
+            keyId=self.config.recordKeyId,
+            signature="",
+        )
+        manifest = manifest.model_copy(
+            update={"signature": sign(self.record_key, ARCHIVE_DOMAIN, _unsigned(manifest))}
+        )
+        self._atomic(self.anchors, manifest_name(prefix), manifest, MANIFEST_BYTES)
 
     def _discard_empty(self, name: str) -> bool:
         """Remove the file of an opening whose write never started; it holds no evidence."""
@@ -2072,7 +2252,7 @@ class JournalCustodian:
         if (anchor.streamId, anchor.epoch) != (ledger.registration.streamId, ledger.anchor.epoch):
             raise ServiceFault("journal_unavailable")
         ledger.anchor = anchor
-        loaded_records = sum(len(item.entries) for item in self._ledgers.values())
+        loaded_records = sum(item.held for item in self._ledgers.values())
         for name in names:
             descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.storage)
             try:
@@ -2082,9 +2262,9 @@ class JournalCustodian:
                     while line := stream.readline(MAX_FRAME + 1):
                         if not line.endswith(b"\n") or len(line) > MAX_FRAME:
                             raise ServiceFault("journal_unavailable")
-                        if loaded_records + len(ledger.entries) >= MAX_RECORDS:
+                        if loaded_records + ledger.held >= MAX_RECORDS:
                             raise ServiceFault("journal_capacity_exceeded")
-                        stored = _StoredEntry.model_validate_json(line)
+                        stored = StoredEntry.model_validate_json(line)
                         if canonical(stored) + b"\n" != line:
                             raise ServiceFault("journal_unavailable")
                         self._verify_entry(ledger, stored)
@@ -2099,7 +2279,7 @@ class JournalCustodian:
             and isinstance(ledger.entries[-1].signed.record.data, boundary)
         ):
             head -= 1
-        actual_hash = ledger.entries[head - 1].signed.recordHash if head else ZERO_HASH
+        actual_hash = ledger.entries.hash_at(head) if head else ZERO_HASH
         if anchor.headSequence != head or anchor.headHash != actual_hash:
             raise ServiceFault("journal_unavailable")
         if head != len(ledger.entries):
@@ -2127,11 +2307,11 @@ class JournalCustodian:
             registration.minimumCheckpointRevision
         ):
             raise ServiceFault("journal_unavailable")
-        hash_at_floor = ZERO_HASH if floor == 0 else ledger.entries[floor - 1].signed.recordHash
+        hash_at_floor = ZERO_HASH if floor == 0 else ledger.entries.hash_at(floor)
         if hash_at_floor != registration.minimumHeadHash:
             raise ServiceFault("journal_unavailable")
 
-    def _entry(self, record: JournalRecord) -> _StoredEntry:
+    def _entry(self, record: JournalRecord) -> StoredEntry:
         signed = SignedRecord(
             record=record,
             signature=sign(self.record_key, RECORD_DOMAIN, record),
@@ -2157,10 +2337,10 @@ class JournalCustodian:
             receipt = receipt.model_copy(
                 update={"signature": sign(self.record_key, RECEIPT_DOMAIN, _unsigned(receipt))}
             )
-        return _StoredEntry(signed=signed, receipt=receipt)
+        return StoredEntry(signed=signed, receipt=receipt)
 
     def _append(
-        self, ledger: _Ledger, entry: _StoredEntry, *, pending_delta: int, reports_delta: int = 0
+        self, ledger: _Ledger, entry: StoredEntry, *, pending_delta: int, reports_delta: int = 0
     ) -> None:
         if self._poisoned:
             raise ServiceFault("journal_unavailable")
@@ -2258,26 +2438,6 @@ class JournalCustodian:
             )
         return CoverageState(epoch=ledger.anchor.epoch, coverageScopes=sorted(covered - lost))
 
-    @staticmethod
-    def _complete_at(ledger: _Ledger, head: int) -> tuple[int, int]:
-        transactions = [
-            value
-            for value in ledger.transactions.values()
-            if value.intent.signed.record.sequence <= head
-        ]
-        unresolved = [
-            value
-            for value in transactions
-            if value.terminal is None or value.terminal.signed.record.sequence > head
-        ]
-        cut = min((value.intent.signed.record.sequence for value in unresolved), default=head + 1)
-        for transaction in reversed(transactions):
-            sequence = transaction.intent.signed.record.sequence
-            terminal = transaction.terminal
-            if sequence < cut and (terminal is None or terminal.signed.record.sequence >= cut):
-                cut = sequence
-        return cut - 1, len(unresolved)
-
     def _validate_checkpoint(self, ledger: _Ledger, baseline_hash: str | None) -> None:
         anchor, checkpoint = ledger.anchor, ledger.anchor.checkpoint
         if checkpoint is None:
@@ -2293,12 +2453,12 @@ class JournalCustodian:
         verify(key.publicKey, CHECKPOINT_DOMAIN, _unsigned(checkpoint), checkpoint.signature)
         if not 1 <= checkpoint.headSequence <= anchor.headSequence:
             raise ServiceFault("journal_unavailable")
-        complete, unresolved = self._complete_at(ledger, checkpoint.headSequence)
+        complete, unresolved = ledger.transactions.complete_at(checkpoint.headSequence)
         if (
             checkpoint.authorityRef != registration.authorityRef
             or checkpoint.streamId != registration.streamId
             or checkpoint.epoch != anchor.epoch
-            or checkpoint.headHash != ledger.entries[checkpoint.headSequence - 1].signed.recordHash
+            or checkpoint.headHash != ledger.entries.hash_at(checkpoint.headSequence)
             or checkpoint.checkpointRevision != anchor.checkpointRevision
             or digest(CHECKPOINT_DOMAIN, _unsigned(checkpoint)) != anchor.checkpointHash
             or checkpoint.completeThrough != complete
@@ -2310,7 +2470,7 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
 
     def _checkpoint(self, ledger: _Ledger, challenge: str) -> JournalCheckpoint:
-        complete, unresolved = self._complete_at(ledger, ledger.anchor.headSequence)
+        complete, unresolved = ledger.transactions.complete_at(ledger.anchor.headSequence)
         if ledger.anchor.checkpointRevision >= MAX_SAFE:
             raise ServiceFault("journal_capacity_exceeded")
         covered, state_root = self._covered_at(ledger, ledger.anchor.headSequence)
@@ -2539,14 +2699,8 @@ class JournalCustodian:
         observed = plan.observation
         if observed is None or observed.claimRecordHash is None:
             return
-        parent = next(
-            (
-                entry.signed.record
-                for entry in reversed(ledger.entries)
-                if entry.signed.recordHash == observed.claimRecordHash
-            ),
-            None,
-        )
+        claimed = ledger.entries.by_hash(observed.claimRecordHash)
+        parent = claimed.signed.record if claimed is not None else None
         if (
             parent is None
             or parent.phase != "commit"
@@ -2590,7 +2744,7 @@ class JournalCustodian:
         raise ServiceFault("journal_not_found", 404)
 
     @staticmethod
-    def _closed_quota(transaction: _Transaction) -> bool:
+    def _closed_quota(transaction: Transaction) -> bool:
         """Find a quota reservation that its source closed without a SQL change."""
         data = transaction.terminal.signed.record.data if transaction.terminal else None
         return (
@@ -2600,7 +2754,7 @@ class JournalCustodian:
         )
 
     @staticmethod
-    def _owner(transaction: _Transaction, source: SourceRegistration) -> None:
+    def _owner(transaction: Transaction, source: SourceRegistration) -> None:
         record = transaction.intent.signed.record
         if any(scope not in source.scopes for scope in record.scopes):
             raise ServiceFault("journal_forbidden", 403)
@@ -3202,7 +3356,7 @@ class JournalCustodian:
         """Never bind a first job/session identity to different task launch intents."""
         value = intent.launch
         identities = {value.jobId, value.attemptId, value.sessionId, value.resultId}
-        for transaction in ledger.transactions.values():
+        for transaction in ledger.transactions.naming(value.taskRef.taskId, *identities):
             prior = transaction.intent.signed.record.data
             if (
                 isinstance(prior, WorkerSessionReplacementIntent)
@@ -3266,7 +3420,7 @@ class JournalCustodian:
         """
         creations = [
             t.terminal.signed
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(removal.checkpointId)
             if t.terminal is not None
             and checkpoint_creation_id(t.terminal.signed.record.data) == removal.checkpointId
         ]
@@ -3292,7 +3446,7 @@ class JournalCustodian:
             raise ServiceFault("journal_conflict", 409)
         consumptions = [
             t.terminal.signed
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(removal.checkpointId)
             if t.terminal is not None
             and isinstance(t.terminal.signed.record.data, SessionChangeCapsule)
             and t.terminal.signed.record.data.plan.continuation is not None
@@ -3329,7 +3483,7 @@ class JournalCustodian:
         """
         creations = [
             t.terminal.signed
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(quarantine.checkpointId)
             if t.terminal is not None
             and checkpoint_creation_id(t.terminal.signed.record.data) == quarantine.checkpointId
         ]
@@ -3358,7 +3512,7 @@ class JournalCustodian:
             t.terminal is not None
             and isinstance(t.terminal.signed.record.data, WorkerCheckpointStateRemovedCapsule)
             and t.terminal.signed.record.data.checkpointId == checkpoint
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(checkpoint)
         ):
             raise ServiceFault("journal_conflict", 409)
 
@@ -3376,12 +3530,12 @@ class JournalCustodian:
             isinstance(t.intent.signed.record.data, WorkerStopIntents)
             and t.intent.signed.record.data.stopping.jobId == plan.jobId
             and t.intent.signed.record.sequence < cut
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(plan.jobId)
         ):
             raise ServiceFault("journal_conflict", 409)
         initials = [
             t.terminal.signed
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(plan.jobId)
             if t.terminal is not None
             and t.terminal.signed.record.sequence < cut
             and isinstance(t.terminal.signed.record.data, WorkerLaunchClaimedCapsule)
@@ -3389,7 +3543,7 @@ class JournalCustodian:
         ]
         previous = [
             t.terminal.signed
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(plan.jobId)
             if t.terminal is not None
             and t.terminal.signed.record.sequence < cut
             and isinstance(t.terminal.signed.record.data, WorkerSessionReplacedCapsule)
@@ -3448,7 +3602,7 @@ class JournalCustodian:
             isinstance(t.intent.signed.record.data, WorkerCheckpointIntent)
             and t.intent.signed.record.data.checkpoint.checkpointId
             == intent.checkpoint.checkpointId
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(intent.checkpoint.checkpointId)
         ):
             raise ServiceFault("journal_conflict", 409)
         entry = self._entry(self._record(ledger, request, intent))
@@ -3460,11 +3614,8 @@ class JournalCustodian:
     @staticmethod
     def _terminal_by_hash(ledger: _Ledger, record_hash: str) -> SignedRecord | None:
         """Return the committed terminal record with this exact record hash, if any."""
-        for transaction in ledger.transactions.values():
-            terminal = transaction.terminal
-            if terminal is not None and terminal.signed.recordHash == record_hash:
-                return terminal.signed
-        return None
+        entry = ledger.entries.by_hash(record_hash)
+        return entry.signed if entry is not None and entry.signed.record.phase == "commit" else None
 
     @classmethod
     def _delivery_parent(
@@ -3602,14 +3753,14 @@ class JournalCustodian:
         """Join the last committed generation and the original supervisor/job claim."""
         initials = [
             t.terminal.signed
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(plan.jobId)
             if t.terminal is not None
             and isinstance(t.terminal.signed.record.data, WorkerLaunchClaimedCapsule)
             and t.terminal.signed.record.data.jobId == plan.jobId
         ]
         previous = [
             t.terminal.signed
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(plan.jobId)
             if t.terminal is not None
             and isinstance(t.terminal.signed.record.data, WorkerSessionReplacedCapsule)
             and t.terminal.signed.record.data.jobId == plan.jobId
@@ -3643,20 +3794,20 @@ class JournalCustodian:
         if any(
             isinstance(t.intent.signed.record.data, WorkerStopIntents)
             and t.intent.signed.record.data.stopping.jobId == plan.jobId
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(plan.jobId)
         ):
             raise ServiceFault("journal_conflict", 409)
 
         initials = [
             t.terminal.signed
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(plan.jobId)
             if t.terminal is not None
             and isinstance(t.terminal.signed.record.data, WorkerLaunchClaimedCapsule)
             and t.terminal.signed.record.data.jobId == plan.jobId
         ]
         previous = [
             t.terminal.signed
-            for t in ledger.transactions.values()
+            for t in ledger.transactions.naming(plan.jobId)
             if t.terminal is not None
             and isinstance(t.terminal.signed.record.data, WorkerSessionReplacedCapsule)
             and t.terminal.signed.record.data.jobId == plan.jobId
@@ -3683,7 +3834,7 @@ class JournalCustodian:
     def _session_target(ledger: _Ledger, intent: WorkerSessionReplacementIntent) -> None:
         """Reserve each public channel identity once, including unresolved reservations."""
         target = intent.replacement.nextSessionId
-        for transaction in ledger.transactions.values():
+        for transaction in ledger.transactions.naming(target):
             prior = transaction.intent.signed.record.data
             if isinstance(prior, WorkerLaunchIntent) and target in {
                 prior.launch.jobId,
@@ -3825,7 +3976,10 @@ class JournalCustodian:
     @staticmethod
     def _acceptance_target(ledger: _Ledger, intent: TaskAcceptanceIntent) -> None:
         """Bind each task ID to only one original acceptance intent."""
-        for transaction in ledger.transactions.values():
+        named = [intent.acceptance.taskRef.taskId]
+        if isinstance(intent.acceptance, ApprovedTaskAcceptancePlan):
+            named.append(intent.acceptance.approval.approvalId)
+        for transaction in ledger.transactions.naming(*named):
             prior = transaction.intent.signed.record.data
             if (
                 isinstance(prior, TaskAcceptanceIntent)
@@ -4555,7 +4709,7 @@ class JournalCustodian:
         after, limit = request.afterSequence, request.limit
         if after is None or limit is None or after > ledger.anchor.headSequence:
             raise ServiceFault("journal_invalid_request", 400)
-        previous = ZERO_HASH if after == 0 else ledger.entries[after - 1].signed.recordHash
+        previous = ZERO_HASH if after == 0 else ledger.entries.hash_at(after)
 
         def page(records: list[SignedRecord]) -> RecordPage:
             return RecordPage(
@@ -4780,3 +4934,8 @@ class JournalCustodian:
         os.close(self.anchors)
         if self.baseline_storage is not None:
             os.close(self.baseline_storage)
+        if self.archive is not None:
+            os.close(self.archive.descriptor)
+        for ledger in self._ledgers.values():
+            if ledger.archive is not None:
+                ledger.archive.close()

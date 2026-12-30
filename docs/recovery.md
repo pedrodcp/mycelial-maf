@@ -722,6 +722,40 @@ or an opening and its anchor is finished at the next start, also when the openin
 empty. A partly written opening is refused, and the operator must examine it. Upgrade the custodian first, and do not go back to
 an older version, because that version refuses the new field.
 
+### Archive of closed epochs
+
+A custodian holds the records of the present epoch in memory, at most 100,000 for all its
+streams. Without an archive, the records of the closed epochs count too, and each start reads
+and checks all of them. With an archive, a closed epoch moves to a separate directory after the
+signed opening of the next epoch.
+
+1. Make a private directory (mode 0700) for the user of the custodian. It must not be inside
+   the directories of the segments, the anchors or the baselines.
+2. Stop the custodian. Add `archiveDirectory` and `archiveBytes` to its settings, then start it.
+
+At this start, the custodian also moves the epochs that are already closed. The first start of a
+large custodian takes some minutes. Later starts read only the present epoch and the hashes of
+the archive.
+
+- For each epoch, the archive holds the unchanged segments and one index file, all read-only. A
+  signed manifest in the anchor directory (`<stream>.<epoch>.archive.json`) names their hashes.
+- The custodian removes the live segments only after it has read the copy again. A stop at any
+  step is safe: the next start continues.
+- If a file of the archive or its manifest is missing or changed, the custodian does not start.
+  Restore the file from your copy of the disk. Do not edit it.
+- Do not remove `archiveDirectory` from the settings after the first move.
+- If the archive has no space, or a disk error stops the copy, the custodian writes
+  `journal_archive_deferred` to its error output. The epoch stays live and work continues. Make
+  space or increase `archiveBytes`, then start the custodian again.
+- No command deletes an archived epoch.
+
+An open intent of a closed epoch stays in memory until its end, and it keeps its place in the
+live limit. An older version of the custodian cannot read an archive, so do not go back after the
+first move.
+
+A restore reads the complete history of the agent, also the archived epochs. It accepts at most
+100,000 records, so the custodian also refuses a record that makes the complete history longer.
+
 ### Covered scopes
 
 A new epoch can cover a scope. Then each later change of that scope has a signed record,

@@ -118,6 +118,11 @@ sys.argv = ['recovery-journal','serve','--config','/custodian/serve.json']
 runpy.run_module('mycelial.services.recovery_journal_operator',run_name='__main__')
 """
 
+_LIST_EPOCHS = """
+import json,os
+print(json.dumps([os.listdir('/custodian/'+name) for name in ('segments','archive')]))
+"""
+
 _CLIENT = """
 import json, sys
 from pathlib import Path
@@ -645,6 +650,18 @@ print(json.dumps(result))
         ):
             raise RuntimeError("recovery_journal_fixture_snapshot_invalid")
         return {str(name): str(content) for name, content in value.items()}
+
+    def journal_epochs(self) -> tuple[list[int], list[int]]:
+        """Return the epochs with live segments, and the epochs with archived segments."""
+        listed = self._run(
+            *("exec", "--user", f"{CUSTODIAN_UID}:{PRODUCER_UID}", self.container),
+            *("python", "-I", "-c", _LIST_EPOCHS),
+        )
+        live, archived = (
+            sorted({int(name.split(".")[1]) for name in names if name.endswith(".jsonl")})
+            for names in json.loads(listed.stdout)
+        )
+        return live, archived
 
     def rollback_segments(self, snapshot: dict[str, str]) -> None:
         """Restore an exact valid older prefix after stopping the daemon; never touch anchors."""

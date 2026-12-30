@@ -825,7 +825,7 @@ def test_x3_a_claim_without_receipt_restores_uncertain_and_held() -> None:
     )
     two = chain.change(plan, second)
     ledger = _custodian_replay(chain)
-    assert all(t.terminal is not None for t in ledger.transactions.values())
+    assert ledger.transactions.open() == []
     committed = {root.recordHash: root, one.recordHash: one}
     _delivery_parent(two.record, committed)
     latest = cast(Any, two.record.data).after

@@ -76,8 +76,9 @@ def _public(key: Ed25519PrivateKey) -> str:
 class _Custody:
     """Drive the real custodian state machine on private local directories."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, archive: bool = False) -> None:
         self.root, self.authority = root, str(uuid4())
+        self.archive = 16777216 if archive else 0
         self.total = TERMINAL_RESERVE * 8
         self.stream, self.service, self.reader = str(uuid4()), str(uuid4()), str(uuid4())
         self.keys = {name: Ed25519PrivateKey.generate() for name in ("record", "checkpoint")}
@@ -96,7 +97,7 @@ class _Custody:
                 (2, "reader", self.reader),
             )
         ]
-        for name in ("segments", "anchors", "baselines"):
+        for name in ("segments", "anchors", "baselines", "archive"):
             (root / name).mkdir(mode=0o700)
         for name, key in self.keys.items():
             self._write(f"{name}.key", base64.b64encode(key.private_bytes_raw()))
@@ -156,6 +157,8 @@ class _Custody:
                 requestSeconds=1,
                 baselineDirectory=str(self.root / "baselines"),
                 baselineBytes=1048576,
+                archiveDirectory=str(self.root / "archive") if self.archive else None,
+                archiveBytes=self.archive,
             )
         )
 
@@ -259,9 +262,10 @@ class _Custody:
         return [entry.signed.record for entry in self.custodian._ledgers[self.stream].entries]
 
 
-@pytest.fixture
-def custody(tmp_path: Path) -> Any:
-    value = _Custody(tmp_path)
+@pytest.fixture(params=[False, True], ids=["live", "archived"])
+def custody(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
+    """Run each case also with an archive, because it must change no answer."""
+    value = _Custody(tmp_path, archive=request.param)
     try:
         yield value
     finally:
@@ -583,6 +587,8 @@ def test_lost_closed_epoch_refuses_to_start(custody: _Custody, name: str) -> Non
     custody.propose_next_epoch()
     custody.custodian._registry()
     custody.custodian.close()
+    if custody.archive:
+        name = name.replace("segments/", "archive/")
     (custody.root / name.format(custody.stream)).unlink()
     with pytest.raises(ServiceFault, match="journal_unavailable"):
         custody.open()
@@ -956,7 +962,7 @@ def test_a_full_journal_still_accepts_the_end_of_coverage(custody: _Custody) -> 
     _covering(custody, "action", "child", "fencing")
     custody.call("checkpoint", role="reader", challenge="a" * 64)
     ledger = custody.custodian._ledgers[custody.stream]
-    present = len(ledger.entries)
+    present = ledger.held
     # One open intent and three covered scopes keep their places.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(recovery_journal_custodian, "MAX_RECORDS", present + 4)
@@ -964,4 +970,4 @@ def test_a_full_journal_still_accepts_the_end_of_coverage(custody: _Custody) -> 
             custody.reserve(custody.fence(8)[0])
         for scope in ("action", "child", "fencing"):
             _lose(custody, scope)
-        assert len(ledger.entries) == present + 3
+        assert ledger.held == present + 3

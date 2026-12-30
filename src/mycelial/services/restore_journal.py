@@ -22,6 +22,7 @@ from mycelial.services.recovery_allocation_limit_history import (
 from mycelial.services.recovery_allocation_limit_types import require_inherited_limits
 from mycelial.services.recovery_journal import (
     CAPSULE_TYPES,
+    MAX_HISTORY_RECORDS,
     MAX_SAFE,
     RECORD_DOMAIN,
     AccountingChangeCapsule,
@@ -137,7 +138,6 @@ from mycelial.services.recovery_journal import (
 from mycelial.services.settings import ServiceFault
 
 ZERO_HASH = "0" * 64
-MAX_RECORDS = 100_000
 MAX_BYTES = 128 * 1024 * 1024
 MAX_SECONDS = 120
 
@@ -722,7 +722,7 @@ def _read(
             or checkpoint.headSequence < 1
         ):
             raise ServiceFault("restore_journal_unavailable")
-        if checkpoint.headSequence > MAX_RECORDS:
+        if checkpoint.headSequence > MAX_HISTORY_RECORDS:
             raise ServiceFault("restore_journal_limit")
         while len(records) < checkpoint.headSequence:
             guard()
@@ -738,7 +738,7 @@ def _read(
                     break
                 record = signed.record
                 size += len(canonical(signed)) + 1
-                if size > MAX_BYTES or len(records) >= MAX_RECORDS:
+                if size > MAX_BYTES or len(records) >= MAX_HISTORY_RECORDS:
                     raise ServiceFault("restore_journal_limit")
                 key = next((key for key in profile.recordKeys if key.keyId == record.keyId), None)
                 if (

@@ -697,8 +697,8 @@ def _custodian_replay(chain: _Chain) -> Any:
         JournalCustodian,
         _Anchor,
         _Ledger,
-        _StoredEntry,
     )
+    from mycelial.services.recovery_journal_ledger import StoredEntry
 
     custodian = object.__new__(JournalCustodian)
     registration = SimpleNamespace(
@@ -708,9 +708,9 @@ def _custodian_replay(chain: _Chain) -> Any:
         recordKeys=[SimpleNamespace(keyId="record-1", publicKey=chain.public)],
     )
     anchor = _Anchor(streamId=STREAM, epoch=1, headSequence=0, headHash="0" * 64)
-    ledger = _Ledger(cast(Any, registration), anchor, [], {}, [])
+    ledger = _Ledger(cast(Any, registration), anchor)
     for signed, receipt in chain.records:
-        entry = _StoredEntry(signed=signed, receipt=receipt)
+        entry = StoredEntry(signed=signed, receipt=receipt)
         custodian._verify_entry(ledger, entry)
         custodian._remember(ledger, entry)
     return ledger
@@ -723,7 +723,7 @@ def test_custodian_authenticates_each_parent_and_grants_no_coverage() -> None:
     ledger = _custodian_replay(chain)
     # Delivery custody never grants coverage; only the plan's own scopes are recorded.
     assert ledger.scopes == {"accounting", "delivery"}
-    assert all(t.terminal is not None for t in ledger.transactions.values())
+    assert ledger.transactions.open() == []
 
 
 @pytest.mark.parametrize("forged", ["missing", "foreign_row", "stale_before", "foreign_producer"])

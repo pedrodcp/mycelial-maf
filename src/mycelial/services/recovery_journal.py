@@ -96,6 +96,9 @@ Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 MAX_ABORTED_INTENTS = 256
 # One planned stop closes at most this many capture gaps.
 MAX_CLOSED_GAPS = 100000
+# A restore reads and verifies the complete linked history of a stream, also its archived
+# epochs. So custody accepts no record that a restore could not read again.
+MAX_HISTORY_RECORDS = 100_000
 AbortedIntents = Annotated[list[Digest], Field(max_length=MAX_ABORTED_INTENTS)]
 KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Scope = Literal[
@@ -421,10 +424,16 @@ class CustodianSettings(JournalModel):
     requestSeconds: int = Field(ge=1, le=60)
     baselineDirectory: str | None = Field(default=None, exclude_if=lambda value: value is None)
     baselineBytes: int = Field(default=0, ge=0, le=MAX_SAFE, exclude_if=lambda value: value == 0)
+    # Closed epochs move here and no longer count toward ``totalBytes``.
+    archiveDirectory: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    archiveBytes: int = Field(default=0, ge=0, le=MAX_SAFE, exclude_if=lambda value: value == 0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Separate current anchors, segments, keys, registry and socket paths."""
+        optional = tuple(
+            value for value in (self.baselineDirectory, self.archiveDirectory) if value is not None
+        )
         values = (
             self.socketPath,
             self.storageDirectory,
@@ -432,21 +441,29 @@ class CustodianSettings(JournalModel):
             self.registryFile,
             self.recordKeyFile,
             self.checkpointKeyFile,
-        ) + ((self.baselineDirectory,) if self.baselineDirectory is not None else ())
+            *optional,
+        )
         if any(not Path(v).is_absolute() or "\x00" in v for v in values):
             raise ValueError("journal_absolute_paths_required")
         store, anchor = Path(self.storageDirectory).resolve(), Path(self.anchorDirectory).resolve()
         if store.is_relative_to(anchor) or anchor.is_relative_to(store):
             raise ValueError("journal_anchor_not_independent")
-        baseline = Path(self.baselineDirectory).resolve() if self.baselineDirectory else None
-        if (baseline is None) != (self.baselineBytes == 0) or (
-            baseline is not None
-            and any(
-                baseline.is_relative_to(path) or path.is_relative_to(baseline)
-                for path in (store, anchor)
-            )
+        directories = [store, anchor]
+        for name, limit, code in (
+            (self.baselineDirectory, self.baselineBytes, "journal_baseline_custody_invalid"),
+            (self.archiveDirectory, self.archiveBytes, "journal_archive_custody_invalid"),
         ):
-            raise ValueError("journal_baseline_custody_invalid")
+            if (name is None) != (limit == 0):
+                raise ValueError(code)
+            if name is None:
+                continue
+            directory = Path(name).resolve()
+            if any(
+                directory.is_relative_to(path) or path.is_relative_to(directory)
+                for path in directories
+            ):
+                raise ValueError(code)
+            directories.append(directory)
         for value in (
             self.socketPath,
             self.registryFile,
@@ -454,11 +471,7 @@ class CustodianSettings(JournalModel):
             self.checkpointKeyFile,
         ):
             path = Path(value).resolve()
-            if (
-                path.is_relative_to(store)
-                or path.is_relative_to(anchor)
-                or (baseline is not None and path.is_relative_to(baseline))
-            ):
+            if any(path.is_relative_to(directory) for directory in directories):
                 raise ValueError("journal_custody_overlap")
         if self.recordKeyFile == self.checkpointKeyFile or self.recordKeyId == self.checkpointKeyId:
             raise ValueError("journal_key_role_reuse")

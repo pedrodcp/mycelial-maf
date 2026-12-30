@@ -120,12 +120,8 @@ def _signed(
 
 
 def _ledger(*signed: Any) -> Any:
-    return SimpleNamespace(
-        transactions={
-            str(index): SimpleNamespace(terminal=SimpleNamespace(signed=value))
-            for index, value in enumerate(signed)
-        }
-    )
+    found = [SimpleNamespace(terminal=SimpleNamespace(signed=value)) for value in signed]
+    return SimpleNamespace(transactions=SimpleNamespace(naming=lambda *_: found))
 
 
 # -- Types: the removal facts the W2 record binds -----------------------------------------

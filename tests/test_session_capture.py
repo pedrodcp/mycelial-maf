@@ -710,8 +710,8 @@ def _custodian_replay(chain: _Chain) -> Any:
         JournalCustodian,
         _Anchor,
         _Ledger,
-        _StoredEntry,
     )
+    from mycelial.services.recovery_journal_ledger import StoredEntry
 
     custodian = object.__new__(JournalCustodian)
     registration = SimpleNamespace(
@@ -721,9 +721,9 @@ def _custodian_replay(chain: _Chain) -> Any:
         recordKeys=[SimpleNamespace(keyId="record-1", publicKey=chain.public)],
     )
     anchor = _Anchor(streamId=STREAM, epoch=1, headSequence=0, headHash="0" * 64)
-    ledger = _Ledger(cast(Any, registration), anchor, [], {}, [])
+    ledger = _Ledger(cast(Any, registration), anchor)
     for signed, receipt in chain.records:
-        entry = _StoredEntry(signed=signed, receipt=receipt)
+        entry = StoredEntry(signed=signed, receipt=receipt)
         custodian._verify_entry(ledger, entry)
         custodian._remember(ledger, entry)
     return ledger
@@ -752,7 +752,7 @@ def test_custodian_authenticates_the_root_and_parent_of_each_session_change() ->
     ledger = _custodian_replay(chain)
     # Session custody never grants coverage; only the plan's own scopes are recorded.
     assert ledger.scopes == {"session"}
-    assert all(t.terminal is not None for t in ledger.transactions.values())
+    assert ledger.transactions.open() == []
 
 
 @pytest.mark.parametrize(
@@ -804,9 +804,11 @@ def test_custodian_requires_a_committed_stop_and_checkpoint_before_continuation(
 
     # The committed stop must be of the previous job; its checkpoint must match.
     def terminal(data: Any, record_hash: str) -> Any:
-        record = SimpleNamespace(producerServiceId=SERVICE, producerKeyId=PRODUCER_KEY, data=data)
+        record = SimpleNamespace(
+            producerServiceId=SERVICE, producerKeyId=PRODUCER_KEY, data=data, phase="commit"
+        )
         signed = SimpleNamespace(recordHash=record_hash, record=record)
-        return SimpleNamespace(terminal=SimpleNamespace(signed=signed))
+        return SimpleNamespace(signed=signed)
 
     stopped_previous = SessionChangeCapsule.model_construct(
         plan=None,
@@ -835,11 +837,13 @@ def test_custodian_requires_a_committed_stop_and_checkpoint_before_continuation(
             chargedBytes=1,
         ),
     )
+    records = {
+        facts.previousStopRecordHash: terminal(stopped_previous, facts.previousStopRecordHash),
+        facts.checkpointCreationRecordHash: terminal(creation, facts.checkpointCreationRecordHash),
+    }
     ledger = SimpleNamespace(
-        transactions={
-            "stop": terminal(stopped_previous, facts.previousStopRecordHash),
-            "creation": terminal(creation, facts.checkpointCreationRecordHash),
-        }
+        entries=SimpleNamespace(by_hash=records.get),
+        transactions=SimpleNamespace(naming=lambda *_: []),
     )
     JournalCustodian._session_chain(cast(Any, ledger), plan, None, SERVICE, PRODUCER_KEY)
     wrong = SessionChangeCapsule.model_construct(
@@ -848,7 +852,7 @@ def test_custodian_requires_a_committed_stop_and_checkpoint_before_continuation(
             jobState="stopped", sessionState="revoked", revokedAt=LATER, stopEvidence=_evidence()
         ),
     )
-    ledger.transactions["stop"] = terminal(wrong, facts.previousStopRecordHash)
+    records[facts.previousStopRecordHash] = terminal(wrong, facts.previousStopRecordHash)
     with pytest.raises(ServiceFault, match="^journal_conflict$"):
         JournalCustodian._session_chain(cast(Any, ledger), plan, None, SERVICE, PRODUCER_KEY)
 
