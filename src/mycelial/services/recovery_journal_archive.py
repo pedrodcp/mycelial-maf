@@ -183,6 +183,7 @@ class ArchivedEpoch:
                 check_same_thread=False,
             )
             segments = self.index.execute("SELECT name,bytes,sha256 FROM segments").fetchall()
+            self.bytes = sum(size for _, size, _ in segments)
             if present != {index, *(name for name, _, _ in segments)} or any(
                 directory.digest(name) != (size, sha256) for name, size, sha256 in segments
             ):

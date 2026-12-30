@@ -22,6 +22,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.recovery_journal import (
+    MAX_HISTORY_RECORDS,
     AuthorityRef,
     ClientProfile,
     SignedRecord,
@@ -46,24 +47,24 @@ def _initialize(
 ) -> dict[str, Any]:
     """Pin a separate protected reader and retain local revocation before custody I/O."""
     connection.execute(
-        text("""
+        text(f"""
         CREATE TABLE IF NOT EXISTS quarantine.recovery_state (
             restore_id uuid PRIMARY KEY REFERENCES quarantine.metadata(restore_id),
-            profile_sha256 varchar(64) NOT NULL CHECK(profile_sha256 ~ '^[0-9a-f]{64}$'),
+            profile_sha256 varchar(64) NOT NULL CHECK(profile_sha256 ~ '^[0-9a-f]{{64}}$'),
             stream_id uuid NOT NULL, epoch bigint NOT NULL CHECK(epoch>0),
-            head_sequence bigint NOT NULL CHECK(head_sequence BETWEEN 0 AND 100000),
-            head_hash varchar(64) NOT NULL CHECK(head_hash ~ '^[0-9a-f]{64}$'),
+            head_sequence bigint NOT NULL CHECK(head_sequence BETWEEN 0 AND {MAX_HISTORY_RECORDS}),
+            head_hash varchar(64) NOT NULL CHECK(head_hash ~ '^[0-9a-f]{{64}}$'),
             checkpoint_revision bigint NOT NULL CHECK(checkpoint_revision>=0),
             checkpoint jsonb, revoked_at timestamptz NOT NULL DEFAULT clock_timestamp()
         )
     """)
     )
     connection.execute(
-        text("""
+        text(f"""
         CREATE TABLE IF NOT EXISTS quarantine.recovery_records (
             restore_id uuid NOT NULL REFERENCES quarantine.recovery_state(restore_id),
-            sequence bigint NOT NULL CHECK(sequence BETWEEN 1 AND 100000),
-            record_hash varchar(64) NOT NULL CHECK(record_hash ~ '^[0-9a-f]{64}$'),
+            sequence bigint NOT NULL CHECK(sequence BETWEEN 1 AND {MAX_HISTORY_RECORDS}),
+            record_hash varchar(64) NOT NULL CHECK(record_hash ~ '^[0-9a-f]{{64}}$'),
             signed_record jsonb NOT NULL CHECK(jsonb_typeof(signed_record)='object'
                 AND octet_length(signed_record::text)<=2097152),
             PRIMARY KEY(restore_id,sequence)
@@ -293,7 +294,7 @@ def inspect_restore_denials(
     ):
         raise ServiceFault("invalid_restore_inspection", 400)
     after = int(cursor) if cursor else 0
-    if after > 100000:
+    if after > MAX_HISTORY_RECORDS:
         raise ServiceFault("invalid_restore_cursor", 400)
     try:
         with open_restore_target(settings) as (connection, metadata):

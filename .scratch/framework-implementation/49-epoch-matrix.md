@@ -30,7 +30,7 @@ Restored work stays disabled in every state below. Ticket 50 owns that boundary.
 - `restore_projection.py` replays fences, identity denials, memberships, retention,
   allocations, first actions, checkpoints and worker launches. It counts other
   committed records as deferred.
-- The custodian and the restore reader hold at most 100,000 records.
+- The custodian holds at most 100,000 live records. A restore reads at most 300,000 records.
 
 ## 2. States of an epoch
 

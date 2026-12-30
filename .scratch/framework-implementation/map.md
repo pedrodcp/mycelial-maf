@@ -120,7 +120,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [64: Give every unattended task expiry an owned storage charge](issues/64-unowned-safety-charge-gap.md) | M5 | None | done |
 | [65: Reserve ordinary quota changes last](issues/65-reserve-quota-changes-last.md) | M5 | None | done |
 | [66: Close open quota reservations](issues/66-close-open-quota-reservations.md) | M5 | [62](issues/62-capture-relay-storage-reclaim.md) | done |
-| [67: Archive closed epochs](issues/67-archive-closed-epochs.md) | M5 | [49](issues/49-recovery-epoch-linkage-and-reconciliation.md) | in-progress |
+| [67: Archive closed epochs](issues/67-archive-closed-epochs.md) | M5 | [49](issues/49-recovery-epoch-linkage-and-reconciliation.md) | done |
 
 The recovery split adds no dependency edges to original32–40; the explicitly
 approved artifact/application blockers 54, 55, 58 and 59 are listed above.

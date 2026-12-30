@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.services.recovery_journal import SignedRecord
+from mycelial.services.recovery_journal import MAX_HISTORY_RECORDS, SignedRecord
 from mycelial.services.restore_quarantine import RestoreSettings, open_restore_target
 from mycelial.services.settings import ServiceFault
 
@@ -36,7 +36,7 @@ def inspect_restore_uncertainty(
             raise ServiceFault("invalid_restore_cursor", 400)
         pinned, position = cursor.split(".")
         after = int(position)
-        if after > 100000 or str(after) != position:
+        if after > MAX_HISTORY_RECORDS or str(after) != position:
             raise ServiceFault("invalid_restore_cursor", 400)
     try:
         with open_restore_target(settings) as (connection, metadata):

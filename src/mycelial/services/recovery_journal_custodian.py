@@ -42,6 +42,7 @@ from mycelial.services.recovery_journal import (
     CHECKPOINT_DOMAIN,
     CHECKPOINT_RESERVE,
     MAX_FRAME,
+    MAX_HISTORY_BYTES,
     MAX_HISTORY_RECORDS,
     MAX_SAFE,
     RECEIPT_DOMAIN,
@@ -434,6 +435,8 @@ class _Ledger:
     archive: StreamArchive | None = None
     # The archived intents that were still open at the end of the last archived epoch.
     carried: int = 0
+    # The size of all segments, also the archived ones.
+    size: int = 0
 
     @property
     def held(self) -> int:
@@ -619,16 +622,18 @@ class JournalCustodian:
         additional_files: int = 0,
         reports_delta: int = 0,
     ) -> None:
-        pending = (
-            sum(ledger.transactions.unresolved for ledger in self._ledgers.values()) + pending_delta
-        )
+        ledgers = self._ledgers.values()
+        pending = sum(ledger.transactions.unresolved for ledger in ledgers) + pending_delta
         # A full journal must still accept the end of each scope that it covers.
         reports = reports_delta + sum(
             len(self._covered_at(ledger, ledger.anchor.headSequence)[0])
             for ledger in self._ledgers.values()
         )
         records = sum(ledger.held for ledger in self._ledgers.values())
-        history = sum(len(ledger.entries) for ledger in self._ledgers.values())
+        # A restore reads the complete history of one stream, so custody never exceeds that.
+        history = max((len(ledger.entries) for ledger in ledgers), default=0)
+        history_bytes = max((ledger.size for ledger in ledgers), default=0)
+        reserved = pending * TERMINAL_RESERVE + reports * COVERAGE_LOST_BYTES
         # A terminal can require its own segment. File-producing writes and new
         # reservations must leave room for every remaining terminal.
         file_reserve = pending + reports if additional_files or pending_delta > 0 else 0
@@ -636,11 +641,11 @@ class JournalCustodian:
             pending < 0
             or records + additional_records + pending + reports > MAX_RECORDS
             or history + additional_records + pending + reports > MAX_HISTORY_RECORDS
+            or history_bytes + additional + reserved > MAX_HISTORY_BYTES
             or (
                 self._usage(additional_files=additional_files + file_reserve)
                 + additional
-                + pending * TERMINAL_RESERVE
-                + reports * COVERAGE_LOST_BYTES
+                + reserved
                 + CHECKPOINT_RESERVE
                 > self.config.totalBytes
             )
@@ -2098,6 +2103,7 @@ class JournalCustodian:
             Transactions(archive),
             scopes=set(manifests[-1][1].scopes),
             archive=archive,
+            size=sum(epoch.bytes for epoch in archive.epochs),
         )
         for entry in archive.open_intents():
             if entry.signed.record.transactionId is None:
@@ -2269,6 +2275,7 @@ class JournalCustodian:
                             raise ServiceFault("journal_unavailable")
                         self._verify_entry(ledger, stored)
                         self._remember(ledger, stored)
+                        ledger.size += len(line)
             finally:
                 os.close(descriptor)
             ledger.segments.append(name)
@@ -2393,6 +2400,7 @@ class JournalCustodian:
             if new_file:
                 ledger.segments.append(filename)
             self._remember(ledger, entry)
+            ledger.size += len(content)
         except BaseException:
             # Preserve every uncertain byte. No subsequent ACK may adopt a tail
             # whose independently retained head was not durably advanced.
@@ -4726,25 +4734,28 @@ class JournalCustodian:
         if after == ledger.anchor.headSequence:
             return page([])
         selected: list[SignedRecord] = []
-        result: RecordPage | None = None
+        size = 0
         for entry in ledger.entries[after : after + limit]:
-            candidate = page([*selected, entry.signed])
-            # Ed25519 signatures have exactly 88 canonical base64 characters.
-            # Measure the full response envelope, not just its records: future
-            # large accepted capsules must remain readable under MAX_FRAME.
-            envelope = RpcResponse(
-                requestHash=digest(REQUEST_DOMAIN, request),
-                keyId=self.config.recordKeyId,
-                result=candidate,
-                signature="A" * 88,
-            )
-            if len(canonical(envelope)) > MAX_FRAME:
+            if not selected:
+                # Ed25519 signatures have exactly 88 canonical base64 characters.
+                # Measure the full response envelope, not just its records: future
+                # large accepted capsules must remain readable under MAX_FRAME.
+                envelope = RpcResponse(
+                    requestHash=digest(REQUEST_DOMAIN, request),
+                    keyId=self.config.recordKeyId,
+                    result=page([entry.signed]),
+                    signature="A" * 88,
+                )
+                size = len(canonical(envelope))
+            else:
+                # In canonical form, one more list item adds its own bytes and a comma.
+                size += 1 + len(canonical(entry.signed))
+            if size > MAX_FRAME:
                 break
             selected.append(entry.signed)
-            result = candidate
-        if result is None:
+        if not selected:
             raise ServiceFault("journal_capacity_exceeded")
-        return result
+        return page(selected)
 
     def _authorize(
         self,

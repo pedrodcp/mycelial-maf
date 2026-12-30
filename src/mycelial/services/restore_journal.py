@@ -19,9 +19,13 @@ from mycelial.services.recovery_allocation_limit_history import (
     require_no_pending_limits,
     validate_limit_parent,
 )
-from mycelial.services.recovery_allocation_limit_types import require_inherited_limits
+from mycelial.services.recovery_allocation_limit_types import (
+    AllocationLimitsState,
+    require_inherited_limits,
+)
 from mycelial.services.recovery_journal import (
     CAPSULE_TYPES,
+    MAX_HISTORY_BYTES,
     MAX_HISTORY_RECORDS,
     MAX_SAFE,
     RECORD_DOMAIN,
@@ -135,11 +139,12 @@ from mycelial.services.recovery_journal import (
     worker_checkpoint_quarantine_transaction_id,
     worker_checkpoint_removal_transaction_id,
 )
+from mycelial.services.recovery_journal_ledger import StoredEntry, Transactions
 from mycelial.services.settings import ServiceFault
 
 ZERO_HASH = "0" * 64
-MAX_BYTES = 128 * 1024 * 1024
-MAX_SECONDS = 120
+# A reader verifies about 450 records in one second. This leaves room for a slow computer.
+MAX_SECONDS = 1800
 
 
 @dataclass(frozen=True)
@@ -313,20 +318,20 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
 def _checkpoint_parent(
     record: JournalRecord,
     plan: WorkerCheckpointPlan,
-    terminals: dict[str, SignedRecord],
+    history: Transactions,
     before_sequence: int,
 ) -> None:
     """Join a checkpoint to the original launch/latest channel at its reservation."""
     initials = [
         r
-        for r in terminals.values()
+        for r in history.terminals_naming(plan.jobId)
         if r.record.sequence < before_sequence
         and isinstance(r.record.data, WorkerLaunchClaimedCapsule)
         and r.record.data.jobId == plan.jobId
     ]
     previous = [
         r
-        for r in terminals.values()
+        for r in history.terminals_naming(plan.jobId)
         if r.record.sequence < before_sequence
         and isinstance(r.record.data, WorkerSessionReplacedCapsule)
         and r.record.data.jobId == plan.jobId
@@ -460,17 +465,17 @@ def _continued_checkpoint(record: JournalRecord, removed: set[str]) -> str | Non
 def _stop_parent(
     record: JournalRecord,
     plan: WorkerStopPlan,
-    terminals: dict[str, SignedRecord],
+    history: Transactions,
 ) -> None:
     initials = [
         r
-        for r in terminals.values()
+        for r in history.terminals_naming(plan.jobId)
         if isinstance(r.record.data, WorkerLaunchClaimedCapsule)
         and r.record.data.jobId == plan.jobId
     ]
     previous = [
         r
-        for r in terminals.values()
+        for r in history.terminals_naming(plan.jobId)
         if isinstance(r.record.data, WorkerSessionReplacedCapsule)
         and r.record.data.jobId == plan.jobId
     ]
@@ -497,17 +502,17 @@ def _stop_parent(
 def _session_parent(
     record: JournalRecord,
     plan: WorkerSessionReplacementPlan,
-    terminals: dict[str, SignedRecord],
+    history: Transactions,
 ) -> None:
     initials = [
         r
-        for r in terminals.values()
+        for r in history.terminals_naming(plan.jobId)
         if isinstance(r.record.data, WorkerLaunchClaimedCapsule)
         and r.record.data.jobId == plan.jobId
     ]
     previous = [
         r
-        for r in terminals.values()
+        for r in history.terminals_naming(plan.jobId)
         if isinstance(r.record.data, WorkerSessionReplacedCapsule)
         and r.record.data.jobId == plan.jobId
     ]
@@ -534,12 +539,13 @@ def _session_parent(
 def _task_parent(
     record: JournalRecord,
     capsule: AllocationTaskReconciledCapsule,
-    terminals: dict[str, SignedRecord],
+    history: Transactions,
 ) -> None:
     """Reject missing task-accounting parents, substituted producers and committed forks."""
+    committed = history.terminals_naming(capsule.allocationId)
     heads = [
         value
-        for value in terminals.values()
+        for value in committed
         if isinstance(
             value.record.data, (AllocationObservedCapsule, AllocationTaskReconciledCapsule)
         )
@@ -557,7 +563,7 @@ def _task_parent(
         or parent.record.producerKeyId != record.producerKeyId
     ):
         raise ServiceFault("restore_journal_unavailable")
-    limits = latest_limit_state(terminals.values(), capsule.allocationId)
+    limits = latest_limit_state(committed, capsule.allocationId)
     if limits is not None and limits.anchorRecordHash != parent.recordHash:
         limits = None
     validate_allocation_task_parent(capsule, data, limits)
@@ -600,7 +606,10 @@ def _captured_task_parent(
 
 
 def _derived_parents(
-    record: JournalRecord, intents: dict[str, SignedRecord], terminals: dict[str, SignedRecord]
+    record: JournalRecord,
+    intents: dict[str, SignedRecord],
+    terminals: dict[str, SignedRecord],
+    history: Transactions,
 ) -> None:
     """Join each derived plan to earlier captured local originals and current known floors.
 
@@ -610,16 +619,7 @@ def _derived_parents(
     planned = record.data
     if not isinstance(planned, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent)):
         raise ServiceFault("restore_journal_unavailable")
-    floors = tuple(
-        signed.record.data
-        for signed in terminals.values()
-        if isinstance(signed.record.data, OriginalRetentionFloorCapsule)
-    )
-    removed = {
-        signed.record.data.contentId
-        for signed in terminals.values()
-        if isinstance(signed.record.data, DeletionRemovalCapsule)
-    }
+    floors = history.retention_floors()
     parents: list[JournalRecord] = []
     for binding in planned.collectionPlan.sourceBindings:
         parent = None
@@ -634,7 +634,12 @@ def _derived_parents(
             parent = intents.get(identifier)
             if parent is not None:
                 break
-        if parent is None or identifier not in terminals or binding.contentId in removed:
+        removed = any(
+            isinstance(signed.record.data, DeletionRemovalCapsule)
+            and signed.record.data.contentId == binding.contentId
+            for signed in history.terminals_naming(binding.contentId)
+        )
+        if parent is None or identifier not in terminals or removed:
             raise ServiceFault("restore_journal_unavailable")
         if isinstance(parent.record.data, ReceivedCollectionIntent):
             completion = terminals[identifier].record.data
@@ -695,9 +700,14 @@ def _read(
         if current != profile or current_identity != identity:
             raise ServiceFault("restore_journal_unavailable")
 
+    def named(*identities: str) -> list[SignedRecord]:
+        return [value.intent.signed for value in history.naming(*identities)]
+
     records: list[SignedRecord] = []
     intents: dict[str, SignedRecord] = {}
     terminals: dict[str, SignedRecord] = {}
+    # The same transactions by the identities that they name, so no rule reads all of them.
+    history = Transactions()
     # Committed delivery terminals by record hash, so a parent link joins in O(1).
     delivery_terminals: dict[str, SignedRecord] = {}
     # Committed checkpoint creations by checkpoint ID, so a removal joins in O(1).
@@ -738,7 +748,7 @@ def _read(
                     break
                 record = signed.record
                 size += len(canonical(signed)) + 1
-                if size > MAX_BYTES or len(records) >= MAX_HISTORY_RECORDS:
+                if size > MAX_HISTORY_BYTES or len(records) >= MAX_HISTORY_RECORDS:
                     raise ServiceFault("restore_journal_limit")
                 key = next((key for key in profile.recordKeys if key.keyId == record.keyId), None)
                 if (
@@ -765,9 +775,10 @@ def _read(
                         for aborted in aborted_transactions(
                             sealed.data.abortedIntents,
                             sealed.epoch,
-                            (value for key, value in intents.items() if key not in terminals),
+                            (value.intent.signed for _, value in history.open()),
                         ):
                             del intents[aborted]
+                            history.abort(aborted)
                 elif record.sequence == 1 or record.transactionId is None:
                     raise ServiceFault("restore_journal_unavailable")
                 elif record.phase == "intent":
@@ -831,24 +842,24 @@ def _read(
                                 and prior.record.data.checkpoint.checkpointId
                                 == record.data.checkpoint.checkpointId
                             )
-                            for prior in intents.values()
+                            for prior in named(
+                                record.data.checkpoint.jobId, record.data.checkpoint.checkpointId
+                            )
                         ):
                             raise ServiceFault("restore_journal_unavailable")
-                        _checkpoint_parent(
-                            record, record.data.checkpoint, terminals, record.sequence
-                        )
+                        _checkpoint_parent(record, record.data.checkpoint, history, record.sequence)
                     if isinstance(record.data, WorkerStopIntents):
-                        _stop_parent(record, record.data.stopping, terminals)
+                        _stop_parent(record, record.data.stopping, history)
                     if isinstance(record.data, WorkerSessionReplacementIntent):
                         if any(
                             isinstance(prior.record.data, WorkerStopIntents)
                             and prior.record.data.stopping.jobId == record.data.replacement.jobId
-                            for prior in intents.values()
+                            for prior in named(record.data.replacement.jobId)
                         ):
                             raise ServiceFault("restore_journal_unavailable")
-                        _session_parent(record, record.data.replacement, terminals)
+                        _session_parent(record, record.data.replacement, history)
                         target = record.data.replacement.nextSessionId
-                        for prior in intents.values():
+                        for prior in named(target):
                             prior_value = prior.record.data
                             if isinstance(prior_value, WorkerLaunchIntent) and target in {
                                 prior_value.launch.jobId,
@@ -868,10 +879,10 @@ def _read(
                         if any(
                             isinstance(prior.record.data, WorkerSessionReplacementIntent)
                             and prior.record.data.replacement.nextSessionId in identities
-                            for prior in intents.values()
+                            for prior in named(*identities)
                         ):
                             raise ServiceFault("restore_journal_unavailable")
-                        for prior in intents.values():
+                        for prior in named(value.taskRef.taskId, *identities):
                             if not isinstance(prior.record.data, WorkerLaunchIntent):
                                 continue
                             other = prior.record.data.launch
@@ -880,6 +891,9 @@ def _read(
                             ):
                                 raise ServiceFault("restore_journal_unavailable")
                     if isinstance(record.data, TaskAcceptanceIntent):
+                        targets = [record.data.acceptance.taskRef.taskId]
+                        if isinstance(record.data.acceptance, ApprovedTaskAcceptancePlan):
+                            targets.append(record.data.acceptance.approval.approvalId)
                         if any(
                             isinstance(prior.record.data, TaskAcceptanceIntent)
                             and (
@@ -896,20 +910,23 @@ def _read(
                                     == record.data.acceptance.approval.approvalId
                                 )
                             )
-                            for prior in intents.values()
+                            for prior in named(*targets)
                         ):
                             raise ServiceFault("restore_journal_unavailable")
                     if isinstance(record.data, AllocationTaskIntent):
                         require_no_pending_limits(
-                            (value for key, value in intents.items() if key not in terminals),
+                            (value.intent.signed for _, value in history.open()),
                             record.data.reconciliation.allocationId,
                         )
-                        _task_parent(record, record.data.reconciliation, terminals)
+                        _task_parent(record, record.data.reconciliation, history)
                     if isinstance(record.data, AccountingChangeIntent):
                         validate_limit_parent(
                             record,
-                            (value for key, value in intents.items() if key not in terminals),
-                            terminals.values(),
+                            (value.intent.signed for _, value in history.open()),
+                            # Only an allocation before-state has a parent in this history.
+                            history.terminals_naming(before.allocationId)
+                            if isinstance(before := record.data.plan.before, AllocationLimitsState)
+                            else (),
                         )
                     if isinstance(record.data, AllocationPlanIntent):
                         plan = record.data.allocationPlan
@@ -925,12 +942,13 @@ def _read(
                             if parent is None:
                                 raise ServiceFault("restore_journal_unavailable")
                             require_no_pending_limits(
-                                (value for key, value in intents.items() if key not in terminals),
+                                (value.intent.signed for _, value in history.open()),
                                 plan.replayFacts.parent.allocationId,
                             )
                             validate_allocation_parent(record.data, record, parent)
                             parent_limits = latest_limit_state(
-                                terminals.values(), plan.replayFacts.parent.allocationId
+                                history.terminals_naming(plan.replayFacts.parent.allocationId),
+                                plan.replayFacts.parent.allocationId,
                             )
                             if parent_limits is not None:
                                 require_inherited_limits(
@@ -1011,7 +1029,7 @@ def _read(
                     if isinstance(
                         record.data, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent)
                     ):
-                        _derived_parents(record, intents, terminals)
+                        _derived_parents(record, intents, terminals, history)
                     if isinstance(record.data, AllocationObservationIntent):
                         observation = record.data.observation
                         if record.transactionId != allocation_observation_transaction_id(
@@ -1046,7 +1064,7 @@ def _read(
                                 raise ServiceFault("restore_journal_unavailable")
                             claim_record = observed_claim.record
                         require_no_pending_limits(
-                            (value for key, value in intents.items() if key not in terminals),
+                            (value.intent.signed for _, value in history.open()),
                             observation.allocationId,
                         )
                         validate_allocation_observation_records(
@@ -1054,9 +1072,13 @@ def _read(
                             observed_issue.record,
                             claim_record,
                             record,
-                            latest_limit_state(terminals.values(), observation.allocationId),
+                            latest_limit_state(
+                                history.terminals_naming(observation.allocationId),
+                                observation.allocationId,
+                            ),
                         )
                     intents[record.transactionId] = signed
+                    history.begin(record.transactionId, StoredEntry(signed=signed))
                 else:
                     intent = intents.get(record.transactionId)
                     if intent is None or record.transactionId in terminals:
@@ -1070,13 +1092,13 @@ def _read(
                             raise ServiceFault("restore_journal_unavailable")
                         validate_received_completion(record.data, intent, stage, stage_terminal)
                     if isinstance(record.data, WorkerSessionReplacedCapsule):
-                        _session_parent(record, record.data.plan(), terminals)
+                        _session_parent(record, record.data.plan(), history)
                     if isinstance(record.data, WorkerCheckpointCreatedCapsule):
                         _checkpoint_parent(
-                            record, record.data.plan(), terminals, intent.record.sequence
+                            record, record.data.plan(), history, intent.record.sequence
                         )
                     if isinstance(record.data, WorkerStoppedCapsules):
-                        _stop_parent(record, record.data.plan(), terminals)
+                        _stop_parent(record, record.data.plan(), history)
                     if isinstance(record.data, WorkerCheckpointStateRemovedCapsule):
                         _checkpoint_removal_parent(
                             authority, intent, record, creations, consumptions
@@ -1088,9 +1110,10 @@ def _read(
                     if continued is not None:
                         consumptions.setdefault(continued, []).append(signed)
                     if isinstance(record.data, AllocationTaskReconciledCapsule):
-                        _task_parent(record, record.data, terminals)
+                        _task_parent(record, record.data, history)
                     _delivery_parent(record, delivery_terminals)
                     terminals[record.transactionId] = signed
+                    history.finish(record.transactionId, StoredEntry(signed=signed))
                     if isinstance(record.data, DeliveryChangeCapsule):
                         delivery_terminals[signed.recordHash] = signed
                     created = checkpoint_creation_id(record.data)
@@ -1100,18 +1123,11 @@ def _read(
                 records.append(signed)
         if previous != checkpoint.headHash:
             raise ServiceFault("restore_journal_unavailable")
-        unresolved = len(intents) - len(terminals)
-        cut = checkpoint.headSequence + 1
-        for transaction_id, intent in reversed(intents.items()):
-            terminal = terminals.get(transaction_id)
-            if intent.record.sequence < cut and (
-                terminal is None or terminal.record.sequence >= cut
-            ):
-                cut = intent.record.sequence
+        complete, unresolved = history.complete_at(checkpoint.headSequence)
         covered, state_root = covered_by(signed.record for signed in records)
         if (checkpoint.coverageScopes, checkpoint.stateRoot) != (covered, state_root):
             raise ServiceFault("restore_journal_unavailable")
-        if checkpoint.unresolvedCount != unresolved or checkpoint.completeThrough != cut - 1:
+        if checkpoint.unresolvedCount != unresolved or checkpoint.completeThrough != complete:
             raise ServiceFault("restore_journal_unavailable")
         guard()
     return VerifiedRestoreEvidence(

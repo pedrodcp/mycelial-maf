@@ -166,8 +166,10 @@ class _Custody:
         self.custodian.close()
         self.custodian = self.open()
 
-    def call(self, operation: str, role: str = "producer", **values: Any) -> Any:
-        """Execute one operation for the exact source that the live registry names."""
+    def request(
+        self, operation: str, role: str = "producer", **values: Any
+    ) -> tuple[RpcRequest, Any]:
+        """Name the exact source of the live registry."""
         registry = self.custodian._registry()
         registration = registry.authorities[0]
         source = next(value for value in registration.sources if value.role == role)
@@ -181,6 +183,11 @@ class _Custody:
             operation=cast(Any, operation),
             **values,
         )
+        return request, source
+
+    def call(self, operation: str, role: str = "producer", **values: Any) -> Any:
+        """Execute one operation for that source."""
+        request, source = self.request(operation, role, **values)
         return self.custodian._execute(request, source, self.custodian._ledgers[self.stream])
 
     def fence(self, generation: int) -> tuple[IntentRequest, dict[str, Any]]:

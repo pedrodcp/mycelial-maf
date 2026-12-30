@@ -98,7 +98,9 @@ MAX_ABORTED_INTENTS = 256
 MAX_CLOSED_GAPS = 100000
 # A restore reads and verifies the complete linked history of a stream, also its archived
 # epochs. So custody accepts no record that a restore could not read again.
-MAX_HISTORY_RECORDS = 100_000
+# The reader holds the records in memory: 280,000 small ones needed 1.4 GiB.
+MAX_HISTORY_RECORDS = 300_000
+MAX_HISTORY_BYTES = 512 * 1024 * 1024
 AbortedIntents = Annotated[list[Digest], Field(max_length=MAX_ABORTED_INTENTS)]
 KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Scope = Literal[
