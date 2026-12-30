@@ -42,11 +42,11 @@ def activation_slot(connection: Connection, slot: str) -> RowMapping | None:
     )
 
 
-def _state(record: dict[str, Any]) -> PolicyActivationState:
+def _state(record: dict[str, Any], revision: int | None = None) -> PolicyActivationState:
     try:
         return PolicyActivationState(
             activationId=record["activationId"],
-            revision=record["revision"],
+            revision=record["revision"] if revision is None else revision,
             definitionSha256=record["definitionRef"]["sha256"],
             state=record["state"],
         )
@@ -65,10 +65,22 @@ def require_policy_publication(
     relay = AuthorityCapture(store).require_current(
         connection, topic, UUID(store.settings.instance_id), slot["recovery_sequence"]
     )
-    if relay is not None and (
+    if relay is None:
+        return
+    after, state = relay.capsule.after, _state(slot["record"])
+    if (
+        isinstance(relay.capsule, PolicyActivationChangedCapsule)
+        and state.state == "revoked"
+        and slot["revision"] == state.revision + 1
+        and after == state.model_copy(update={"state": "active"})
+    ):
+        # A mandatory revocation had no record, and a planned stop closed its gap. The
+        # fenced baseline of the new epoch holds this revoked slot.
+        return
+    if (
         not isinstance(relay.capsule, PolicyActivationChangedCapsule)
-        or relay.capsule.after != _state(slot["record"])
-        or relay.capsule.after.revision != slot["revision"]
+        or after != state
+        or after.revision != slot["revision"]
         or relay.capsule.recordedAt != slot["record"].get("changedAt")
     ):
         raise ServiceFault("journal_capture_pending")
@@ -179,7 +191,8 @@ class PolicyActivationCapture:
                     actorPrincipalId=str(self.identity.principal_id),
                     commandId=str(self.command_id),
                     bodySha256=self.body_sha256,
-                    before=_state(before) if before is not None else None,
+                    # After a revocation without a record only the slot has its revision.
+                    before=_state(before, revision) if before is not None else None,
                     after=PolicyActivationState(
                         activationId=str(self.activation_id),
                         revision=revision + 1,
@@ -213,7 +226,8 @@ class PolicyActivationCapture:
         if (
             not isinstance(plan, PolicyActivationPlan)
             or plan.sequence != previous + 1
-            or plan.before != (_state(slot["record"]) if slot is not None else None)
+            or plan.before
+            != (_state(slot["record"], slot["revision"]) if slot is not None else None)
         ):
             raise ServiceFault("conflict", 409)
         return plan.sequence

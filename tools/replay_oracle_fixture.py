@@ -88,7 +88,7 @@ class ReplayOracle:
             directory=directory,
             enrollment_id=uuid4(),
         )
-        release_source_fence(self._operator, self._exporter.name, captured)
+        release_source_fence(self._operator, self._exporter.name, captured, checkpoint)
         return captured
 
     def compare(self) -> tuple[Rows, Rows, dict[str, Any]]:

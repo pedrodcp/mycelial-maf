@@ -1,7 +1,8 @@
 # 49: Link capture epochs and reconcile restored state
 
 Type: task
-Status: in-progress
+Status: done
+PR: [#131](https://github.com/pedrodcp/mycelial-maf/pull/131)
 Blocked by: 31, 41, 42, 43, 44, 45, 46, 47, 48
 Milestone: M5
 Updated: 2026-12-30
@@ -34,6 +35,16 @@ retained; qualified epoch linkage and integrated reconciliation are the new exit
 - Scope tickets [41](41-recovery-deletion-capture.md), [42](42-recovery-revocation-capture.md), [43](43-recovery-fencing-capture.md), [44](44-recovery-accounting-capture.md), [45](45-recovery-action-capture.md), [46](46-recovery-child-capture.md), [47](47-recovery-session-capture.md), [48](48-recovery-delivery-capture.md).
 - [Approved specification](../../framework/spec.md), [operations](../../framework/implementation-and-operations.md), [traceability](../../framework/traceability.json), [ADR0002](../../../docs/adr/0002-independent-recovery-evidence.md).
 
+## Answer
+
+A planned stop now moves a source to a linked capture epoch. The custodian signs the end of the
+old epoch and the start of the new one from a fenced baseline. The stop settles intents that never
+committed, closes the gaps that the baseline replaces, and names the scopes that are covered again.
+A restore replays every scope to the latest signed state and compares open items with live answers.
+It enables no restored work; that is ticket 50. The steps are in `docs/recovery.md`, the protocol
+is in the [matrix](../49-epoch-matrix.md), and the proof is in the
+[validation record](../49-validation.md).
+
 ## Comments
 
 - 2026-11-17: User-authorized split from31; breakdown shown before file creation. Deliberately follows producer tickets to avoid cyclic epoch/coverage prerequisites. No implementation started.
@@ -42,4 +53,6 @@ retained; qualified epoch linkage and integrated reconciliation are the new exit
 - 2026-12-29: All blockers are done. Claimed from `56c0892`. The [epoch, replay and reconciliation matrix](../49-epoch-matrix.md) proposes the protocol for exit criterion 1. The owner decided Q1 the same day: gaps close only in a planned stop.
 - 2026-12-29: Work package 1a: the custodian seals an epoch and opens a linked one from a fenced baseline. Design change against the first proposal: the sequence continues across epochs and stable IDs keep the first epoch, so no list of old epochs is necessary ([matrix](../49-epoch-matrix.md), section 9). Still open: `abort`, the archive, and the pin change of the source (enrollments still name one epoch), so no installed agent can roll over yet.
 - 2026-12-29: Packages 1a, 1b (`abort`), 2, 3, 5 and 6 (without the allocation query) and the first part of 4 are merged (PRs 109 to 121). The first fault tests and times are in the [validation record](../49-validation.md), which also lists what is still open.
-- 2026-12-30: All exit criteria are met. See the [validation record](../49-validation.md) and the [review](../reviews/49-standards-spec-review.md). The archive of closed epochs is proposed as [ticket 67](67-archive-closed-epochs.md). This ticket stays in progress only until the owner confirms that split.
+- 2026-12-30: All exit criteria are met. See the [validation record](../49-validation.md) and the [review](../reviews/49-standards-spec-review.md). The archive of closed epochs is now [ticket 67](67-archive-closed-epochs.md); the project coordinator chose this split, and the owner can change it.
+- 2026-12-30: An independent review found three P2 and three P3 faults and no P1. All are corrected with tests ([review](../reviews/49-standards-spec-review.md)). Done.
+- **Known limit:** one custodian holds at most 100,000 records. Closed epochs still count, and a planned stop does not free space. At the limit it refuses new records. Ticket 67 removes this limit for closed epochs.

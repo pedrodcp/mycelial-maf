@@ -16,8 +16,11 @@ A 4-CPU cloud container with real PostgreSQL, Keycloak and custody containers, a
 
 | Command (`pytest -q -s`) and switch | Result |
 | --- | --- |
-| `test_restore_epoch_postgres.py`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 2 passed, 131 s |
-| `test_recovery_epoch_postgres.py -k planned`, same switch | 1 passed, 47 s |
+| `test_restore_epoch_postgres.py`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 3 passed, 156 s |
+| `test_recovery_epoch_postgres.py`, same switch | 2 passed (the two cases ran apart) |
+| `test_recovery_authority_observations_postgres.py`, `MYCELIAL_RECOVERY_AUTHORITY_INTEGRATION=1` | 1 passed, 134 s |
+| `test_recovery_policy_authority_postgres.py`, same switch | 2 passed, 88 s |
+| `test_recovery_journal_custody.py`, `MYCELIAL_RECOVERY_JOURNAL_INTEGRATION=1` | 7 passed, 133 s |
 | `test_recovery_session_decisions_postgres.py -k degrade`, `MYCELIAL_RECOVERY_SESSION_INTEGRATION=1` | 1 passed, 29 s |
 | `test_restore_replay_oracle_postgres.py`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 2 passed |
 | `test_recovery_delivery_ingest_postgres.py -k keeps_its_slot`, `MYCELIAL_RECOVERY_DELIVERY_INTEGRATION=1` | 1 passed, 59 s |
@@ -123,6 +126,14 @@ The agent records a gap and keeps the queue place. When custody is back, the age
 missed expiry and releases the place once. The planned stop then closes that one gap, covers the
 delivery scope again and opens epoch 2, where the next event has its own signed records. Only the
 planned removals of data that did not expire yet stay open across the stop.
+
+## Corrections after the independent review
+
+Three real cases show the corrections. A member that was blocked while custody was away is
+permitted again by a live check after the planned stop. Limits that were revoked without custody
+can be activated again after the stop. A source whose old proposal was installed after a release
+gets a new baseline and moves from epoch 3 to epoch 5. Unit tests on the real custodian cover the
+lost files of an open epoch, a boundary record without its anchor, and a partial opening.
 
 ## Not covered yet
 

@@ -309,6 +309,10 @@ class _RegisteredFloor(_Closed):
     firstEpoch: int | None = Field(
         default=None, ge=1, le=MAX_SAFE, exclude_if=lambda value: value is None
     )
+    # The last epoch whose signed opening became durable. Its files must exist from then on.
+    openedEpoch: int | None = Field(
+        default=None, ge=1, le=MAX_SAFE, exclude_if=lambda value: value is None
+    )
 
     def rollover_to(self, value: _RegisteredFloor) -> bool:
         """Accept only the next epoch of the same stream, opened from a fenced baseline."""
@@ -334,6 +338,17 @@ class _RegistryFloor(_Closed):
     registrySha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     authorities: list[_RegisteredFloor] = Field(max_length=1024)
     transitionId: TransactionId | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def _opened(floor: _RegistryFloor) -> _RegistryFloor:
+    """Name every active epoch as open; the caller proved each signed opening."""
+    return floor.model_copy(
+        update={
+            "authorities": [
+                value.model_copy(update={"openedEpoch": value.epoch}) for value in floor.authorities
+            ]
+        }
+    )
 
 
 def _registry_transition_id(
@@ -636,7 +651,7 @@ class JournalCustodian:
         self, registry: OperatorRegistry, proposed: _RegistryFloor, *, proof_files: int
     ) -> None:
         """Budget the revision and all unopened streams without using terminal reservations."""
-        floor_bytes = len(canonical(proposed))
+        floor_bytes = len(canonical(_opened(proposed)))
         if floor_bytes > MAX_FRAME:
             raise ServiceFault("journal_capacity_exceeded")
         current_bytes = len(canonical(self._floor)) if self._floor is not None else 0
@@ -798,6 +813,12 @@ class JournalCustodian:
             prior = {
                 (value.authorityKind, value.authorityId): value for value in self._floor.authorities
             }
+            floors = [
+                value.model_copy(update={"openedEpoch": known.openedEpoch})
+                if (known := prior.get((value.authorityKind, value.authorityId))) is not None
+                else value
+                for value in floors
+            ]
             current = {(value.authorityKind, value.authorityId): value for value in floors}
             if any(
                 identity not in current
@@ -894,12 +915,32 @@ class JournalCustodian:
                 self._roll_over(self._ledgers[key], registry.registryRevision)
             self._registration_floor(self._ledgers[key])
             self._validate_baseline_head(self._ledgers[key])
+        self._record_openings()
         self._capacity(0)
         if starting:
             # A prior process can exit after renaming an anchor, before its
             # directory sync. Finish that durability check before serving RPCs.
             os.fsync(self.anchors)
         return registry
+
+    def _record_openings(self) -> None:
+        """Remember each open epoch, so that lost files can never look like a new epoch."""
+        if self._floor is None:
+            raise ServiceFault("journal_unavailable")
+        opened = _opened(self._floor)
+        if opened == self._floor:
+            return
+        content = len(canonical(opened))
+        if content > MAX_FRAME:
+            return
+        try:
+            self._capacity(content - len(canonical(self._floor)))
+        except ServiceFault:
+            # Each new revision reserves this space. Only the full storage of an older
+            # version has none, and it must still accept its remaining terminals.
+            return
+        self._atomic(self.anchors, "registry-floor.json", opened, MAX_FRAME, registry=True)
+        self._floor = opened
 
     def _registered_baseline(self, registration: AuthorityRegistration) -> FencedBaseline:
         """Validate exact operator-pinned bytes under a separate finite storage budget."""
@@ -1906,6 +1947,13 @@ class JournalCustodian:
         interrupted. Only ``_roll_over`` may continue it, from the signed seal.
         """
         active = registration.activeEpoch
+        floor = next(
+            value
+            for value in (self._floor.authorities if self._floor else [])
+            if value.streamId == registration.streamId
+        )
+        # Before the opening of the active epoch is durable, no request was served in it.
+        opening = floor.epoch == active and floor.openedEpoch != active
         first = registration.firstEpoch or active
         ledger = _Ledger(
             registration,
@@ -1924,7 +1972,18 @@ class JournalCustodian:
             )
             names = self._segment_names(registration.streamId, epoch)
             if raw is None:
-                if names or (first != active and epoch != active):
+                if epoch != active or (floor.openedEpoch or 0) >= epoch:
+                    raise ServiceFault("journal_unavailable")
+                if names and opening:
+                    if epoch != first:
+                        self._start_epoch(ledger, epoch)
+                    head = len(ledger.entries)
+                    self._load_epoch(ledger, ledger.anchor, names, boundary=EpochOpenData)
+                    if len(ledger.entries) != head + 1:
+                        # An empty or partial file is no signed opening.
+                        raise ServiceFault("journal_unavailable")
+                    break
+                if names:
                     raise ServiceFault("journal_unavailable")
                 if epoch != first:
                     break
@@ -1936,7 +1995,13 @@ class JournalCustodian:
                 break
             if epoch != first:
                 self._start_epoch(ledger, epoch)
-            self._load_epoch(ledger, _Anchor.model_validate_json(raw), names)
+            sealing = opening and epoch == active - 1
+            self._load_epoch(
+                ledger,
+                _Anchor.model_validate_json(raw),
+                names,
+                boundary=EpochSealData if sealing else None,
+            )
             last = ledger.entries[-1].signed.record.data if ledger.entries else None
             if epoch < active - 1 and not isinstance(last, EpochSealData):
                 raise ServiceFault("journal_unavailable")
@@ -1969,8 +2034,20 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         return [name for _, name in numbered]
 
-    def _load_epoch(self, ledger: _Ledger, anchor: _Anchor, names: list[str]) -> None:
-        """Verify every record of one epoch against its own independent anchor."""
+    def _load_epoch(
+        self,
+        ledger: _Ledger,
+        anchor: _Anchor,
+        names: list[str],
+        *,
+        boundary: type[EpochSealData | EpochOpenData] | None = None,
+    ) -> None:
+        """Verify every record of one epoch against its own independent anchor.
+
+        A stop can come after the durable write of a boundary record and before its
+        anchor. Only during that rollover, exactly one such signed ``boundary`` may
+        follow the anchored head.
+        """
         if (anchor.streamId, anchor.epoch) != (ledger.registration.streamId, ledger.anchor.epoch):
             raise ServiceFault("journal_unavailable")
         ledger.anchor = anchor
@@ -1994,9 +2071,33 @@ class JournalCustodian:
             finally:
                 os.close(descriptor)
             ledger.segments.append(name)
-        actual_hash = ledger.entries[-1].signed.recordHash if ledger.entries else ZERO_HASH
-        if anchor.headSequence != len(ledger.entries) or anchor.headHash != actual_hash:
+        head = len(ledger.entries)
+        if (
+            boundary is not None
+            and head == anchor.headSequence + 1
+            and isinstance(ledger.entries[-1].signed.record.data, boundary)
+        ):
+            head -= 1
+        actual_hash = ledger.entries[head - 1].signed.recordHash if head else ZERO_HASH
+        if anchor.headSequence != head or anchor.headHash != actual_hash:
             raise ServiceFault("journal_unavailable")
+        if head != len(ledger.entries):
+            self._anchor_boundary(ledger, names[-1])
+
+    def _anchor_boundary(self, ledger: _Ledger, segment: str) -> None:
+        """Finish the interrupted append of the last verified boundary record."""
+        descriptor = os.open(segment, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.storage)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        os.fsync(self.storage)
+        last = ledger.entries[-1].signed
+        updated = ledger.anchor.model_copy(
+            update={"headSequence": last.record.sequence, "headHash": last.recordHash}
+        )
+        self._atomic(self.anchors, self._anchor_name(ledger), updated, CHECKPOINT_RESERVE)
+        ledger.anchor = updated
 
     def _registration_floor(self, ledger: _Ledger) -> None:
         registration, anchor = ledger.registration, ledger.anchor

@@ -16,6 +16,7 @@ from sqlalchemy import text
 
 from tests.integration.test_goals_postgres import prepare_allocation_case, request_binding
 from tests.integration.test_live_authority import Environment, environment, membership_event
+from tests.integration.test_restore_epoch_postgres import _closed, _exporter, _planned_stop
 from tools.network_fixture import NETWORK_SERVICE_ID
 from tools.recovery_accounting_fixture import source_network_profile
 from tools.recovery_capture_fixture import source_profile
@@ -183,6 +184,9 @@ try:
         network.status=add_denial
         gate.verify(agent,agent)
         result={'verified':True}
+    elif request['operation'] == 'outage':
+        gate.unavailable([agent])
+        result={'unavailable':True}
     elif request['operation'] == 'interrupt-outage':
         reserve=JournalClient.reserve_intent
         def interrupt_before_sql(client,intent):
@@ -277,9 +281,40 @@ def _dependent_state(
     return allocation.state, allocation.revision, outgoing.state, outgoing.attempt_generation
 
 
+def _recover_after_a_planned_stop(
+    e: Environment,
+    journal: RecoveryJournalFixture,
+    source: str,
+    network: str,
+    directory: Path,
+) -> None:
+    """Block the member while custody is away, then permit it again in the next epoch."""
+    pending = {"error": "journal_capture_pending", "blocked": True}
+    journal.stop_custodian()
+    assert _call(journal, source, network, "outage") == pending
+    journal.start_custodian()
+    # A new live approval cannot start from a denial that custody does not know.
+    assert _call(journal, source, network, "verify") == pending
+    operator, exporter = _exporter(e.fixture, e.agent_settings)
+    e.pools.close()
+    e.operator.dispose()
+    _planned_stop(journal, operator, exporter, directory)
+    assert _closed(journal) == 1
+    with e.operator.begin() as connection:
+        # The stop itself permits nothing.
+        assert connection.execute(
+            text(
+                "SELECT blocked AND NOT recovery_gap AND NOT recovery_hold "
+                "FROM control.membership_observations WHERE agent_id=:agent"
+            ),
+            {"agent": UUID(e.agent_settings.instance_id)},
+        ).scalar_one()
+    assert _call(journal, source, network, "verify") == {"verified": True}
+
+
 @pytest.mark.parametrize("environment", ["recovery-authority"], indirect=True, scope="module")
 def test_membership_capture_fences_event_acknowledgement_and_same_revision_permits(
-    environment: Environment,
+    environment: Environment, tmp_path: Path
 ) -> None:
     e = environment
     _, _, owner, requester, provider, goal = prepare_allocation_case(e, acceptance_seconds=60)
@@ -411,6 +446,7 @@ def test_membership_capture_fences_event_acknowledgement_and_same_revision_permi
                 "blocked": True,
             }
             assert _call(journal, source, network, "verify") == {"verified": True}
+            _recover_after_a_planned_stop(e, journal, source, network, tmp_path / "baseline")
             event["event"] = membership_event(e, "suspended", 2).decode()
             conflict = {"error": "membership_revision_conflict", "blocked": True}
             assert _call(journal, source, network, "event", weaker_outage=True, **event) == conflict
@@ -432,6 +468,8 @@ def test_membership_capture_fences_event_acknowledgement_and_same_revision_permi
                 "unavailable",
                 "live",
                 "unavailable",
+                "live",
+                # The outage of custody has no record; this approval ends it after the stop.
                 "live",
                 "unavailable",
                 "event_conflict",

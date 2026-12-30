@@ -8,6 +8,7 @@ import json
 import os
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,11 +21,16 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
 from mycelial.services import recovery_journal_custodian, restore_journal, restore_replay
-from mycelial.services.recovery_baseline import STATE_DOMAIN, read_fenced_baseline
+from mycelial.services.recovery_baseline import (
+    STATE_DOMAIN,
+    FencedBaseline,
+    read_fenced_baseline,
+)
 from mycelial.services.recovery_epoch_operator import (
     Settlement,
     linked_profile,
     propose_rollover,
+    release_source_fence,
 )
 from mycelial.services.recovery_journal import (
     TERMINAL_RESERVE,
@@ -573,6 +579,105 @@ def test_lost_closed_epoch_refuses_to_start(custody: _Custody, name: str) -> Non
         custody.open()
 
 
+def _remove_epoch(custody: _Custody, epoch: int) -> None:
+    custody.custodian.close()
+    for name in ("segments", "anchors"):
+        for path in (custody.root / name).glob(f"{custody.stream}.{epoch}.*"):
+            path.unlink()
+
+
+@pytest.mark.parametrize("epoch", [1, 2])
+def test_lost_active_epoch_never_looks_like_a_new_one(custody: _Custody, epoch: int) -> None:
+    _pending_and_committed(custody)
+    if epoch == 2:
+        custody.propose_next_epoch()
+        custody.custodian._registry()
+    _remove_epoch(custody, epoch)
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        custody.open()
+
+
+def test_a_floor_of_an_older_version_learns_its_open_epoch(custody: _Custody) -> None:
+    _pending_and_committed(custody)
+    custody.custodian.close()
+    path = custody.root / "anchors/registry-floor.json"
+    floor = json.loads(path.read_bytes())
+    assert floor["authorities"][0].pop("openedEpoch") == 1
+    path.write_bytes(rfc8785.dumps(floor))
+    custody.custodian = custody.open()
+    assert json.loads(path.read_bytes())["authorities"][0]["openedEpoch"] == 1
+    _remove_epoch(custody, 1)
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        custody.open()
+
+
+@pytest.mark.parametrize("boundary", [1, 2])
+def test_a_durable_boundary_without_its_anchor_is_finished(
+    custody: _Custody, monkeypatch: pytest.MonkeyPatch, boundary: int
+) -> None:
+    (first, pending), _ = _pending_and_committed(custody)
+    custody.propose_next_epoch()
+    atomic, calls = JournalCustodian._atomic, 0
+
+    def interrupt(self: JournalCustodian, directory: int, name: str, *args: Any, **kw: Any) -> None:
+        nonlocal calls
+        calls += name.endswith(".anchor.json")
+        if calls == boundary and name.endswith(".anchor.json"):
+            raise OSError
+        atomic(self, directory, name, *args, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(JournalCustodian, "_atomic", interrupt)
+        with pytest.raises(OSError):
+            custody.custodian._registry()
+    custody.restart()
+    phases = [record.phase for record in custody.records()]
+    assert phases[-2:] == ["epoch_seal", "epoch_open"] and phases.count("epoch_seal") == 1
+    assert custody.reserve(first[0]) == pending
+    custody.restart()
+
+
+@pytest.mark.parametrize("content", [b"", b"{"])
+def test_an_incomplete_opening_stays_refused(
+    custody: _Custody, monkeypatch: pytest.MonkeyPatch, content: bytes
+) -> None:
+    _pending_and_committed(custody)
+    custody.propose_next_epoch()
+    append = JournalCustodian._append
+
+    def interrupt(self: JournalCustodian, ledger: Any, *args: Any, **kwargs: Any) -> None:
+        if ledger.anchor.epoch == 2:
+            raise OSError
+        append(self, ledger, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(JournalCustodian, "_append", interrupt)
+        with pytest.raises(OSError):
+            custody.custodian._registry()
+    custody.custodian.close()
+    custody._write(f"segments/{custody.stream}.2.00000001.jsonl", content)
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        custody.open()
+
+
+def test_an_ordinary_record_without_its_anchor_stays_refused(
+    custody: _Custody, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pending_and_committed(custody)
+    request, _ = custody.fence(2)
+
+    def interrupt(*args: Any, **kwargs: Any) -> None:
+        raise OSError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(JournalCustodian, "_atomic", interrupt)
+        with pytest.raises(OSError):
+            custody.reserve(request)
+    custody.custodian.close()
+    with pytest.raises(ServiceFault, match="journal_unavailable"):
+        custody.open()
+
+
 def _profile(custody: _Custody, **changes: Any) -> ClientProfile:
     registry = OperatorRegistry.model_validate(custody.registry)
     values: dict[str, Any] = {
@@ -630,6 +735,31 @@ def test_transaction_identity_is_the_same_after_a_rollover(custody: _Custody) ->
     assert identity(_profile(custody)) == identity(linked)
 
 
+def _at_epoch(baseline: FencedBaseline, epoch: int) -> FencedBaseline:
+    return replace(baseline, manifest=baseline.manifest.model_copy(update={"epoch": epoch}))
+
+
+@pytest.mark.parametrize(
+    ("epoch", "recapture", "code"),
+    [
+        (2, False, "epoch_already_open"),
+        (1, True, "epoch_not_open"),
+        (0, False, "epoch_journal_mismatch"),
+    ],
+)
+def test_a_release_needs_the_present_epoch_of_custody(
+    custody: _Custody, epoch: int, recapture: bool, code: str
+) -> None:
+    custody.register_baseline()
+    pinned = custody.registration["baseline"]["fileSha256"]
+    baseline = read_fenced_baseline(custody.root / f"baselines/{pinned}.baseline.jsonl")
+    checkpoint = custody.call("checkpoint", role="reader", challenge="c" * 64)
+    fresh = checkpoint.model_copy(update={"epoch": epoch})
+    # The refusal comes before the first database access.
+    with pytest.raises(ServiceFault, match=code):
+        release_source_fence(cast(Any, None), "agent", baseline, fresh, recapture=recapture)
+
+
 def test_the_operator_steps_name_one_exact_epoch(custody: _Custody) -> None:
     _pending_and_committed(custody)
     registry = OperatorRegistry.model_validate(custody.registry)
@@ -648,6 +778,9 @@ def test_the_operator_steps_name_one_exact_epoch(custody: _Custody) -> None:
     assert (after.epoch, after.identity_epoch) == (2, 1)
     assert (after.serviceId, after.keyId) == (before.serviceId, before.keyId)
     assert after.minimumHeadSequence == baseline.manifest.headSequence
+    # A source that missed one rollover takes the epoch after the next baseline.
+    behind = linked_profile(before, _at_epoch(baseline, 4), proposed.registryRevision)
+    assert (behind.epoch, behind.identity_epoch) == (5, 1)
     for wrong, revision in ((after, 9), (before, before.registryRevision)):
         with pytest.raises(ServiceFault, match="epoch_profile_mismatch"):
             linked_profile(wrong, baseline, revision)
