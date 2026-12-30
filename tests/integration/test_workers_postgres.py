@@ -203,9 +203,11 @@ def test_activated_worker_completes_and_owner_result_survives_restart(
         fixture.docker("stop", "--time", "1", e.container)
 
 
-def run_slow_task(e: WorkEnvironment, client: WorkerClient) -> UUID:
+def run_slow_task(e: WorkEnvironment, client: WorkerClient, *, complete_seconds: int = 150) -> UUID:
     """Give the installed slow worker one task and wait until it runs."""
-    message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=150)
+    message, permission = request_with_disclosure(
+        e, accept_seconds=60, complete_seconds=complete_seconds
+    )
     e.client.deliver(message, disclosure_receipt=permission)
     decision = decided(e, UUID(message["payload"]["requestId"]))
     task_id = UUID(decision["taskRef"]["taskId"])

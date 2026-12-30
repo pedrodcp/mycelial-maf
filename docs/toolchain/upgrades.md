@@ -10,8 +10,8 @@ installation files. They never restart a service, edit an installed file in
 place, publish to the network or execute handler code.
 
 This slice covers capability draining and the dependency blast radius. The
-[schema migration guide](migrations.md) covers database changes. Image rollback drills
-and sole-administrator recovery are tracked separately (see the ticket).
+[schema migration guide](migrations.md) covers database changes. Sole-administrator
+recovery is tracked separately (see the ticket).
 
 ## Dependency manifest
 
@@ -103,6 +103,24 @@ runtime-wide drain (`--runtime`), which drains the whole agent.
    (`replacement_handler_missing`). Install the resulting `work-contracts.json`,
    restart the agent and republish the directory entry from
    `directory-capabilities.json`.
+
+## Roll back an image
+
+`mycelial database plan` shows the phase of each step. The phase decides what is possible:
+
+| Steps since the old image | Way back |
+| --- | --- |
+| None, or only `expand` | Stop the new container and start the old one. Do not change the database |
+| Any `backfill` or `contract` | None. The old image refuses to start. Install a repaired build and run `database migrate` again |
+
+- Keep the drained profile installed in both directions. A rollback does not settle work:
+  run `upgrade status` again before you activate.
+- A task with an unknown result stays unknown. No image runs it again.
+- Usage continues from its last value.
+- Before the next migration, make a new backup with the build that last changed the schema.
+- Never edit `control.alembic_version` to make an old image start.
+
+Evidence: [52-validation.md](../../.scratch/framework-implementation/52-validation.md).
 
 ## Security precedence
 

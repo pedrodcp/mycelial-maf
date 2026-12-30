@@ -45,6 +45,7 @@ def create_snapshot_archive(
     *,
     network_profile: Path | None = None,
     journal_profile: Path | None = None,
+    definitions: bool = False,
 ) -> SnapshotArchive:
     """Export and encrypt actual source control through the normal operator SDK."""
     directory.mkdir(mode=0o700)
@@ -86,7 +87,7 @@ def create_snapshot_archive(
     )
     pool = directory / "archives"
     pool.mkdir(mode=0o700)
-    bodies = network_profile is not None or journal_profile is not None
+    bodies = definitions or network_profile is not None or journal_profile is not None
     backup = BackupSettings(
         version=1,
         directory=str(pool),
