@@ -1067,8 +1067,10 @@ mycelial restore link --operator operator.toml --database NAME --baseline FILE \
 mycelial restore activate --operator operator.toml --database NAME --baseline FILE \
   --reader /protected/reader.json --registry next/registry.json \
   --journal-profile new/producer.json --runtime-role ROLE --output profiles
-# Install the profiles, report the disk of the new computer, and start the agent.
+# Install the profiles and report the disk of the new computer. Then enable the owner:
+# the agent does not start while no principal is enabled.
 mycelial restore principal --operator operator.toml --database NAME --principal-id ID
+# Start the agent. Then open the classes.
 mycelial restore status --operator operator.toml --database NAME
 mycelial restore enable --operator operator.toml --service service.toml \
   --class configure --revision 0 --hours 24
@@ -1097,12 +1099,15 @@ All work is closed at the start. Open each class in this order, with the revisio
 | Class | It permits | It also needs |
 | --- | --- | --- |
 | `configure` | definitions and activations | an owner that can sign in |
-| `goals` | new goals, approvals and files | a policy that the owner activated after the restore |
+| `goals` | new goals, approvals and files | a policy that the owner activated after the restore, and new limits when the lost agent had its own |
 | `external` | actions outside the agent | `goals` |
 | `execute` | worker jobs | `goals`, and the launcher when there is one |
 | `exchange` | events, messages and files with other agents | `goals`, and an approved membership |
 | `disclose` | to send content to other agents | `exchange` |
 | `delegate` | to give work to other agents | `disclose` and `execute` |
+
+The bodies of old definitions are not in a backup. Thus the owner registers each policy, limits
+profile and handler again under a new version, and activates it over the present revision.
 
 A class closes at its end time (24 hours by default, 720 hours at most). `restore disable` closes it
 earlier and needs no proof. It also closes each class that needs the closed one. The running

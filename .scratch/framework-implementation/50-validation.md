@@ -110,3 +110,39 @@ What the cases show:
 
 Limits: in these cases, `enable` and the watcher get the answers of custody, the network and the
 launcher from a test object. Work package 5 uses the real services.
+
+## Work package 5, first part: new work for another agent (2026-12-30)
+
+The environment is the same, with 4 processors for each service.
+
+| Command (`pytest -q -s`) and switch | Result |
+| --- | --- |
+| `test_restore_new_work_postgres.py`, `MYCELIAL_RESTORE_NEW_WORK_INTEGRATION=1` | 1 passed, 233 s |
+| `test_restore_gate_postgres.py -k opens_only_with`, `MYCELIAL_SERVICE_INTEGRATION=1` | 1 passed, 44 s |
+| `test_restore_epoch_postgres.py`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 3 passed, 172 s |
+| `test_restore_successor.py`, `test_restore_successor_link.py` | 39 passed |
+
+What the case shows. Two agents, the network service, the identity service and the custodian are
+real. One agent does a task with a worker, and then its database is dropped. The real commands
+build it again on a new PostgreSQL computer with a new disk.
+
+- With no class open, the owner and the other agent read the finished task, its request and its
+  receipt. A repeat of the old message gets the first receipt. The result content is expired.
+- A new message is refused, and `goals`, `exchange` and `execute` do not open too early.
+- The owner gives new rules, new limits and a new worker version. An old definition is refused.
+- After `configure`, `goals`, `exchange` and `execute`, the other agent sends a new task, a worker
+  does it, and the owner reads the result.
+- A restart keeps the open classes. `disable goals` closes `exchange` and `execute` too, new work
+  stops, and all history stays readable.
+
+Faults that the case found, all repaired:
+
+- The guide started the agent before a principal was enabled, and the service refuses that.
+- The finished tasks were not readable, because their receipts are not in the new database.
+- Copied tasks, allocations, recovery decisions, deletion reports and membership observations had
+  missing fields or a reason that the service does not know. Copied activations had a time in a
+  form that the contract refuses.
+- `goals` opened when the copied limits were revoked, and then each new task failed.
+
+Not proven yet: `disclose`, `delegate` and `external` after a real restore, a goal of the restored
+agent, a second restore, and the denial cases of section 8.

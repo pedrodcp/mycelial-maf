@@ -44,6 +44,7 @@ def create_snapshot_archive(
     directory: Path,
     *,
     network_profile: Path | None = None,
+    journal_profile: Path | None = None,
 ) -> SnapshotArchive:
     """Export and encrypt actual source control through the normal operator SDK."""
     directory.mkdir(mode=0o700)
@@ -85,17 +86,19 @@ def create_snapshot_archive(
     )
     pool = directory / "archives"
     pool.mkdir(mode=0o700)
+    bodies = network_profile is not None or journal_profile is not None
     backup = BackupSettings(
         version=1,
         directory=str(pool),
         authority_kind=settings.kind,
         authority_id=settings.instance_id,
         trusted_signers_file=str(registry),
-        configuration_database=exporter if network_profile is not None else None,
+        configuration_database=exporter if bodies else None,
         configuration_retention_seconds=(
-            settings.configuration_retention_seconds if network_profile is not None else None
+            settings.configuration_retention_seconds if bodies else None
         ),
         network_backup_profile=str(network_profile) if network_profile is not None else None,
+        recovery_journal_profile=str(journal_profile) if journal_profile is not None else None,
     )
     lock = directory / "uv.lock"
     write_private(lock, Path("uv.lock").read_bytes())
@@ -111,6 +114,7 @@ def create_snapshot_archive(
                 configuration_seconds=settings.configuration_retention_seconds,
                 lock_file=lock,
                 network_source=network,
+                recovery_journal_profile=journal_profile,
             )
         )
         created = create_backup(

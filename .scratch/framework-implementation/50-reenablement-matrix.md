@@ -100,7 +100,7 @@ The default is 24 hours. A renewal does all checks again.
 | Class | Scopes that must be covered and qualified | Other evidence at R4 and at run time |
 | --- | --- | --- |
 | `configure` | `revocation`, `deletion` | enabled owner principal; storage not in quarantine |
-| `goals` | `configure` and `accounting`, `fencing`, `action` | active policy made after R3; no unknown quota state |
+| `goals` | `configure` and `accounting`, `fencing`, `action` | active policy made after R3, and active limits when the lost agent had its own; no unknown quota state |
 | `exchange` | `goals` and `delivery`, `revocation` | live approved membership of this agent and of the sender; event source registered again |
 | `execute` | `goals` and `session`, `child` | launcher answers; each restored job is confirmed as stopped, or its capacity stays held and other capacity is free |
 | `delegate` | `execute`, `disclose` | live membership of the provider; each held child keeps its unit |
@@ -121,7 +121,7 @@ present checks; the class adds a condition and removes none.
 | --- | --- | --- | --- |
 | Read, from `active` | `listOwnerGoals`, `readGoal`, `readGoalPlan`, `listGoalWork`, `listOwnerTasks`, `readOwnerTask`, `readTaskScheduling`, `ownerTaskRecovery`, `ownerTaskChildren`, `listOwnerApprovals`, `readApproval`, `readOwnerReceipt`, `listOwnerActivations`, `readDefinition`, `listOwnerObservations`, `readObservation`, `listOwnerPerformance`, `listOwnerValidations`, `readValidation`, `readDiagnostics`, `readOwnerCapacity`, `readRetentionStatus`, `previewRetentionCleanup`, `listDeletionReports`, `readDeletion` | closed: record without bodies | yes |
 | Read a body, from `active` | `readOwnerResult`, `readArtifactOwner`, `downloadArtifactOwner` | metadata only | yes |
-| `configure` | `registerDefinition`, `activateDefinition` | the body must come from the owner again, with the same digest | yes |
+| `configure` | `registerDefinition`, `activateDefinition` | no: the body is not in the backup, so the owner registers a new version | yes |
 | `goals` | `submitGoal`, `declareArtifactOwner`, `uploadArtifactOwner` | no | yes |
 | None at the entry; the database gates what a command starts | `commandGoal`, `commandTask`, `commandGoalWork`, `commandApproval` | no | yes |
 | None at the entry; the database gates a new request | `receiveMessage`, because it also brings the cancellation of a task | a repeat of a closed message gets its first receipt | yes |
@@ -264,4 +264,13 @@ is unknown.
 5. **Proof.** Destroy a real source volume, restore, enable, and do new work for each class
    through SDK, API and CLI. Then the cases of section 8, concurrent enable and disable, and
    restart.
+   Done: an agent that does work for another agent (`test_restore_new_work_postgres.py`). The
+   exact rules that this proof added:
+   - A principal must be enabled before the first start, because the service does not start
+     without one.
+   - Copied work has no receipts of its own. A closed task from before the restore is readable,
+     because the signed baseline of the new epoch contains it. Open work and later work need
+     their receipts as before.
+   - The archive leaves out some fields that the service requires in its records. The copy gives
+     them a value that says "unknown" (`restored`, `unverified`), and never one that permits more.
 6. **Review.** Independent Standards and Spec review; validation file; map to A55, A77 and A82.

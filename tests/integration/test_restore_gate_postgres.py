@@ -477,6 +477,24 @@ def test_a_class_opens_only_with_all_its_evidence(gate: Gate, live: Live) -> Non
         live.faults = {dependency: "service_unavailable"}
         refused(name, "service_unavailable")
     live.faults = {}
+    # The copied limits of the lost agent are revoked, as each copied activation is.
+    limits = uuid4()
+    with gate.admin.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO control.definition_activations(activation_id,record) "
+                'VALUES(:id,\'{"state":"revoked"}\')'
+            ),
+            {"id": limits},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.activation_slots(slot,revision,activation_id) "
+                "VALUES('limits',1,:id)"
+            ),
+            {"id": limits},
+        )
+    refused("goals", "restored_limits_not_active", revision=1)
     with gate.admin.begin() as connection:
         connection.execute(text("DELETE FROM control.activation_slots"))
     refused("goals", "restored_policy_not_active", revision=1)

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
+from mycelial.services.control_backup_v105 import TABLES
 from mycelial.services.migrations.versions.v0105_restore_gate import GATES
 from mycelial.services.recovery_delivery_change_types import publisher_digest
+from mycelial.services.recovery_journal import MembershipObservationState
 from mycelial.services.restore_records import SUPPORTED_FAMILIES
 from mycelial.services.restore_successor import (
     _GATED,
@@ -17,6 +21,7 @@ from mycelial.services.restore_successor import (
     NETWORK,
     NEVER,
     Successor,
+    _complete,
     _raise_usage,
     identities,
     narrow,
@@ -24,7 +29,7 @@ from mycelial.services.restore_successor import (
 )
 from mycelial.services.settings import ServiceFault
 
-NOW = "2026-12-30T00:00:00+00:00"
+NOW = "2026-12-30T00:00:00Z"
 AGENT, OWNER = str(uuid4()), str(uuid4())
 
 
@@ -233,6 +238,86 @@ def test_a_copied_row_loses_its_authority_and_keeps_its_usage() -> None:
     assert narrow("identity_revocations", {"recorded_at": None}, NOW) == {"recorded_at": NOW}
     usage = {"control_bytes": 5, "payload_bytes": 6}
     assert narrow("storage_usage", usage, NOW) == usage
+
+
+# The published shape of each copied record that the service validates before it answers.
+_PUBLISHED = {
+    ("approvals", "record"): "ApprovalRecord",
+    ("broker_actions", "receipt"): "ActionReceipt",
+    ("configuration_claims", "record"): "ConfigurationClaimRecord",
+    ("decision_jobs", "job"): "WorkerJob",
+    ("definition_activations", "record"): "DefinitionActivation",
+    ("deletion_reports", "record"): "DeletionReport",
+    ("goal_renewals", "record"): "RenewalRecord",
+    ("goal_work", "record"): "GoalWorkRecord",
+    ("goals", "record"): "GoalRecord",
+    ("outbox", "receipt"): "ApiReceipt",
+    ("recovery_decisions", "record"): "RecoveryDecision",
+    ("request_allocations", "record"): "AllocationRecord",
+    ("work_requests", "decision"): "RequestDecision",
+    ("work_requests", "terms"): "WorkTerms",
+    ("work_tasks", "record"): "TaskView",
+    ("worker_checkpoints", "record"): "CheckpointRecord",
+    ("worker_evidence", "record"): "SupervisorStopEvidence",
+    ("worker_jobs", "job"): "WorkerJob",
+    ("worker_jobs", "session"): "JobSessionRecord",
+}
+
+
+def test_a_copied_record_has_each_field_that_the_service_requires() -> None:
+    published = json.loads(Path("docs/contracts/v1/protocol.schema.json").read_text())["$defs"]
+    shapes = {
+        (table.name, name): shape
+        for table in TABLES
+        for name, shape in table.json_fields
+        if isinstance(shape, dict)
+    }
+
+    def lost(shape: Any, schema: dict[str, Any], value: Any) -> set[str]:
+        """Name each required field that neither the archive nor the copy has."""
+        while "$ref" in schema:
+            schema = published[schema["$ref"].rsplit("/", 1)[-1]]
+        if not isinstance(shape, dict) or "properties" not in schema:
+            return set()
+        given = value if isinstance(value, dict) else {}
+        missing = set(schema.get("required", ())) - set(shape) - set(given)
+        for name, child in shape.items():
+            if name in schema["properties"]:
+                missing |= lost(child, schema["properties"][name], given.get(name))
+        return missing
+
+    for (family, column), kind in _PUBLISHED.items():
+        row = {
+            column: {"mode": "settled", "inheritedLimits": {}, "state": "active"},
+            "blocked": False,
+        }
+        complete, _ = _complete(family, row, NOW)
+        assert lost(shapes[family, column], published[kind], complete[column]) == set(), family
+
+
+@pytest.mark.parametrize(
+    "state,blocked,conflict,expected",
+    [
+        ("approved", False, -1, "membership_current"),
+        ("approved", True, -1, "membership_approved"),
+        ("approved", True, 4, "membership_conflict"),
+        ("suspended", True, -1, "membership_suspended"),
+        ("removed", True, 2, "membership_removed"),
+    ],
+)
+def test_a_copied_observation_keeps_a_reason_that_the_service_knows(
+    state: str, blocked: bool, conflict: int, expected: str
+) -> None:
+    row = {"revision": 4, "state": state, "blocked": blocked, "conflict_revision": conflict}
+    copied, reason = _complete("membership_observations", row, NOW)
+    assert (copied, reason) == (row, expected)
+    MembershipObservationState(
+        revision=4,
+        state=state,  # type: ignore[arg-type]
+        blocked=blocked,
+        conflictRevision=conflict,
+        reasonCode=reason,  # type: ignore[arg-type]
+    )
 
 
 def test_a_name_of_an_actor_joins_nothing() -> None:
