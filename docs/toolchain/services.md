@@ -714,9 +714,12 @@ Schema 88 (`0088_child_reclaim`) uses `control-v88`, schema 89
 (`0102_goal_markers`) uses `control-v102`, schema 103
 (`0103_waiting_input_quarantine`) uses `control-v103`, and schema 104
 (`0104_deletion_coverage`) uses `control-v104`, all also with the same tables.
+Schema 105 (`0105_restore_gate`) uses `control-v105`, which adds the table `restored_holds`.
 Schema 103 only removes the quarantine rows that cleanup made for a task that waited
 for its input. A received input without a known clock stays in quarantine. Schema 104
 adds one function that tells the running agent if a deletion change has no record.
+Schema 105 adds the gate of an agent that is built again from a restore. The gate has no
+effect on another agent. Run `grant_runtime` after the migration, as for each schema.
 
 ## Provision, migrate and bootstrap
 

@@ -39,7 +39,7 @@ from mycelial.services.recovery_journal import (
     JournalCheckpoint,
     secure_directory,
 )
-from mycelial.services.restore_records import SUPPORTED_FAMILIES, validate_control_record
+from mycelial.services.restore_records import catalog_families, validate_control_record
 from mycelial.services.settings import DatabaseSettings, ServiceFault
 from mycelial.services.wire import decode_body
 
@@ -123,7 +123,7 @@ def _consume(
         total, record_bytes, rows, rank = 0, 0, 0, -1
         file_hash, record_hash = hashlib.sha256(), hashlib.sha256()
         state_hash = hashlib.sha256(STATE_DOMAIN)
-        counts = dict.fromkeys(SUPPORTED_FAMILIES, 0)
+        counts: dict[str, int] = {}
         keys: set[bytes] = set()
         header = None
         manifest = None
@@ -146,6 +146,7 @@ def _consume(
                     if set(frame) != {"kind", "header"} or frame["kind"] != "baseline_header":
                         raise ServiceFault("baseline_invalid_stream", 400)
                     header = BaselineHeader.model_validate(frame["header"])
+                    counts = dict.fromkeys(catalog_families(header.schemaRevision), 0)
                 elif frame.get("kind") == "baseline_manifest":
                     if set(frame) != {"kind", "manifest"}:
                         raise ServiceFault("baseline_invalid_stream", 400)
@@ -161,7 +162,7 @@ def _consume(
                         raise ServiceFault("baseline_invalid_stream", 400)
                     continue
                 else:
-                    if set(frame) != {"family", "record"} or frame["family"] not in _RANK:
+                    if set(frame) != {"family", "record"} or frame["family"] not in counts:
                         raise ServiceFault("baseline_invalid_stream", 400)
                     family = frame["family"]
                     if _RANK[family] < rank or rows >= MAX_ROWS:
@@ -314,7 +315,7 @@ def _write_snapshot(
     try:
         started = time.monotonic()
         rows, record_bytes = 0, 0
-        counts = dict.fromkeys(SUPPORTED_FAMILIES, 0)
+        counts = dict.fromkeys(catalog_families(header.schemaRevision), 0)
         record_hash, state_hash = hashlib.sha256(), hashlib.sha256(STATE_DOMAIN)
         with os.fdopen(descriptor, "wb", closefd=False) as output:
             prefix = (

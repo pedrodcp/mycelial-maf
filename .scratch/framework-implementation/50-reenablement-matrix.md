@@ -1,8 +1,8 @@
 # Restore re-enablement matrix
 
 Ticket [50](issues/50-proven-safe-restore-reenablement.md) starts from `e32ebe2`.
-This file is the design step (exit criterion 1). No code enables restored work yet.
-Status: **Q1 is open** (section 9). The other choices are recommendations of the author.
+This file is the design step (exit criterion 1). Work package 1 (the gate) has code. No
+operator command opens it yet. Status: **Q1 is open** (section 9). The other choices are recommendations of the author.
 The basis is [ADR 0002](../../docs/adr/0002-independent-recovery-evidence.md), the
 [epoch matrix](49-epoch-matrix.md) and the limits in [its validation](49-validation.md).
 
@@ -101,11 +101,11 @@ The default is 24 hours. A renewal does all checks again.
 | --- | --- | --- |
 | `configure` | `revocation`, `deletion` | enabled owner principal; storage not in quarantine |
 | `goals` | `configure` and `accounting`, `fencing`, `action` | active policy made after R3; no unknown quota state |
-| `receive` | `goals` and `delivery`, `revocation` | live approved membership of this agent and of the sender; event source registered again |
+| `exchange` | `goals` and `delivery`, `revocation` | live approved membership of this agent and of the sender; event source registered again |
 | `execute` | `goals` and `session`, `child` | launcher answers; each restored job is confirmed as stopped, or its capacity stays held and other capacity is free |
-| `delegate` | `execute`, `receive` | live membership of the provider; each held child keeps its unit |
+| `delegate` | `execute`, `disclose` | live membership of the provider; each held child keeps its unit |
 | `external` | `goals` and `action` | new approval after R3; each unknown effect stays held with its charge |
-| `disclose` | `receive` and `deletion`, `action` | content that is newer than R3; its deadline is known |
+| `disclose` | `exchange` and `deletion`, `action` | content that is newer than R3; its deadline is known |
 
 A class needs each class named in its row. A failure in one class does not stop a class that
 does not name it.
@@ -122,13 +122,17 @@ present checks; the class adds a condition and removes none.
 | Read, from `active` | `listOwnerGoals`, `readGoal`, `readGoalPlan`, `listGoalWork`, `listOwnerTasks`, `readOwnerTask`, `readTaskScheduling`, `ownerTaskRecovery`, `ownerTaskChildren`, `listOwnerApprovals`, `readApproval`, `readOwnerReceipt`, `listOwnerActivations`, `readDefinition`, `listOwnerObservations`, `readObservation`, `listOwnerPerformance`, `listOwnerValidations`, `readValidation`, `readDiagnostics`, `readOwnerCapacity`, `readRetentionStatus`, `previewRetentionCleanup`, `listDeletionReports`, `readDeletion` | closed: record without bodies | yes |
 | Read a body, from `active` | `readOwnerResult`, `readArtifactOwner`, `downloadArtifactOwner` | metadata only | yes |
 | `configure` | `registerDefinition`, `activateDefinition` | the body must come from the owner again, with the same digest | yes |
-| `goals` | `submitGoal`, `commandGoal`, `ingestOwnerEvent`, `declareArtifactOwner`, `uploadArtifactOwner` | no | yes |
-| `goals`; a stop needs only `active` | `commandTask`, `commandGoalWork`, `commandApproval` | no | yes |
-| `receive` | `receiveMessage`, `ingestEvent`, `declareArtifactPeer`, `uploadArtifactPeer` | a repeat of a closed message gets its first receipt | yes |
-| Read for a peer, needs `receive` | `readPeerReceipt`, `readRequest`, `readPeerTask`, `readArtifactPeer`, `downloadArtifactPeer` | closed: record without bodies | yes |
-| `delegate` | `allocateUnit`, `claimUnit`, `reconcileAllocation`, `parentDelegationAuthority` | `reconcileAllocation` can only observe or close | yes |
-| `disclose` | `requestDisclosure`, `claimDisclosure`, `readDisclosure`, `offerDisclosure` | no | yes |
-| `disclose` | `claimConfiguration`, `readConfigurationRetention` | retention time only | yes |
+| `goals` | `submitGoal`, `declareArtifactOwner`, `uploadArtifactOwner` | no | yes |
+| None at the entry; the database gates what a command starts | `commandGoal`, `commandTask`, `commandGoalWork`, `commandApproval` | no | yes |
+| None at the entry; the database gates a new request | `receiveMessage`, because it also brings the cancellation of a task | a repeat of a closed message gets its first receipt | yes |
+| `exchange` | `ingestEvent`, `ingestOwnerEvent`, `declareArtifactPeer`, `uploadArtifactPeer` | a repeat of a closed message gets its first receipt | yes |
+| Read for a peer, from `active` | `readPeerReceipt`, `readRequest`, `readPeerTask` | closed: record without bodies | yes |
+| Read a file for a peer, needs `exchange` | `readArtifactPeer`, `downloadArtifactPeer` | closed: record without bodies | yes |
+| `delegate` | `allocateUnit`, `claimUnit` | no | yes |
+| Observe or close, from `active` | `reconcileAllocation`, `parentDelegationAuthority` | closed: record | yes |
+| `exchange` | `offerDisclosure` | no | yes |
+| `disclose` | `requestDisclosure`, `claimDisclosure`, `readDisclosure`, `claimConfiguration` | no | yes |
+| Read, from `active` | `readConfigurationRetention` | retention time only | yes |
 | Denied in this ticket | `enrollAgent`, `verifyMembership`, `manageMembership`, `listMembership`, `listDirectory`, `publishEndpoint`, `publishCapability`, `getCapability` | no | no |
 
 The last row is the network service. Its archive can be restored for reading, but the epoch
@@ -141,7 +145,8 @@ and the start of an external action.
 ## 7. Checks at run time
 
 1. **At the entry.** The service refuses an operation when its class is not enabled
-   (`restored_operation_not_enabled`, 409).
+   (`restored_operation_not_enabled`, 409). A caller sees the public code `conflict`, so a peer
+   does not learn that the agent was restored. The check is after the sign-in.
 2. **In the transaction.** A trigger on each root table reads the enablement row with a
    shared lock when a row is inserted or starts to run. `disable` updates the same row, so it
    waits for a transaction that already passed, and stops each later one. The database clock
@@ -192,9 +197,10 @@ is unknown.
 
 ## 10. Work packages
 
-1. **Gate.** Schema `0105`: `restored_holds`, `restore_enablements`, triggers and rights; the
-   entry check; the check before I/O. An agent without a restore behaves as before. Add the
-   schema to `QUALIFIED_SCHEMAS` only after the check of its changes.
+1. **Gate (code done).** Schema `0105`: `restored_holds`, `restore_enablements`, triggers and rights; the
+   entry check; the check before I/O. An agent without a restore behaves as before. `restored_holds`
+   is an archived family, so a second restore refuses the same identities. The schema is in
+   `QUALIFIED_SCHEMAS`: the runtime writes nothing in the new tables, except the end of a class.
 2. **Successor.** Group closure, copy, holds and usage in one transaction (R1), with the oracle
    of ticket 49 as the comparison.
 3. **Link.** Baseline of the successor, rollover without the source, new keys and startup (R2, R3).

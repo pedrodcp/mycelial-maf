@@ -1002,6 +1002,21 @@ class ControlStore:
                 raise ServiceFault("forbidden", 403)
         return principal
 
+    def require_entry(self, method: str, path: str) -> None:
+        """Refuse an operation of a restored agent before it makes a record or a call."""
+        from mycelial.services.restore_gate import entry_class, require_restored_class
+
+        if self.settings.kind != "agent":
+            return
+        restored = entry_class(method, path)
+        if restored is None:
+            return
+        try:
+            with self._identity_pool.begin() as connection:
+                require_restored_class(connection, restored)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
     def authorize_read(self, principal_id: UUID, scope: str, target_id: UUID) -> None:
         """Close the relationship transaction before remote identity or response I/O."""
         try:

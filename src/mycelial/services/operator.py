@@ -450,6 +450,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"control.recovery_retention_floor_operations FROM {role}",
         f"GRANT EXECUTE ON FUNCTION control.file_floor_capture_pending(uuid) TO {role}",
         f"GRANT EXECUTE ON FUNCTION control.deletion_capture_gap() TO {role}",
+        # A restored agent can read its gate and close a class. Only an operator opens one.
+        f"GRANT SELECT ON control.restore_state,control.restore_enablements TO {role}",
+        "GRANT EXECUTE ON FUNCTION control.require_restored_class(text),"
+        f"control.close_restored_class(text) TO {role}",
         f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
         f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",

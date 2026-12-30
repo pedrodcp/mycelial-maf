@@ -90,6 +90,9 @@ def test_network_enrollment_requires_authentication_at_public_http_boundary(tmp_
         def check_ready(self) -> None:
             raise ServiceFault("storage_unavailable")
 
+        def require_entry(self, method: str, path: str) -> None:
+            pass
+
         def check_identity_trust(self, *args: str) -> None:
             pass
 

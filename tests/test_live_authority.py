@@ -124,6 +124,9 @@ def test_event_http_requires_explicit_peer_audience(audience: str | list[str]) -
         def authorize_read(self, *args: Any) -> None:
             pass
 
+        def require_entry(self, method: str, path: str) -> None:
+            pass
+
         def check_identity_trust(self, *args: str) -> None:
             pass
 

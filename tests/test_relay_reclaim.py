@@ -102,6 +102,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         control_backup_v102,
         control_backup_v103,
         control_backup_v104,
+        control_backup_v105,
         database,
     )
     from mycelial.services.control_exports import TABLE_SET_VERSION
@@ -127,6 +128,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0102_goal_markers,
         v0103_waiting_input_quarantine,
         v0104_deletion_coverage,
+        v0105_restore_gate,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -135,6 +137,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0105_restore_gate", "0104_deletion_coverage"),
         ("0104_deletion_coverage", "0103_waiting_input_quarantine"),
         ("0103_waiting_input_quarantine", "0102_goal_markers"),
         ("0102_goal_markers", "0101_session_markers"),
@@ -211,6 +214,11 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     assert control_backup_v103.SOURCE_COLUMNS == control_backup_v102.SOURCE_COLUMNS
     assert control_backup_v104.TABLES == control_backup_v103.TABLES
     assert control_backup_v104.SOURCE_COLUMNS == control_backup_v103.SOURCE_COLUMNS
+    assert control_backup_v105.TABLES[:-1] == control_backup_v104.TABLES
+    assert control_backup_v105.TABLES[-1].name == "restored_holds"
+    added = control_backup_v105.SOURCE_COLUMNS.keys() - control_backup_v104.SOURCE_COLUMNS.keys()
+    assert added == {"restored_holds", "restore_state", "restore_enablements"}
+    assert control_backup_v105.SOURCE_COLUMNS.items() >= control_backup_v104.SOURCE_COLUMNS.items()
     for migration in (
         v0082_relay_reclaim,
         v0083_delivery_reclaim,
@@ -233,6 +241,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0102_goal_markers,
         v0103_waiting_input_quarantine,
         v0104_deletion_coverage,
+        v0105_restore_gate,
     ):
         with pytest.raises(RuntimeError):
             migration.downgrade()
