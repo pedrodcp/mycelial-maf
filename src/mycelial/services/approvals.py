@@ -27,6 +27,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget, command_digest
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import RuntimePool, require_schema
+from mycelial.services.locked_reads import lock_storage
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.recovery_action_change_base import action_change_id
@@ -75,9 +76,8 @@ class ApprovalStore:
         self.base = f"/v1/owner/agents/{self.agent}/approvals"
 
     def _lock(self, connection: Connection) -> None:
-        require_schema(connection, runtime=True)
-        self.store.check_clock(connection)
-        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        require_schema(connection, runtime=True, clock=True)
+        lock_storage(connection)
 
     def _load(self, connection: Connection, identifier: UUID) -> dict[str, Any]:
         row = (

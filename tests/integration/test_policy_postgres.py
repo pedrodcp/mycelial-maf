@@ -19,13 +19,15 @@ from uuid import UUID, uuid4
 import pytest
 import rfc8785
 from joserfc.jwk import ECKey
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, event, text
+from sqlalchemy.exc import OperationalError
 
 from mycelial.identity import ServiceTokenClient
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.database import DatabasePools, create_pool
+from mycelial.services.locked_reads import LOCKED_READS, lock_storage, read_locked
 from mycelial.services.policy import PolicyStore
 from mycelial.services.policy_client import PolicyClient
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -707,3 +709,54 @@ def test_mismatched_restored_body_never_becomes_current_authority(environment: E
                     "body": rfc8785.dumps(dict(original.registration)).decode(),
                 },
             )
+
+
+def test_remembered_reads_end_with_a_write_a_savepoint_or_the_transaction(
+    environment: Environment,
+) -> None:
+    pool = environment.pools.ordinary
+    statement = "SELECT configuration_seconds AS s FROM control.retention_policy WHERE singleton"
+    asked: list[str] = []
+
+    def record(*values: Any) -> None:
+        asked.append(values[2])
+
+    def reads() -> int:
+        return sum(item == statement for item in asked)
+
+    def locks() -> int:
+        return sum("storage_usage FOR UPDATE" in item for item in asked)
+
+    event.listen(pool._engine, "before_cursor_execute", record)
+    try:
+        with pool.begin() as connection:
+            lock_storage(connection)
+            first = read_locked(connection, statement, {})
+            assert read_locked(connection, statement, {}) == first
+            lock_storage(connection)
+            assert (locks(), reads()) == (1, 1)
+            with connection.begin_nested() as nested:
+                lock_storage(connection)
+                read_locked(connection, statement, {})
+                assert (locks(), reads()) == (2, 2)
+                nested.rollback()
+            lock_storage(connection)
+            read_locked(connection, statement, {})
+            assert (locks(), reads()) == (3, 3)
+            # No other transaction can hold the lock while this one remembers rows.
+            with (
+                environment.pools.control.begin() as other,
+                pytest.raises(OperationalError),
+            ):
+                other.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE NOWAIT"))
+            connection.execute(text("UPDATE control.storage_usage SET control_bytes=control_bytes"))
+            read_locked(connection, statement, {})
+            assert reads() == 4
+        with pool.begin() as connection:
+            lock_storage(connection)
+            read_locked(connection, statement, {})
+            assert (locks(), reads()) == (4, 5)
+        with pool.connect() as connection, connection.begin():
+            assert LOCKED_READS not in connection.info
+    finally:
+        event.remove(pool._engine, "before_cursor_execute", record)

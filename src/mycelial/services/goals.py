@@ -22,6 +22,7 @@ from mycelial.services.commands import CommandLedger, CommandTarget, command_dig
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
+from mycelial.services.locked_reads import lock_storage
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicyStore
 from mycelial.services.recovery_accounting_changes import (
@@ -105,9 +106,8 @@ class GoalStore:
 
     def lock(self, connection: Connection) -> None:
         """Use the common authority fence before checking any stored permissions."""
-        require_schema(connection, runtime=True)
-        self.store.check_clock(connection)
-        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        require_schema(connection, runtime=True, clock=True)
+        lock_storage(connection)
 
     def load(self, connection: Connection, goal: UUID) -> dict[str, Any]:
         """Read safe retained authority; opaque/missing goal input never grants access."""

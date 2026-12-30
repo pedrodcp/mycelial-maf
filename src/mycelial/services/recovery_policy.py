@@ -10,10 +10,11 @@ from uuid import UUID
 
 import rfc8785
 from pydantic import ValidationError
-from sqlalchemy import Connection, RowMapping, text
+from sqlalchemy import Connection, text
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandTarget, command_digest
+from mycelial.services.locked_reads import read_locked
 from mycelial.services.recovery_authority import AuthorityCapture, PreparedAuthorityChange
 from mycelial.services.recovery_journal import (
     PolicyActivationChangedCapsule,
@@ -25,21 +26,17 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
 
 
-def activation_slot(connection: Connection, slot: str) -> RowMapping | None:
+def activation_slot(connection: Connection, slot: str) -> dict[str, Any] | None:
     """Read the exact source revision and capture marker under the owning lock."""
-    return (
-        connection.execute(
-            text(
-                "SELECT s.revision,s.recovery_sequence,s.recovery_gap,a.record "
-                "FROM control.activation_slots s JOIN "
-                "control.definition_activations a USING(activation_id) WHERE s.slot=:slot "
-                "FOR UPDATE OF s"
-            ),
-            {"slot": slot},
-        )
-        .mappings()
-        .one_or_none()
+    rows = read_locked(
+        connection,
+        "SELECT s.revision,s.recovery_sequence,s.recovery_gap,a.record "
+        "FROM control.activation_slots s JOIN "
+        "control.definition_activations a USING(activation_id) WHERE s.slot=:slot "
+        "FOR UPDATE OF s",
+        {"slot": slot},
     )
+    return rows[0] if rows else None
 
 
 def _state(record: dict[str, Any], revision: int | None = None) -> PolicyActivationState:
@@ -55,7 +52,7 @@ def _state(record: dict[str, Any], revision: int | None = None) -> PolicyActivat
 
 
 def require_policy_publication(
-    store: ControlStore, connection: Connection, topic: PolicySlot, slot: RowMapping | None
+    store: ControlStore, connection: Connection, topic: PolicySlot, slot: dict[str, Any] | None
 ) -> None:
     """Fence a current revision without reading or returning a private definition."""
     if slot is None:
@@ -211,7 +208,7 @@ class PolicyActivationCapture:
     def sequence(
         self,
         connection: Connection,
-        slot: RowMapping | None,
+        slot: dict[str, Any] | None,
         prepared: PreparedAuthorityChange | None,
     ) -> int:
         """Recheck the locked source state after the independent reservation."""
