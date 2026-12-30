@@ -535,8 +535,8 @@ def test_custodian_replay_pairs_child_records_and_rejects_foreign_capsules() -> 
         JournalCustodian,
         _Anchor,
         _Ledger,
-        _StoredEntry,
     )
+    from mycelial.services.recovery_journal_ledger import StoredEntry
 
     chain, plan, after = _pair()
     intent = chain.append(_intent(plan), phase="intent")
@@ -553,11 +553,11 @@ def test_custodian_replay_pairs_child_records_and_rejects_foreign_capsules() -> 
             recordKeys=[SimpleNamespace(keyId="record-1", publicKey=chain.public)],
         )
         anchor = _Anchor(streamId=STREAM, epoch=1, headSequence=0, headHash="0" * 64)
-        return _Ledger(cast(Any, registration), anchor, [], {}, [])
+        return _Ledger(cast(Any, registration), anchor)
 
     replay = ledger()
     for signed, receipt in chain.records:
-        entry = _StoredEntry(signed=signed, receipt=receipt)
+        entry = StoredEntry(signed=signed, receipt=receipt)
         custodian._verify_entry(replay, entry)
         custodian._remember(replay, entry)
     assert replay.transactions[cast(str, intent.record.transactionId)].terminal is not None
@@ -569,7 +569,7 @@ def test_custodian_replay_pairs_child_records_and_rejects_foreign_capsules() -> 
     foreign_chain.key = chain.key
     first = foreign_chain.append(_intent(foreign_plan), phase="intent")
     broken = ledger()
-    entry = _StoredEntry(signed=first, receipt=foreign_chain.records[0][1])
+    entry = StoredEntry(signed=first, receipt=foreign_chain.records[0][1])
     custodian._verify_entry(broken, entry)
     custodian._remember(broken, entry)
     forged = ChildChangeCapsule(
@@ -580,7 +580,7 @@ def test_custodian_replay_pairs_child_records_and_rejects_foreign_capsules() -> 
     signed = foreign_chain.append(forged, phase="commit")
     with pytest.raises(ServiceFault, match="^journal_unavailable$"):
         custodian._verify_entry(
-            broken, _StoredEntry(signed=signed, receipt=foreign_chain.records[-1][1])
+            broken, StoredEntry(signed=signed, receipt=foreign_chain.records[-1][1])
         )
 
 

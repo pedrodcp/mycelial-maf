@@ -52,6 +52,10 @@ try:
     with open(path,encoding='utf-8') as source:
         config=json.load(source)
     config.update(baselineDirectory=directory,baselineBytes=134217728)
+    # Each real test of a later epoch reads the earlier ones from the archive.
+    archive='/custodian/archive'
+    os.makedirs(archive,mode=0o700,exist_ok=True)
+    config.update(archiveDirectory=archive,archiveBytes=134217728)
     part='/custodian/.'+uuid.uuid4().hex+'.config'
     descriptor=os.open(part,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     with os.fdopen(descriptor,'w',encoding='utf-8') as target:

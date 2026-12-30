@@ -923,6 +923,12 @@ def test_a_planned_stop_moves_the_source_to_the_next_epoch(tmp_path: Path) -> No
                 assert time.monotonic() < deadline, third
                 time.sleep(2)
             assert _checkpoint(journal).epoch == 5
+            assert journal.journal_epochs() == ([5], [1, 2, 3, 4])
+            # A restart verifies the archive, and a reader still gets the complete history.
+            journal.restart_custodian()
+            complete = read_verified_evidence(journal)
+            assert complete.records[: len(final.records)] == final.records
+            assert {item.record.epoch for item in complete.records} == {1, 2, 3, 4, 5}
     finally:
         if source is not None:
             source.close()

@@ -129,16 +129,18 @@ def _signed(data: Any, record_hash: str, *, service: str = SERVICE) -> Any:
         producerKeyId=PRODUCER_KEY,
         data=data,
         transactionId=str(uuid4()),
+        phase="commit",
     )
     return SimpleNamespace(recordHash=record_hash, record=record)
 
 
 def _ledger(*signed: Any) -> Any:
+    found = [SimpleNamespace(terminal=SimpleNamespace(signed=value)) for value in signed]
     return SimpleNamespace(
-        transactions={
-            str(index): SimpleNamespace(terminal=SimpleNamespace(signed=value))
-            for index, value in enumerate(signed)
-        }
+        entries=SimpleNamespace(
+            by_hash={value.recordHash: SimpleNamespace(signed=value) for value in signed}.get
+        ),
+        transactions=SimpleNamespace(naming=lambda *_: found),
     )
 
 
