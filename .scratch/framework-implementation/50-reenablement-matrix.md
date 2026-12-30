@@ -3,7 +3,7 @@
 Ticket [50](issues/50-proven-safe-restore-reenablement.md) starts from `e32ebe2`.
 This file is the design step (exit criterion 1), corrected after the
 [independent review](reviews/50-standards-spec-review.md). All work packages have code. Status:
-**Q1 waits for the owner** (section 9); the code permits only new work. The other choices are
+**The owner chose Q1 on 2026-12-30** (section 9): only new work. The code does this. The other choices are
 recommendations of the author.
 The basis is [ADR 0002](../../docs/adr/0002-independent-recovery-evidence.md), the
 [epoch matrix](49-epoch-matrix.md) and the limits in [its validation](49-validation.md).
@@ -189,14 +189,14 @@ stays expired.
 
 | ID | Choice | State |
 | --- | --- | --- |
-| Q1 | After a restore, only new work can start. Old unfinished work stays held and readable. | For the owner. Recommended, because the archive does not have the plan and the inputs of such work. |
+| Q1 | After a restore, only new work can start. Old unfinished work stays held and readable. | Chosen by the owner on 2026-12-30. Reason: the archive does not have the plan and the inputs of such work. |
 | D1 | Same agent ID on a successor database, not a new agent | Recommended. A new ID would lose the limits, the revocations and the old message IDs. |
 | D2 | Held rows stay out of the service tables | Recommended, section 2 |
 | D3 | The network service stays denied | Recommended, section 6 |
 | D5 | The places of lost decision jobs and of held open goals are free again | Recommended. A decision job has a deadline of seconds, no session for outside actions, and no way to record a result after R2. A held goal can never run or end here. A place that is never free would stop all decisions. |
 | D4 | End time of 24 h by default, 30 days at most | Recommended. It can be changed without a new schema. |
 
-If Q1 becomes "also continue old goals", the matrix gets one more class. It needs a new plan and
+If the owner later wants "also continue old goals", the matrix gets one more class. It needs a new plan and
 new inputs from the owner for each goal, and the proof that no job, child or effect of the goal
 is unknown.
 

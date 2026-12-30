@@ -1,10 +1,10 @@
 # 36: Verify concurrency, outages, and recovery
 
 Type: task
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 34
 Milestone: M6
-Updated: 2026-11-23
+Updated: 2026-12-30
 
 **What to build:** Release evidence demonstrates durable accounting and honest execution outcomes through the required integrated concurrency races and injected faults.
 
@@ -37,3 +37,4 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+- 2026-12-30: Claimed. Work starts with a list of the proven and the missing cases.
