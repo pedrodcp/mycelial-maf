@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from uuid import uuid4
 
 import httpx2
@@ -247,6 +247,9 @@ def client_config(client_id: str, key: RSAKey, *, framework: bool) -> dict[str, 
 @dataclass
 class IdentityFixture:
     """Own only this invocation's containers, keys and private temporary files."""
+
+    # A larger test topology can give its issuer more memory.
+    issuer_memory: ClassVar[str] = "1g"
 
     directory: Path
     engine: str
@@ -630,7 +633,7 @@ class IdentityFixture:
             "--network",
             "host",
             "--memory",
-            "1g",
+            self.issuer_memory,
             "--cpus",
             "2",
             "--pids-limit",
