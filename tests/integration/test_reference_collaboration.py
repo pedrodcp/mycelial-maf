@@ -19,6 +19,7 @@ from mycelial.services.performance import PerformanceStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
 from tests.integration.owner_commands import owner_commands
+from tests.integration.pages import every_page
 from tests.integration.reference_claims import ReferenceClaims
 from tests.integration.reference_environment import ReferenceEnvironment, ReferenceFixture
 from tests.integration.reference_environment import reference_environment as _reference_environment
@@ -390,6 +391,14 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
                 argparse.Namespace(operation="show", goal_id=identifier), goal_client
             ) == goal_client.read(identifier)
             assert goal_client.read(identifier)["workBudget"] == result["workBudget"]
+            work = [
+                row["requestId"]
+                for row in every_page(lambda page: goal_client.work(identifier, page))
+            ]
+            assert len(work) == len(set(work))
+            checks = [row["validationId"] for row in every_page(validation_client.validations)]
+            assert len(checks) == len(set(checks))
+            assert {pin["validationId"] for pin in pins.values()} <= set(checks)
             for pin in pins.values():
                 validation_id = UUID(pin["validationId"])
                 view = validation_cli(
