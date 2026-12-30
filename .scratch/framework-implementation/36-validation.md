@@ -1,7 +1,8 @@
 # Ticket 36 validation record
 
 These results show the tested faults on one Linux platform. They do not show that no other fault
-exists. No fault lost accepted work or repeated an effect, and the product did not change.
+exists. No seeded fault lost accepted work or repeated an effect. The full run of all real tests
+found one fault in the product, which is repaired here.
 
 ## Tested platform
 
@@ -55,6 +56,22 @@ They do not fill a real disk. `test_disk_full_and_rename_crash_never_acknowledge
 The database is small, and the reference computer of ticket 38 is not used. In normal use the
 lost time is at most the age of the last hourly backup.
 
+## Fault found by the full run
+
+A planned stop and a restore compare the stopped source with its baseline. The database view of
+sign-in proofs leaves out a proof when its short time ends, also when nothing runs. If one proof
+ended between two steps, the step refused with `epoch_source_changed`, and the operator had to
+make a new baseline. Nothing was lost and nothing was permitted by mistake.
+
+The comparison now accepts an absent proof only when the time of that proof has ended. Each other
+difference is still refused. `test_unchanged_source.py` checks each case, and
+`test_recovery_epoch_postgres.py` lets a proof end between the steps: it fails with the old code
+and passes with the new code.
+
+The full run also showed three old expectations in `test_restore_replay_oracle_postgres.py`. Since
+ticket 50, a restore counts the size of the copied sign-in proofs. The test now requires exactly
+that size.
+
 ## Commands and results
 
 | Command | Result |
@@ -63,6 +80,9 @@ lost time is at most the age of the last hourly backup.
 | `pytest tests/integration/test_seeded_effects_postgres.py` | 2 passed in 126 seconds |
 | `pytest tests/integration/test_standing_allocations.py` | 3 passed in 93 seconds |
 | `pytest tests/integration/test_restore_disk_loss.py` | 1 passed in 19 seconds |
+| `pytest tests/integration/test_recovery_epoch_postgres.py` | 2 passed in 94 seconds |
+| `pytest tests/integration/test_restore_replay_oracle_postgres.py` | 5 passed in 478 seconds |
+| `pytest tests/integration/test_restore_new_work_postgres.py -k rebuilt_provider` | 1 passed in 395 seconds |
 
 The new files use the switch `MYCELIAL_SEEDED_FAULT_INTEGRATION=1`. The first run of seed 1 failed
 because the test did not expect that the deadline ends a task whose run is unknown. MAF was

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -666,8 +667,22 @@ def _close_gaps_in_a_second_stop(
         "INSERT INTO control.recovery_delivery_enrollment "
         "SELECT true,profile_sha256,'fixture',0 FROM control.recovery_capture_enrollment",
     )
+    # The time of a sign-in proof ends between the baseline and the next steps.
+    proof = uuid4().hex
+    _as_operator(
+        operator,
+        name,
+        "INSERT INTO control.proof_replay SELECT instance_id,repeat('t',43),"  # noqa: S608
+        f"'{proof}',now()-interval '100 seconds',now(),now()+interval '20 seconds',200 "
+        "FROM control.instance",
+    )
     run = _Commands(journal, operator, exporter, directory, name)
     captured = read_fenced_baseline(Path(run("capture")["baseline"]))
+    [short] = [
+        row
+        for family, row in captured.iter_records()
+        if family == "proof_replay" and row["proof_id"] == proof
+    ]
     evidence = read_verified_evidence(journal)
     # A source that ran after its baseline is refused, although no record shows it.
     assert run("release", captured)["released"] is True
@@ -680,6 +695,8 @@ def _close_gaps_in_a_second_stop(
     _as_operator(operator, name, before_change.format("-"))
     _fence(operator, name, allowed=False)
 
+    end = datetime.fromisoformat(short["retain_until"])
+    time.sleep(max(0.0, (end - datetime.now(UTC)).total_seconds()) + 1)
     proposed = run("propose", captured)
     assert (proposed["closedGaps"], proposed["abortedIntents"]) == (3, 0)
     assert proposed["unresolvedIntents"] == 0

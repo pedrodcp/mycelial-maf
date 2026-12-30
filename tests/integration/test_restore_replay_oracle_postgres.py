@@ -94,8 +94,18 @@ def _successor(
                 ).scalar_one()
                 for table in ("inbox", "goals", "work_tasks", "work_attempts", "worker_jobs")
             }
+            # The archive has no size of the copied sign-in proofs. The fill adds exactly that.
+            proofs, counted = connection.execute(
+                text(
+                    "SELECT (SELECT coalesce(sum(logical_bytes),0)::bigint "
+                    "FROM control.proof_replay),proof_replay_bytes FROM control.storage_usage"
+                )
+            ).one()
+            assert counted == proofs
             for family in _USAGE:
                 [before] = [row for (name, _), row in replayed.items() if name == family]
+                if family == "storage_usage":
+                    before = before | {"control_bytes": before["control_bytes"] + proofs}
                 after = (
                     connection.execute(text(f"SELECT * FROM backup.{family}"))  # noqa: S608
                     .mappings()

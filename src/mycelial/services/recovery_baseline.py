@@ -294,14 +294,28 @@ def _frames(connection: Connection) -> Iterator[tuple[str, bytes]]:
 
 
 def require_unchanged_source(connection: Connection, baseline: FencedBaseline) -> None:
-    """Refuse a source that ran after this baseline, even without a new record."""
+    """Refuse a source that ran after this baseline, even without a new record.
+
+    The view of the sign-in proofs leaves out a proof when its time ends, also in a stopped
+    source. So a proof of the baseline can be absent, but only when its time has ended.
+    """
     started = time.monotonic()
-    state = hashlib.sha256(STATE_DOMAIN)
-    for rows, (_, frame) in enumerate(_frames(connection)):
-        if rows >= baseline.manifest.rows or time.monotonic() - started > MAX_SECONDS:
+    ended: list[datetime] = []
+    present = _frames(connection)
+    current = next(present, None)
+    for family, record in baseline.iter_records():
+        if time.monotonic() - started > MAX_SECONDS:
             raise ServiceFault("epoch_source_changed", 409)
-        state.update(frame)
-    if state.hexdigest() != baseline.manifest.stateRoot:
+        frame = rfc8785.dumps({"family": family, "record": record}) + b"\n"
+        if current == (family, frame):
+            current = next(present, None)
+        elif family == "proof_replay":
+            ended.append(datetime.fromisoformat(record["retain_until"]))
+        else:
+            raise ServiceFault("epoch_source_changed", 409)
+    if current is not None or (
+        ended and max(ended) > connection.execute(text("SELECT clock_timestamp()")).scalar_one()
+    ):
         raise ServiceFault("epoch_source_changed", 409)
 
 
