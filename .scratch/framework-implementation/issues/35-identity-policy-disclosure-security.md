@@ -1,10 +1,10 @@
 # 35: Verify identity, policy, and disclosure security
 
 Type: task
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 34
 Milestone: M6
-Updated: 2026-11-23
+Updated: 2026-12-30
 
 **What to build:** Release evidence shows the integrated identity, owner-policy and original-authority disclosure boundaries reject the specified adversarial cases without forbidden effects.
 

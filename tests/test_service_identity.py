@@ -631,3 +631,46 @@ def test_keycloak_dpop_confirmation_is_projected_without_granting_other_methods(
             identity_case.principal,
             nonce="resource-only",
         )
+
+
+def test_no_changed_signature_header_or_proof_passes_the_verifier(
+    identity_case: IdentityCase,
+) -> None:
+    """Only one part of a valid sign-in is wrong in each attack."""
+    from tools.hostile_tokens import attacks, changed_proof
+
+    case, token = identity_case, identity_case.access()
+    passed, refused = [], 0
+    for name, build in attacks(
+        token,
+        case.proof_key,
+        case.issuer_key,
+        "POST",
+        case.resource.uri,
+        other_uri="https://another-receiver.test/messages",
+        now=1000,
+        nonce="resource-only",
+    ).items():
+        headers = dict(build())
+        try:
+            case.verifier.verify(
+                headers.get("Authorization", ""),
+                headers.get("DPoP", ""),
+                "POST",
+                case.resource,
+                case.principal,
+                nonce="resource-only",
+            )
+            passed.append(name)
+        except IdentityDenied:
+            refused += 1
+    assert passed == [] and refused >= 35
+    # The unchanged sign-in still passes, so each refusal has the right cause.
+    case.verifier.verify(
+        f"DPoP {token}",
+        changed_proof(case.proof(token), case.proof_key, {}),
+        "POST",
+        case.resource,
+        case.principal,
+        nonce="resource-only",
+    )
