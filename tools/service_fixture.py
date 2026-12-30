@@ -374,6 +374,11 @@ class ServiceFixture(HumanIdentityFixture):
             self._disk_thread = threading.Thread(target=monitor, daemon=True)
             self._disk_thread.start()
 
+    def forget_database(self, name: str) -> None:
+        """Stop the samples of one database that a test destroys; the others still get theirs."""
+        with self._disk_lock:
+            self._disk_databases = [each for each in self._disk_databases if each.name != name]
+
     @contextmanager
     def disk_faults(self) -> Iterator[None]:
         """Pause actual sampling while a test explicitly injects disk-pressure evidence."""

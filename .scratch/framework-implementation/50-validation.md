@@ -144,5 +144,57 @@ Faults that the case found, all repaired:
   form that the contract refuses.
 - `goals` opened when the copied limits were revoked, and then each new task failed.
 
-Not proven yet: `disclose`, `delegate` and `external` after a real restore, a goal of the restored
-agent, a second restore, and the denial cases of section 8.
+Not proven in this part: `disclose`, `delegate` and `external`, a goal of the restored agent and a
+second restore. The next part proves them.
+
+## Work package 5, second part: a new goal, an outside action and a second loss (2026-12-30)
+
+The environment is the same. The image also prints each internal fault; the product code in it
+is the same.
+
+| Command (`pytest -q -s`) and switch | Result |
+| --- | --- |
+| `test_restore_new_work_postgres.py -k root_starts`, `MYCELIAL_RESTORE_NEW_WORK_INTEGRATION=1` | 1 passed, 331 s |
+| `test_restore_new_work_postgres.py -k rebuilt_provider`, the same switch | 1 passed, 362 s |
+| `test_restore_epoch_postgres.py -k lost_source`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 1 passed, 85 s |
+| `test_restore_gate_postgres.py`, `MYCELIAL_SERVICE_INTEGRATION=1` | 14 passed, 44 s |
+| `test_restore_successor.py` | 28 passed |
+
+What the first case shows. The agent that owns the goals is lost with one closed goal, one goal
+with accepted work and one more open goal.
+
+- The two open goals and their work stay in quarantine. The closed goal is readable.
+- A goal with a held identity is refused, also when `goals` is open. A new goal starts.
+- Work for another agent is refused until `exchange`, `execute`, `disclose` and `delegate` are
+  open. Then the other agent accepts it, and the goal counts one request.
+- An action on another server is refused before `external` opens. After that, the server gets it
+  once. A repeat gives the first answer and sends nothing. After `disable`, a new action is refused.
+- When the owner replaces the policy, `goals` and each class that needs it close.
+- When the custodian stops, `enable` is refused and each open class closes. When it returns, no
+  class opens before the operator enables it again.
+
+What the second case adds. The rebuilt agent does new work and is lost too.
+
+- `prepare`, `link` and `activate` run again. Work that ended after the last baseline is held, and
+  a repeat of its message is refused. The finished work from before the first loss is readable.
+- The clean-up has no body to examine for a copied record.
+- The owner gives new definitions, and the agent does a new task for the other agent.
+
+Faults that the cases found, all repaired:
+
+- `prepare` failed when a retained content was copied and its original was held.
+- The size of the copied sign-in proofs was not counted. After their end, the clean-up made the
+  counter negative, and the agent refused each sign-in.
+- One open message held the finished messages of the same sender.
+- After a second loss, no command showed the revision that the owner needs to activate a policy.
+  `mycelial restore status` shows it now.
+
+Limits:
+
+- All work of one goal stays together. One open request of a goal thus holds the finished work of
+  the same goal.
+- Each open intent keeps space in custody for its end, also after the loss. The second case
+  needs a custodian with more than 64 MiB. An operator must plan this space.
+- The refusals for a session scope without coverage, a missing launcher and a withdrawn
+  membership use a test object for these answers (work package 4). The custodian, the policy and
+  the other server are real here.
