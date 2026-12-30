@@ -101,6 +101,7 @@ SUPPORTED_CATALOGS = {
     "0101_session_markers": "control-v101",
     "0102_goal_markers": "control-v102",
     "0103_waiting_input_quarantine": "control-v103",
+    "0104_deletion_coverage": "control-v104",
 }
 _METADATA_COLUMNS = (
     "body_id",

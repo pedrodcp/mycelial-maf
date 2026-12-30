@@ -29,12 +29,10 @@ from mycelial.services.store import ControlStore
 
 COVERAGE_POLL_SECONDS = 10.0
 
-# The capture matrices of tickets 42 to 48 describe these exact schemas. Add a new
+# The capture matrices of tickets 41 to 48 describe these exact schemas. Add a new
 # schema only after a check that each of its new changes has a record or a gap.
-QUALIFIED_SCHEMAS = frozenset({"0103_waiting_input_quarantine"})
+QUALIFIED_SCHEMAS = frozenset({"0104_deletion_coverage"})
 
-# ``deletion`` is absent. The running agent cannot read the gap of an operator's
-# retention change, so it could not report the loss of that scope.
 _ENROLLMENTS: dict[Scope, tuple[str, ...]] = {
     "accounting": (
         "recovery_accounting_enrollment",
@@ -49,6 +47,9 @@ _ENROLLMENTS: dict[Scope, tuple[str, ...]] = {
         "recovery_child_changes_enrollment",
     ),
     "child": ("recovery_child_changes_enrollment", "recovery_work_enrollment"),
+    # The first record of any kind enrolls the producer. Every other kind of record or
+    # removal then needs its own record or leaves a gap. The operator enrolls the floor.
+    "deletion": ("recovery_retention_enrollment", "recovery_retention_floor_enrollment"),
     "delivery": ("recovery_delivery_enrollment",),
     "fencing": ("recovery_capture_enrollment",),
     "revocation": ("recovery_authority_enrollment", "recovery_revocation_enrollment"),
@@ -83,6 +84,9 @@ _HOLD = _GapSource("membership_observations WHERE recovery_hold", ("revocation",
 
 def _found(connection: Connection, sources: Collection[_GapSource]) -> set[Scope]:
     lost: set[Scope] = set()
+    # The runtime role cannot read every store of deletion gaps, so SQL answers for them.
+    if connection.execute(text("SELECT control.deletion_capture_gap()")).scalar_one():
+        lost.add("deletion")
     for source in sources:
         if connection.execute(
             text(f"SELECT EXISTS(SELECT FROM control.{source.rows})")  # noqa: S608 -- fixed.

@@ -121,6 +121,6 @@ result have the same clash (unit test only). Each kind of record now has its own
   above come from a real refusal or outage, and the operator's own closure code removes them
   without the other steps.
 - The answers of a peer, an adapter and an original owner in the live checks: local stand-ins.
-- Gaps of expired events without a signed receipt, `deletion` coverage, the archive of closed epochs and the
+- Gaps of expired events without a signed receipt, the archive of closed epochs and the
   allocation query, which are not built.
 - Standards and Spec review.

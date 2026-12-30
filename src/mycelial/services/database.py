@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture
     from mycelial.services.recovery_action_changes import ActionChanges
 
-SCHEMA_REVISION = "0103_waiting_input_quarantine"
+SCHEMA_REVISION = "0104_deletion_coverage"
 _DENIED_APPROVALS = "mycelial_denied_approvals"
 
 

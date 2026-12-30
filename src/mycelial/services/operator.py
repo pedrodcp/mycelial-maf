@@ -449,6 +449,7 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "control.recovery_file_floor_health,"
         f"control.recovery_retention_floor_operations FROM {role}",
         f"GRANT EXECUTE ON FUNCTION control.file_floor_capture_pending(uuid) TO {role}",
+        f"GRANT EXECUTE ON FUNCTION control.deletion_capture_gap() TO {role}",
         f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
         f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",

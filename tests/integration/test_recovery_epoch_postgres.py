@@ -302,11 +302,13 @@ def _check_the_scope_of_each_gap(connection: Connection, keys: Sequence[Any]) ->
     for table in tables:
         # Only the presence of the row matters here; activation checks its pin.
         for name, column in keys:
-            if name == table and column != "singleton":
+            if name == table and column not in {"singleton", "record_kind"}:
                 connection.execute(
                     text(f'ALTER TABLE control.{table} ALTER "{column}" DROP NOT NULL')
                 )
-        connection.execute(text(f"INSERT INTO control.{table}(singleton) VALUES(true)"))  # noqa: S608
+        key = "record_kind" if table == "recovery_retention_enrollment" else "singleton"
+        value = "'inbox'" if key == "record_kind" else "true"
+        connection.execute(text(f"INSERT INTO control.{table}({key}) VALUES({value})"))  # noqa: S608
     gaps = {
         "recovery_accounting_gaps": {"accounting"},
         "recovery_action_change_gaps": {"action"},
@@ -317,9 +319,15 @@ def _check_the_scope_of_each_gap(connection: Connection, keys: Sequence[Any]) ->
     marks = {
         "retention_health SET quota_metadata_gap": {"accounting"},
         "recovery_action_change_health SET gap_overflow": {"action"},
+        "retention_health SET capture_gap": {"deletion"},
+        "recovery_retention_enrollment SET capture_gap": {"deletion"},
+        "recovery_consent_health SET capture_gap": {"deletion"},
+        "recovery_file_staging_health SET capture_gap": {"deletion"},
+        "recovery_file_floor_health SET capture_gap": {"deletion"},
     }
-    complete = {"accounting", "action", "child", "delivery", "fencing", "revocation", "session"}
-    for table in gaps:
+    complete = set(recovery_coverage._ENROLLMENTS)
+    assert len(complete) == 8
+    for table in (*gaps, "recovery_checkpoint_bound_gaps"):
         connection.execute(text(f"DELETE FROM control.{table}"))  # noqa: S608
     assert set(covered_scopes(connection)) == complete and not lost_scopes(connection)
     values = {
@@ -333,15 +341,39 @@ def _check_the_scope_of_each_gap(connection: Connection, keys: Sequence[Any]) ->
         (f"INSERT INTO control.{table} VALUES({values[table]})", scopes)  # noqa: S608
         for table, scopes in gaps.items()
     ] + [(f"UPDATE control.{mark}=true", scopes) for mark, scopes in marks.items()]
+    opened.append(("INSERT INTO control.recovery_checkpoint_bound_gaps VALUES(:id)", {"deletion"}))
+    named = {"operation_id", "record_kind", "record_id"}
+    for table, column in keys:
+        if table in {"recovery_retention_floor_operations", "recovery_retention_records"} and (
+            column not in named
+        ):
+            connection.execute(text(f'ALTER TABLE control.{table} ALTER "{column}" DROP NOT NULL'))
+    floor = (
+        "INSERT INTO control.recovery_retention_floor_operations(operation_id,before_revision,"
+        "after_revision,applied_revision,applied_periods,mutation_xid,local_gap) "
+        "VALUES(:id,1,2,2,'{}','1',true)"
+    )
+    removal = (
+        "INSERT INTO control.recovery_retention_records(record_kind,record_id,removal_gap) "
+        "VALUES('inbox',:id,true)"
+    )
+    opened.extend((statement, {"deletion"}) for statement in (floor, removal))
     for statement, scopes in opened:
         trial = connection.begin_nested()
         connection.execute(text(statement), {"id": uuid4()} if ":id" in statement else {})
         assert lost_scopes(connection) == scopes, statement
         assert set(covered_scopes(connection)) == complete - scopes, statement
         trial.rollback()
+    # The baseline holds a shorter retention period, but not a removal that has no record.
+    for statement, closes in ((floor, True), (removal, False)):
+        trial = connection.begin_nested()
+        connection.execute(text(statement), {"id": uuid4()})
+        close_gaps(connection, closable_gaps(connection))
+        assert ("deletion" in covered_scopes(connection)) is closes, statement
+        trial.rollback()
     # An unknown schema covers nothing, and a missing producer covers no scope of its own.
     trial = connection.begin_nested()
-    connection.execute(text("UPDATE control.alembic_version SET version_num='0104_unknown'"))
+    connection.execute(text("UPDATE control.alembic_version SET version_num='9999_unknown'"))
     assert covered_scopes(connection) == [] and lost_scopes(connection) == complete
     trial.rollback()
     connection.execute(text("DELETE FROM control.recovery_revocation_enrollment"))

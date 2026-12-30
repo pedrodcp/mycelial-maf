@@ -172,8 +172,12 @@ means "covered up to this head", and restore still checks live state (section 8)
 Built rules (`recovery_coverage.py`): one gap store can hold a record of several scopes,
 so a child gap ends `accounting`, `action`, `child` and `session`, a session gap ends
 `accounting`, `child` and `session`, and a delivery gap ends `accounting` and `delivery`.
-`deletion` stays uncovered. The runtime role cannot read the gap of a retention floor
-operation, and that needs a schema change.
+The runtime role cannot read the gap of a retention floor operation, so schema 104 adds one
+function that answers yes or no for every deletion gap (`control.deletion_capture_gap`).
+`deletion` needs a record of any kind and an enrolled retention floor. A floor change
+without a record closes in the planned stop, because the baseline holds the shorter periods.
+A removal without a record has no source row, so it never closes and `deletion` stays
+uncovered.
 
 ## 7. Replay
 
