@@ -72,7 +72,10 @@ class OperationManifest(BaseModel):
             if effective.is_multicast or effective.is_unspecified:
                 raise ValueError
             transitional = isinstance(parsed, ipaddress.IPv6Address) and (
-                parsed.sixtofour is not None or parsed.teredo is not None
+                parsed.sixtofour is not None
+                or parsed.teredo is not None
+                # Deprecated private range that ``is_global`` still accepts.
+                or parsed.is_site_local
             )
             if (not effective.is_global or effective.is_reserved or transitional) and str(
                 parsed

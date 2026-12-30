@@ -41,11 +41,13 @@ def prepare_image(socket: Path) -> str:
         shutil.copyfile(wheel, directory / wheel.name)
         shutil.copyfile(ROOT / "tools/restricted_fixture_handler.py", directory / "fixture.py")
         (directory / "fixture.py").chmod(0o444)
+        shutil.copyfile(ROOT / "tools/hostile_handler.py", directory / "hostile_handler.py")
+        (directory / "hostile_handler.py").chmod(0o444)
         (directory / "Dockerfile").write_text(
             f"FROM {pinned_base}\nUSER 0:0\nCOPY {wheel.name} /wheel.whl\n"
             f"RUN mv /wheel.whl /{wheel.name} && python -m pip install "
             f"--no-index --no-deps --force-reinstall /{wheel.name} && rm /{wheel.name}\n"
-            "COPY fixture.py /fixture.py\nUSER 65532:65532\n"
+            "COPY fixture.py hostile_handler.py /\nUSER 65532:65532\n"
         )
         subprocess.run(
             [
@@ -77,6 +79,9 @@ def prepare_image(socket: Path) -> str:
                 "wheelSha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
                 "handlerSha256": hashlib.sha256(
                     (ROOT / "tools/restricted_fixture_handler.py").read_bytes()
+                ).hexdigest(),
+                "attacksSha256": hashlib.sha256(
+                    (ROOT / "tools/hostile_handler.py").read_bytes()
                 ).hexdigest(),
             },
             indent=2,

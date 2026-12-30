@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import os
 import socket
 import struct
@@ -11,6 +13,13 @@ import time
 from pathlib import Path
 
 from mycelial.worker_channel import JobChannel
+
+# The worker runs Python in isolated mode, so a script cannot import its neighbour by name.
+_location = importlib.util.spec_from_file_location("hostile_handler", "/hostile_handler.py")
+if _location is None or _location.loader is None:
+    raise RuntimeError("fixture_module_unavailable")
+hostile_handler = importlib.util.module_from_spec(_location)
+_location.loader.exec_module(hostile_handler)
 
 
 def main() -> None:
@@ -73,6 +82,34 @@ def main() -> None:
                 or Path(channel.input["other_host_path"]).exists(),
             }
         )
+    elif mode == "attack":
+        channel.result(hostile_handler.ATTACKS[channel.input["attack"]]())
+    elif mode == "surroundings":
+        channel.result(hostile_handler.surroundings(channel.input))
+    elif mode == "exhaust_everything":
+        hostile_handler.everything()
+    elif mode == "exhaust_own_memory":
+        blocks = []
+        while True:
+            blocks.append(bytearray(b"x" * 4194304))
+    elif mode == "partial_frame":
+        # Promise the largest frame, send almost nothing, and keep the stream open.
+        sys.stdout.buffer.write(struct.pack("!I", 1048576) + b"{")
+        sys.stdout.buffer.flush()
+        time.sleep(60)
+    elif mode == "launch_frame":
+        frame = json.loads(channel.stream.encode("action_request", {})[4:])
+        frame.update(kind="launch", payload={"image": "attacker", "command": ["sh"]})
+        content = json.dumps(frame).encode()
+        sys.stdout.buffer.write(struct.pack("!I", len(content)) + content)
+        sys.stdout.buffer.flush()
+        time.sleep(60)
+    elif mode == "duplicate_key_frame":
+        content = channel.stream.encode("result", {"mode": "inline", "value": {}})[4:]
+        content = b'{"kind":"action_request",' + content[1:]
+        sys.stdout.buffer.write(struct.pack("!I", len(content)) + content)
+        sys.stdout.buffer.flush()
+        time.sleep(60)
     elif mode in {"wrong_generation", "wrong_job", "replayed_sequence"}:
         if mode == "wrong_generation":
             channel.stream.generation += 1

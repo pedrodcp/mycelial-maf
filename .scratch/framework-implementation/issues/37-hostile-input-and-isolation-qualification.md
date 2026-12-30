@@ -1,10 +1,10 @@
 # 37: Verify hostile-input and Linux isolation boundaries
 
 Type: task
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 34, 62
 Milestone: M6
-Updated: 2026-11-23
+Updated: 2026-12-30
 
 **What to build:** Release evidence demonstrates that hostile content and installed handlers remain within the specified parsing, storage, worker and outbound boundaries on the supported Linux profile.
 
