@@ -635,10 +635,11 @@ class _Commands:
         with (
             pytest.MonkeyPatch.context() as patch,
             contextlib.redirect_stdout(printed),
+            contextlib.redirect_stderr(printed),
         ):
             patch.setattr(sys, "argv", ["mycelial", *arguments])
             patch.setattr(epoch_cli, "_evidence", lambda path: read_verified_evidence(self.journal))
-            assert main() == 0
+            assert main() == 0, printed.getvalue()
         result = json.loads(printed.getvalue())
         assert isinstance(result, dict)
         return result
@@ -890,9 +891,11 @@ def test_a_planned_stop_moves_the_source_to_the_next_epoch(tmp_path: Path) -> No
                 time.sleep(2)
             assert second.get("fenced") is True, second
             assert second["generation"] == first["generation"] + 1
-            _close_gaps_in_a_second_stop(
-                journal, settings.database, operator, exporter, directory, settings.instance_id
-            )
+            # Between a release and the next fence, only the test may change the source.
+            with source.disk_faults():
+                _close_gaps_in_a_second_stop(
+                    journal, settings.database, operator, exporter, directory, settings.instance_id
+                )
             _lose_the_delivery_scope(journal, volume, operator, name)
             final = read_verified_evidence(journal)
             assert [(item.record.phase, item.record.epoch) for item in final.records[-7:]] == [
@@ -906,9 +909,10 @@ def test_a_planned_stop_moves_the_source_to_the_next_epoch(tmp_path: Path) -> No
             ]
             assert final.checkpoint.coverageScopes == ["fencing"]
             assert final.checkpoint.unresolvedCount == 0
-            _recapture_after_a_missed_activation(
-                journal, settings.database, operator, exporter, directory
-            )
+            with source.disk_faults():
+                _recapture_after_a_missed_activation(
+                    journal, settings.database, operator, exporter, directory
+                )
             # This source has only the profile of its lease, so remove the other test rows.
             _as_operator(
                 operator,
