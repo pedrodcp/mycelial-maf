@@ -7,8 +7,8 @@ host. The tests do not show that a container stops every kernel attack.
 
 | Item | Tested value |
 | --- | --- |
-| Restricted workers | GitHub `ubuntu-24.04`, @KERNEL@ |
-| Engine | @ENGINE@ |
+| Restricted workers | GitHub `ubuntu-24.04`, Ubuntu 24.04.5, Linux 7.0.0-1020-azure x86-64, systemd 255, 4 processors, 16 GB |
+| Engine | Rootless Docker 29.10.2, cgroup v2, systemd driver, seccomp, no warnings |
 | Service tests | Linux x86-64 container, real PostgreSQL 17.12 and Keycloak 26.8.4 |
 | Python | 3.14.11 |
 
@@ -24,7 +24,7 @@ interface. The worker then runs `tools/hostile_handler.py`.
 | --- | --- |
 | 23 privileged calls, for example mount, module load, `bpf`, `io_uring`, namespaces, raw sockets, root user | Each returned `EPERM` |
 | Write to kernel settings, the worker's own limits, `/etc/passwd` or the handler file | Each open was refused |
-| Metadata addresses of four cloud systems, the engine's gateway, private and public addresses, on three ports | None reached |
+| Cloud metadata addresses, the engine's gateway, private and public addresses, on three ports | None reached |
 | Name lookup | No answer |
 | Engine, container and system bus sockets; host sockets; the launcher on the host's loopback address | None visible or reached |
 | Other processes, other jobs' input, secret settings | None visible |
@@ -66,8 +66,8 @@ check wait or return `rate_limited` for about two seconds. It cannot hold the pl
 
 `test_hostile_input.py` and `test_broker.py`:
 
-- 23 spellings of private, metadata and reserved addresses are refused, also when one other
-  private address is approved.
+- 21 spellings of private, metadata and reserved addresses, a name and an empty value are
+  refused, also when one other private address is approved.
 - One private answer from the name server refuses the send, also beside a public answer. No
   connection starts and no credential is read.
 - The connection uses the checked address. A changed second answer has no effect on the first
@@ -89,6 +89,14 @@ These tests existed before this ticket. They ran again with this change.
 | Missing results and journals | `test_validation_postgres.py`, `test_broker_postgres.py`, `test_knowledge_postgres.py` |
 | Cleanup failure, restart and policy change during an upload | `test_retention_files_postgres.py`, `test_retention_cleanup_postgres.py` |
 
+Restart cases: `test_restricted_workers.py` (a restarted launcher never repeats a job),
+`test_artifacts_postgres.py`, `test_broker_postgres.py`, `test_knowledge_postgres.py` and
+`test_retention_files_postgres.py`.
+
+The first workflow run had 70 passed and 2 failed. Both were mistakes in the new tests: one
+reported a value in a form that the channel refuses, and one removed a user option that the
+image also sets. The limits themselves did not change.
+
 ## Changes to the product
 
 - The wire decoder now reads only UTF-8. It also read UTF-16 and UTF-32 before.
@@ -98,11 +106,11 @@ These tests existed before this ticket. They ran again with this change.
 
 | Command | Result |
 | --- | --- |
-| Restricted workers workflow, run @RUN@ | @RESULT@ |
+| Restricted workers workflow, run [52694831790](https://github.com/pedrodcp/mycelial-maf/actions/runs/52694831790), commit `0711bdd` | 72 passed, 0 failed, 0 skipped |
 | `pytest tests/integration/test_hostile_requests_postgres.py` (real services as host processes) | 2 passed |
-| The eight storage, evidence and broker files above, without `test_received_artifacts_postgres.py` (host processes) | @OLD@ |
-| `pytest tests/integration/test_received_artifacts_postgres.py` (containers) | @RECEIVED@ |
-| `tools/check.py` | @CHECK@ |
+| The artifact, retention, knowledge, broker, disclosure and validation files above, without `test_received_artifacts_postgres.py` (host processes) | 89 passed, 1 skipped (it needs the restricted engine; the workflow above runs it) |
+| `pytest tests/integration/test_received_artifacts_postgres.py` (containers) | 36 passed |
+| `tools/check.py` | 1435 passed, 1082 skipped (they need real services or another user) |
 
 ## Acceptance
 
