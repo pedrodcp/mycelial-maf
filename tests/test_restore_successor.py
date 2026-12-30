@@ -111,6 +111,27 @@ def test_finished_work_moves_and_open_work_of_the_same_agent_stays() -> None:
     assert dict(plan.reasons) == {"work_tasks:open": 1}
 
 
+def test_retained_content_moves_only_with_its_original() -> None:
+    records: list[tuple[str, dict[str, Any]]] = []
+    done, live = Work(), Work()
+    live.rows["work_tasks"]["record"]["lifecycle"] = "open"
+    for work in (done, live):
+        content = str(uuid4())
+        records += [
+            *work.records(),
+            ("disclosure_sends", {"action_id": work.action, "origin_ids": [content]}),
+            ("origin_contents", {"artifact_id": content}),
+            ("retained_contents", {"content_id": content, "source_ids": [content]}),
+        ]
+    for name, record in records:
+        if name == "disclosure_sends":
+            record.update(state="settled", outcome="delivered")
+    plan = _select(records)
+    ids = {row["content_id"] for row in plan.rows["retained_contents"]}
+    assert ids == {row["artifact_id"] for row in plan.rows["origin_contents"]}
+    assert len(ids) == 1
+
+
 @pytest.mark.parametrize(
     ("family", "change"),
     [
@@ -324,6 +345,25 @@ def test_a_name_of_an_actor_joins_nothing() -> None:
     task = str(uuid4())
     record = {"agent_id": AGENT, "record": {"ownerId": OWNER, "steps": [{"taskIds": [task]}]}}
     assert list(identities(record)) == [("taskIds", task)]
+
+
+def test_an_open_message_holds_no_finished_message_of_the_same_sender() -> None:
+    sender, names = str(uuid4()), [str(uuid4()) for _ in range(4)]
+
+    def message(number: int, state: str) -> tuple[str, dict[str, Any]]:
+        return "inbox", {
+            "receipt_id": names[number],
+            "principal_id": OWNER,
+            "channel": "message",
+            "source_id": sender,
+            "external_id": names[number + 1],
+            "state": state,
+        }
+
+    plan = _select([message(0, "processed"), message(2, "pending")])
+    assert plan.rows["inbox"] == [message(0, "processed")[1]]
+    assert _held(plan) == {names[2]}
+    assert ("inbox", (OWNER, "message", sender, names[3])) in plan.holds
 
 
 def test_an_open_charge_raises_the_usage_to_its_signed_start() -> None:

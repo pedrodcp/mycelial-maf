@@ -264,7 +264,8 @@ is unknown.
 5. **Proof.** Destroy a real source volume, restore, enable, and do new work for each class
    through SDK, API and CLI. Then the cases of section 8, concurrent enable and disable, and
    restart.
-   Done: an agent that does work for another agent (`test_restore_new_work_postgres.py`). The
+   Done: an agent that does work for another agent and is lost two times, and an agent that
+   owns goals, gives work and does an outside action (`test_restore_new_work_postgres.py`). The
    exact rules that this proof added:
    - A principal must be enabled before the first start, because the service does not start
      without one.
@@ -273,4 +274,10 @@ is unknown.
      their receipts as before.
    - The archive leaves out some fields that the service requires in its records. The copy gives
      them a value that says "unknown" (`restored`, `unverified`), and never one that permits more.
+   - A retained content moves only with its original.
+   - The sender of a message is an actor, thus it joins no messages. The root goal joins: all
+     work of one goal stays together.
+   - The size of the copied sign-in proofs is added to the usage. The service subtracts it later.
+   - `status` shows the present revisions of the policy and the limits. After a second loss, only
+     the slot has them.
 6. **Review.** Independent Standards and Spec review; validation file; map to A55, A77 and A82.

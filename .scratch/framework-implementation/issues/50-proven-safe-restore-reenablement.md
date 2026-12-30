@@ -33,3 +33,4 @@ proven safe after restore. Keep all other operations read-only or quarantined.
 - 2026-12-30: Work package 3, the link with new keys and a new epoch. No command runs it yet.
 - 2026-12-30: Work package 4, the `mycelial restore` commands, the watcher and the check before I/O.
 - 2026-12-30: Work package 5, first part. A rebuilt agent does new work for another agent, with real services. It repaired four faults.
+- 2026-12-30: Work package 5, second part. A rebuilt agent starts a goal, gives work to another agent, does one outside action, and is rebuilt after a second loss. It repaired four faults. Next: the independent review.

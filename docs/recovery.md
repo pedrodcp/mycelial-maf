@@ -1108,6 +1108,12 @@ All work is closed at the start. Open each class in this order, with the revisio
 
 The bodies of old definitions are not in a backup. Thus the owner registers each policy, limits
 profile and handler again under a new version, and activates it over the present revision.
+`status` shows this revision for the policy and the limits (`activationRevisions`).
+
+After a second loss, repeat all steps. The baseline is then the one that opened the epoch of the
+rebuilt agent. Work that ended after that baseline has no proof for each of its rows, so it stays
+in quarantine. All work of one goal stays together: finished work of the same goal stays there too.
+Its identities are never used again.
 
 A class closes at its end time (24 hours by default, 720 hours at most). `restore disable` closes it
 earlier and needs no proof. It also closes each class that needs the closed one. The running

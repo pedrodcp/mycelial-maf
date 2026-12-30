@@ -45,7 +45,7 @@ ALWAYS = frozenset(
 instance principals storage_usage proof_replay commands publication_usage delivery_usage
 delivery_publishers coordinator membership_observations identity_revocations membership_events
 definitions activation_slots definition_activations work_capacity work_contracts
-selection_cursors retained_contents retention_quarantine retention_policy deletion_reports
+selection_cursors retention_quarantine retention_policy deletion_reports
 retention_health retention_removals configuration_retention restored_holds
 """.split()
 )
@@ -71,7 +71,8 @@ network_configuration_commands
 _ACTORS = frozenset(
     """
 agent_id principal_id owner_id network_id provider_id sender_id recipient_id requester_id
-receiver_id holder last_provider recipient_principal_id policy_activation_id body_id backup_id
+receiver_id source_id
+holder last_provider recipient_principal_id policy_activation_id body_id backup_id
 agentId ownerId networkId principalId sourceAgentId requesterAgentId recipientAgentId
 providerAgentId senderAgentId authorityAgentId claimedByAgentId reportedByAgentId
 newRequestSenderAgentId grantedByPrincipalId recipientPrincipalId originalOwnerId
@@ -177,6 +178,8 @@ CLOSED: Mapping[str, Callable[[Record], bool]] = {
             "origin_contents",
             "plan_steps",
             "recovery_decisions",
+            # A row of retained content belongs to the row of its original.
+            "retained_contents",
             "retention_bindings",
             "task_limits",
             "task_scheduling",
@@ -604,6 +607,22 @@ def _raise_usage(plan: Successor, unknown: Iterable[Mapping[str, Any]]) -> None:
             row["payload_bytes"] = max(row["payload_bytes"], before["payloadBytes"])
 
 
+def _count_proofs(connection: Connection) -> None:
+    """Count the sign-in proofs that are copied, on top of the usage of all other records.
+
+    The archive does not have this size. The service subtracts the size of each expired
+    proof, so without this count the first clean-up would stop each sign-in.
+    """
+    connection.execute(
+        text(
+            "UPDATE control.storage_usage SET proof_replay_bytes=p.size,"
+            "control_bytes=control_bytes+p.size "
+            "FROM (SELECT coalesce(sum(logical_bytes),0) AS size FROM control.proof_replay) p "
+            "WHERE singleton"
+        )
+    )
+
+
 def _later(settings: RestoreSettings, status: dict[str, Any]) -> list[dict[str, Any]]:
     """Read each accepted change after the baseline, also those that the projection left out."""
     with open_restore_target(settings) as (connection, metadata):
@@ -655,6 +674,7 @@ def prepare_successor(
             if time.monotonic() - started > MAX_SECONDS:
                 raise ServiceFault("restore_successor_limit", 413)
             _verify(connection, plan, restored)
+            _count_proofs(connection)
             connection.execute(
                 text(
                     "INSERT INTO control.restore_state(restore_id,backup_id,closed_epoch,"

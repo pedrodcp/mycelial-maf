@@ -438,6 +438,16 @@ def gate_status(engine: Engine) -> dict[str, Any]:
                     )
                 ).mappings()
             }
+            # After a second loss, only the slot has the last revision of the lost agent.
+            revisions = {
+                slot: int(revision)
+                for slot, revision in connection.execute(
+                    text(
+                        "SELECT slot,revision FROM control.activation_slots "
+                        "WHERE slot IN ('policy','limits') ORDER BY slot"
+                    )
+                )
+            }
     except SQLAlchemyError:
         raise ServiceFault("storage_unavailable") from None
     if state is None:
@@ -457,6 +467,7 @@ def gate_status(engine: Engine) -> dict[str, Any]:
         "restoreId": str(state["restore_id"]),
         "closedEpoch": state["closed_epoch"],
         "headSequence": state["head_sequence"],
+        "activationRevisions": {"policy": 0, "limits": 0} | revisions,
         "classes": classes,
     }
 
