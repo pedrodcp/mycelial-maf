@@ -27,6 +27,7 @@ from mycelial.services import (
     network_cli,
     performance_cli,
     policy_cli,
+    restore_cli,
     retention_cli,
     upgrade_cli,
     validation_cli,
@@ -125,6 +126,7 @@ def main() -> int:
     backup_cli.register(commands)
     upgrade_cli.register(commands)
     epoch_cli.register(commands)
+    restore_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
@@ -135,6 +137,8 @@ def main() -> int:
         return backup_cli.execute(args)
     if args.command == "epoch":
         return epoch_cli.execute(args)
+    if args.command == "restore":
+        return restore_cli.execute(args)
     if args.command == "upgrade":
         return upgrade_cli.execute(args)
     if args.command in {"serve", "database"}:

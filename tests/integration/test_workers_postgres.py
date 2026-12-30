@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import rfc8785
-from sqlalchemy import Connection
+from sqlalchemy import Connection, text
 
 from mycelial.policy import definition_reference
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -46,6 +46,7 @@ from tests.integration.test_work_postgres import (
 from tools.broker_fixture import EffectLedger
 from tools.identity_fixture import real_services_host, write_private
 from tools.native_host import process_mode
+from tools.restore_successor_fixture import close_gate
 from tools.service_fixture import start_service
 
 work_environment = _work_environment
@@ -201,6 +202,55 @@ def test_activated_worker_completes_and_owner_result_survives_restart(
         fixture.docker("stop", "--time", "1", e.container)
 
 
+def run_slow_task(e: WorkEnvironment, client: WorkerClient) -> UUID:
+    """Give the installed slow worker one task and wait until it runs."""
+    message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=150)
+    e.client.deliver(message, disclosure_receipt=permission)
+    decision = decided(e, UUID(message["payload"]["requestId"]))
+    task_id = UUID(decision["taskRef"]["taskId"])
+    input_message, input_permission = input_with_disclosure(e, client.task(task_id))
+    e.client.deliver(input_message, disclosure_receipt=input_permission)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if client.task(task_id)["executionObservation"]["state"] == "running":
+            break
+        time.sleep(0.2)
+    assert client.task(task_id)["executionObservation"]["state"] == "running"
+    return task_id
+
+
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
+def test_a_closed_class_stops_the_running_worker_of_a_restored_agent(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    fixture = e.disclosure.case[0].fixture
+    settings, registration = install_worker(e, "slow")
+    e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
+    fixture.docker("stop", "--time", "1", e.container)
+    e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+    client = WorkerClient(
+        settings.control_origin, UUID(settings.instance_id), e.policies.session, tls=fixture.tls
+    )
+    try:
+        task_id = run_slow_task(e, client)
+        with e.operator.begin() as connection:
+            close_gate(connection)
+        stopped = "SELECT job->>'state' FROM control.worker_jobs WHERE task_id=:task"
+        deadline = time.monotonic() + 15
+        state = "running"
+        while state != "stopped" and time.monotonic() < deadline:
+            time.sleep(0.2)
+            with e.operator.begin() as connection:
+                state = connection.execute(text(stopped), {"task": task_id}).scalar_one()
+        assert state == "stopped"
+        with pytest.raises(ServiceFault, match="not_found"):
+            client.result(task_id)
+    finally:
+        client.close()
+        fixture.docker("stop", "--time", "1", e.container)
+
+
 @pytest.mark.parametrize("work_environment", [60], indirect=True)
 def test_runtime_loss_retains_interrupted_work_without_relaunch(
     work_environment: WorkEnvironment,
@@ -218,18 +268,7 @@ def test_runtime_loss_retains_interrupted_work_without_relaunch(
         settings.control_origin, UUID(settings.instance_id), e.policies.session, tls=fixture.tls
     )
     try:
-        message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=150)
-        e.client.deliver(message, disclosure_receipt=permission)
-        decision = decided(e, UUID(message["payload"]["requestId"]))
-        task_id = UUID(decision["taskRef"]["taskId"])
-        input_message, input_permission = input_with_disclosure(e, client.task(task_id))
-        e.client.deliver(input_message, disclosure_receipt=input_permission)
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            if client.task(task_id)["executionObservation"]["state"] == "running":
-                break
-            time.sleep(0.2)
-        assert client.task(task_id)["executionObservation"]["state"] == "running"
+        task_id = run_slow_task(e, client)
         fixture.docker("kill", e.container)
         e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
         # The killed service still owns a 10-second lease. The new service can only

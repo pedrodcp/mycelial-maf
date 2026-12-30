@@ -65,6 +65,11 @@ from mycelial.services.recovery_delivery_changes import DeliveryCapture
 from mycelial.services.recovery_relay_reclaim import RECLAIM_POLL_SECONDS, RelayReclaimer
 from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
 from mycelial.services.recovery_session_changes import SessionCapture
+from mycelial.services.restore_enablement import (
+    WATCH_POLL_SECONDS,
+    RestoredClassWatcher,
+    ServiceLiveChecks,
+)
 from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -250,6 +255,7 @@ async def _serve(
     delivery_capture: DeliveryCapture | None = None,
     relays: RelayReclaimer | None = None,
     coverage: CoverageReporter | None = None,
+    watcher: RestoredClassWatcher | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -457,6 +463,18 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(report_coverage()))
+        if watcher is not None:
+
+            async def watch_restored_classes() -> None:
+                # This step can only close a class of a restored agent.
+                while not stopped.is_set():
+                    await attempt(watcher.watch_due)
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=WATCH_POLL_SECONDS)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(watch_restored_classes()))
         if workers is not None:
 
             async def execute_work() -> None:
@@ -741,6 +759,11 @@ def serve(settings: ServiceSettings) -> None:
                 or settings.recovery_journal_profile
                 else None,
                 CoverageReporter(store) if settings.kind == "agent" else None,
+                RestoredClassWatcher(
+                    store, ServiceLiveChecks(settings, network=network_client, launcher=launcher)
+                )
+                if settings.kind == "agent"
+                else None,
             )
         )
     finally:

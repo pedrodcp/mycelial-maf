@@ -30,6 +30,7 @@ from mycelial.services.store import ControlStore
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
 from tests.integration.test_live_authority import environment as _authority_environment
 from tools.broker_fixture import EffectLedger
+from tools.restore_successor_fixture import close_gate
 
 authority_environment = _authority_environment
 
@@ -724,7 +725,7 @@ def activate_policy(e: Environment, effect: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "withdrawal", ["policy", "approval", "job_generation", "deadline", "principal"]
+    "withdrawal", ["policy", "approval", "job_generation", "deadline", "principal", "restored"]
 )
 def test_live_authority_withdrawal_after_claim_stops_http_dispatch(
     environment: Environment, withdrawal: str
@@ -762,7 +763,10 @@ def test_live_authority_withdrawal_after_claim_stops_http_dispatch(
                             .replace("+00:00", "Z")
                         )
                     with e.authority.operator.begin() as connection:
-                        if withdrawal == "principal":
+                        if withdrawal == "restored":
+                            # A restored agent with no open class; the claim came before.
+                            close_gate(connection)
+                        elif withdrawal == "principal":
                             connection.execute(
                                 text(
                                     "UPDATE control.principals SET enabled=false "
@@ -789,6 +793,7 @@ def test_live_authority_withdrawal_after_claim_stops_http_dispatch(
         http.released.set()
         http.close()
         with e.authority.operator.begin() as connection:
+            connection.execute(text("DELETE FROM control.restore_state"))
             connection.execute(
                 text("UPDATE control.principals SET enabled=true WHERE principal_id=:id"),
                 {"id": UUID(int=301)},

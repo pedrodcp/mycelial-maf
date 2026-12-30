@@ -112,6 +112,7 @@ from mycelial.services.recovery_worker_stop import (
     retain_stop,
 )
 from mycelial.services.registered_bindings import require_journal
+from mycelial.services.restore_gate import require_restored_class
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.scheduling import WorkScheduler
 from mycelial.services.settings import ServiceFault
@@ -1015,6 +1016,8 @@ class WorkerStore:
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             self.context(connection, session)
             self.work._current(connection, permit)
+            # A restored agent stops its new work when the operator closes the class.
+            require_restored_class(connection, "execute")
 
     def action(self, session: WorkerSession, proposal: dict[str, Any]) -> Any:
         """Route only typed operation selections to the broker; never execute stdout commands."""

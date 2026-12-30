@@ -31,3 +31,4 @@ proven safe after restore. Keep all other operations read-only or quarantined.
 - 2026-12-30: Work package 1, the gate (schema 0105). No command opens it yet.
 - 2026-12-30: Work package 2, the successor database (schema 0106). No command fills one yet.
 - 2026-12-30: Work package 3, the link with new keys and a new epoch. No command runs it yet.
+- 2026-12-30: Work package 4, the `mycelial restore` commands, the watcher and the check before I/O.

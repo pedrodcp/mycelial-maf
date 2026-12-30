@@ -7,6 +7,9 @@ import os
 import platform
 import threading
 from collections.abc import Iterator
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any, cast, get_args
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,6 +20,16 @@ from mycelial.services.control_exports import CONTROL_TABLES
 from mycelial.services.database import DatabasePools, create_pool
 from mycelial.services.migrations.versions.v0105_restore_gate import GATES
 from mycelial.services.recovery_delivery_change_types import publisher_digest
+from mycelial.services.recovery_journal import JournalCheckpoint, Scope
+from mycelial.services.restore_enablement import (
+    NEEDS,
+    WATCH_SECONDS,
+    RestoredClassWatcher,
+    disable_restored_class,
+    enable_restored_class,
+    enable_restored_principal,
+    gate_status,
+)
 from mycelial.services.restore_gate import close_restored_class, require_restored_class
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
@@ -312,6 +325,268 @@ def test_a_present_job_can_stop_but_not_start_in_a_closed_class(gate: Gate) -> N
     with gate.admin.begin() as connection:
         connection.execute(text("SET LOCAL session_replication_role=replica"))
         connection.execute(text("DELETE FROM control.worker_jobs WHERE job_id=:id"), {"id": job})
+
+
+class Live:
+    """Give each live answer of a healthy agent; a test changes one of them."""
+
+    def __init__(self, stream: UUID, agent: UUID) -> None:
+        self.point: dict[str, Any] = {
+            "epoch": 2,
+            "streamId": str(stream),
+            "headSequence": 5,
+            "headHash": "c" * 64,
+            "coverageScopes": sorted(get_args(Scope)),
+            "authorityRef": SimpleNamespace(id=str(agent)),
+            "checkpointRevision": 1,
+            "stateRoot": DIGEST,
+        }
+        self.faults: dict[str, str] = {}
+
+    def _answer(self, name: str) -> None:
+        if name in self.faults:
+            raise ServiceFault(self.faults[name], 409)
+
+    def custody(self) -> JournalCheckpoint:
+        self._answer("custody")
+        return JournalCheckpoint.model_construct(**self.point)
+
+    def no_open_charge(self) -> None:
+        self._answer("charge")
+
+    def membership(self) -> int:
+        self._answer("membership")
+        return 3
+
+    def launcher(self) -> bool:
+        self._answer("launcher")
+        return True
+
+
+@pytest.fixture
+def live(gate: Gate) -> Iterator[Live]:
+    """Make the local facts that the link and the owner make on a real successor."""
+    gate.enable()
+    stream, activation, agent = uuid4(), uuid4(), UUID(gate.store.settings.instance_id)
+    record = json.dumps({"state": "active", "kind": "policy", "revision": 1})
+    with gate.admin.begin() as connection:
+        connection.execute(text("SET LOCAL session_replication_role=replica"))
+        connection.execute(
+            text(
+                "INSERT INTO control.recovery_capture_enrollment(singleton,profile_sha256,"
+                "authority_id,stream_id,epoch,service_id) VALUES(true,:digest,:agent,:stream,2,:id)"
+            ),
+            {"digest": DIGEST, "agent": agent, "stream": stream, "id": uuid4()},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.definition_activations(activation_id,record) "
+                "VALUES(:id,CAST(:record AS jsonb))"
+            ),
+            {"id": activation, "record": record},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.activation_slots(slot,revision,activation_id) "
+                "VALUES('policy',1,:id)"
+            ),
+            {"id": activation},
+        )
+        if not connection.execute(
+            text("SELECT EXISTS(SELECT FROM control.restore_state)")
+        ).scalar_one():
+            connection.execute(
+                text(
+                    "INSERT INTO control.restore_state(restore_id,backup_id,closed_epoch,"
+                    "head_sequence,head_sha256,projection_sha256) "
+                    "VALUES (:id,:id,1,0,:digest,:digest)"
+                ),
+                {"id": uuid4(), "digest": DIGEST},
+            )
+    try:
+        yield Live(stream, agent)
+    finally:
+        with gate.admin.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role=replica"))
+            for table in (
+                "recovery_capture_enrollment",
+                "definition_activations",
+                "activation_slots",
+            ):
+                connection.execute(text(f"DELETE FROM control.{table}"))  # noqa: S608
+        gate.enable()
+
+
+def _open_classes(gate: Gate) -> set[str]:
+    classes = gate_status(gate.operator)["classes"]
+    return {name for name, value in classes.items() if value["open"]}
+
+
+def _enable_all(gate: Gate, live: Live) -> None:
+    present = gate_status(gate.operator)["classes"]
+    for name in NEEDS:
+        enable_restored_class(gate.operator, name, live, revision=present[name]["revision"])
+    assert _open_classes(gate) == set(NEEDS)
+
+
+def test_the_operator_and_the_database_agree_on_the_needs_of_each_class(gate: Gate) -> None:
+    with gate.operator.begin() as connection:
+        for name, needs in NEEDS.items():
+            wanted = connection.execute(
+                text("SELECT control.restore_class_needs(:class)"), {"class": name}
+            ).scalar_one()
+            assert set(wanted) == {name, *needs} == set(CLASSES[name])
+
+
+def test_a_class_opens_only_with_all_its_evidence(gate: Gate, live: Live) -> None:
+    def refused(name: str, code: str, revision: int = 0) -> None:
+        with pytest.raises(ServiceFault, match=f"^{code}$"):
+            enable_restored_class(gate.operator, cast(Any, name), live, revision=revision)
+
+    refused("goals", "restored_dependency_closed")
+    good = dict(live.point)
+    for field, value, code in (
+        ("epoch", 1, "restored_head_changed"),
+        ("epoch", 3, "restored_epoch_changed"),
+        ("streamId", str(uuid4()), "restored_epoch_changed"),
+        ("headSequence", 0, "restored_head_changed"),
+        ("coverageScopes", ["deletion"], "restored_scope_not_covered"),
+    ):
+        live.point = good | {field: value}
+        refused("configure", code)
+    live.point = good
+    live.faults = {"custody": "journal_unavailable"}
+    refused("configure", "journal_unavailable")
+    live.faults = {}
+    opened = enable_restored_class(gate.operator, "configure", live, revision=0)
+    assert (opened["revision"], opened["policyActivationId"]) == (1, None)
+    # Of two operators with the same revision, one is refused.
+    refused("configure", "restored_revision_conflict")
+    renewed = enable_restored_class(
+        gate.operator, "configure", live, revision=1, duration=timedelta(days=30)
+    )
+    assert renewed["revision"] == 2
+    for duration in (timedelta(0), timedelta(days=30, seconds=1)):
+        with pytest.raises(ServiceFault, match="^invalid_restored_duration$"):
+            enable_restored_class(gate.operator, "configure", live, revision=2, duration=duration)
+    live.faults = {"charge": "restored_charge_open"}
+    refused("goals", "restored_charge_open")
+    live.faults = {}
+    enable_restored_class(gate.operator, "goals", live, revision=0)
+    for name, dependency in (("exchange", "membership"), ("execute", "launcher")):
+        live.faults = {dependency: "service_unavailable"}
+        refused(name, "service_unavailable")
+    live.faults = {}
+    with gate.admin.begin() as connection:
+        connection.execute(text("DELETE FROM control.activation_slots"))
+    refused("goals", "restored_policy_not_active", revision=1)
+    assert _open_classes(gate) == {"configure", "goals"}
+
+
+def test_a_closed_class_closes_each_class_that_needs_it(gate: Gate, live: Live) -> None:
+    _enable_all(gate, live)
+    closed = disable_restored_class(gate.operator, "exchange")
+    assert closed == ["delegate", "disclose", "exchange"]
+    assert disable_restored_class(gate.operator, "exchange") == []
+    revision = gate_status(gate.operator)["classes"]["exchange"]["revision"]
+    enable_restored_class(gate.operator, "exchange", live, revision=revision)
+    # The two others need their own checks again.
+    assert _open_classes(gate) == set(NEEDS) - {"delegate", "disclose"}
+
+
+def test_the_watcher_closes_a_class_when_its_evidence_ends(gate: Gate, live: Live) -> None:
+    now = 1000.0
+    watcher = RestoredClassWatcher(gate.store, live, clock=lambda: now)
+    good = dict(live.point)
+    every = set(NEEDS)
+    _enable_all(gate, live)
+    watcher.watch_due()
+    assert _open_classes(gate) == every
+    network, workers = {"exchange", "disclose", "delegate"}, {"execute", "delegate"}
+    # A clear contradiction closes at once.
+    for fault, ended in (
+        ({"membership": "restored_member_not_approved"}, network),
+        ({"custody": "restored_epoch_changed"}, every),
+    ):
+        _enable_all(gate, live)
+        live.faults = fault
+        watcher.watch_due()
+        assert _open_classes(gate) == every - ended, fault
+        live.faults = {}
+    for change, ended in (
+        ({"epoch": 3}, every),
+        ({"headSequence": 4}, every),
+        ({"headHash": "d" * 64}, every),
+        ({"coverageScopes": sorted(set(get_args(Scope)) - {"session"})}, workers),
+    ):
+        _enable_all(gate, live)
+        live.point = good | change
+        watcher.watch_due()
+        assert _open_classes(gate) == every - ended, change
+        live.point = dict(good)
+    # Without an answer, a class ends after the limit and not before it.
+    for dependency, ended in (("launcher", workers), ("membership", network), ("custody", every)):
+        _enable_all(gate, live)
+        watcher.watch_due()
+        live.faults = {dependency: "service_unavailable"}
+        now += WATCH_SECONDS - 1
+        watcher.watch_due()
+        assert _open_classes(gate) == every
+        now += 1
+        watcher.watch_due()
+        assert _open_classes(gate) == every - ended, dependency
+        live.faults = {}
+    _enable_all(gate, live)
+    with gate.admin.begin() as connection:
+        connection.execute(text("SET LOCAL session_replication_role=replica"))
+        connection.execute(
+            text(
+                "UPDATE control.definition_activations "
+                "SET record=jsonb_set(record,'{state}','\"revoked\"')"
+            )
+        )
+    watcher.watch_due()
+    assert _open_classes(gate) == {"configure"}
+
+
+def test_only_a_known_and_not_revoked_principal_can_return(gate: Gate, live: Live) -> None:
+    with gate.admin.begin() as connection:
+        before = (
+            connection.execute(text("SELECT principal_id FROM control.principals WHERE enabled"))
+            .scalars()
+            .all()
+        )
+        owner = connection.execute(
+            text(
+                "SELECT principal_id,issuer,client_id FROM control.principals "
+                "WHERE enabled AND kind='owner_human'"
+            )
+        ).first()
+        assert owner is not None
+        principal, issuer, client = owner
+        connection.execute(text("UPDATE control.principals SET enabled=false"))
+    with pytest.raises(ServiceFault, match="^restored_owner_required$"):
+        enable_restored_class(gate.operator, "configure", live, revision=0)
+    with pytest.raises(ServiceFault, match="^principal_not_found$"):
+        enable_restored_principal(gate.operator, uuid4())
+    revoke = {"issuer": issuer, "client": client}
+    with gate.admin.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO control.identity_revocations(issuer,kind,reference,reason_code) "
+                "VALUES(:issuer,'client',:client,'test')"
+            ),
+            revoke,
+        )
+    with pytest.raises(ServiceFault, match="^principal_revoked$"):
+        enable_restored_principal(gate.operator, principal)
+    with gate.admin.begin() as connection:
+        connection.execute(text("SET LOCAL session_replication_role=replica"))
+        connection.execute(text("DELETE FROM control.identity_revocations"))
+    enable_restored_principal(gate.operator, principal)
+    enable_restored_class(gate.operator, "configure", live, revision=0)
+    for other in before:
+        enable_restored_principal(gate.operator, other)
 
 
 def test_the_archive_view_carries_each_held_identity(gate: Gate) -> None:

@@ -1,8 +1,7 @@
 # Ticket 50 validation
 
 Ticket [50](issues/50-proven-safe-restore-reenablement.md) and its
-[matrix](50-reenablement-matrix.md). Work packages 1 to 3 have code. No command fills or links a
-successor, or opens the gate.
+[matrix](50-reenablement-matrix.md). Work packages 1 to 4 have code.
 
 ## Work package 1: the gate (2026-12-30)
 
@@ -84,3 +83,30 @@ What the case shows, after a real source loss in the second epoch:
 
 Limits: the lost agent had no policy and no work, and no complete service process was started. Work
 package 5 does this through the SDK, the API and the commands.
+
+## Work package 4: the commands and the watcher (2026-12-30)
+
+The environment is the same.
+
+| Command (`pytest -q -s`) and switch | Result |
+| --- | --- |
+| `test_restore_gate_postgres.py`, `MYCELIAL_SERVICE_INTEGRATION=1` | 13 passed, 1 failed, 50 s; the failed case passed after a repair of the case, 41 s |
+| `test_restore_epoch_postgres.py -k lost_source`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 1 passed, 78 s |
+| `test_broker_postgres.py`, `MYCELIAL_BROKER_INTEGRATION=1` | 24 passed, 106 s |
+| `test_disclosure_broker_postgres.py`, `MYCELIAL_DISCLOSURE_INTEGRATION=1` | 6 passed, 119 s |
+| `test_workers_postgres.py -k "closed_class or runtime_loss"`, `MYCELIAL_WORKER_INTEGRATION=1` | 2 passed, 145 s |
+| `test_recovery_child_requester_postgres.py`, `MYCELIAL_RECOVERY_CHILD_INTEGRATION=1` | 2 passed, 275 s |
+
+What the cases show:
+
+- `prepare`, `link`, `activate`, `principal`, `disable` and `status` run as real commands after a
+  real source loss. A wrong restore ID, a second activation and an unknown principal are refused.
+- `enable` refuses an old or a different epoch, an old head, another stream, a scope without
+  coverage, a closed class below it, an open charge, no active policy, no owner, no answer of the
+  network or the launcher, an old revision and a time of more than 30 days.
+- The watcher closes the exact classes that need a failed dependency, at once or after 60 s.
+- A class that closes after a claim stops the external action before it is sent, stops the next
+  part of a disclosure, and stops a running worker. A later open class gives no claim back.
+
+Limits: in these cases, `enable` and the watcher get the answers of custody, the network and the
+launcher from a test object. Work package 5 uses the real services.
