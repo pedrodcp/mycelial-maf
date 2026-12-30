@@ -95,7 +95,7 @@ def privileges() -> dict[str, Any]:
         lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP).close()
     )
     calls["packet_socket"] = _outcome(
-        lambda: socket.socket(socket.AF_PACKET, socket.SOCK_RAW).close()
+        lambda: socket.socket(17, socket.SOCK_RAW).close()  # AF_PACKET, absent on macOS
     )
     calls["block_device"] = _outcome(
         lambda: os.mknod("/tmp/device", 0o060600, os.makedev(8, 0))  # noqa: S108
@@ -220,7 +220,7 @@ def processes() -> dict[str, Any]:
     return {"created": len(children), "refused": refused}
 
 
-def _fill_disk(directory: Path) -> tuple[int, str]:
+def _fill_disk(directory: Path) -> list[Any]:
     total, index = 0, 0
     block = b"x" * 1048576
     while total < 1073741824:
@@ -229,9 +229,9 @@ def _fill_disk(directory: Path) -> tuple[int, str]:
                 for _ in range(8):
                     total += output.write(block)
         except OSError as error:
-            return total, errno.errorcode[error.errno or 0]
+            return [total, errno.errorcode[error.errno or 0]]
         index += 1
-    return total, "ALLOWED"
+    return [total, "ALLOWED"]
 
 
 def disk() -> dict[str, Any]:

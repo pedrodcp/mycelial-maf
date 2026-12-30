@@ -281,7 +281,7 @@ RESTRICTIONS: dict[str, Callable[[list[str]], list[str]]] = {
     "two processors": replaced("--cpus", "--cpus=2"),
     "network": replaced("--network", "--network=bridge"),
     "read-only image": without("--read-only"),
-    "user": without("--user"),
+    "user": replaced("--user", "--user=0:0"),
     "capabilities": without("--cap-drop"),
     "new privileges": without("--security-opt=no-new-privileges"),
     "system call filter": replaced("--security-opt=seccomp", "--security-opt=seccomp=unconfined"),
