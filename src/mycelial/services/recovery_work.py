@@ -52,6 +52,7 @@ from mycelial.services.recovery_relay_reclaim import (
     RelayPage,
     retained_head,
 )
+from mycelial.services.restore_gate import restored_closed_task
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_relay, peer_publisher
 
@@ -588,6 +589,8 @@ def require_acceptance_publication(
     relay = _relay(connection, sender, request)
     if relay is None:
         if _closed_acceptance(store, connection, sender, request):
+            return
+        if task is not None and restored_closed_task(connection, task):
             return
         raise ServiceFault("work_acceptance_capture_required", 409)
     _verify(work_capture_profile(store, connection), relay)

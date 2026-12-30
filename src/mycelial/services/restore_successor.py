@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.services.control_backup_v105 import TABLES
 from mycelial.services.control_exports import control_json_value
 from mycelial.services.database import require_schema
+from mycelial.services.goals import timestamp
 from mycelial.services.recovery_delivery_change_types import publisher_digest
 from mycelial.services.restore_projection import restore_projection_status
 from mycelial.services.restore_quarantine import RestoreSettings, open_restore_target
@@ -193,10 +194,17 @@ _NATURAL: Mapping[str, tuple[str, ...]] = {
     "work_requests": ("requester_id", "request_id"),
     "disclosure_offers": ("sender_id", "action_id"),
 }
+_RECOVERY_REASONS = {
+    "wait_for_evidence": "checkpoint_required",
+    "continue_checkpoint": "validated_continuation",
+    "request_new_attempt": "validated_new_attempt",
+    "settled": "legacy_recovery",
+}
 # Each record has a plan for its later removal from the moment that it exists. Such an open
 # intent says nothing about work, and a removed body does not come back here in any case.
 _STANDING = frozenset({"record_removal_planned"})
-# The archive leaves out each text that a person wrote.
+# The archive leaves out each text that a person or a peer could write. A column that the
+# service needs gets the word ``restored``; ``_complete`` does the same inside a record.
 _LOST_TEXT = {
     "membership_observations": "reason_code",
     "identity_revocations": "reason_code",
@@ -385,6 +393,40 @@ def narrow(family: str, record: Record, restored_at: str) -> Record:
     return record
 
 
+def _complete(family: str, record: Record, restored_at: str) -> tuple[Record, str]:
+    """Give a copied row the fields that the archive never has, and the text it lost.
+
+    Without them the service refuses its own record. Each value says that the fact is unknown,
+    or follows from the other fields. None of them can permit more than the row did.
+    """
+    record, reason = dict(record), "restored"
+    body = dict(record.get("record") or {})
+    if family == "work_tasks":
+        body.setdefault("schemaValidation", {"state": "absent", "reason": reason})
+        body.setdefault("resultValidation", {"state": "unverified", "reason": reason})
+    elif family == "deletion_reports":
+        body["reasonCode"] = reason
+    elif family == "recovery_decisions":
+        body["reason"] = _RECOVERY_REASONS[body["mode"]]
+    elif family == "request_allocations" and "inheritedLimits" in body:
+        body["inheritedLimits"] = {
+            **body["inheritedLimits"],
+            "name": reason,
+            "version": reason,
+            "lastUpdatedAt": restored_at,
+        }
+    elif family == "membership_observations":
+        if not record["blocked"]:
+            reason = "membership_current"
+        elif record["conflict_revision"] == record["revision"]:
+            reason = "membership_conflict"
+        else:
+            reason = f"membership_{record['state']}"
+    if body:
+        record["record"] = body
+    return record, reason
+
+
 def _required(connection: Connection) -> dict[str, frozenset[str]]:
     """Read which archived columns the service schema cannot leave empty."""
     columns: dict[str, set[str]] = defaultdict(set)
@@ -442,7 +484,7 @@ def _insert(connection: Connection, family: str, records: list[Record], restored
     columns = list(_COLUMNS[family])
     lost = _LOST_TEXT.get(family)
     names = ",".join([*columns, *([lost] if lost else [])])
-    values = ",".join([*(f"r.{column}" for column in columns), *(["'restored'"] if lost else [])])
+    values = ",".join([*(f"r.{column}" for column in columns), *([":reason"] if lost else [])])
     # Each name is one of this module's fixed catalogue; the record is a bound value.
     if family in _SINGLETONS:
         changes = ",".join(f"{column}=r.{column}" for column in columns if column != "singleton")
@@ -457,8 +499,11 @@ def _insert(connection: Connection, family: str, records: list[Record], restored
             f"FROM jsonb_populate_record(NULL::control.{family},CAST(:record AS jsonb)) r"
         )
     for record in records:
-        encoded = rfc8785.dumps(narrow(family, record, restored)).decode()
-        if connection.execute(text(statement), {"record": encoded}).rowcount != 1:
+        complete, reason = _complete(family, narrow(family, record, restored), restored)
+        values_bound = {"record": rfc8785.dumps(complete).decode()}
+        if lost:
+            values_bound["reason"] = reason
+        if connection.execute(text(statement), values_bound).rowcount != 1:
             raise ServiceFault("restore_successor_incompatible")
 
 
@@ -592,7 +637,7 @@ def prepare_successor(
     started = time.monotonic()
     status, records = _read(settings)
     unknown, later = _unknown(settings, status), _later(settings, status)
-    restored = datetime.now(UTC).isoformat()
+    restored = timestamp(datetime.now(UTC))
     try:
         with engine.begin() as connection:
             connection.execute(text("SET LOCAL statement_timeout='120s'"))

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from typing import Literal
+from uuid import UUID
 
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError
@@ -77,6 +78,28 @@ def require_restored_class(connection: Connection, restored: RestoredClass) -> N
         if fault is None:
             raise
         raise fault from None
+
+
+def restored_closed_task(connection: Connection, task: UUID) -> bool:
+    """Report work that the lost computer finished, so its own receipts are not here.
+
+    The copy takes only closed rows that agree with the signed history of the lost epoch, and
+    the signed baseline of the new epoch contains them. That is their proof. Work that this
+    agent accepted after the restore needs its own receipts, and so does all open work.
+    """
+    return bool(
+        connection.execute(
+            text(
+                "SELECT EXISTS(SELECT FROM control.restore_state s CROSS JOIN "
+                "control.work_requests r JOIN control.work_tasks t USING(task_id) "
+                "WHERE r.task_id=:task AND r.received_at<s.restored_at "
+                "AND t.record->>'lifecycle'<>'open' AND NOT EXISTS("
+                "SELECT FROM control.worker_jobs j WHERE j.task_id=t.task_id "
+                "AND (j.session_active OR j.job->>'state'<>'stopped')))"
+            ),
+            {"task": task},
+        ).scalar_one()
+    )
 
 
 def close_restored_class(connection: Connection, restored: RestoredClass) -> bool:

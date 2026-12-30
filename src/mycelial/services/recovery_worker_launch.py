@@ -41,6 +41,7 @@ from mycelial.services.recovery_work import (
     require_work_profile,
     work_capture_profile,
 )
+from mycelial.services.restore_gate import restored_closed_task
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.worker_launch_controls import (
@@ -476,6 +477,8 @@ def require_launch_publication(store: ControlStore, connection: Connection, task
         return
     relay = _relay(connection, task)
     if relay is None:
+        if restored_closed_task(connection, task):
+            return
         raise ServiceFault("worker_launch_capture_required", 409)
     profile = work_capture_profile(store, connection)
     _verify(profile, relay)

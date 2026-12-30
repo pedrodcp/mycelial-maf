@@ -72,6 +72,7 @@ _DENIALS = frozenset(
         "restored_head_changed",
         "restored_scope_not_covered",
         "restored_policy_not_active",
+        "restored_limits_not_active",
         "restored_policy_changed",
         "restored_member_not_approved",
     }
@@ -199,7 +200,11 @@ class ServiceLiveChecks:
 
 
 def _policy(connection: Connection) -> UUID:
-    """Return the active policy. Each copied activation is revoked, so it is a new one."""
+    """Return the active policy. Each copied activation is revoked, so it is a new one.
+
+    The limits need a new activation too when the lost agent had its own: the service then
+    admits no work without them, and never goes back to the defaults by itself.
+    """
     row = connection.execute(
         text(
             "SELECT a.activation_id,a.record->>'state' FROM control.activation_slots s "
@@ -208,6 +213,14 @@ def _policy(connection: Connection) -> UUID:
     ).one_or_none()
     if row is None or row[1] != "active":
         raise ServiceFault("restored_policy_not_active", 409)
+    if connection.execute(
+        text(
+            "SELECT EXISTS(SELECT FROM control.activation_slots s "
+            "JOIN control.definition_activations a USING(activation_id) "
+            "WHERE s.slot='limits' AND a.record->>'state'<>'active')"
+        )
+    ).scalar_one():
+        raise ServiceFault("restored_limits_not_active", 409)
     return UUID(str(row[0]))
 
 

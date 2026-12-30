@@ -69,6 +69,7 @@ def install_worker(
     *,
     source: str | None = None,
     adapters: list[dict[str, str]] | None = None,
+    version: str = "1",
 ) -> tuple[ServiceSettings, dict[str, Any]]:
     fixture = e.disclosure.case[0].fixture
     script = fixture.directory / f"echo-worker-{uuid4().hex}.py"
@@ -99,7 +100,7 @@ def install_worker(
     reference = {"name": "trusted-python", "version": "1", "sha256": "a" * 64}
     contract = e.contract.publication()
     registration: dict[str, Any] = {
-        "handlerRef": {"name": "echo-worker", "version": "1", "sha256": "0" * 64},
+        "handlerRef": {"name": "echo-worker", "version": version, "sha256": "0" * 64},
         "role": "capability",
         "imageDigest": "sha256:" + hashlib.sha256(script.read_bytes()).hexdigest(),
         "launchProfileRef": reference,
