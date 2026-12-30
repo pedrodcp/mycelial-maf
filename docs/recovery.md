@@ -777,6 +777,7 @@ claim: a new publication still needs a fresh permission.
 `inspect_live_observations` reads the results with the restore reader. Each result has its
 source, the time and, for a member, the live revision. A new projection makes the earlier
 results invisible. The results are evidence only and enable no restored work.
+One run asks about at most 4,096 open items. Finished items do not count.
 
 
 The operator SDK `restore_replay.read_recovery_snapshot(profile, directory)`

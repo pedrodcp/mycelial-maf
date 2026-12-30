@@ -4,7 +4,7 @@ Type: task
 Status: in-progress
 Blocked by: 31, 41, 42, 43, 44, 45, 46, 47, 48
 Milestone: M5
-Updated: 2026-12-29
+Updated: 2026-12-30
 
 **What to build:** Integrate the completed scope producers with trusted fenced
 baseline/epoch linkage, complete latest-state replay and authenticated live
@@ -13,13 +13,13 @@ passive projection; do not enable fresh restored work.
 
 ## Finite exit criteria
 
-- [ ] Freeze a protocol/state-machine and transition matrix for qualified epoch activation, independently registered fenced baseline, definite-abort evidence and linked rollover. Bind authority, stream, epoch, capture/build/schema versions and independently monotonic floors. Resolve material protocol choices before dependent implementation.
-- [ ] Integrate all eight completed matrices from41–48. Attest coverage only when their exact source versions, baseline and required contiguous history agree; missing enrollment, omitted path or unresolved completeness gap stays quarantined.
-- [ ] Implement and qualify activation, source restart, abort/uncertain-commit and rollover paths; no backup key or source-local outbox can substitute for independent current custody or authorize epoch reset.
-- [ ] Complete typed latest-state replay for the fixed eight-scope transition matrix, including delayed terminals already in the baseline, pending-at-cut intents, legacy missing facts, private payload loss and original restrictive bounds. Preserve atomic replacement, accepted-head anti-rollback, usage, spent identities, holds and tombstones.
-- [ ] Authenticate bounded live identity/membership, original-owner/configuration-copy permission, supervisor, allocation, child and external-effect queries through separate protected reconciliation authority. Retain exact identities, source pins, freshness and uncertainty; unavailable/contradictory outcomes do not establish non-execution or free capacity.
-- [ ] Through public/operator/installed compatibility seams, verify real baseline/source-volume loss, custody outage/restart, missing/corrupt/old/wrong-authority/epoch evidence, concurrent source/replay activity and failed target publication. Measure control RPO/read-only RTO separately from live reconciliation duration.
-- [ ] Publish exact commands/configuration/results/durations/skips and Standards/Spec review. Leave service dispatch/egress disabled and no restored fresh operation enabled; ticket50 alone changes that boundary.
+- [x] Freeze a protocol/state-machine and transition matrix for qualified epoch activation, independently registered fenced baseline, definite-abort evidence and linked rollover. Bind authority, stream, epoch, capture/build/schema versions and independently monotonic floors. Resolve material protocol choices before dependent implementation.
+- [x] Integrate all eight completed matrices from41–48. Attest coverage only when their exact source versions, baseline and required contiguous history agree; missing enrollment, omitted path or unresolved completeness gap stays quarantined.
+- [x] Implement and qualify activation, source restart, abort/uncertain-commit and rollover paths; no backup key or source-local outbox can substitute for independent current custody or authorize epoch reset.
+- [x] Complete typed latest-state replay for the fixed eight-scope transition matrix, including delayed terminals already in the baseline, pending-at-cut intents, legacy missing facts, private payload loss and original restrictive bounds. Preserve atomic replacement, accepted-head anti-rollback, usage, spent identities, holds and tombstones.
+- [x] Authenticate bounded live identity/membership, original-owner/configuration-copy permission, supervisor, allocation, child and external-effect queries through separate protected reconciliation authority. Retain exact identities, source pins, freshness and uncertainty; unavailable/contradictory outcomes do not establish non-execution or free capacity.
+- [x] Through public/operator/installed compatibility seams, verify real baseline/source-volume loss, custody outage/restart, missing/corrupt/old/wrong-authority/epoch evidence, concurrent source/replay activity and failed target publication. Measure control RPO/read-only RTO separately from live reconciliation duration.
+- [x] Publish exact commands/configuration/results/durations/skips and Standards/Spec review. Leave service dispatch/egress disabled and no restored fresh operation enabled; ticket50 alone changes that boundary.
 
 ## Verification scope
 
@@ -42,3 +42,4 @@ retained; qualified epoch linkage and integrated reconciliation are the new exit
 - 2026-12-29: All blockers are done. Claimed from `56c0892`. The [epoch, replay and reconciliation matrix](../49-epoch-matrix.md) proposes the protocol for exit criterion 1. The owner decided Q1 the same day: gaps close only in a planned stop.
 - 2026-12-29: Work package 1a: the custodian seals an epoch and opens a linked one from a fenced baseline. Design change against the first proposal: the sequence continues across epochs and stable IDs keep the first epoch, so no list of old epochs is necessary ([matrix](../49-epoch-matrix.md), section 9). Still open: `abort`, the archive, and the pin change of the source (enrollments still name one epoch), so no installed agent can roll over yet.
 - 2026-12-29: Packages 1a, 1b (`abort`), 2, 3, 5 and 6 (without the allocation query) and the first part of 4 are merged (PRs 109 to 121). The first fault tests and times are in the [validation record](../49-validation.md), which also lists what is still open.
+- 2026-12-30: All exit criteria are met. See the [validation record](../49-validation.md) and the [review](../reviews/49-standards-spec-review.md). The archive of closed epochs is proposed as [ticket 67](67-archive-closed-epochs.md). This ticket stays in progress only until the owner confirms that split.

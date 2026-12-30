@@ -35,7 +35,9 @@ Outcome = Literal["confirmed", "contradicted", "unavailable"]
 Dependency = Literal[
     "membership", "worker_stop", "child", "allocation", "external_effect", "configuration_copy"
 ]
+# Only open subjects count toward the query limit; a long finished history does not.
 MAX_SUBJECTS = 4096
+MAX_ROWS = 100000
 QUERY_AGENTS = 50
 RECONCILIATION_SECONDS = 120.0
 
@@ -83,12 +85,20 @@ def _records(connection: Connection, restore: UUID, family: str) -> Iterator[dic
             "SELECT record FROM quarantine.projection_records "
             "WHERE restore_id=:restore AND family=:family ORDER BY ordinal LIMIT :limit"
         ),
-        {"restore": restore, "family": family, "limit": MAX_SUBJECTS + 1},
+        {"restore": restore, "family": family, "limit": MAX_ROWS + 1},
+        execution_options={"yield_per": 500},
     ).scalars()
     for number, record in enumerate(rows):
-        if number >= MAX_SUBJECTS:
+        if number >= MAX_ROWS:
             raise ServiceFault("restore_reconciliation_limit", 413)
         yield record
+
+
+def _bounded[Subject](subjects: list[Subject]) -> list[Subject]:
+    """Refuse a run that cannot ask about every open subject."""
+    if len(subjects) > MAX_SUBJECTS:
+        raise ServiceFault("restore_reconciliation_limit", 413)
+    return subjects
 
 
 def _projection_root(connection: Connection, restore: UUID, *, lock: bool = False) -> str:
@@ -129,7 +139,7 @@ def _restored_members(
     # The restored agent needs its own membership too, also when it never observed it.
     own = metadata.authority_id
     members.setdefault(own, _Restored(UUID(own), 0, "unknown", False))
-    return restore, root, [members[agent] for agent in sorted(members)]
+    return restore, root, _bounded([members[agent] for agent in sorted(members)])
 
 
 def _query(client: NetworkClient, members: Sequence[_Restored]) -> list[_Observation]:
@@ -263,9 +273,7 @@ def _unproven_jobs(settings: RestoreSettings) -> tuple[UUID, str, list[UUID]]:
             for row in _records(connection, restore, family)
             if row["job"]["state"] != "stopped"
         }
-    if len(jobs) > MAX_SUBJECTS:
-        raise ServiceFault("restore_reconciliation_limit", 413)
-    return restore, root, sorted(jobs)
+    return restore, root, _bounded(sorted(jobs))
 
 
 # An absent job proves nothing. A delayed launch can still arrive, and the supervisor
@@ -350,7 +358,7 @@ def _open_children(settings: RestoreSettings) -> tuple[UUID, str, str, list[_Chi
                     reference["taskId"] if reference is not None else None,
                 )
             )
-    return restore, root, metadata.authority_id, children
+    return restore, root, metadata.authority_id, _bounded(children)
 
 
 def _judge_child(client: WorkClient, child: _Child) -> tuple[Outcome, str]:
@@ -411,7 +419,7 @@ def _held_allocations(settings: RestoreSettings) -> tuple[UUID, str, str, list[_
                     reference["taskId"] if reference is not None else None,
                 )
             )
-    return restore, root, metadata.authority_id, held
+    return restore, root, metadata.authority_id, _bounded(held)
 
 
 def _judge_allocation(client: WorkClient, held: _Allocation) -> tuple[Outcome, str]:
@@ -539,9 +547,7 @@ def _unknown_effects(settings: RestoreSettings) -> tuple[UUID, str, list[SentAct
             and row["action_id"] not in known
             and (row["receipt"] or {}).get("effectState", "unknown") == "unknown"
         ]
-    if len(actions) > MAX_SUBJECTS:
-        raise ServiceFault("restore_reconciliation_limit", 413)
-    return restore, root, actions
+    return restore, root, _bounded(actions)
 
 
 def _judge_effect(action: SentAction, answers: Sequence[EffectAnswer]) -> tuple[Outcome, str]:
@@ -611,7 +617,7 @@ def _copies(
             for row in _records(connection, restore, "retention_quarantine")
             if row["kind"] == "network_configuration"
         }
-    return restore, root, metadata.authority_id, copies, quarantined
+    return restore, root, metadata.authority_id, _bounded(copies), quarantined
 
 
 def _judge_copy(copy: dict[str, Any], live: dict[str, Any]) -> tuple[Outcome, str]:
