@@ -46,6 +46,10 @@ An optional `observers` key has the same form as `agents`. An observer certifica
 only ask `/v1/observe` for the state of one job of its agent, for example after a restore.
 It can start, stop and close nothing. One certificate cannot be an agent and an observer.
 
+An optional `concurrent_transfers` key (1 to 16, default 2) sets the staged artifact budget of
+each agent: this number times 64 MiB. Use the same number as the agent's own artifact store.
+Upgrade the launcher before the agents: an older launcher refuses each job with artifact input.
+
 The launcher catalog has `version: 1` and 1–64 `handlers`. Each entry contains
 the exact `HandlerRegistration`, `python` (an absolute executable inside the
 image) and `script` (an absolute installed script inside that image). The image
@@ -76,7 +80,7 @@ Files/core dumps/open descriptors are bounded. Readiness checks actual cgroup
 files, mount flags/sizes, privilege state, network interfaces and a denied
 namespace syscall. Each worker repeats the check before importing handler code.
 
-The mTLS job channel has `/v1/launch`, `/poll`, `/reply`, `/stop` and `/ready`
+The mTLS job channel has `/v1/stage`, `/upload`, `/launch`, `/poll`, `/reply`, `/stop` and `/ready`
 operations, plus one-use `/action` admission before broker dispatch.
 Certificate fingerprints select the agent; launch checks the exact
 job/generation/role/handler/profile/contract. An opaque channel token stays in the
@@ -90,6 +94,46 @@ is in the bounded worker tmpfs. A fixed launcher-owned non-root reader opens onl
 an exact UUID regular file with `O_NOFOLLOW`, bounds its bytes, and verifies its
 digest. The worker waits for a `stop` receipt before exiting, keeping output
 mounted until it has been copied. Normal workers use `JobChannel` unchanged.
+
+## Received artifact input
+
+A restricted worker reads received artifacts with the same call as a
+[trusted worker](workers.md#staged-artifact-input), `JobChannel.artifact(ref)`. The agent sends
+the bytes to the launcher before the launch:
+
+1. `/v1/stage` names the exact job and, for each artifact, its two references and its size. Each
+   reference must be in the job's `inputRefs`. The launcher checks the budgets and the disk.
+2. `/v1/upload/<job>/<generation>/<number>` carries the bytes of one artifact, in order. The
+   launcher checks the length and the SHA-256 while it writes. The agent checks the authority of
+   the job and the task before each part of the file.
+3. `/v1/launch` states the number of artifacts. The launcher compares the complete job with the
+   staged one, then makes the staged directory the job's directory in one step.
+
+The launcher selects each file name. No call accepts a path, a file name or a URL. The files
+are in `/input/artifacts` with a manifest, in the existing read-only mount: the container gets
+no other mount, no right and no network. An artifact reference in `inputRefs` without staged
+bytes is only a name, and the worker cannot open it.
+
+| Limit | Value |
+| --- | --- |
+| All artifacts of one job | 64 MiB and 64 files; the agent applies a smaller `maxInputBytes` first |
+| All artifacts of one agent | `concurrent_transfers` times 64 MiB, until the bytes are removed |
+| Uploads at the same time | `concurrent_transfers` for one agent, 32 for the launcher |
+| Staged jobs without a launch | 16 for one agent, 180 seconds each |
+| Free disk space | All staged artifacts, 16 MiB for each open job, and 4 MiB |
+
+The bytes are removed when:
+
+- a check fails: the complete staged job ends, no worker starts, and the task is `not_started`;
+- the agent closes the job, or does not launch it in time;
+- the worker ends in any way, after the engine reported that the container stopped;
+- the launcher starts again: it removes uploads that no container used, and the artifacts of
+  each stopped job.
+
+When the engine cannot report that a container stopped, its bytes stay on the disk and in the
+budget. They are removed at the first launcher start after the operator's reconciliation.
+
+## Limits and admission
 
 The launcher bounds stderr at 64 KiB, total output at 16 MiB, action traffic at
 20/s with burst 40 and one outstanding action, and its event queue at 32.

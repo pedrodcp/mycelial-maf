@@ -19,6 +19,7 @@ import pytest
 import rfc8785
 from sqlalchemy import Connection, text
 
+from mycelial.launcher_http import LauncherClient
 from mycelial.policy import definition_reference
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.worker_catalog import WorkerCatalog
@@ -299,6 +300,7 @@ def worker_harness(
     input_refs: Callable[[Connection, dict[str, Any]], tuple[dict[str, Any], ...]] | None = None,
     artifact_root: Path | None = None,
     staging_root: Path | None = None,
+    launcher: LauncherClient | None = None,
 ) -> Iterator[WorkerStore]:
     from mycelial.services.artifacts import ArtifactStore
     from mycelial.services.authority import AuthorityStore, LiveAuthority
@@ -343,7 +345,8 @@ def worker_harness(
     )
     workers = WorkerStore(
         work,
-        WorkerCatalog(settings.worker_catalog),
+        WorkerCatalog(settings.worker_catalog, restricted=launcher is not None),
+        launcher=launcher,
         input_refs=input_refs,
         received=received,
         staging_root=staging_root,

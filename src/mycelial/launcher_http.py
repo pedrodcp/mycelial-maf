@@ -10,7 +10,7 @@ import re
 import socket
 import ssl
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -22,11 +22,31 @@ from pydantic import BaseModel, ConfigDict
 
 from mycelial.launcher import InstalledContainer, LauncherCatalog
 from mycelial.launcher_engine import RootlessEngine
+from mycelial.launcher_inputs import UPLOAD_IDLE_SECONDS, UPLOAD_SECONDS
 from mycelial.launcher_jobs import Launcher
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.wire import decode_value
-from mycelial.trusted_process import ProcessOutcome, WorkerNotStarted
+from mycelial.trusted_process import ProcessOutcome, StagedInput, WorkerNotStarted
 from mycelial.worker_channel import OUTPUT_BYTES
+from mycelial.worker_limits import ARTIFACT_INPUT_BYTES
+
+REFUSALS = {
+    "busy",
+    "job_already_dispatched",
+    "job_authority_unavailable",
+    "invalid_request",
+    "installed_handler_unavailable",
+}
+UPLOAD_REFUSALS = REFUSALS | {
+    "artifact_digest_mismatch",
+    "artifact_length_mismatch",
+    "artifact_staging_failed",
+    "payload_too_large",
+    "storage_pressure",
+}
+UPLOAD_PATH = re.compile(
+    r"/v1/upload/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/([1-9][0-9]{0,8})/([0-9]{1,2})"
+)
 
 
 class LauncherConnection(BaseModel):
@@ -60,6 +80,25 @@ class LauncherConnection(BaseModel):
         return context
 
 
+def _chunks(item: StagedInput) -> Iterator[bytes]:
+    """Read the declared number of bytes, never more, and always release the reader."""
+    remaining = item.size
+    try:
+        reader = item.open()
+        try:
+            while data := reader.read():
+                remaining -= len(data)
+                if remaining < 0:
+                    raise ServiceFault("artifact_length_mismatch", 409)
+                yield data
+        finally:
+            reader.close()
+    except OSError:
+        raise ServiceFault("artifact_staging_failed", 503) from None
+    if remaining:
+        raise ServiceFault("artifact_length_mismatch", 409)
+
+
 class LauncherClient:
     """Use short-lived bounded control calls; never retry launch after ambiguous transport loss."""
 
@@ -83,23 +122,48 @@ class LauncherClient:
                 body=content,
                 headers={"Content-Type": "application/json"},
             )
-            response = connection.getresponse()
-            value = decode_value(response.read(OUTPUT_BYTES + 1), max_bytes=OUTPUT_BYTES)
-            if not isinstance(value, dict):
-                raise ServiceFault("launcher_unavailable")
-            if response.status != 200:
-                code = value.get("code")
-                allowed = {
-                    "busy",
-                    "job_already_dispatched",
-                    "job_authority_unavailable",
-                    "invalid_request",
-                    "installed_handler_unavailable",
-                }
-                raise ServiceFault(
-                    code if code in allowed else "launcher_unavailable", response.status
+            return self._answer(connection, UPLOAD_REFUSALS if operation == "stage" else REFUSALS)
+        except OSError, http.client.HTTPException, ValueError:
+            raise ServiceFault("launcher_unavailable") from None
+        finally:
+            connection.close()
+
+    def _answer(
+        self, connection: http.client.HTTPSConnection, refusals: set[str]
+    ) -> dict[str, Any]:
+        response = connection.getresponse()
+        value = decode_value(response.read(OUTPUT_BYTES + 1), max_bytes=OUTPUT_BYTES)
+        if not isinstance(value, dict):
+            raise ServiceFault("launcher_unavailable")
+        if response.status != 200:
+            code = value.get("code")
+            raise ServiceFault(
+                code if code in refusals else "launcher_unavailable", response.status
+            )
+        return value
+
+    def upload(self, job: dict[str, Any], index: int, item: StagedInput) -> None:
+        """Send one artifact's exact bytes; each chunk passed the reader's authority checks."""
+        connection = http.client.HTTPSConnection(
+            str(self.origin.hostname), self.origin.port or 443, context=self.context, timeout=25
+        )
+        try:
+            try:
+                connection.request(
+                    "POST",
+                    f"/v1/upload/{job['jobId']}/{job['generation']}/{index}",
+                    body=_chunks(item),
+                    headers={
+                        "Content-Type": "application/octet-stream",
+                        "Content-Length": str(item.size),
+                    },
                 )
-            return value
+            except OSError:
+                # The launcher can refuse and close before it has read all bytes.
+                # Its answer, when it still arrives, says why.
+                if connection.sock is None:
+                    raise
+            self._answer(connection, UPLOAD_REFUSALS)
         except OSError, http.client.HTTPException, ValueError:
             raise ServiceFault("launcher_unavailable") from None
         finally:
@@ -126,12 +190,16 @@ class RestrictedProcess:
         *,
         guard: Callable[[], None] | None = None,
         action: Callable[[dict[str, Any]], Any] | None = None,
+        inputs: Sequence[StagedInput] = (),
         constraints: dict[str, Any] | None = None,
     ) -> ProcessOutcome:
         """Re-authorise every broker action; failed observation keeps reservations unknown.
 
         Non-empty ``constraints`` are sent beside the input so the launcher can
         deliver them to the handler; an empty set keeps the original request body.
+
+        ``inputs`` are sent and verified before the launch. When one is refused,
+        the final ``close`` removes the earlier ones and no worker starts.
         """
         from datetime import UTC, datetime
 
@@ -175,6 +243,10 @@ class RestrictedProcess:
             body: dict[str, Any] = {"job": job, "input": value}
             if constraints:
                 body["constraints"] = constraints
+            if job["inputRefs"]:
+                body["artifacts"] = len(inputs)
+            if inputs:
+                self._send(job, inputs, guard)
             launched = self.client.call("launch", body)
             token = launched.get("session")
             if not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
@@ -244,6 +316,22 @@ class RestrictedProcess:
         if reason == "task_stop_requested":
             execution = "stopped"
         return ProcessOutcome(execution, result, reason, instance)
+
+    def _send(
+        self,
+        job: dict[str, Any],
+        inputs: Sequence[StagedInput],
+        guard: Callable[[], None] | None,
+    ) -> None:
+        artifacts = [
+            {"artifactRef": item.reference, "sourceRef": item.source, "sizeBytes": item.size}
+            for item in inputs
+        ]
+        self.client.call("stage", {"job": job, "artifacts": artifacts})
+        for index, item in enumerate(inputs):
+            if guard is not None:
+                guard()
+            self.client.upload(job, index, item)
 
 
 class LauncherServer(ThreadingHTTPServer):
@@ -368,15 +456,20 @@ class LauncherRequest(BaseHTTPRequestHandler):
                 acquired = self.server.ordinary.acquire(blocking=False)
                 if not acquired:
                     raise ServiceFault("busy", 429)
+            upload = UPLOAD_PATH.fullmatch(self.path)
             lengths = self.headers.get_all("Content-Length", [])
             if (
                 len(lengths) != 1
                 or re.fullmatch(r"[0-9]{1,8}", lengths[0]) is None
                 or self.headers.get("Transfer-Encoding") is not None
-                or self.headers.get("Content-Type") != "application/json"
+                or self.headers.get("Content-Type")
+                != ("application/octet-stream" if upload else "application/json")
             ):
                 raise ServiceFault("invalid_request", 400)
             length = int(lengths[0])
+            if upload is not None:
+                self.respond(200, self.upload(agent, upload, length))
+                return
             if not 1 <= length <= OUTPUT_BYTES:
                 raise ServiceFault("payload_too_large", 413)
             with self.server.ingress_lock:
@@ -411,12 +504,40 @@ class LauncherRequest(BaseHTTPRequestHandler):
                 self.server.ordinary.release()
             self.close_connection = True
 
+    def upload(self, agent: str, path: re.Match[str], length: int) -> dict[str, Any]:
+        """Stream one artifact to the disk; its bytes never enter the ingress memory budget."""
+        if length > ARTIFACT_INPUT_BYTES:
+            raise ServiceFault("payload_too_large", 413)
+        # The runtime checks its authority between two chunks, so the peer may
+        # pause. The wall timer still ends a body that arrives too slowly.
+        self.connection.settimeout(UPLOAD_IDLE_SECONDS)
+        deadline = threading.Timer(UPLOAD_SECONDS, self.expire)
+        deadline.daemon = True
+        deadline.start()
+        try:
+            return dict(
+                self.server.launcher.upload(
+                    agent, path[1], int(path[2]), int(path[3]), length, self.receive
+                )
+            )
+        finally:
+            deadline.cancel()
+
+    def receive(self, size: int) -> bytes:
+        """Return the bytes that arrived, or nothing after the peer has stopped."""
+        try:
+            return self.rfile.read1(size)
+        except OSError:
+            return b""
+
     def dispatch(self, agent: str, body: dict[str, Any]) -> dict[str, Any]:
         """Select bound session authority before using any received operation data."""
         launcher = self.server.launcher
         if self.path == "/v1/ready" and not body:
             launcher.ready()
             return {"ready": True}
+        if self.path == "/v1/stage":
+            return dict(launcher.stage(agent, body))
         if self.path == "/v1/launch":
             return launcher.launch(agent, body)
         if self.path == "/v1/observe":
@@ -473,6 +594,8 @@ def main() -> None:
     config = json.loads(_read_file(arguments.config, 1048576, private=True))
     # Observers are optional: a launcher without them refuses each observation.
     observers = config.pop("observers", {})
+    # Each agent can hold this many times 64 MiB of staged artifacts.
+    transfers = config.pop("concurrent_transfers", 2)
     if set(config) != {
         "listen_host",
         "listen_port",
@@ -501,6 +624,7 @@ def main() -> None:
             Path(config["engine_socket"]), Path(config["seccomp"]), config["seccomp_sha256"]
         ),
         Path(config["state_directory"]),
+        transfers=transfers,
     )
     launcher.ready()
     with LauncherServer(

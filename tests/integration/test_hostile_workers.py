@@ -16,7 +16,9 @@ from mycelial.launcher_engine import RootlessEngine
 from mycelial.launcher_http import RestrictedProcess
 from mycelial.launcher_jobs import Launcher
 from mycelial.services.settings import ServiceFault
+from mycelial.trusted_process import StagedInput
 from tests.integration.test_restricted_workers import environment, job
+from tests.test_launcher_inputs import stage, staged
 from tools.identity_fixture import ROOT
 
 __all__ = ["environment"]
@@ -182,6 +184,135 @@ def test_a_worker_cannot_ask_the_launcher_for_another_program(
     assert outcome.execution == "failed" and outcome.output is None
     assert calls == []
     assert len(set(environment["launcher"].jobs) - before) == 1
+
+
+def with_inputs(e: dict[str, Any], *inputs: StagedInput, seconds: int = 60) -> dict[str, Any]:
+    return {**job(e, seconds=seconds), "inputRefs": [item.reference for item in inputs]}
+
+
+def test_a_worker_reads_its_files_and_cannot_change_or_escape_them(
+    environment: dict[str, Any],
+) -> None:
+    e = environment
+    # 64 MiB is the whole budget of one job and four times the worker's JSON input.
+    large, small = staged(b"0123456789abcdef" * 4194303), staged(b"small")
+    specification = with_inputs(e, large, small)
+    outcome = RestrictedProcess(e["client"]).run(
+        e["handler"],
+        specification,
+        {
+            "mode": "staged_input",
+            "artifactRefs": [large.source, small.reference],
+            "padding": "x" * 1200000,
+        },
+        inputs=[large, small],
+    )
+    assert outcome.execution == "completed", outcome
+    result = outcome.output
+    assert result["contents"] == [[item.size, item.reference["sha256"]] for item in (large, small)]
+    assert result["files"] == 3 and result["unchanged"] and result["above_is_root"]
+    assert "ALLOWED" not in result["outcomes"].values(), result["outcomes"]
+    assert set(result["refused"].values()) == {"artifact_input_unavailable"}, result["refused"]
+
+    record = launched(e, specification)
+    mounts = e["engine"].inspect(record.identifier)["Mounts"]
+    assert [(mount["Destination"], mount["RW"]) for mount in mounts] == [("/input", False)]
+    assert not (record.directory / "artifacts").exists()
+    assert (record.directory / ".stopped").is_file()
+    assert e["launcher"].inputs.reserved == 0
+
+
+def test_a_worker_cannot_see_the_files_of_another_job(environment: dict[str, Any]) -> None:
+    e, item = environment, staged(b"private to the other job")
+    other = with_inputs(e, item)
+    stage(e["client"], other, item)
+    e["client"].upload(other, 0, item)
+    session = e["client"].call("launch", {"job": other, "input": {"mode": "slow"}, "artifacts": 1})
+    directory = launched(e, other).directory
+    try:
+        result = attack(e, {"mode": "surroundings", "sockets": [str(directory / "artifacts")]})
+        assert result["input"] == [] and result["engines"] == []
+        # Without a staged file, a reference is only a name.
+        named = with_inputs(e, item)
+        outcome = RestrictedProcess(e["client"]).run(
+            e["handler"], named, {"artifactRef": item.reference}
+        )
+        assert outcome.execution == "failed" and outcome.output is None
+        assert (directory / "artifacts").is_dir()
+    finally:
+        e["client"].call("stop", session)
+    assert not (directory / "artifacts").exists()
+
+
+@pytest.mark.parametrize("ending", ["deadline", "refuses_to_stop", "memory"])
+def test_files_are_removed_after_each_bad_ending(environment: dict[str, Any], ending: str) -> None:
+    e, item = environment, staged(b"private")
+    specification = with_inputs(e, item, seconds=60 if ending == "memory" else 8)
+    mode = {
+        "deadline": "slow",
+        "refuses_to_stop": "exhaust_everything",
+        "memory": "exhaust_own_memory",
+    }[ending]
+    outcome = RestrictedProcess(e["client"]).run(
+        e["handler"], specification, {"mode": mode}, inputs=[item]
+    )
+    assert outcome.execution == "failed" and outcome.worker_instance is not None
+    assert not (launched(e, specification).directory / "artifacts").exists()
+    assert e["launcher"].inputs.reserved == 0
+
+
+def test_a_restart_keeps_the_files_of_a_running_worker_until_it_is_reconciled(
+    environment: dict[str, Any],
+) -> None:
+    e, item = environment, staged(b"private")
+    state = e["directory"] / uuid4().hex
+    first = Launcher(e["catalog"], e["engine"], state)
+    running, abandoned = with_inputs(e, item), with_inputs(e, item)
+    identifier = None
+    for specification in (running, abandoned):
+        first.stage(
+            e["agent"],
+            {
+                "job": specification,
+                "artifacts": [
+                    {
+                        "artifactRef": item.reference,
+                        "sourceRef": item.source,
+                        "sizeBytes": item.size,
+                    }
+                ],
+            },
+        )
+        first.upload(
+            e["agent"],
+            specification["jobId"],
+            specification["generation"],
+            0,
+            item.size,
+            item.open().read,
+        )
+    token = first.launch(e["agent"], {"job": running, "input": {"mode": "slow"}, "artifacts": 1})[
+        "session"
+    ]
+    record = first.session(e["agent"], token)
+    identifier = record.identifier
+    try:
+        deadline = time.monotonic() + 20
+        while record.process is None:
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        # A new launcher finds one running container and one upload without a container.
+        restarted = Launcher(e["catalog"], e["engine"], state)
+        assert (record.directory / "artifacts").is_dir()
+        assert not list(state.glob("upload-*"))
+        with pytest.raises(ServiceFault, match="reconciliation"):
+            restarted.ready()
+        assert e["engine"].inspect(identifier)["State"]["Running"]
+    finally:
+        record.stop()
+        e["engine"].command("rm", "--force", identifier)
+    assert not (record.directory / "artifacts").exists()
+    Launcher(e["catalog"], e["engine"], state).ready()
 
 
 INJECTED: dict[str, Any] = {

@@ -172,10 +172,10 @@ December 2026, 46 of 63 planned tickets were done.
 | --- | --- |
 | Identity, membership, discovery and message delivery | Built |
 | Policies, approvals, budgets and data sharing | Built |
-| Workers, scheduling, cancellation and delegation | Built; restricted Linux workers cannot take artifact input yet |
+| Workers, scheduling, cancellation and delegation | Built |
 | Goals, planning, events and result checks | Built |
-| Backup and restore | Partial; restored records stay in quarantine and cannot start new work |
-| Database schema upgrades and image rollback | Not finished |
+| Backup and restore | Built; after a restore, open old work stays in quarantine and an operator permits new work |
+| Database schema upgrades and image rollback | Built; some changes need a stopped service |
 | Security, outage, load and two-hour endurance qualification | Not started |
 
 "Built" means that the ticket's own tests passed. It does not mean that the area is

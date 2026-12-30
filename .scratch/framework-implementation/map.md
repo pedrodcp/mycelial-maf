@@ -109,7 +109,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [53: Recover sole-administrator access offline](issues/53-sole-admin-recovery.md) | M6 | 32 | done |
 | [54: Commit received artifacts as task-bound provider inputs](issues/54-received-artifact-ingress.md) | M5 | 26, 29 | done |
 | [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md) | M5 | 54 | done |
-| [56: Stage received artifacts into restricted worker /input](issues/56-restricted-artifact-input.md) | M5 | 55 | ready-for-agent |
+| [56: Stage received artifacts into restricted worker /input](issues/56-restricted-artifact-input.md) | M5 | 55 | done |
 | [57: Keep schema-check subprocesses within their limit on slower hosts](issues/57-schema-check-startup-cost.md) | M6 | None | done |
 | [58: Transfer disclosed artifacts between agent services](issues/58-peer-artifact-transfer.md) | M5 | [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | done |
 | [59: Return bounded task results with original-authority provenance](issues/59-peer-result-return.md) | M6 | [55](issues/55-worker-artifact-input.md), [58](issues/58-peer-artifact-transfer.md) | done |
