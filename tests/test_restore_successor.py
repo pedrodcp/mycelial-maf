@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from mycelial.services.control_backup_v105 import TABLES
+from mycelial.services.control_backup_v107 import TABLES
 from mycelial.services.migrations.versions.v0105_restore_gate import GATES
 from mycelial.services.recovery_delivery_change_types import publisher_digest
 from mycelial.services.recovery_journal import MembershipObservationState

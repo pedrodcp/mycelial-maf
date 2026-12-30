@@ -20,7 +20,7 @@ import rfc8785
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.services.control_backup_v105 import TABLES
+from mycelial.services.control_backup_v107 import TABLES
 from mycelial.services.control_exports import control_json_value
 from mycelial.services.database import require_schema
 from mycelial.services.goals import timestamp
@@ -61,8 +61,8 @@ performance_samples artifact_streams configuration_metadata
 # Records of a network service. An agent has none; a network service is never rebuilt here.
 NETWORK = frozenset(
     """
-network_authority memberships directory_entries capabilities membership_receivers
-membership_change_events network_configuration_retention
+network_authority administrator_changes memberships directory_entries capabilities
+membership_receivers membership_change_events network_configuration_retention
 network_configuration_commands
 """.split()
 )

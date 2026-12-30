@@ -269,6 +269,11 @@ class HumanLogin:
         except Exception:
             raise IdentityDenied("stored_session_rejected") from None
 
+    def authenticated_at(self) -> int:
+        """Return when the person of the stored session gave both factors to the issuer."""
+        with self.credentials.locked():
+            return self._stored()[3]
+
     def refresh(self) -> BoundAccessToken:
         """Rotate under the storage lease; uncertain delivery invalidates local resumption.
 
