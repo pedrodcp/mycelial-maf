@@ -16,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.services.control_exports import CONTROL_TABLES
 from mycelial.services.database import DatabasePools, create_pool
 from mycelial.services.migrations.versions.v0105_restore_gate import GATES
+from mycelial.services.recovery_delivery_change_types import publisher_digest
 from mycelial.services.restore_gate import close_restored_class, require_restored_class
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
@@ -187,6 +188,29 @@ def test_a_held_identity_is_refused_in_an_open_class(gate: Gate) -> None:
             assert _answer(gate.operator, table, row) == "restored_identity_held", identity
             fresh = _answer(gate.operator, table, _row(table, identities))
             assert fresh in {"constraint", "written"}, identity
+
+
+def test_an_event_is_known_again_by_the_digests_of_its_names(gate: Gate) -> None:
+    gate.enable(*CLASSES["exchange"])
+    identities = next(row[2] for row in INSERTS if row[0] == "inbox")
+    names = [
+        'plain "quoted" \\ /path',
+        "tab\tline\nbell\x07\x1f\x7f",
+        "caf\u00e9 \u2028 \U0001f344",
+    ]
+    for name in names:
+        event = _row("inbox", identities) | {"source_id": name, "external_id": name[::-1]}
+        with gate.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO control.restored_holds VALUES "
+                    "('event_digest',control.restored_identity(:source,:external))"
+                ),
+                {"source": publisher_digest(name), "external": publisher_digest(name[::-1])},
+            )
+        assert _answer(gate.operator, "inbox", event) == "restored_identity_held", name
+        other = event | {"external_id": name}
+        assert _answer(gate.operator, "inbox", other) in {"constraint", "written"}
 
 
 def test_the_runtime_can_close_a_class_but_not_open_one(gate: Gate) -> None:

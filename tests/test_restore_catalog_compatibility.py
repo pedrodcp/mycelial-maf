@@ -133,7 +133,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
             "sourceTables": sorted(
                 [
                     *("control." + name for name in _V33_CONTROL_FAMILIES),
-                    *(("control.restored_holds",) if schema == "0105_restore_gate" else ()),
+                    *(("control.restored_holds",) if schema[:4] in {"0105", "0106"} else ()),
                     "payload.definition_bodies",
                 ]
             ),
@@ -232,6 +232,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0103_waiting_input_quarantine", "agent-control-v103"),
         ("0104_deletion_coverage", "agent-control-v104"),
         ("0105_restore_gate", "agent-control-v105"),
+        ("0106_restored_event_holds", "agent-control-v105"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)
@@ -271,6 +272,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0103_waiting_input_quarantine", "agent-control-v102"),
         ("0104_deletion_coverage", "agent-control-v103"),
         ("0105_restore_gate", "agent-control-v104"),
+        ("0106_restored_event_holds", "agent-control-v106"),
         ("9999_unknown_archive", "agent-control-v9999"),
     ):
         metadata, stream, _ = archive(schema, table_set)

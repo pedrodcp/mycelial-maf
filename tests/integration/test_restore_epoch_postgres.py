@@ -13,10 +13,13 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
+from mycelial.services.database import DatabasePools
 from mycelial.services.recovery_baseline import FencedBaseline, capture_fenced_baseline
 from mycelial.services.recovery_epoch_operator import (
     activate_source,
@@ -33,7 +36,8 @@ from mycelial.services.recovery_journal import (
 )
 from mycelial.services.restore_projection import restore_projection_status
 from mycelial.services.restore_quarantine import RestoreSettings
-from mycelial.services.settings import DatabaseSettings, ServiceSettings
+from mycelial.services.restore_successor import prepare_successor
+from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
 from tests.integration.test_recovery_consent_postgres import _harness as _consent_harness
 from tests.integration.test_recovery_delivery_ingest_postgres import (
     EXPIRY_SECONDS,
@@ -61,6 +65,7 @@ from tools.restore_snapshot_fixture import (
     fail_projection_commit,
     restore_snapshot_target,
 )
+from tools.restore_successor_fixture import successor_database
 
 pytestmark = [
     pytest.mark.acceptance("A55", "A77", "A82"),
@@ -250,6 +255,7 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
             _wrong_evidence_changes_nothing(journal, client, restore, captured)
             again = client.snapshot()
             assert again["projectionStatus"]["projectionRoot"] == status["projectionRoot"]
+            _fill_successor(target, restore, settings, fresh, again["projectionStatus"])
         checkpoint = _checkpoint(journal)
         assert (checkpoint.epoch, checkpoint.coverageScopes) == (2, ["fencing"])
         print(
@@ -267,6 +273,46 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
             if database is not None:
                 database.close()
         journal.close()
+
+
+def _fill_successor(
+    target: RestoreDrillDatabase,
+    restore: RestoreSettings,
+    lost: ServiceSettings,
+    directory: Path,
+    accepted: dict[str, Any],
+) -> None:
+    """Build a new, closed database for the same agent from the accepted projection."""
+    with successor_database(target.operator_settings(), directory, lost) as (settings, engine):
+        stranger = settings.model_copy(update={"owner_id": str(uuid4())})
+        with pytest.raises(ServiceFault, match="^restore_successor_mismatch$"):
+            prepare_successor(restore, engine, stranger, closed_epoch=2)
+        report = prepare_successor(restore, engine, settings, closed_epoch=2)
+        assert report["projectionRoot"] == accepted["projectionRoot"]
+        assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
+        assert (report["heldRecords"], report["heldReasons"]) == (0, {})
+        with engine.connect() as connection:
+            state = connection.execute(text("SELECT * FROM control.restore_state")).mappings().one()
+            assert (state["closed_epoch"], state["head_sha256"], state["head_sequence"]) == (
+                2,
+                accepted["acceptedHeadHash"],
+                accepted["acceptedHeadSequence"],
+            )
+            assert not connection.execute(
+                text("SELECT EXISTS(SELECT FROM control.restore_enablements)")
+            ).scalar_one()
+            assert not connection.execute(
+                text("SELECT EXISTS(SELECT FROM control.principals WHERE enabled)")
+            ).scalar_one()
+        with pytest.raises(ServiceFault, match="^restore_successor_not_empty$"):
+            prepare_successor(restore, engine, settings, closed_epoch=2)
+        # The service has no right on the new database, so it cannot start.
+        pools = DatabasePools(settings.database, "agent")
+        try:
+            with pytest.raises(SQLAlchemyError), pools.ordinary.begin() as connection:
+                connection.execute(text("SELECT * FROM control.instance"))
+        finally:
+            pools.close()
 
 
 def _exporter(source: Any, settings: ServiceSettings) -> tuple[DatabaseSettings, DatabaseSettings]:
