@@ -1,8 +1,8 @@
-# Ticket 49 validation (in progress)
+# Ticket 49 validation
 
 Ticket [49](issues/49-recovery-epoch-linkage-and-reconciliation.md) and its
-[matrix](49-epoch-matrix.md). This record grows with each work package. The ticket is
-still open, and no restored operation is enabled.
+[matrix](49-epoch-matrix.md). All work packages except the archive are
+built. No restored operation is enabled.
 
 ## Environment
 
@@ -129,6 +129,7 @@ planned removals of data that did not expire yet stay open across the stop.
 - The answers of an adapter, an original owner and the provider of a child request in the live
   checks: local stand-ins. One installed case asks a real provider about a held unit
   (`test_recovery_accepted_reconciliation_postgres.py`).
-- Gaps of expired events without a signed receipt and the archive of closed epochs, which
-  are not built.
-- Standards and Spec review.
+- Gaps of expired events without a signed receipt. They stay open and deny.
+- The archive of closed epochs, which is [ticket 67](issues/67-archive-closed-epochs.md).
+
+The [Standards and Spec review](reviews/49-standards-spec-review.md) has no open finding.

@@ -13,10 +13,12 @@ import pytest
 from mycelial.identity import IdentityDenied
 from mycelial.services import restore_reconciliation
 from mycelial.services.restore_reconciliation import (
+    MAX_SUBJECTS,
     QUERY_AGENTS,
     EffectAnswer,
     SentAction,
     _Allocation,
+    _bounded,
     _Child,
     _judge,
     _judge_allocation,
@@ -286,3 +288,9 @@ def test_a_unit_is_judged_only_by_the_request_that_it_paid_for() -> None:
     decision["decision"] = "expired"
     assert _judge_allocation(client, held) == conflict
     assert _judge_allocation(client, replace(held, task=None)) == ("confirmed", "never_accepted")
+
+
+def test_a_run_that_cannot_ask_about_every_open_subject_is_refused() -> None:
+    assert len(_bounded([0] * MAX_SUBJECTS)) == MAX_SUBJECTS
+    with pytest.raises(ServiceFault, match="restore_reconciliation_limit"):
+        _bounded([0] * (MAX_SUBJECTS + 1))

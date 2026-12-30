@@ -27,6 +27,7 @@ from mycelial.services.network_client import NetworkClient
 from mycelial.services.restore_projection import _create_projection
 from mycelial.services.restore_quarantine import RestoreSettings
 from mycelial.services.restore_reconciliation import (
+    MAX_SUBJECTS,
     EffectAnswer,
     SentAction,
     inspect_live_observations,
@@ -291,7 +292,9 @@ def _check_children(settings: RestoreSettings, agent: UUID) -> None:
         row = {"allocation_id": identifier, "reservation_held": held, "record": record}
         return identifier, ("request_allocations", row)
 
-    units = [unit(answered), unit(silent), unit(missing), unit(answered, held=False)]
+    # A long finished history does not use the query limit of the open units.
+    ended = [unit(answered, held=False) for _ in range(MAX_SUBJECTS)]
+    units = [unit(answered), unit(silent), unit(missing), *ended]
     _project(settings, ROOTS[1], [row for _, row in units])
     asked: list[tuple[str, str]] = []
 

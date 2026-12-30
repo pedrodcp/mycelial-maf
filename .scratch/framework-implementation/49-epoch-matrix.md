@@ -308,8 +308,8 @@ registry proof, then the seal, then the opening. A restart continues after the l
 durable step. After E6 the operator raises the registry head floor to the new head,
 as after any baseline.
 
-Closed epochs still count toward the limit of 100,000 records. A later part of work
-package 1 moves sealed segments to a read-only archive with its own size limit and
+Closed epochs still count toward the limit of 100,000 records.
+[Ticket 67](issues/67-archive-closed-epochs.md) moves sealed segments to a read-only archive with its own size limit and
 an index of transaction IDs and record hashes. If the archive is missing or changed,
 the custodian refuses to start. No code deletes an archived epoch. Deletion would be
 a separate owner decision.
