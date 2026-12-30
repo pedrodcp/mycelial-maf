@@ -6,12 +6,13 @@ import hashlib
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 from sqlalchemy import Connection, Engine, ExceptionContext, create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from mycelial.services.locked_reads import LOCKED_READS, forget_on_write
 from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFault
 
 if TYPE_CHECKING:
@@ -66,6 +67,7 @@ class RuntimePool:
     def __init__(self, engine: Engine) -> None:
         """Keep the existing pool limits and connection lifecycle."""
         self._engine = engine
+        event.listen(engine, "before_cursor_execute", forget_on_write)
         self.accounting: AccountingCapture | None = None
         self.actions: ActionChanges | None = None
 
@@ -91,13 +93,18 @@ class RuntimePool:
         capture = self.accounting
         if capture is None:
             with self._engine.begin() as connection:
-                yield connection
+                connection.info[LOCKED_READS] = {}
+                try:
+                    yield connection
+                finally:
+                    connection.info.pop(LOCKED_READS, None)
             return
         quota = QuotaCaptureTransaction(capture)
         actions = ActionPublications()
         denied_approvals: set[UUID] = set()
         try:
             with self._engine.begin() as connection:
+                connection.info[LOCKED_READS] = {}
                 connection.info[QUOTA_CAPTURE] = quota
                 connection.info[ACTION_PUBLICATIONS] = actions
                 connection.info[_DENIED_APPROVALS] = denied_approvals
@@ -105,6 +112,7 @@ class RuntimePool:
                     yield connection
                     keys, gap = quota.save(connection)
                 finally:
+                    connection.info.pop(LOCKED_READS, None)
                     connection.info.pop(QUOTA_CAPTURE, None)
                     connection.info.pop(ACTION_PUBLICATIONS, None)
                     connection.info.pop(_DENIED_APPROVALS, None)
@@ -181,20 +189,31 @@ _RUNTIME_STATE = text("""
          AND NOT has_schema_privilege(current_user,'control','CREATE')
          AND NOT has_schema_privilege(current_user,'payload','CREATE')
          AND NOT has_schema_privilege(current_user,'public','CREATE')
-       FROM pg_roles r WHERE r.rolname=current_user)
+       FROM pg_roles r WHERE r.rolname=current_user),
+      extract(epoch FROM clock_timestamp())
 """)
 
 
-def require_schema(connection: Connection, *, runtime: bool) -> None:
-    """Deny incompatible schemas, privileged runtime roles or unsafe transaction settings."""
+def require_schema(connection: Connection, *, runtime: bool, clock: bool = False) -> None:
+    """Deny incompatible schemas, privileged runtime roles or unsafe transaction settings.
+
+    With ``clock``, also deny fresh authority when the database clock diverges.
+    """
     # One statement: each guarded transaction asks this, often while it holds a lock.
-    revision, durable, safe = connection.execute(_RUNTIME_STATE).one()
+    revision, durable, safe, now = connection.execute(_RUNTIME_STATE).one()
     if revision != SCHEMA_REVISION and not (runtime and _build_is_compatible(connection, revision)):
         raise ServiceFault("schema_incompatible")
     if durable is not True:
         raise ServiceFault("unsafe_database_durability")
     if runtime and safe is not True:
         raise ServiceFault("runtime_database_role_overprivileged")
+    if clock and not clock_agrees(now):
+        raise ServiceFault("untrustworthy_clock")
+
+
+def clock_agrees(observed: Any) -> bool:
+    """Compare the database clock with this process at the time of the answer."""
+    return abs(float(observed) - time.time()) <= 5
 
 
 def migrate(settings: DatabaseSettings) -> None:

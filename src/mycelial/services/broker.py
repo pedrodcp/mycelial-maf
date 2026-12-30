@@ -28,6 +28,7 @@ from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.locked_reads import lock_storage
 from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.recovery_broker_change_types import BrokerActionChangePlan
 from mycelial.services.recovery_broker_changes import (
@@ -153,9 +154,8 @@ class ProtectedBroker:
         self.agent = UUID(store.settings.instance_id)
 
     def _lock(self, connection: Connection) -> None:
-        require_schema(connection, runtime=True)
-        self.store.check_clock(connection)
-        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        require_schema(connection, runtime=True, clock=True)
+        lock_storage(connection)
 
     def _context(self, connection: Connection, session: object) -> BrokerContext:
         if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:

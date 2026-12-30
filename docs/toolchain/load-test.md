@@ -102,4 +102,7 @@ waits and asks again.
 - Workers are trusted processes in the container of the agent.
 - The check for forbidden disclosures reads the records of the services. The attack tests have
   their own tests.
+- The 200 membership questions each second after the run use the sign-in of the agents. The call
+  limit then also refuses some calls of their running jobs. Such a job ends with `rate_limited`,
+  outside the measured time, and the `goals` category shows `task_failed`.
 - All parts share one computer, so the result says nothing about a slow network.

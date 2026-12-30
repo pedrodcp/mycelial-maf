@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
@@ -13,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied, PrincipalIdentity, ProofUse
 from mycelial.identity.models import AuthenticatedIdentity, IdentityUnavailable, PrincipalKind
-from mycelial.services.database import DatabasePools, require_schema
+from mycelial.services.database import DatabasePools, clock_agrees, require_schema
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault, ServiceSettings
 
@@ -357,7 +356,7 @@ class ControlStore:
         observed = connection.execute(
             text("SELECT extract(epoch FROM clock_timestamp())")
         ).scalar_one()
-        if abs(float(observed) - time.time()) > 5:
+        if not clock_agrees(observed):
             raise ServiceFault("untrustworthy_clock")
 
     @staticmethod

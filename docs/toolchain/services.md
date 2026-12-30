@@ -823,6 +823,14 @@ exceptions roll back all changes. The network enrollment, admission and director
 commands use this foundation; the operator harness additionally exercises generic
 mutation rollback and revision races. Owner-domain mutations remain in later tickets.
 
+Authority guards take one lock in the agent's database, the storage lock. It keeps each
+permission change and each use of that permission in order. While one transaction holds the
+lock, `locked_reads.py` asks an identical question once and gives each guard its own copy of
+the rows. It keeps rows, never a decision: each guard still runs all checks, and each expiry
+check uses the current time. A write, a savepoint or the end of the transaction removes the
+rows. Use `read_locked` only when each writer of the table takes the storage lock first, and
+never for a statement that reads a clock.
+
 Ordinary control accounting is capped at 124 MiB, preserving the approved 4 MiB
 safety reserve; ordinary payload is capped at 252 MiB, with a separate 4 MiB
 administrative safety reserve within the unchanged 256 MiB payload total. Bootstrap metadata, replay proofs

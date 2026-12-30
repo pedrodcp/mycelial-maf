@@ -8,6 +8,7 @@ from sqlalchemy import Connection, text
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import require_schema
+from mycelial.services.locked_reads import lock_storage
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
 
@@ -21,9 +22,8 @@ def require_peer(
     agent: str | None = None,
 ) -> UUID:
     """Authenticate transport first; this guard serializes current registry authority."""
-    require_schema(connection, runtime=True)
-    store.check_clock(connection)
-    connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+    require_schema(connection, runtime=True, clock=True)
+    lock_storage(connection)
     store.assert_identity_current(connection, identity)
     row = (
         connection.execute(

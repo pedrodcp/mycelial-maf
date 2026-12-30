@@ -21,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.database import RuntimePool, require_schema
 from mycelial.services.goals import timestamp
+from mycelial.services.locked_reads import read_locked
 from mycelial.services.recovery_journal import (
     RETENTION_RECORD_ROLES,
     AppendReceipt,
@@ -115,18 +116,13 @@ class BoundRecord:
 def _record(
     connection: Connection, kind: RetentionRecordKind, identifier: UUID
 ) -> BoundRecord | None:
-    row = (
-        connection.execute(
-            text(
-                "SELECT profile_sha256,bound_plan,intent_receipt,completion,terminal_receipt "
-                "FROM control.recovery_retention_records WHERE record_kind=:kind AND record_id=:id"
-            ),
-            {"kind": kind, "id": identifier},
-        )
-        .mappings()
-        .one_or_none()
+    rows = read_locked(
+        connection,
+        "SELECT profile_sha256,bound_plan,intent_receipt,completion,terminal_receipt "
+        "FROM control.recovery_retention_records WHERE record_kind=:kind AND record_id=:id",
+        {"kind": kind, "id": identifier},
     )
-    return decode_bound_record(dict(row) if row is not None else None, kind, identifier)
+    return decode_bound_record(rows[0] if rows else None, kind, identifier)
 
 
 def decode_bound_record(
@@ -219,17 +215,13 @@ def require_first_bound(
     content: bytes | None = None,
 ) -> BoundRecord | None:
     """Guard dependent use with current protected public trust and exact signed publication."""
-    enrolled = (
-        connection.execute(
-            text(
-                "SELECT trust_sha256,capture_gap FROM control.recovery_retention_enrollment "
-                "WHERE record_kind=:kind"
-            ),
-            {"kind": kind},
-        )
-        .mappings()
-        .one_or_none()
+    rows = read_locked(
+        connection,
+        "SELECT trust_sha256,capture_gap FROM control.recovery_retention_enrollment "
+        "WHERE record_kind=:kind",
+        {"kind": kind},
     )
+    enrolled = rows[0] if rows else None
     record = _record(connection, kind, identifier)
     if enrolled is None and record is None:
         return None  # No retrospective claim for legacy records.

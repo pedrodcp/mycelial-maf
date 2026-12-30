@@ -21,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.locked_reads import lock_storage, read_locked
 from mycelial.services.policy import PolicyStore
 from mycelial.services.recovery_quota_accounting import (
     bind_quota_owner,
@@ -36,13 +37,13 @@ ORIGIN_BYTES = 2048
 INLINE_CONTENT_BYTES = 1048576
 ORIGIN_METADATA_BYTES = 16384
 
-_CAPTURE_RECORDS = text(
-    "SELECT EXISTS(SELECT FROM control.recovery_collection_outbox WHERE content_id=:id),"
-    "EXISTS(SELECT FROM control.recovery_derived_collection_outbox WHERE content_id=:id),"
+_CAPTURE_RECORDS = (
+    "SELECT EXISTS(SELECT FROM control.recovery_collection_outbox WHERE content_id=:id) AS a,"
+    "EXISTS(SELECT FROM control.recovery_derived_collection_outbox WHERE content_id=:id) AS b,"
     "EXISTS(SELECT FROM control.recovery_file_collection_outbox WHERE content_id=:id) "
-    "OR EXISTS(SELECT FROM control.artifacts WHERE artifact_id=:id),"
-    "EXISTS(SELECT FROM control.recovery_task_derivation_outbox WHERE content_id=:id),"
-    "EXISTS(SELECT FROM control.recovery_received_collections WHERE content_id=:id)"
+    "OR EXISTS(SELECT FROM control.artifacts WHERE artifact_id=:id) AS c,"
+    "EXISTS(SELECT FROM control.recovery_task_derivation_outbox WHERE content_id=:id) AS d,"
+    "EXISTS(SELECT FROM control.recovery_received_collections WHERE content_id=:id) AS e"
 )
 
 
@@ -89,9 +90,8 @@ class OriginStore:
 
     def lock(self, connection: Connection) -> None:
         """Serialize registration/consent with policy changes and disclosure claims."""
-        require_schema(connection, runtime=True)
-        self.store.check_clock(connection)
-        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        require_schema(connection, runtime=True, clock=True)
+        lock_storage(connection)
 
     def _owner(self, connection: Connection, identity: AuthenticatedIdentity) -> None:
         self.lock(connection)
@@ -117,9 +117,9 @@ class OriginStore:
 
         # Each barrier applies only to content with its own capture record. Find the
         # records with one statement, then let each barrier read and prove its record.
-        captured = connection.execute(_CAPTURE_RECORDS, {"id": artifact}).one()
+        captured = read_locked(connection, _CAPTURE_RECORDS, {"id": artifact})[0]
         for present, require in zip(
-            captured,
+            captured.values(),
             (
                 require_collection_publication,
                 require_derived_publication,
@@ -131,19 +131,15 @@ class OriginStore:
         ):
             if present is not False:
                 require(self.store, connection, artifact)
-        row = (
-            connection.execute(
-                text(
-                    "SELECT c.*,p.metadata,p.data FROM control.origin_contents c LEFT JOIN "
-                    "payload.origin_contents p USING(artifact_id) WHERE c.artifact_id=:id"
-                ),
-                {"id": artifact},
-            )
-            .mappings()
-            .one_or_none()
+        rows = read_locked(
+            connection,
+            "SELECT c.*,p.metadata,p.data FROM control.origin_contents c LEFT JOIN "
+            "payload.origin_contents p USING(artifact_id) WHERE c.artifact_id=:id",
+            {"id": artifact},
         )
-        if row is None:
+        if not rows:
             raise ServiceFault("not_found", 404)
+        row = rows[0]
         from mycelial.services.recovery_consent import require_consent_publication
 
         require_consent_publication(

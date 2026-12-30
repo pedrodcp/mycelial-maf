@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import Connection, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from mycelial.services.locked_reads import read_locked
 from mycelial.services.recovery_accounting_change_types import (
     AccountingChangePlan,
     AccountingFamily,
@@ -147,12 +148,12 @@ class AccountingCapture:
         if self.store.settings.recovery_accounting_journal_profile is not None:
             return True
         return bool(
-            connection.execute(
-                text("""
-            SELECT EXISTS(SELECT FROM control.recovery_accounting_changes_enrollment)
-                OR EXISTS(SELECT FROM control.recovery_accounting_gaps)
-        """)
-            ).scalar_one()
+            read_locked(
+                connection,
+                "SELECT EXISTS(SELECT FROM control.recovery_accounting_changes_enrollment) "
+                "OR EXISTS(SELECT FROM control.recovery_accounting_gaps) AS active",
+                {},
+            )[0]["active"]
         )
 
     def enroll(self) -> None:

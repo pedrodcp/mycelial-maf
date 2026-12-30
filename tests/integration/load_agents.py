@@ -407,7 +407,12 @@ class FiniteGoal:
         if view is None or view["lifecycle"] not in TERMINAL_TASKS:
             return
         if view["lifecycle"] != "completed":
-            agent.record.write("task_failed", step=step, lifecycle=view["lifecycle"])
+            agent.record.write(
+                "task_failed",
+                step=step,
+                lifecycle=view["lifecycle"],
+                reason=view.get("outcomeReason"),
+            )
             self.stop("task_" + view["lifecycle"])
             return
         # The requester knows the one correct result, so it checks the exact bytes.

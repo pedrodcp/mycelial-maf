@@ -14,7 +14,7 @@ from typing import Any, cast
 from uuid import UUID, uuid4, uuid5
 
 import rfc8785
-from sqlalchemy import Connection, RowMapping, text
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
@@ -35,6 +35,7 @@ from mycelial.services.configuration_retention import ConfigurationRetention
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
+from mycelial.services.locked_reads import lock_storage, read_locked
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy_client import definition_path
 from mycelial.services.recovery_accounting_changes import AccountingCapture
@@ -71,9 +72,8 @@ class PolicyStore:
 
     def _lock_authority(self, connection: Connection) -> None:
         """Apply the shared schema/clock/storage guard after any coordinator fence."""
-        require_schema(connection, runtime=True)
-        self.store.check_clock(connection)
-        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        require_schema(connection, runtime=True, clock=True)
+        lock_storage(connection)
 
     def _target(self, suffix: str) -> CommandTarget:
         return CommandTarget("POST", self.base + suffix, "owner:policy:manage", self.agent, {})
@@ -265,21 +265,19 @@ class PolicyStore:
             raise ServiceFault("storage_unavailable") from None
 
     def _body(self, connection: Connection, reference: dict[str, str]) -> dict[str, Any]:
-        retained = (
-            connection.execute(
-                text(
-                    "SELECT d.body_id,b.registration FROM control.definitions d LEFT JOIN "
-                    "payload.definition_bodies b USING(body_id) WHERE d.name=:name AND "
-                    "d.version=:version AND d.sha256=:sha256 "
-                    "AND (b.registration IS NULL OR b.registration->>'kind'=d.kind)"
-                ),
-                reference,
-            )
-            .mappings()
-            .one_or_none()
+        rows = read_locked(
+            connection,
+            "SELECT d.body_id,b.registration FROM control.definitions d LEFT JOIN "
+            "payload.definition_bodies b USING(body_id) WHERE d.name=:name AND "
+            "d.version=:version AND d.sha256=:sha256 "
+            "AND (b.registration IS NULL OR b.registration->>'kind'=d.kind)",
+            reference,
         )
-        if retained is None:
+        if not rows:
             raise ServiceFault("definition_unavailable", 404)
+        if len(rows) != 1:
+            raise ServiceFault("definition_unavailable")
+        retained = rows[0]
         ConfigurationRetention(self.store).require(connection, retained["body_id"])
         body = retained["registration"]
         if body is None:
@@ -340,7 +338,7 @@ class PolicyStore:
             if kind in {"policy", "limits"}
             else None
         )
-        previous_slot: RowMapping | None = None
+        previous_slot: dict[str, Any] | None = None
         prepared: PreparedAuthorityChange | None = None
 
         def lock_revision(connection: Connection) -> int:
@@ -506,16 +504,15 @@ class PolicyStore:
     def _latest(
         connection: Connection, kind: str, reference: dict[str, str]
     ) -> dict[str, Any] | None:
-        row = connection.execute(
-            text(
-                "SELECT record FROM control.definition_activations WHERE record->>'kind'=:kind "
-                "AND record->'definitionRef'->>'sha256'=:digest "
-                "AND record->'definitionRef'=CAST(:ref AS jsonb) "
-                "ORDER BY (record->>'revision')::bigint DESC LIMIT 1"
-            ),
+        rows = read_locked(
+            connection,
+            "SELECT record FROM control.definition_activations WHERE record->>'kind'=:kind "
+            "AND record->'definitionRef'->>'sha256'=:digest "
+            "AND record->'definitionRef'=CAST(:ref AS jsonb) "
+            "ORDER BY (record->>'revision')::bigint DESC LIMIT 1",
             {"kind": kind, "digest": reference["sha256"], "ref": rfc8785.dumps(reference).decode()},
-        ).scalar_one_or_none()
-        return dict(row) if row is not None else None
+        )
+        return dict(rows[0]["record"]) if rows else None
 
     def require_definition(
         self, connection: Connection, kind: str, reference: dict[str, str], *, pinned: bool = False

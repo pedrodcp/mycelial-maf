@@ -7,6 +7,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
+from mycelial.services.locked_reads import read_locked
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
@@ -33,18 +34,17 @@ class RetentionLedger:
 
     def bound(self, connection: Connection, artifact: UUID) -> datetime:
         """Return the earliest current local limit across the immutable flat lineage."""
-        rows = list(
-            connection.execute(
-                text(
-                    "SELECT r.*,o.metadata_sha256 AS registered_digest,own.source_ids AS lineage,"
-                    "(SELECT control.retention_bound(:id)) AS operator_bound "
-                    "FROM control.retained_contents own JOIN control.retained_contents r "
-                    "ON r.content_id=ANY(own.source_ids || own.content_id) "
-                    "JOIN control.origin_contents o ON o.artifact_id=r.content_id "
-                    "WHERE own.content_id=:id LIMIT 65"
-                ),
-                {"id": artifact},
-            ).mappings()
+        # Each writer, also the retention operator, takes the storage lock first.
+        rows = read_locked(
+            connection,
+            "SELECT r.*,o.metadata_sha256 AS registered_digest,own.source_ids AS lineage,"
+            "(SELECT control.retention_bound(:id)) AS operator_bound,"
+            "control.file_floor_capture_pending(r.content_id) AS floor_pending "
+            "FROM control.retained_contents own JOIN control.retained_contents r "
+            "ON r.content_id=ANY(own.source_ids || own.content_id) "
+            "JOIN control.origin_contents o ON o.artifact_id=r.content_id "
+            "WHERE own.content_id=:id LIMIT 65",
+            {"id": artifact},
         )
         if not rows:
             raise ServiceFault("source_evidence_missing", 409)
@@ -65,15 +65,6 @@ class RetentionLedger:
         bound = min(runtime_bound, operator_bound)
         # Expiry remains authoritative during a gap. A still-live file cannot
         # depend on an unpublished floor, including in a per-chunk read guard.
-        if (
-            datetime.now(UTC) < bound
-            and connection.execute(
-                text(
-                    "SELECT EXISTS(SELECT 1 FROM unnest(CAST(:ids AS uuid[])) AS source(id) "
-                    "WHERE control.file_floor_capture_pending(source.id))"
-                ),
-                {"ids": list(ids)},
-            ).scalar_one()
-        ):
+        if datetime.now(UTC) < bound and any(row["floor_pending"] is not False for row in rows):
             raise ServiceFault("journal_capture_pending")
         return bound

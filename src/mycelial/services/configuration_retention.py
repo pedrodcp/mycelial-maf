@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
+from mycelial.services.locked_reads import read_locked
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
 
@@ -25,9 +26,11 @@ class ConfigurationRetention:
     def seconds(self, connection: Connection) -> int:
         """Require both local and separately provisioned operator policy."""
         local = self.store.settings.configuration_retention_seconds
-        operator = connection.execute(
-            text("SELECT configuration_seconds FROM control.retention_policy WHERE singleton")
-        ).scalar_one()
+        operator = read_locked(
+            connection,
+            "SELECT configuration_seconds FROM control.retention_policy WHERE singleton",
+            {},
+        )[0]["configuration_seconds"]
         if local is None or operator is None:
             raise ServiceFault("configuration_retention_unconfigured", 503)
         if local < operator:
@@ -62,21 +65,17 @@ class ConfigurationRetention:
 
         require_first_bound(self.store, connection, "configuration_body", body)
         seconds = self.seconds(connection)
-        row = (
-            connection.execute(
-                text(
-                    "SELECT r.collected_at,r.original_delete_by,r.effective_delete_by,"
-                    "EXISTS(SELECT 1 FROM control.retention_quarantine q WHERE "
-                    "q.kind='configuration_body' AND q.record_key=r.body_id::text) AS quarantined "
-                    "FROM control.configuration_retention r WHERE r.body_id=:body"
-                ),
-                {"body": body},
-            )
-            .mappings()
-            .one_or_none()
+        rows = read_locked(
+            connection,
+            "SELECT r.collected_at,r.original_delete_by,r.effective_delete_by,"
+            "EXISTS(SELECT 1 FROM control.retention_quarantine q WHERE "
+            "q.kind='configuration_body' AND q.record_key=r.body_id::text) AS quarantined "
+            "FROM control.configuration_retention r WHERE r.body_id=:body",
+            {"body": body},
         )
-        if row is None or row["quarantined"]:
+        if not rows or rows[0]["quarantined"]:
             raise ServiceFault("configuration_quarantined", 409)
+        row = rows[0]
         until = min(
             row["original_delete_by"],
             row["effective_delete_by"],
