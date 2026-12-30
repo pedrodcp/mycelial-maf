@@ -21,6 +21,7 @@ from mycelial.services import (
     approval_cli,
     artifact_cli,
     backup_cli,
+    database_cli,
     epoch_cli,
     goal_cli,
     knowledge_cli,
@@ -36,7 +37,6 @@ from mycelial.services import (
 from mycelial.services.approval_client import ApprovalClient
 from mycelial.services.artifact_client import ArtifactClient
 from mycelial.services.client import DiagnosticsClient
-from mycelial.services.database import migrate
 from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.goal_client import GoalClient
 from mycelial.services.knowledge_client import KnowledgeClient
@@ -47,7 +47,6 @@ from mycelial.services.server import serve
 from mycelial.services.settings import (
     ServiceFault,
     _read_file,
-    load_database_settings,
     load_settings,
 )
 from mycelial.services.validation_client import ValidationClient
@@ -85,10 +84,7 @@ def main() -> int:
         "serve", help="Start one configured TLS service; never auto-migrate"
     )
     server.add_argument("--config", type=Path, required=True)
-    database = commands.add_parser("database", help="Explicit operator-only database tasks")
-    database_commands = database.add_subparsers(dest="operation", required=True)
-    migration = database_commands.add_parser("migrate")
-    migration.add_argument("--migrator", type=Path, required=True)
+    database_cli.register(commands)
     diagnostics = commands.add_parser(
         "diagnostics", help="Inspect an authorised agent's safe state"
     )
@@ -141,13 +137,11 @@ def main() -> int:
         return restore_cli.execute(args)
     if args.command == "upgrade":
         return upgrade_cli.execute(args)
-    if args.command in {"serve", "database"}:
+    if args.command == "database":
+        return database_cli.execute(args)
+    if args.command == "serve":
         try:
-            if args.command == "serve":
-                serve(load_settings(args.config))
-            else:
-                migrate(load_database_settings(args.migrator))
-                print("Schema migration complete.")
+            serve(load_settings(args.config))
             return 0
         except ServiceFault as error:
             print(f"Service operation failed: {error.code}.", file=sys.stderr)

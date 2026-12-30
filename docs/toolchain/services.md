@@ -742,9 +742,9 @@ reference, then run explicitly:
 mycelial database migrate --migrator migrator.toml
 ```
 
-Runtime startup never migrates. Alembic migration head `0008_goals` is packaged with
-the distribution. Migration takes a transaction-scoped per-database advisory lock;
-downgrade is unavailable. Bootstrap uses the migrator engine and reviewed
+Runtime startup never migrates. An existing database needs a stopped service and a fresh
+backup: follow the [schema migration guide](migrations.md). Downgrade is unavailable.
+Bootstrap uses the migrator engine and reviewed
 principal records through the public operator API:
 
 ```python

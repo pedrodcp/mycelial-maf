@@ -54,9 +54,9 @@ not claim stopping effects, event propagation or peer-exchange revocation.
 Current migration head is `0002_directory`. Runtime startup never creates or
 migrates tables. Fresh installations run explicit migration and trusted bootstrap
 as described in the service guide. Bootstrap grants the reviewed runtime DML set.
-For a database already bootstrapped at `0001_services`, stop the affected process,
-run `mycelial database migrate --migrator migrator.toml`, then explicitly refresh
-its grants through the operator adapter:
+For a database that is already bootstrapped, follow the
+[schema migration guide](migrations.md). Its `--runtime-role` option refreshes the grants.
+The operator adapter can also do this alone:
 
 ```python
 from pathlib import Path

@@ -122,6 +122,25 @@ def _build_identity() -> str:
     return metadata.version("mycelial-maf") + "+sha256:" + digest.hexdigest()
 
 
+def source_schema_matches(connection: Connection) -> bool:
+    """Compare every control table and column with the reviewed list of this build."""
+    sources = (
+        connection.execute(
+            text(
+                "SELECT c.relname,array_agg(a.attname::text ORDER BY a.attname) AS columns "
+                "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "JOIN pg_attribute a ON a.attrelid=c.oid "
+                "AND a.attnum>0 AND NOT a.attisdropped "
+                "WHERE n.nspname='control' AND c.relkind IN ('r','p') "
+                "AND c.relname<>'alembic_version' GROUP BY c.relname"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return {source["relname"]: tuple(source["columns"]) for source in sources} == SOURCE_COLUMNS
+
+
 def validate_control_exporter(connection: Connection) -> dict[str, Any]:
     """Require the frozen safe views and a strictly read-only, non-member exporter role."""
     safe_role = connection.execute(
@@ -145,21 +164,7 @@ def validate_control_exporter(connection: Connection) -> dict[str, Any]:
     ).scalar_one()
     if safe_role is not True:
         raise ServiceFault("backup_exporter_overprivileged")
-    sources = (
-        connection.execute(
-            text(
-                "SELECT c.relname,array_agg(a.attname::text ORDER BY a.attname) AS columns "
-                "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
-                "JOIN pg_attribute a ON a.attrelid=c.oid "
-                "AND a.attnum>0 AND NOT a.attisdropped "
-                "WHERE n.nspname='control' AND c.relkind IN ('r','p') "
-                "AND c.relname<>'alembic_version' GROUP BY c.relname"
-            )
-        )
-        .mappings()
-        .all()
-    )
-    if {source["relname"]: tuple(source["columns"]) for source in sources} != SOURCE_COLUMNS:
+    if not source_schema_matches(connection):
         raise ServiceFault("backup_source_schema_incompatible")
     views = (
         connection.execute(

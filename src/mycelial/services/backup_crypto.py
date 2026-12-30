@@ -109,11 +109,14 @@ def inspect_backup(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     directory_fd: int | None = None,
     allow_expired: bool = False,
+    signed_deadline_only: bool = False,
 ) -> AuthenticatedBackup:
     """Verify detached owner authority, immutable expiry and streamed ciphertext digest.
 
     Authentication does not establish decryptability, restore safety or a recovery objective.
     The archive supplies no trusted key and this operation never accesses plaintext.
+    ``signed_deadline_only`` skips the current deadline of each configuration body. Use it
+    only to prove that a backup exists, never to restore or keep its content.
     """
     directory = -1
     try:
@@ -144,7 +147,7 @@ def inspect_backup(
         # This metadata-only mode still authenticates every file and never permits restore.
         effective = (
             expires
-            if allow_expired and expires <= now
+            if signed_deadline_only or (allow_expired and expires <= now)
             else current_configuration_deadline(
                 settings,
                 bindings,
@@ -173,7 +176,7 @@ def inspect_backup(
             raise ServiceFault("backup_ciphertext_mismatch", 403)
         # Hashing a bounded but large archive must not extend its signed lifetime.
         finished = clock()
-        if bindings and not (allow_expired and expires <= finished):
+        if bindings and not signed_deadline_only and not (allow_expired and expires <= finished):
             effective = current_configuration_deadline(
                 settings,
                 bindings,

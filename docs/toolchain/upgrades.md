@@ -9,9 +9,9 @@ image without silently switching accepted work to the new implementation. The
 installation files. They never restart a service, edit an installed file in
 place, publish to the network or execute handler code.
 
-This slice covers capability draining and the dependency blast radius. Schema
-migrations, image rollback drills and sole-administrator recovery are tracked
-separately (see the ticket).
+This slice covers capability draining and the dependency blast radius. The
+[schema migration guide](migrations.md) covers database changes. Image rollback drills
+and sole-administrator recovery are tracked separately (see the ticket).
 
 ## Dependency manifest
 
