@@ -26,6 +26,7 @@ from mycelial.services.network_client import NetworkClient
 from mycelial.services.operator import register_membership_publisher, revoke_identity
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
+from tests.integration.pages import every_page
 from tools.authority_fixture import (
     PEER_AUDIENCE,
     PUBLISHER_CLIENT,
@@ -1013,6 +1014,9 @@ def test_administrator_suspension_and_removal_survive_ordinary_storage_pressure(
                         if row["agentId"] == e.fixture.second_agent_id
                     )
                     assert removed["state"] == "removed" and removed["revision"] == 4
+                    members = [row["agentId"] for row in every_page(admin.members)]
+                    assert len(members) == len(set(members))
+                    assert {e.fixture.agent_id, e.fixture.second_agent_id} <= set(members)
                     assert removed["reasonCode"] == "reason_unavailable"
                     assert removed["reasonAvailable"] is False
                     with operator.begin() as connection:

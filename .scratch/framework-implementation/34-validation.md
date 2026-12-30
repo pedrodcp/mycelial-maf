@@ -51,7 +51,7 @@ A group takes 14 to 82 minutes, because the free machines differ in speed.
 
 Known limits of this evidence:
 
-- `test_broker_postgres.py` has 16 failures. Their repair is separate work.
+- `test_broker_postgres.py` had 16 failures until PR 100. Run 52525419973 is the first without them.
 - Run 6 had three other failures, each in a test that passed in another run. The probable cause
   is the speed of the free machines; it is not proven. PR 93 repairs
   `test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay`. The
@@ -135,7 +135,7 @@ use the commands that had no real use:
 | `backup abandon` | `test_network_backup_export_postgres.py` |
 | `upgrade plan`, `database migrate` | `test_upgrade_settlement_postgres.py` |
 
-Each of these tests passed locally on Linux x86-64. A full run with all of them is left.
+Each of these tests passed locally on Linux x86-64, and in run 52556303862.
 
 ## Published operations
 
@@ -222,28 +222,65 @@ Each state has a real-service test in `tests/integration/`:
 installed service stays live, is not ready, and recovers without a restart. With another
 schema version, or without the issuer's keys, a start is refused before the service listens.
 
-## Open parts
-
-| Part | Where it can run |
-| --- | --- |
-| Worker and two-agent flows on macOS with real PostgreSQL and Keycloak | The [macOS processes workflow](../../.github/workflows/macos-processes.yml), started by hand |
-
-### macOS, state on 2026-12-29
+## macOS
 
 GitHub's Apple processor machines can't run Docker. An Intel Mac (`macos-15-intel`) can't install
 the frozen packages, because `cryptography` 50.0.2 has no ready-made package for it. So the
-fixture now has a [host process mode](../../docs/toolchain/host-processes.md): PostgreSQL,
+fixture has a [host process mode](../../docs/toolchain/host-processes.md): PostgreSQL,
 Keycloak and the installed service are normal programs, in the versions of the container mode.
 
-| Flow | Linux x86-64, host processes | GitHub `macos-15`, Apple processor |
+The [macOS processes workflow](../../.github/workflows/macos-processes.yml) passed on
+2026-12-30 (run 52679451181, commit `5366e6e`): 60 passed in 20 minutes, 1 skipped.
+
+| Item | Tested value |
+| --- | --- |
+| System | macOS 15.8.3 (24H241), Apple processor |
+| Machine | 3 processors, 7 GB of memory |
+| Python and Java | 3.14.11 and Temurin 21.0.13 |
+| Services | PostgreSQL 17.12 and Keycloak 26.8.4, as host processes |
+
+| Flow | Linux x86-64, host processes | macOS |
 | --- | --- | --- |
 | Person's sign-in, with the native credential store (Keychain on macOS) | 8 passed | 8 passed |
 | Service identity | 23 passed | 23 passed |
-| Owner commands | 1 passed | Not started |
-| Trusted workers | 7 passed, 1 needs containers | Not started |
-| Work between two agents | 21 passed | Not run |
+| Owner commands | 1 passed | 1 passed |
+| Trusted workers | 7 passed, 1 skipped | 7 passed, 1 skipped |
+| Work between two agents | 21 passed | 21 passed |
 
-The Mac results are from run 52585977186, at commit `7ecc803`. The flows that need a service did
-not start there: the disk was 87 percent full, and the fixture's limit is 80. The workflow now
-makes free space first. This new version has not run: GitHub had no free Mac in two attempts and
-cancelled each one after 15 minutes.
+The skipped case needs recovery custody, which needs containers with separate users.
+An earlier run (52585977186) passed only the first two rows. The services refused new work
+because the disk was 87 percent full; the workflow now makes free space first.
+
+## Lists with pages
+
+The contract has 13 lists with a page cursor. In run 52556303862 the tests read only six of
+them past the first page. `tests/integration/pages.py` now reads a list one record at a time, to
+its end, and refuses a list with one record. These tests use it, and they passed locally on
+2026-12-30, on Linux x86-64:
+
+| List | Test |
+| --- | --- |
+| `listOwnerGoals` | `test_owner_submission_is_durable_deduplicated_and_budget_controls_preserve_usage` |
+| `listOwnerApprovals` | `test_owner_cas_duplicate_commands_and_revocation_cannot_dispatch` |
+| `listOwnerObservations` | `test_owner_sdk_reads_provenance_without_values_and_restart_survives` |
+| `listDeletionReports` | `test_maintenance_progress_and_owner_pagination_reach_later_candidates` |
+| `listMembership` | `test_administrator_suspension_and_removal_survive_ordinary_storage_pressure` |
+| `listGoalWork`, `listOwnerValidations` | `test_reference_collaboration.py`, in containers; the others ran as host processes |
+
+`tools/operation_coverage.py` now also fails when a list was never read past its first page. No
+full run has happened since this change.
+
+## Acceptance IDs
+
+This ticket gives only its part of each ID. Tickets 35 to 37 verify the security, recovery and
+isolation parts.
+
+| ID | Evidence of this ticket |
+| --- | --- |
+| A01 | `test_work_postgres.py`, `test_workers_postgres.py`, `test_restricted_workers_postgres.py`, `test_reference_collaboration.py`, `test_two_hosts.py` |
+| A17, A81 | `test_human_login_keycloak.py`, `test_service_identity_keycloak.py`, `test_operation_refusals_postgres.py`, `test_owner_commands_postgres.py` |
+| A24 | `test_network_directory.py` |
+| A25, A78 | `test_services_postgres.py`, and the two parts about separate owners above |
+| A79 | `test_restricted_workers.py`, `test_restricted_workers_postgres.py` |
+| A80 | The operation, command and page records above |
+| A83 | `test_reference_collaboration.py`, `test_two_hosts.py` |

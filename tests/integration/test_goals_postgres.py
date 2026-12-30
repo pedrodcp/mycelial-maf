@@ -22,6 +22,7 @@ from mycelial.services.goal_client import GoalClient
 from mycelial.services.goals import GoalStore
 from mycelial.services.policy_client import PolicyClient
 from mycelial.services.settings import ServiceFault
+from tests.integration.pages import every_page
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
 from tests.integration.test_live_authority import environment as _authority_environment
 from tools.goal_fixture import GoalFixture
@@ -130,6 +131,10 @@ def test_owner_submission_is_durable_deduplicated_and_budget_controls_preserve_u
     assert client.submit(body) == record
     assert client.read(UUID(body["goalId"])) == record
     assert any(r["goalRef"] == record["goalRef"] for r in client.goals()["items"])
+    second = client.submit(submission(policies))
+    listed = [row["goalRef"]["goalId"] for row in every_page(client.goals)]
+    assert len(listed) == len(set(listed))
+    assert {record["goalRef"]["goalId"], second["goalRef"]["goalId"]} <= set(listed)
     suspended = client.change(
         UUID(body["goalId"]), record["revision"], command="suspend", command_id=uuid4()
     )

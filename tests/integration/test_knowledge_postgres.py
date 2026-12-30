@@ -21,6 +21,7 @@ from mycelial.services.origins import OriginStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import PageRequest
+from tests.integration.pages import every_page
 from tests.integration.test_planning_postgres import condition_window
 from tests.integration.test_policy_postgres import Environment, activate, environment, policy
 
@@ -124,6 +125,10 @@ def test_owner_sdk_reads_provenance_without_values_and_restart_survives(
         assert "value" not in record and "data" not in record
         assert record["decisionView"] == "eligible"
         assert len(client.observations(PageRequest(1))["items"]) == 1
+        second = ingest(e, knowledge, fact(), True)
+        listed = [row["observationId"] for row in every_page(client.observations)]
+        assert len(listed) == len(set(listed))
+        assert {first["observationId"], second["observationId"]} <= set(listed)
     finally:
         client.close()
     restarted = KnowledgeStore(e.store.store)

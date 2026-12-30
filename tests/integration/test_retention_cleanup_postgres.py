@@ -16,6 +16,7 @@ from mycelial.services.retention import RetentionStore
 from mycelial.services.retention_client import RetentionClient
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
+from tests.integration.pages import every_page
 from tests.integration.test_policy_postgres import Environment, environment
 from tests.integration.test_retention_postgres import retained_owner
 
@@ -121,15 +122,16 @@ def test_maintenance_progress_and_owner_pagination_reach_later_candidates(
             ),
             [{"key": key} for key in keys],
         )
-    artifact = uuid4()
-    OriginStore(e.store.store).register_original(
-        e.identity,
-        artifact,
-        b"later-private-value",
-        classification="internal",
-        delete_by=datetime.now(UTC) + timedelta(seconds=1),
-        allow_minimal_control=True,
-    )
+    artifact, second = uuid4(), uuid4()
+    for value in (artifact, second):
+        OriginStore(e.store.store).register_original(
+            e.identity,
+            value,
+            b"later-private-value",
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(seconds=1),
+            allow_minimal_control=True,
+        )
     time.sleep(1.1)
     # The same sorted first64 can never be the only records observed. A restart
     # borrows the durable cursor and eventually reaches the later content row.
@@ -157,6 +159,11 @@ def test_maintenance_progress_and_owner_pagination_reach_later_candidates(
         assert {("aaa_cursor", key) for key in keys} <= set(seen)
         assert ("registered_content", str(artifact)) not in seen
         reports = client.reports(PageRequest(100))["items"]
+        listed = every_page(client.reports)
+        assert len({row["reportId"] for row in listed}) == len(listed)
+        assert {str(artifact), str(second)} <= {
+            row["artifactRef"]["artifactId"] for row in listed if "artifactRef" in row
+        }
         report = next(
             item for item in reports if item["artifactRef"]["artifactId"] == str(artifact)
         )

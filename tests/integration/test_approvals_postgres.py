@@ -19,6 +19,7 @@ from mycelial.policy import definition_reference
 from mycelial.services.approval_client import ApprovalClient
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.broker import BrokerRecord
+from tests.integration.pages import every_page
 from tests.integration.test_broker_postgres import Environment as BrokerEnvironment
 from tests.integration.test_broker_postgres import activate_policy
 from tests.integration.test_broker_postgres import environment as _broker_environment
@@ -208,8 +209,11 @@ def test_owner_cas_duplicate_commands_and_revocation_cannot_dispatch(
     assert stopped.receipt is not None and stopped.receipt["effectState"] == "confirmed_not_applied"
     with pytest.raises(ServiceFault, match="conflict"):
         e.client.change(identifier, revoked["revision"], command="grant", command_id=uuid4())
+    other = propose(e, 105).intent["approvalRef"]
     page = e.client.approvals(PageRequest(limit=1))
     assert len(page["items"]) == 1
+    listed = [row["approvalId"] for row in every_page(e.client.approvals)]
+    assert len(listed) == len(set(listed)) and {str(identifier), other} <= set(listed)
     assert e.broker.destination.effects == before
 
 

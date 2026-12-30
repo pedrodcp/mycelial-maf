@@ -5,8 +5,9 @@ call in the test process, and each direct request. It keeps only the operation n
 status and the use of a page cursor: no address, identifier, header or body.
 
 ``python -m tools.operation_coverage build/operations-*.json`` merges the records of all
-groups. It fails when an operation has no accepted or no refused real answer. A temporary server
-error (5xx) or a full allowance (429) is not a refusal.
+groups. It fails when an operation has no accepted or no refused real answer, or when a list was
+never read past its first page. A temporary server error (5xx) or a full allowance (429) is not a
+refusal.
 """
 
 from __future__ import annotations
@@ -40,6 +41,22 @@ def operations() -> dict[str, tuple[str, re.Pattern[str]]]:
         for path, methods in paths.items()
         for method, operation in methods.items()
         if method in METHODS
+    }
+
+
+def lists() -> set[str]:
+    """Return the names of the published operations that give a page cursor."""
+    contract = json.loads(CONTRACT.read_text())
+    shared = contract.get("components", {}).get("parameters", {})
+    return {
+        operation["operationId"]
+        for methods in contract["paths"].values()
+        for method, operation in methods.items()
+        if method in METHODS
+        and any(
+            shared.get(item.get("$ref", "").rsplit("/", 1)[-1], item).get("name") == "cursor"
+            for item in operation.get("parameters", []) + methods.get("parameters", [])
+        )
     }
 
 
@@ -91,6 +108,7 @@ def report(answers: Iterable[Answer]) -> tuple[list[str], list[str]]:
     """Return one line for each operation, and the names of the gaps."""
     lines, gaps = [], []
     seen = set(answers)
+    paged_names = lists()
     for name in operations():
         statuses = sorted({status for found, status, _ in seen if found == name})
         accepted = [str(status) for status in statuses if status < 400]
@@ -100,7 +118,7 @@ def report(answers: Iterable[Answer]) -> tuple[list[str], list[str]]:
             f"{name}: accepted {' '.join(accepted) or 'none'}; "
             f"refused {' '.join(refused) or 'none'}{'; next page' if paged else ''}"
         )
-        if not accepted or not refused:
+        if not accepted or not refused or (name in paged_names and not paged):
             gaps.append(name)
     return lines, gaps
 
@@ -114,7 +132,7 @@ def main(arguments: list[str]) -> int:
     }
     lines, gaps = report(answers)
     print("\n".join(lines))
-    print(f"{len(lines) - len(gaps)} of {len(lines)} operations have both kinds of answer")
+    print(f"{len(lines) - len(gaps)} of {len(lines)} operations are covered")
     return 1 if gaps else 0
 
 
