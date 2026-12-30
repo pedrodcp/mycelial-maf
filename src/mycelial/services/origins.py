@@ -36,6 +36,15 @@ ORIGIN_BYTES = 2048
 INLINE_CONTENT_BYTES = 1048576
 ORIGIN_METADATA_BYTES = 16384
 
+_CAPTURE_RECORDS = text(
+    "SELECT EXISTS(SELECT FROM control.recovery_collection_outbox WHERE content_id=:id),"
+    "EXISTS(SELECT FROM control.recovery_derived_collection_outbox WHERE content_id=:id),"
+    "EXISTS(SELECT FROM control.recovery_file_collection_outbox WHERE content_id=:id) "
+    "OR EXISTS(SELECT FROM control.artifacts WHERE artifact_id=:id),"
+    "EXISTS(SELECT FROM control.recovery_task_derivation_outbox WHERE content_id=:id),"
+    "EXISTS(SELECT FROM control.recovery_received_collections WHERE content_id=:id)"
+)
+
 
 @dataclass(frozen=True)
 class RegisteredContent:
@@ -106,11 +115,22 @@ class OriginStore:
         from mycelial.services.recovery_received_collection import require_received_publication
         from mycelial.services.recovery_task_derivation import require_task_derivation_publication
 
-        require_collection_publication(self.store, connection, artifact)
-        require_derived_publication(self.store, connection, artifact)
-        require_file_collection_publication(self.store, connection, artifact)
-        require_task_derivation_publication(self.store, connection, artifact)
-        require_received_publication(self.store, connection, artifact)
+        # Each barrier applies only to content with its own capture record. Find the
+        # records with one statement, then let each barrier read and prove its record.
+        captured = connection.execute(_CAPTURE_RECORDS, {"id": artifact}).one()
+        for present, require in zip(
+            captured,
+            (
+                require_collection_publication,
+                require_derived_publication,
+                require_file_collection_publication,
+                require_task_derivation_publication,
+                require_received_publication,
+            ),
+            strict=True,
+        ):
+            if present is not False:
+                require(self.store, connection, artifact)
         row = (
             connection.execute(
                 text(

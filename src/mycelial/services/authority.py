@@ -968,9 +968,9 @@ class LiveAuthority:
         self.issuer, self.principal = issuer, principal
         self._after = UUID(int=0)
 
-    def verify(self, sender: UUID, recipient: UUID) -> MembershipPermit:
-        """Query both memberships afresh, persist high-water revisions, then deny nonapproval."""
-        agents = list(dict.fromkeys((sender, recipient)))
+    def verify(self, *participants: UUID) -> MembershipPermit:
+        """Query every membership afresh, persist high-water revisions, then deny nonapproval."""
+        agents = list(dict.fromkeys(participants))
         try:
             try:
                 status = self._status(agents)

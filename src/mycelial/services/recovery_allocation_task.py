@@ -195,9 +195,7 @@ def _facts(view: dict[str, Any]) -> AllocationTaskState:
 class AllocationTaskCapture:
     """Retain monotonic continuation/settlement changes from an authenticated live task."""
 
-    def __init__(
-        self, allocations: AllocationStore, permits: tuple[MembershipPermit, MembershipPermit]
-    ) -> None:
+    def __init__(self, allocations: AllocationStore, permits: tuple[MembershipPermit, ...]) -> None:
         """Bind the owning source, current membership permits and existing budget checks."""
         self.allocations, self.store, self.goals = allocations, allocations.store, allocations.goals
         self.permits = permits

@@ -66,6 +66,13 @@ def _check(schema: Any) -> None:
                 pending.extend((child, resolver) for child in current[field])
 
 
+def _check_instance(check: dict[str, Any]) -> None:
+    _check(check["schema"])
+    Draft202012Validator(
+        check["schema"], registry=Registry(), format_checker=FormatChecker()
+    ).validate(check["instance"])
+
+
 def main() -> int:
     """Emit only a fixed result; parsing/regex/metadata failures never print peer data."""
     # RLIMIT_CPU counts interpreter/import startup too. Allow one further CPU
@@ -84,11 +91,13 @@ def main() -> int:
             return 1
         schemas = json.loads(value)
         if isinstance(schemas, dict) and set(schemas) == {"schema", "instance"}:
-            schema = schemas["schema"]
-            _check(schema)
-            Draft202012Validator(
-                schema, registry=Registry(), format_checker=FormatChecker()
-            ).validate(schemas["instance"])
+            _check_instance(schemas)
+            return 0
+        if isinstance(schemas, dict) and set(schemas) == {"checks"}:
+            if not 1 <= len(schemas["checks"]) <= 4:
+                return 1
+            for check in schemas["checks"]:
+                _check_instance(check)
             return 0
         if limit != 1048576:
             return 1

@@ -65,17 +65,14 @@ class DisclosureStore:
         self.approvals = ApprovalStore(store)
         self.actions = DisclosureActionCapture(store, _ACTION_FAMILY)
 
-    def _members(self, sender: str, recipient: str) -> tuple[MembershipPermit, MembershipPermit]:
+    def _members(self, sender: str, recipient: str) -> tuple[MembershipPermit, ...]:
         if self.authority is None:
             raise ServiceFault("disclosure_authority_unavailable")
         local = UUID(self.store.settings.instance_id)
-        return self.authority.verify(UUID(sender), local), self.authority.verify(
-            UUID(recipient), local
-        )
+        # One fresh query for all participants. The permit holds only if each is approved.
+        return (self.authority.verify(UUID(sender), UUID(recipient), local),)
 
-    def _current(
-        self, connection: Connection, permits: tuple[MembershipPermit, MembershipPermit]
-    ) -> None:
+    def _current(self, connection: Connection, permits: tuple[MembershipPermit, ...]) -> None:
         if self.authority is None:
             raise ServiceFault("disclosure_authority_unavailable")
         for permit in permits:

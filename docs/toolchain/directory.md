@@ -216,6 +216,14 @@ malloc so virtual allocator reservations do not invalidate memory admission.
 See [CPython command-line/allocator documentation](https://docs.python.org/3.14/using/cmdline.html).
 This validation helper is not a job worker or an arbitrary-code sandbox.
 
+The result of a check depends only on the exact bytes. An installed caller can name the local
+goal or task that owns a value. Then a repeat of a successful check of the same schema and value
+for the same goal or task starts no new helper. The process keeps at most 1024 digests and no
+values. A failure is never kept. A value from a peer has no goal or task yet, so each arrival is
+checked. The digest includes the goal or task: thus the response time does not tell one agent
+that another agent sent the same value. All permission, policy, activation and expiry checks
+still run each time.
+
 Directory filters are exact `agentId`, `name`, `version`, `sha256`, `availability`.
 Name/version selectors are at most 2048 characters; total query is at most 4096
 bytes. Canonical encoded contract target URIs remain at most 2048 bytes. Reserved

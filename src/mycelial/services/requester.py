@@ -885,32 +885,25 @@ class WorkRequester:
                         raise ServiceFault("conflict", 409)
                 elif artifact not in scope.artifact_ids:
                     raise ServiceFault("context_unavailable", 403)
-            if prior is not None and prior["record"]["state"] != "seeking":
-                return self.advance(session)
-            tried = set(prior["record"].get("triedProviders", [])) if prior is not None else set()
-            retry_provider = prior["record"].get("retryProvider") if prior is not None else None
-            with self.store.pools.ordinary.begin() as connection:
-                scope = self._scope(connection, session, dispatch=True)
-                limits = self._limits(connection, scope)
-                exhausted = (
-                    prior is not None
-                    and prior["record"]["candidateCount"] >= limits["candidateProviderLimit"]
-                )
-                if prior is not None and exhausted and retry_provider not in tried:
-                    current = self._load(connection, scope)
+                seeking = prior is None or prior["record"]["state"] == "seeking"
+                tried = set(prior["record"].get("triedProviders", [])) if prior else set()
+                retry_provider = prior["record"].get("retryProvider") if prior else None
+                if seeking:
+                    # The same fenced scope covers the selection: no I/O comes between.
+                    limits = self._limits(connection, scope)
                     if (
-                        current is None
-                        or current["record"]["actionId"] != prior["record"]["actionId"]
+                        prior is not None
+                        and prior["record"]["candidateCount"] >= limits["candidateProviderLimit"]
+                        and retry_provider not in tried
                     ):
-                        raise ServiceFault("conflict", 409)
-                    current["record"].update(state="unfulfilled", reason="candidate_limit")
-                    self._save(connection, current)
-                    return self._view(current)
-            with self.store.pools.ordinary.begin() as connection:
-                self._scope(connection, session, dispatch=True)
-                selection_cursor, candidate_order = self.performance.rotation(
-                    connection, name, tuple(self.peers)
-                )
+                        prior["record"].update(state="unfulfilled", reason="candidate_limit")
+                        self._save(connection, prior)
+                        return self._view(prior)
+                    selection_cursor, candidate_order = self.performance.rotation(
+                        connection, name, tuple(self.peers)
+                    )
+            if not seeking:
+                return self.advance(session)
             selected = None
             # Exact per-agent queries avoid silently ignoring configured providers
             # beyond a directory page. Configuration bounds this search to 64 peers.
@@ -993,8 +986,16 @@ class WorkRequester:
                 if set(content) != {"decisionMetadata", "inputDelivery", "constraints"}:
                     raise ServiceFault("invalid_request", 400)
                 validate_record("InputDelivery", content["inputDelivery"])
-                validate_instance(definition["decisionMetadataSchema"], content["decisionMetadata"])
-                validate_instance(definition["supportedConstraints"], content["constraints"])
+                validate_instance(
+                    definition["decisionMetadataSchema"],
+                    content["decisionMetadata"],
+                    subject=scope.goal_id,
+                )
+                validate_instance(
+                    definition["supportedConstraints"],
+                    content["constraints"],
+                    subject=scope.goal_id,
+                )
                 payload = {
                     **content,
                     "requestId": str(request),
@@ -1039,7 +1040,9 @@ class WorkRequester:
                         )
                 else:
                     validate_instance(
-                        definition["inputSchema"], content["inputDelivery"].get("input")
+                        definition["inputSchema"],
+                        content["inputDelivery"].get("input"),
+                        subject=scope.goal_id,
                     )
                 message: dict[str, Any] = {
                     "protocolVersion": "1",

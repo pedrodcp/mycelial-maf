@@ -14,7 +14,7 @@ from sqlalchemy import Connection, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity, VerifiedTrust
-from mycelial.schema_validation import validate_instance
+from mycelial.schema_validation import validate_instance, validate_instances
 from mycelial.services.allocation_client import AllocationClient
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority, MembershipPermit
@@ -1512,12 +1512,15 @@ class WorkStore:
             try:
                 entry = self.contracts.select(request["capabilityRef"], new=True)
                 body = entry.definition.publication()["body"]
-                validate_instance(body["decisionMetadataSchema"], request["decisionMetadata"])
-                validate_instance(body["supportedConstraints"], request.get("constraints", {}))
+                checks = [
+                    (body["decisionMetadataSchema"], request["decisionMetadata"]),
+                    (body["supportedConstraints"], request.get("constraints", {})),
+                ]
                 if request["inputDelivery"]["mode"] == "inline":
-                    validate_instance(body["inputSchema"], request["inputDelivery"]["input"])
+                    checks.append((body["inputSchema"], request["inputDelivery"]["input"]))
                 elif not request["inputDelivery"]["inputRequired"]:
-                    validate_instance(body["inputSchema"], None)
+                    checks.append((body["inputSchema"], None))
+                validate_instances(checks)
             except ServiceFault as error:
                 if error.code in {"contract_unavailable", "security_suspension"}:
                     decline = "contract_unavailable"
