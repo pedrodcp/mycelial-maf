@@ -191,6 +191,9 @@ class TLSListener:
     async def _connection(self, connection: socket.socket, source: str) -> None:
         transport: asyncio.BaseTransport | None = None
         try:
+            # An answer leaves in two parts, headers and body. Without this option the
+            # body waits about 40 ms until the caller confirms that it has the headers.
+            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             transport, protocol = await asyncio.get_running_loop().connect_accepted_socket(
                 lambda: DeadlineH11Protocol(self.config, self.state),
                 connection,

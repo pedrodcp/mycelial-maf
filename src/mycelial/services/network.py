@@ -21,6 +21,7 @@ from mycelial.services.configuration_retention import ConfigurationRetention
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.history_retention import pin_history
+from mycelial.services.locked_reads import lock_storage
 from mycelial.services.membership_publisher import record_membership_change
 from mycelial.services.network_configuration import (
     NetworkConfigurationSourceFactory,
@@ -96,7 +97,7 @@ class NetworkStore:
     ) -> PrincipalRegistration:
         if identity.receiver_id != self.network:
             raise ServiceFault("not_found", 404)
-        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        lock_storage(connection)
         self.store.assert_identity_current(connection, identity)
         return self.store.authorize(connection, identity.principal_id, scope, self.network)
 
@@ -525,6 +526,7 @@ class NetworkStore:
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
                 registered = self._authorize(connection, identity, "network:membership:verify")
+                proven: UUID | None = None
                 if registered.identity.kind == "agent":
                     if registered.agent_id is None:
                         raise ServiceFault("forbidden", 403)
@@ -536,6 +538,7 @@ class NetworkStore:
                         raise ServiceFault("forbidden", 403)
                     if state == "approved":
                         require_membership_publication(self.store, connection, registered.agent_id)
+                        proven = registered.agent_id
                 rows = (
                     connection.execute(
                         text(
@@ -548,7 +551,8 @@ class NetworkStore:
                     .all()
                 )
                 for row in rows:
-                    if row["state"] == "approved":
+                    # The caller's own publication is already proven under this lock.
+                    if row["state"] == "approved" and row["agent_id"] != proven:
                         require_membership_publication(self.store, connection, row["agent_id"])
                 observed = {row["agent_id"]: row for row in rows}
                 members = [
