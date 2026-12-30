@@ -29,3 +29,4 @@ proven safe after restore. Keep all other operations read-only or quarantined.
 - 2026-11-17: Explicitly deferred out of31 by the user. Breakdown shown before file creation. No implementation started;31 remains safe with restored fresh work denied.
 - 2026-12-30: Design step in the [re-enablement matrix](../50-reenablement-matrix.md). No code enables restored work yet.
 - 2026-12-30: Work package 1, the gate (schema 0105). No command opens it yet.
+- 2026-12-30: Work package 2, the successor database (schema 0106). No command fills one yet.

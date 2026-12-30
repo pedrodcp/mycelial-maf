@@ -103,6 +103,8 @@ SUPPORTED_CATALOGS = {
     "0103_waiting_input_quarantine": "control-v103",
     "0104_deletion_coverage": "control-v104",
     "0105_restore_gate": "control-v105",
+    # Schema 106 changes one function only, so the table set stays the same.
+    "0106_restored_event_holds": "control-v105",
 }
 _METADATA_COLUMNS = (
     "body_id",

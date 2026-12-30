@@ -201,8 +201,22 @@ is unknown.
    entry check; the check before I/O. An agent without a restore behaves as before. `restored_holds`
    is an archived family, so a second restore refuses the same identities. The schema is in
    `QUALIFIED_SCHEMAS`: the runtime writes nothing in the new tables, except the end of a class.
-2. **Successor.** Group closure, copy, holds and usage in one transaction (R1), with the oracle
-   of ticket 49 as the comparison.
+2. **Successor (code done).** Group closure, copy, holds and usage in one transaction (R1), with
+   the oracle of ticket 49 as the comparison: `restore_successor.py`. The exact rules:
+   - Two rows are in one group when they name the same identity. The identity of an agent, an
+     owner, a principal or a definition joins nothing.
+   - A row that lacks a column that the service needs is open. A family or a state without a
+     rule is open too.
+   - A signed change after the baseline can name an identity that has no row. This identity
+     is held, and each row that the change names is held with it.
+   - The open intent `record_removal_planned` holds nothing. Each record has one from its start,
+     and it only plans a later removal.
+   - The signed history has only digests of the names of an event. So the hold has these
+     digests, and schema `0106` compares them. The principal is no part of this hold.
+   - Not copied: event sources, configuration recipients, the publisher pin of the network,
+     goal watches, and records of lost bodies. The operator or the owner registers them again.
+   - The read of a live checkpoint (R1) is part of the command in package 4. `prepare_successor`
+     compares the projection with the accepted head only.
 3. **Link.** Baseline of the successor, rollover without the source, new keys and startup (R2, R3).
 4. **Operator commands.** `restore-prepare`, `restore-enable`, `restore-disable`,
    `restore-gate-status`; background step 4.

@@ -12,8 +12,10 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import text
 
-from mycelial.services.settings import ServiceSettings
+from mycelial.services.restore_successor import _require_empty
+from mycelial.services.settings import ServiceFault, ServiceSettings
 from tests.integration.test_recovery_child_goal_work_postgres import CAPTURED as GOAL_WORK
 from tests.integration.test_recovery_child_goal_work_postgres import _change, _dispatch, _root
 from tests.integration.test_recovery_consent_postgres import _harness
@@ -55,6 +57,95 @@ pytestmark = [
 ]
 
 
+# What the background steps of a service would start or continue. A successor has none of it.
+_STARTABLE = {
+    "inbox": "state<>'processed'",
+    "outbox": "state<>'recorded'",
+    "goals": "record->>'lifecycle' IN ('active','blocked','suspended')",
+    "work_tasks": "record->>'lifecycle'='open'",
+    "worker_jobs": "session_active OR job->>'state'<>'stopped'",
+    "work_searches": "record->>'state' IN ('pending','seeking','uncertain','approval_required')",
+    "work_attempts": "record->>'state' IN ('preparing','prepared','uncertain')",
+    "request_allocations": "reservation_held OR continuation_open",
+    "broker_actions": "state<>'settled'",
+    "approvals": "record->>'state' IN ('pending','granted')",
+    "principals": "enabled",
+    "definition_activations": "record->>'state'='active'",
+}
+_USAGE = ("storage_usage", "delivery_usage", "work_capacity")
+
+
+def _successor(
+    oracle: ReplayOracle,
+    rows: dict[Any, dict[str, Any]],
+    replayed: dict[Any, dict[str, Any]],
+) -> tuple[dict[str, int], dict[str, Any]]:
+    """Fill a successor, and check the rules that hold for each kind of source."""
+    with oracle.successor() as (engine, report):
+        with engine.connect() as connection:
+            for table, startable in _STARTABLE.items():
+                found = connection.execute(
+                    text(f"SELECT count(*) FROM control.{table} WHERE {startable}")  # noqa: S608
+                ).scalar_one()
+                assert found == 0, table
+            copied = {
+                table: connection.execute(
+                    text(f"SELECT count(*) FROM control.{table}")  # noqa: S608
+                ).scalar_one()
+                for table in ("inbox", "goals", "work_tasks", "work_attempts", "worker_jobs")
+            }
+            for family in _USAGE:
+                [before] = [row for (name, _), row in replayed.items() if name == family]
+                after = (
+                    connection.execute(text(f"SELECT * FROM backup.{family}"))  # noqa: S608
+                    .mappings()
+                    .one()
+                )
+                assert dict(after) == before, family
+            assert connection.execute(
+                text("SELECT count(*)=0 FROM pg_trigger WHERE tgenabled<>'O'")
+            ).scalar_one()
+            assert (
+                connection.execute(text("SELECT count(*) FROM control.restored_holds")).scalar_one()
+                == report["heldIdentities"]
+            )
+        # A second fill of the same database is refused, and so is each held identity.
+        with pytest.raises(ServiceFault, match="^restore_successor_not_empty$"):
+            with engine.begin() as connection:
+                _require_empty(connection)
+        # The same event is refused, also from a publisher with a new principal.
+        for (family, _), row in rows.items():
+            if family != "inbox" or row["channel"] != "event":
+                continue
+            with pytest.raises(ServiceFault, match="^restored_identity_held$"):
+                with engine.begin() as connection:
+                    connection.execute(
+                        text(
+                            "INSERT INTO control.inbox(receipt_id,principal_id,channel,source_id,"
+                            "external_id) VALUES (:receipt,:principal,'event',:source,:external)"
+                        ),
+                        {
+                            "receipt": uuid4(),
+                            "principal": uuid4(),
+                            "source": row["source_id"],
+                            "external": row["external_id"],
+                        },
+                    )
+        for (family, _), row in replayed.items():
+            column = {"goals": "goal_id", "work_tasks": "task_id", "worker_jobs": "job_id"}.get(
+                family
+            )
+            if column is None or copied[family]:
+                continue
+            with pytest.raises(ServiceFault, match="^restored_identity_held$"):
+                with engine.begin() as connection:
+                    connection.execute(
+                        text(f"INSERT INTO control.{family}({column}) VALUES (:id)"),  # noqa: S608
+                        {"id": row[column]},
+                    )
+    return copied, report
+
+
 def test_events_replay_to_the_rows_of_the_source(tmp_path: Path) -> None:
     with _delivery_harness("replay_events") as h:
         source, _ = _subscribed_source(h)
@@ -86,6 +177,9 @@ def test_events_replay_to_the_rows_of_the_source(tmp_path: Path) -> None:
             str(expired): ("processed", "expired_content", 2),
             str(waiting): ("pending", None, 3),
         }
+        _, report = _successor(oracle, rows, replayed)
+        # Custody has only digests of the names of a later event, so each one stays held.
+        assert report["heldReasons"] == {"goals:open": 1, "inbox:incomplete": 2, "inbox:open": 1}
 
 
 def test_goals_and_plans_replay_to_the_rows_of_the_source(tmp_path: Path) -> None:
@@ -161,6 +255,9 @@ def test_goals_and_plans_replay_to_the_rows_of_the_source(tmp_path: Path) -> Non
         }
         steps = [row["released"] for (family, _), row in replayed.items() if family == "plan_steps"]
         assert sorted(steps) == [False, True]
+        copied, report = _successor(oracle, rows, replayed)
+        # Neither goal ended, so each one stays in quarantine.
+        assert copied["goals"] == 0
 
 
 def _held(source: Any, restored: Any, clocks: set[str]) -> None:
@@ -256,6 +353,19 @@ def test_a_task_and_its_jobs_replay_to_the_rows_of_the_source(
     assert (request["reserved"], held_request["reserved"]) == (False, True)
     [(usage, floor)] = pairs("storage_usage")
     assert 0 < usage["control_bytes"] - floor["control_bytes"] < 65536
+    copied, report = _successor(oracles[0], rows, replayed)
+    # The copy cannot prove that the last job stopped, so its task stays in quarantine.
+    assert (copied["inbox"], copied["work_tasks"], copied["worker_jobs"]) == (2, 0, 0)
+    assert "work_requests:open" in report["heldReasons"]
+    # A backup that is newer than the end of the work brings the whole group.
+    with oracles[0].successor(archive=True) as (engine, report):
+        assert (report["heldRecords"], report["heldIdentities"]) == (0, 0)
+        for family in ("inbox", "work_requests", "work_tasks", "worker_jobs", "worker_history"):
+            with engine.connect() as connection:
+                found = connection.execute(
+                    text(f"SELECT count(*) FROM control.{family}")  # noqa: S608
+                ).scalar_one()
+            assert found == sum(name == family for name, _ in rows) > 0, family
 
 
 def _root_oracle(e: WorkEnvironment, directory: Path) -> ReplayOracle:
@@ -316,6 +426,8 @@ def _requester_rows(
         assert restored["blocked"] or restored["active"] == source["active"]
     [(usage, floor)] = pairs["storage_usage"]
     assert 0 <= usage["control_bytes"] - floor["control_bytes"] < 65536
+    copied, _ = _successor(oracle, rows, replayed)
+    assert copied["goals"] == copied["work_attempts"] == 0
     return pairs
 
 
@@ -347,7 +459,9 @@ def test_child_attempts_replay_to_the_rows_of_the_source(
     assert (held["record"]["state"], held["record"]["attemptsUsed"]) == ("accepted", 1)
     [(work, observed)] = pairs["goal_work"]
     _held(work["record"], observed["record"], set())
-    assert observed["record"]["requestState"] == "accepted"
+    # The source writes the answer into its goal later, in a step of its own.
+    assert observed["record"]["requestState"] == work["record"]["requestState"]
+    assert work["record"]["requestState"] in {"uncertain", "accepted"}
 
 
 @pytest.mark.parametrize("authority_environment", ["oracle_goal_work"], indirect=True)

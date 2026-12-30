@@ -129,6 +129,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0103_waiting_input_quarantine,
         v0104_deletion_coverage,
         v0105_restore_gate,
+        v0106_restored_event_holds,
     )
     from mycelial.services.restore_records import SUPPORTED_CATALOGS
 
@@ -137,6 +138,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [database.SCHEMA_REVISION]
     for name, parent in (
+        ("0106_restored_event_holds", "0105_restore_gate"),
         ("0105_restore_gate", "0104_deletion_coverage"),
         ("0104_deletion_coverage", "0103_waiting_input_quarantine"),
         ("0103_waiting_input_quarantine", "0102_goal_markers"),
@@ -242,6 +244,7 @@ def test_reclaim_schemas_are_one_chain_and_export_no_reclaim_table() -> None:
         v0103_waiting_input_quarantine,
         v0104_deletion_coverage,
         v0105_restore_gate,
+        v0106_restored_event_holds,
     ):
         with pytest.raises(RuntimeError):
             migration.downgrade()

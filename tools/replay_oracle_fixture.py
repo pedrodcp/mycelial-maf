@@ -19,10 +19,12 @@ from typing import Any, cast
 from unittest.mock import patch
 from uuid import uuid4
 
-from mycelial.services import restore_projection, restore_replay
+from sqlalchemy import Engine
+
+from mycelial.services import restore_projection, restore_replay, restore_successor
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.recovery_baseline import FencedBaseline, capture_fenced_baseline
-from mycelial.services.recovery_epoch_operator import release_source_fence
+from mycelial.services.recovery_epoch_operator import _open_intents, release_source_fence
 from mycelial.services.recovery_journal import AuthorityRef, JournalCheckpoint
 from mycelial.services.restore_baseline import BaselineEvidence
 from mycelial.services.settings import DatabaseSettings, ServiceSettings
@@ -34,6 +36,7 @@ from tools.recovery_baseline_fixture import (
 )
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.restore_drill_fixture import RestoreDrillDatabase
+from tools.restore_successor_fixture import successor_database
 from tools.service_fixture import ServiceFixture
 
 Rows = dict[tuple[str, str], dict[str, Any]]
@@ -57,7 +60,7 @@ class ReplayOracle:
         directory: Path,
     ) -> None:
         """Provision the read-only exporter and register the first fenced baseline."""
-        self._journal, self._directory = journal, directory
+        self._journal, self._directory, self._settings = journal, directory, settings
         self._operator: DatabaseSettings = source.operator_settings()
         password = source.directory / "oracle-exporter.password"
         write_private(password, secrets.token_urlsafe(32))
@@ -121,7 +124,53 @@ class ReplayOracle:
                 journal_profile=Path("/nonexistent"),
                 directory=self._directory,
             )
+        self._replayed, self._evidence, self._observed = target, journal, observed
         return _named(observed), _named(target.rows), target.state
+
+    @contextmanager
+    def successor(self, *, archive: bool = False) -> Iterator[tuple[Engine, dict[str, Any]]]:
+        """Fill a new database on the same cluster from the last replay (ticket 50).
+
+        ``archive`` fills it from the last source rows, as if the backup was made after all
+        work ended. Only the read of the quarantine database is replaced; another case
+        covers it.
+        """
+        state = self._replayed.state
+        status = {
+            "restoreId": str(uuid4()),
+            "backupId": str(uuid4()),
+            "acceptedHeadSequence": state["sequence"],
+            "acceptedHeadHash": state["hash"],
+            "projectionRoot": state["root"],
+            "deferredTransitions": state["deferred"],
+        }
+        unknown = [
+            signed.record.data.model_dump(mode="json") for signed in _open_intents(self._evidence)
+        ]
+        later = [
+            signed.record.data.model_dump(mode="json")
+            for signed in self._evidence.records
+            if signed.record.phase == "commit" and signed.record.sequence > state["cut"]
+        ]
+        rows = self._observed if archive else self._replayed.rows
+        if archive:
+            unknown, later = [], []
+        name = "successor_archive" if archive else "successor"
+        with (
+            successor_database(self._operator, self._directory, self._settings, name) as (
+                _,
+                engine,
+            ),
+            patch.object(restore_successor, "_read", lambda *a: (status, list(rows))),
+            patch.object(restore_successor, "_unknown", lambda *a: unknown),
+            patch.object(restore_successor, "_later", lambda *a: later),
+        ):
+            yield (
+                engine,
+                restore_successor.prepare_successor(
+                    cast(Any, None), engine, self._settings, closed_epoch=1
+                ),
+            )
 
 
 class _Target:
