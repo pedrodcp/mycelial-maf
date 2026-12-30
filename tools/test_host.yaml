@@ -15,9 +15,8 @@ Parameters:
     Default: Europe/Lisbon
   Commit:
     Type: String
-    Description: Branch or full commit of the public repository to install.
-    Default: develop
-    AllowedPattern: "[A-Za-z0-9][A-Za-z0-9._/-]*"
+    Description: Full commit of the public repository to install. A later change cannot replace it.
+    AllowedPattern: "[0-9a-f]{40}"
   InstanceType:
     Type: String
     Description: The test plan needs 24 or more processors and 64 GiB or more of memory.
@@ -35,7 +34,8 @@ Resources:
     Properties:
       GroupDescription: MAF test computer, no inbound connection
 
-  # The computer can only talk to Session Manager. It has no right to change this AWS account.
+  # Only the rights that the browser terminal needs. The managed policy of AWS for this also
+  # lets the computer read all values in Parameter Store, which can hold secrets.
   HostRole:
     Type: AWS::IAM::Role
     Properties:
@@ -45,8 +45,19 @@ Resources:
           - Effect: Allow
             Principal: { Service: ec2.amazonaws.com }
             Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: browser-terminal-only
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                Resource: "*"
 
   HostProfile:
     Type: AWS::IAM::InstanceProfile

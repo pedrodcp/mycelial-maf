@@ -14,7 +14,9 @@ This guide rents such a computer for some hours, and then deletes it.
 [`test_host.yaml`](../../tools/test_host.yaml) describes the computer:
 
 - No connection from the internet can come in. You open a terminal through the AWS website.
-- The computer has no right to change the AWS account.
+- Only a person who can sign in to the AWS account with enough rights can open this terminal.
+- The computer has no right to read or change other parts of the AWS account.
+- The disk is encrypted. The files in this repository contain no key and no account number.
 - AWS stops it each day at 22:00 Lisbon time, also if the computer does not answer.
 - It stops itself after two hours if the setup fails.
 
@@ -40,18 +42,21 @@ The alert counts the complete account and can come many hours late. It does not 
 
 ## 2. Start the computer
 
-In the same CloudShell window:
+In the same CloudShell window. Set the full commit (40 characters) that you want to test in
+the first line. The computer then installs exactly this version:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/pedrodcp/mycelial-maf/develop/tools/test_host.yaml
+commit=<full commit>
+curl -fsSLO "https://raw.githubusercontent.com/pedrodcp/mycelial-maf/$commit/tools/test_host.yaml"
 aws cloudformation deploy --region eu-north-1 --stack-name maf-test-host \
-  --template-file test_host.yaml --capabilities CAPABILITY_IAM
+  --template-file test_host.yaml --capabilities CAPABILITY_IAM \
+  --parameter-overrides "Commit=$commit"
 aws cloudformation describe-stacks --region eu-north-1 --stack-name maf-test-host \
   --query 'Stacks[0].Outputs[0].OutputValue' --output text
 ```
 
 The last command shows the address of the terminal. To select another stop hour, add
-`--parameter-overrides StopHour=20` to the `deploy` command. If `deploy` fails, do step 6.
+`StopHour=20` at the end of the `deploy` command. If `deploy` fails, do step 6.
 
 ## 3. Wait for the setup
 
@@ -96,6 +101,10 @@ Use `start-instances` to continue. The files stay, but the programs must start a
 ## 6. Delete all of it
 
 **This removes the disk and cannot be undone. First copy the test results to another place.**
+If you signed in to Claude Code on the computer, type `/logout` there first.
+
+Results stay on the computer until you copy them. This repository is public: read them before
+you add them to it.
 
 In CloudShell:
 
