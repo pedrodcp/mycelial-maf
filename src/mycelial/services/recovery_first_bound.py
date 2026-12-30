@@ -65,6 +65,15 @@ def record_id(kind: RetentionRecordKind, authority: str, key: Any) -> UUID:
     )
 
 
+def first_bound_quota_owner(kind: RetentionRecordKind, identifier: UUID) -> UUID:
+    """Give each record its own storage charge, also when two kinds share one UUID.
+
+    A task's input and result use the task ID, and a broker action and its result
+    use the action ID. One owner for both would make custody refuse the second charge.
+    """
+    return uuid5(identifier, f"first-retention-bound:{kind}")
+
+
 def receipt_trust(profile: ClientProfile) -> str:
     """Separate public receipt trust from the independently registered producer key."""
     return digest(
@@ -388,7 +397,7 @@ class FirstBoundCapture:
         """Authorize and reserve before SQL; the guard reports an existing legacy body."""
         if self.operator and kind != "event_configuration":
             raise ServiceFault("journal_forbidden", 403)
-        quota_owner = uuid5(identifier, "first-retention-bound")
+        quota_owner = first_bound_quota_owner(kind, identifier)
         try:
             with self.engine.begin() as connection:
                 require_schema(connection, runtime=not self.operator)

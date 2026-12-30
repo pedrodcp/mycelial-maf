@@ -74,12 +74,31 @@ lifecycle, deadline and step hold is equal. Custody does not hold these facts:
 - The IDs of owner commands after the baseline. A repeated goal command is still refused: the
   goal ID exists, or its revision moved.
 
+For a task with two jobs (launch, checkpoint, stop, continue, finish, with budget records on),
+the lifecycle, revisions, generations, deadlines, stop evidence and checkpoint digests are equal.
+A restored session is revoked, and the digest of its channel token does not come back. The
+differences that ticket 50 must know:
+
+- **The queue place and the capacity of a continued job stay held.** The record of the
+  continuation has no request ID, and a copy cannot prove that the place is free. The owner frees
+  it after a check. The copy can only start less work than the source, never more.
+- The body of a result, the text of a recovery decision, and descriptive fields (handler,
+  contract, launch profile, supervisor name) are absent.
+- The time of the last task update can be older than the source, because a job change signs the
+  revision of the task but not that time.
+- The storage total leaves out sign-in proofs, which live only for minutes.
+
+This comparison found a fault, now corrected. With budget records on, a task's input and its
+result used one charge ID, because both records have the task ID. Custody refused the second
+charge, so a job that finished its work was recorded as lost. In the code, a broker action and its
+result have the same clash (unit test only). Each kind of record now has its own charge ID.
+
 ## Not covered yet
 
 - One case that has the custody outage and all steps of the planned stop together. The gaps
   above come from a real refusal or outage, and the operator's own closure code removes them
   without the other steps.
-- The comparison with the source for child work and jobs.
+- The comparison with the source for child work.
 - The answers of a peer, an adapter and an original owner in the live checks: local stand-ins.
 - Gaps of expired events without a signed receipt, `deletion` coverage, the archive of closed epochs and the
   allocation query, which are not built.

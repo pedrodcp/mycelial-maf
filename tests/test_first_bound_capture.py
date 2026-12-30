@@ -213,3 +213,28 @@ def test_aggregate_first_bounds_reject_bytes_above_the_fixed_catalogue_limit(
     plan["maximumBytes"] = limit + 1
     with pytest.raises(ValueError):
         FirstRetentionBoundPlan.model_validate(plan)
+
+
+def test_records_that_share_one_id_have_separate_storage_charges() -> None:
+    """A task's input and result, or an action and its result, use the same UUID key."""
+    from types import SimpleNamespace
+    from typing import cast
+
+    from mycelial.services.recovery_first_bound import first_bound_quota_owner
+    from mycelial.services.recovery_journal import RetentionRecordKind
+    from mycelial.services.recovery_records import RecordAdmission
+    from mycelial.services.store import ControlStore
+
+    store = cast(ControlStore, SimpleNamespace(settings=SimpleNamespace(instance_id=str(uuid4()))))
+    pairs: tuple[tuple[RetentionRecordKind, RetentionRecordKind], ...] = (
+        ("task_input", "worker_result"),
+        ("broker_action", "broker_result"),
+    )
+    for pair in pairs:
+        key = str(uuid4())
+        records = [RecordAdmission(kind, key, "a" * 64) for kind in pair]
+        assert {str(record.identifier(store)) for record in records} == {key}
+        owners = {first_bound_quota_owner(r.kind, r.identifier(store)) for r in records}
+        assert len(owners) == 2
+        again = {first_bound_quota_owner(r.kind, r.identifier(store)) for r in records}
+        assert again == owners, "an exact retry keeps its owner"

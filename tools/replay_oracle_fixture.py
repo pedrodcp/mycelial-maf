@@ -34,6 +34,7 @@ from tools.recovery_baseline_fixture import (
 )
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.restore_drill_fixture import RestoreDrillDatabase
+from tools.service_fixture import ServiceFixture
 
 Rows = dict[tuple[str, str], dict[str, Any]]
 # The columns that name one row. A name never uses a column that custody does not hold.
@@ -47,7 +48,7 @@ class ReplayOracle:
     def __init__(
         self,
         journal: RecoveryJournalFixture,
-        source: RestoreDrillDatabase,
+        source: RestoreDrillDatabase | ServiceFixture,
         settings: ServiceSettings,
         directory: Path,
     ) -> None:
