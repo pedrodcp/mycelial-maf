@@ -29,6 +29,7 @@ AGENT, PEER, GOAL, OPERATION, SCOPE, ACTION, REQUEST = (str(uuid4()) for _ in ra
 TASK, CHILD, CLAIM, PRINCIPAL, POLICY, UNIT, MESSAGE = (str(uuid4()) for _ in range(7))
 AT = [f"2026-12-29T0{hour}:00:00Z" for hour in range(10)]
 SHA = "a" * 64
+DRAFT = "d" * 64
 Rows = list[tuple[str, dict[str, Any]]]
 
 
@@ -86,7 +87,8 @@ def _attempts() -> list[ChildChangeCapsule]:
     ready = {"allocationId": UNIT, "termsSha256": SHA}
     sent = ready | {"claimId": CLAIM, "dispatchedAt": AT[2], "attemptCharged": True}
     states = [
-        _attempt("preparing", 0, "pending"),
+        # The budget unit is not in the message yet, so its digest is another one.
+        _attempt("preparing", 0, "pending", messageSha256=DRAFT),
         _attempt("prepared", 0, "pending", **ready),
         _attempt("uncertain", 1, "pending", **sent),
         _attempt(
@@ -252,9 +254,15 @@ def test_an_attempt_keeps_its_claim_and_gets_no_unit_back() -> None:
     assert record["attemptCharged"] is True and record["decision"]["decision"] == "declined"
     search = found["work_searches"]["record"]
     assert (search["state"], search["attemptsUsed"]) == ("seeking", 1)
+    assert record["messageSha256"] == SHA
     assert replay.deferred_count == 0
     _, again = _replay(changes, rows)
     assert again == rows
+    # The digest of a message that is ready to send never changes.
+    changed = copy.deepcopy(rows)
+    dict(changed)["work_attempts"]["record"]["messageSha256"] = DRAFT
+    with pytest.raises(ServiceFault, match="restore_projection_conflict"):
+        _replay(changes[1:2], changed)
     found["work_attempts"]["record"]["claimId"] = str(uuid4())
     with pytest.raises(ServiceFault, match="restore_projection_conflict"):
         _replay(changes[2:3], rows)
