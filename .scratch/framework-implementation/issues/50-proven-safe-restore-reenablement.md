@@ -49,3 +49,4 @@ proof and its limits in the [validation record](../50-validation.md), and the fi
 - 2026-12-30: Work package 5, first part. A rebuilt agent does new work for another agent, with real services. It repaired four faults.
 - 2026-12-30: Work package 5, second part. A rebuilt agent starts a goal, gives work to another agent, does one outside action, and is rebuilt after a second loss. It repaired four faults. Next: the independent review.
 - 2026-12-30: Independent review: no P1, four P2 and five P3 findings, all corrected or decided. Done. The owner has not yet answered Q1 of the matrix. The code has the safe answer (only new work). To continue old goals too would be a new ticket.
+- 2026-12-30: The owner answered Q1 of the matrix: only new work after a restore. The code already does this.

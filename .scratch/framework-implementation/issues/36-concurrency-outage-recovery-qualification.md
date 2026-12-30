@@ -1,22 +1,22 @@
 # 36: Verify concurrency, outages, and recovery
 
 Type: task
-Status: ready-for-agent
+Status: done
 Blocked by: 34
 Milestone: M6
-Updated: 2026-11-23
+Updated: 2026-12-30
 
 **What to build:** Release evidence demonstrates durable accounting and honest execution outcomes through the required integrated concurrency races and injected faults.
 
 ## Acceptance criteria
 
-- [ ] Run seeded DB/notification/runtime/supervisor faults around inbox/outbox, acceptance, allocation, approval, action and result commits; no acknowledged work is lost or unsafe effect repeated.
-- [ ] Race final-unit allocations, renewals/manual increases, queue admission/start/pause/cancel and duplicate/stale coordinator claims; retain cumulative usage and uncertain reservations.
-- [ ] Exercise acceptance/withdrawal and all deadline boundaries, goal outcomes versus still-running children, checkpoint continuation and unknown external responses with the isolated side-effect ledger.
-- [ ] Exhaust per-principal/global storage/queues and physical-disk thresholds while verifying reserved control operations and preventing quota borrowing or safety-record eviction.
-- [ ] Run shared-dependency upgrade/revocation, failed migrations, tampered/stale restore and missing payload/ledger/deletion-evidence drills; report exact outcomes and measured recovery gates.
-- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
-- [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
+- [x] Run seeded DB/notification/runtime/supervisor faults around inbox/outbox, acceptance, allocation, approval, action and result commits; no acknowledged work is lost or unsafe effect repeated.
+- [x] Race final-unit allocations, renewals/manual increases, queue admission/start/pause/cancel and duplicate/stale coordinator claims; retain cumulative usage and uncertain reservations.
+- [x] Exercise acceptance/withdrawal and all deadline boundaries, goal outcomes versus still-running children, checkpoint continuation and unknown external responses with the isolated side-effect ledger.
+- [x] Exhaust per-principal/global storage/queues and physical-disk thresholds while verifying reserved control operations and preventing quota borrowing or safety-record eviction.
+- [x] Run shared-dependency upgrade/revocation, failed migrations, tampered/stale restore and missing payload/ledger/deletion-evidence drills; report exact outcomes and measured recovery gates.
+- [x] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
+- [x] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
 ## Verification scope
 
@@ -34,6 +34,17 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Requirement/acceptance/test-family mapping](../../framework/traceability.json).
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
+## Answer
+
+PR: [#147](https://github.com/pedrodcp/mycelial-maf/pull/147)
+
+New seeded tests break database commits and outside answers while real agents work, and stop the
+services and the database server. No accepted work was lost and no effect was repeated. The full
+run of all real tests found one product fault: a planned stop or a restore refused when a sign-in
+proof ended between two steps. It is repaired. Commands, platform, results, limits, recovery times
+and the map to the acceptance IDs are in [36-validation.md](../36-validation.md).
+
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+- 2026-12-30: Claimed. Work starts with a list of the proven and the missing cases.
