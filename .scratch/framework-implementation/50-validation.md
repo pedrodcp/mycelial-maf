@@ -1,7 +1,7 @@
 # Ticket 50 validation
 
 Ticket [50](issues/50-proven-safe-restore-reenablement.md) and its
-[matrix](50-reenablement-matrix.md). Work packages 1 to 4 have code.
+[matrix](50-reenablement-matrix.md). All work packages are done.
 
 ## Work package 1: the gate (2026-12-30)
 
@@ -59,7 +59,7 @@ What the cases show:
   right on the new database.
 
 Limits: work that ended after the baseline mostly stays in quarantine, because custody holds no
-proof for each of its rows. A held job keeps its place in the capacity until an operator frees it.
+proof for each of its rows. A held job keeps its place in the capacity. No command frees it.
 
 ## Work package 3: the link (2026-12-30)
 
@@ -198,3 +198,37 @@ Limits:
 - The refusals for a session scope without coverage, a missing launcher and a withdrawn
   membership use a test object for these answers (work package 4). The custodian, the policy and
   the other server are real here.
+
+## Work package 6: the review and its corrections (2026-12-30)
+
+The [review](reviews/50-standards-spec-review.md) has the findings. The environment is the same.
+
+| Command (`pytest -q -s`) and switch | Result |
+| --- | --- |
+| `test_restore_gate_postgres.py`, `MYCELIAL_SERVICE_INTEGRATION=1` | 15 passed, 52 s |
+| `test_decisions_postgres.py`, `MYCELIAL_DECISION_INTEGRATION=1` | 10 passed, 2 skipped, 1 failed, 67 s; the failed case passed after its correction, 47 s |
+| `test_restore_new_work_postgres.py -k root_starts`, `MYCELIAL_RESTORE_NEW_WORK_INTEGRATION=1` | 1 passed, 336 s |
+| `test_restore_new_work_postgres.py -k rebuilt_provider`, the same switch | 1 passed, 383 s |
+| `test_restore_epoch_postgres.py -k lost_source`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 1 passed, 82 s |
+
+The two skipped cases need the rootless engine. The `root_starts` case failed one time before these
+corrections: its first request, before the loss, got no clear answer in time. The next run passed.
+
+The new cases show:
+
+- An `enable` that runs at the same time as a `disable` is refused, for the same class and for a
+  class that it needs. A `disable` also closes a class that a present `enable` adds.
+- `disable` waits longer than 1 s for work that already passed the check.
+- A decision worker of a restored agent stops when `execute` closes.
+- A principal needs the confirmation of new credentials. The classes close when no owner can
+  sign in.
+
+## Assurance map
+
+This is evidence for a part of each criterion. It declares no later gate as passed.
+
+| Criterion | What ticket 50 adds | Still open elsewhere |
+| --- | --- | --- |
+| A55 | A rebuilt agent never starts an old job or action again. New work needs a new identity, a present policy and an open class. | [Ticket 36](issues/36-concurrency-outage-recovery-qualification.md) |
+| A77 | The archive has no bodies, and the new database gets none. Missing evidence holds the work. A stale head, epoch or policy gives no authority. | [Ticket 36](issues/36-concurrency-outage-recovery-qualification.md) |
+| A82 | A restore is explicit, fenced by the epoch and limited in time. Usage never goes down, and later effects stay held. | [Ticket 36](issues/36-concurrency-outage-recovery-qualification.md) |

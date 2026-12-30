@@ -198,6 +198,15 @@ def test_a_change_that_has_no_row_keeps_its_identity_unusable() -> None:
     assert dict(plan.reasons) == {"change:not_restored": 1}
 
 
+def test_a_request_that_only_custody_knows_is_held_by_its_whole_key() -> None:
+    peer, request, action = (str(uuid4()) for _ in range(3))
+    change = {"plan": {"inputs": {"requesterAgentId": peer, "requestId": request}}}
+    intent = {"kind": "x", "plan": {"senderAgentId": peer, "actionId": action}}
+    holds = _select([], (intent,), (change,)).holds
+    assert ("work_requests", (peer, request)) in holds
+    assert ("disclosure_offers", (peer, action)) in holds
+
+
 def test_the_identity_of_the_agent_joins_nothing() -> None:
     work, lost = Work(), str(uuid4())
     instance = {"instance_id": AGENT, "owner_id": OWNER, "network_id": str(uuid4())}

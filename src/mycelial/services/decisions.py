@@ -39,6 +39,7 @@ from mycelial.services.recovery_session_change_types import (
     derived_identity,
 )
 from mycelial.services.recovery_session_changes import bind_session_quota
+from mycelial.services.restore_gate import require_restored_class
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import digest, timestamp
@@ -725,6 +726,8 @@ class DecisionStore:
                 guard(connection)
             if datetime.now(UTC) >= datetime.fromisoformat(job["completeBy"]):
                 raise ServiceFault("authority_expired", 403)
+            # A restored agent stops its new work when the operator closes the class.
+            require_restored_class(connection, "execute")
             self.context_guard(connection, job["context"])
             body = self.policy.require_definition(connection, "custom_handler", job["handlerRef"])
             if body != self.catalog.decision(job["handlerRef"]).registration:
@@ -768,6 +771,9 @@ class DecisionStore:
             try:
                 if guard is not None:
                     guard(connection)
+                # A refusal is an SQL fault, and the close below still needs the transaction.
+                with connection.begin_nested():
+                    require_restored_class(connection, "execute")
                 self.context_guard(connection, job["context"])
                 self.policy.require_definition(connection, "custom_handler", reference)
                 if datetime.now(UTC) >= datetime.fromisoformat(job["completeBy"]):

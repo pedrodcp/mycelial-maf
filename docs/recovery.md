@@ -1069,7 +1069,8 @@ mycelial restore activate --operator operator.toml --database NAME --baseline FI
   --journal-profile new/producer.json --runtime-role ROLE --output profiles
 # Install the profiles and report the disk of the new computer. Then enable the owner:
 # the agent does not start while no principal is enabled.
-mycelial restore principal --operator operator.toml --database NAME --principal-id ID
+mycelial restore principal --operator operator.toml --database NAME --principal-id ID \
+  --credentials-replaced
 # Start the agent. Then open the classes.
 mycelial restore status --operator operator.toml --database NAME
 mycelial restore enable --operator operator.toml --service service.toml \
@@ -1110,13 +1111,23 @@ The bodies of old definitions are not in a backup. Thus the owner registers each
 profile and handler again under a new version, and activates it over the present revision.
 `status` shows this revision for the policy and the limits (`activationRevisions`).
 
+`--credentials-replaced` confirms that the principal has a new secret at its identity provider. The
+command cannot examine this. Do not give the option before the secret is new. `prepare` shows in
+`enabledBeforeLoss` which principals could sign in before the loss.
+
+A task that was running on the lost computer keeps its place in the capacity, because no proof shows
+that it stopped. No command frees this place. When too few places are left, the owner gives new limits
+with a higher `runningTaskLimit`.
+
 After a second loss, repeat all steps. The baseline is then the one that opened the epoch of the
 rebuilt agent. Work that ended after that baseline has no proof for each of its rows, so it stays
 in quarantine. All work of one goal stays together: finished work of the same goal stays there too.
 Its identities are never used again.
 
 A class closes at its end time (24 hours by default, 720 hours at most). `restore disable` closes it
-earlier and needs no proof. It also closes each class that needs the closed one. The running
+earlier and needs no proof. It also closes each class that needs the closed one. It waits
+10 seconds at most for work that already passed the check. If it answers `storage_unavailable`, the
+class is still open: repeat the command. The running
 agent repeats the checks each 15 seconds. It closes a class when an answer contradicts it, or
 when there is no answer for 60 seconds. It never opens one. When a class is closed, the agent still permits to
 read, stop, deny and delete.
