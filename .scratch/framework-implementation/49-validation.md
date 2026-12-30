@@ -88,9 +88,31 @@ differences that ticket 50 must know:
   revision of the task but not that time.
 - The storage total leaves out sign-in proofs, which live only for minutes.
 
-This comparison found a fault, now corrected. With budget records on, a task's input and its
-result used one charge ID, because both records have the task ID. Custody refused the second
-charge, so a job that finished its work was recorded as lost. In the code, a broker action and its
+For child work there are three cases: an accepted request, a goal that stops before its request is
+sent, and a delegated child that its cancelled parent stops (in
+`test_recovery_child_delegation_postgres.py`). Attempts, claims, counters, clocks, stop messages,
+the parent binding and the confirmed end of the child are equal. The differences:
+
+- **A stopped goal.** The close of the goal has no record for its search, so the search stays open
+  in the copy. The recorded withdrawal refuses a later send. The budget unit stays held, because
+  its close also has no record in this case.
+- **The queue place** of a cancelled task stays held when budget records are off.
+- **Owner settings.** Revocation records are off in these cases, so a policy that is newer than the
+  baseline has no record, and the copy shows the older policy as the active one. Ticket 50 must
+  require the current policy before it enables work. With revocation records on, the replay ends
+  the replaced policy (unit tests only).
+- A replay of planning needs budget records. Without them the restore refuses the goal.
+- Approvals and disclosures need action records. Without them they are absent.
+- Provider rotation, sign-in proofs and descriptive terms are absent. Each membership that is not
+  signed as current is blocked.
+
+The accepted request also found a fault, now corrected. Preparation adds the budget unit to the
+message and so changes its digest once. The replay called that a conflict and refused each restore
+with a request that is newer than the baseline. The digest is now fixed from the prepared state on.
+
+The comparison of workers found another fault, now corrected. With budget records on, a task's
+input and its result used one charge ID, because both records have the task ID. Custody refused
+the second charge, so a job that finished its work was recorded as lost. In the code, a broker action and its
 result have the same clash (unit test only). Each kind of record now has its own charge ID.
 
 ## Not covered yet
@@ -98,7 +120,6 @@ result have the same clash (unit test only). Each kind of record now has its own
 - One case that has the custody outage and all steps of the planned stop together. The gaps
   above come from a real refusal or outage, and the operator's own closure code removes them
   without the other steps.
-- The comparison with the source for child work.
 - The answers of a peer, an adapter and an original owner in the live checks: local stand-ins.
 - Gaps of expired events without a signed receipt, `deletion` coverage, the archive of closed epochs and the
   allocation query, which are not built.

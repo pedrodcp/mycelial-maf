@@ -87,9 +87,11 @@ def _attempt(
             "record": {"state": after.state, "messageSha256": after.messageSha256},
         }
     record = row["record"]
-    if (
-        any(row[field] != value for field, value in identity.items())
-        or record["messageSha256"] != after.messageSha256
+    # Preparation adds the budget unit to the message, so only the digest of a
+    # message that is still in preparation can change, and it changes once.
+    fixed = (record["state"] == "preparing") == (after.state == "preparing")
+    if any(row[field] != value for field, value in identity.items()) or (
+        fixed and record["messageSha256"] != after.messageSha256
     ):
         raise _conflict()
     _once(record, "claimId", after.claimId)
@@ -103,6 +105,7 @@ def _attempt(
         return row
     record.update(
         state=after.state,
+        messageSha256=after.messageSha256,
         policyActivationId=after.policyActivationId,
         policyRevision=after.policyRevision,
     )

@@ -39,7 +39,11 @@ from tools.service_fixture import ServiceFixture
 Rows = dict[tuple[str, str], dict[str, Any]]
 # The columns that name one row. A name never uses a column that custody does not hold.
 _NAMED_BY = ("_id", "_key", "name", "kind", "issuer", "reference", "singleton")
-_NOT_HELD = {"inbox": {"external_id", "source_id"}, "plan_steps": {"artifact_id", "step_id"}}
+_NOT_HELD = {
+    "inbox": {"external_id", "source_id"},
+    "plan_steps": {"artifact_id", "step_id"},
+    "work_searches": {"artifact_id", "name"},
+}
 
 
 class ReplayOracle:

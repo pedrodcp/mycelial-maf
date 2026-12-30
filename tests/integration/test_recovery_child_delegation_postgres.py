@@ -31,6 +31,7 @@ from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from inspect import unwrap
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -56,6 +57,7 @@ from tests.integration.test_work_postgres import work_environment as work_enviro
 from tools.identity_fixture import write_private
 from tools.recovery_delegation_fixture import delegation_call
 from tools.recovery_work_fixture import set_child_block
+from tools.replay_oracle_fixture import ReplayOracle, differences
 from tools.service_fixture import start_service
 
 # Capture enrollment is durable and bound to one authority database and custody.
@@ -218,7 +220,7 @@ def _wait(condition: Callable[[], bool], seconds: float, failure: str) -> None:
 @pytest.mark.parametrize("authority_environment", ["child_delegation"], indirect=True)
 @pytest.mark.parametrize("work_environment", [DELEGATING], indirect=True)
 def test_child_binding_stop_intent_and_observation_are_published_before_use(
-    work_environment: WorkEnvironment,
+    work_environment: WorkEnvironment, tmp_path: Path
 ) -> None:
     e = work_environment
     journal = e.provider_journal
@@ -238,6 +240,16 @@ def test_child_binding_stop_intent_and_observation_are_published_before_use(
     e.client.deliver(delivery, disclosure_receipt=input_permission)
     parent = e.client.task(parent_id)
     parent_complete_by = datetime.fromisoformat(parent["acceptedTerms"]["completeBy"])
+    # Ticket 49: register a baseline here, to compare its replay with the final rows.
+    fixture.docker("stop", "--time", "1", e.container)
+    oracle = ReplayOracle(journal, fixture, e.settings, tmp_path)
+    e.container = start_service(
+        fixture,
+        e.settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=journal,
+        work_acceptance_fault="block_child_terminals",
+    )
     _root_provides_echo(e)
     local_owner = owner(e)
     with e.operator.begin() as connection:
@@ -430,3 +442,24 @@ def test_child_binding_stop_intent_and_observation_are_published_before_use(
         assert view["cancellation"]["childrenStopState"] == "confirmed"
         assert len(stop_relays()) == 2
         assert _rows(base.operator, withdrawals) == [{"count": 1}]
+    rows, replayed, _ = oracle.compare()
+    found = differences(rows, replayed)
+    # The parent task is equal in full: its child, its stop and the confirmed end.
+    assert "work_tasks" not in found
+    assert {name: found[name] for name in found if name.startswith("work_")} == {
+        "work_attempts": {"record", "created_at", "history_delete_by"},
+        "work_searches": {"record", "artifact_id", "name"},
+        # The queue place of the cancelled parent has no budget record here, so it stays held.
+        "work_capacity": {"revision", "pending"},
+        "work_requests": {"reserved"},
+    }
+    ((sent, restored),) = (
+        (row["record"], replayed[key]["record"])
+        for key, row in rows.items()
+        if key[0] == "work_attempts"
+    )
+    for name in ("claimId", "dispatchedAt", "childState", "childTaskRef", "rootReconciled"):
+        assert restored[name] == sent[name], name
+    # The last stop keeps its identity, so a repeat is the same message.
+    assert restored["stopMessage"]["kind"] == sent["stopMessage"]["kind"] == "task.cancel"
+    assert restored["stopMessage"]["messageId"] == sent["stopMessage"]["messageId"]
