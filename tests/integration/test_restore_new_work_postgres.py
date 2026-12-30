@@ -188,6 +188,7 @@ class Rebuilt:
                 self.journal,
                 *("principal", "--operator", self.directory / "operator.toml"),
                 *("--database", self.settings.database.name, "--principal-id", principal),
+                "--credentials-replaced",
             )
             assert shown.get("enabled") is True, shown
 

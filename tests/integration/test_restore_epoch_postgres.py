@@ -493,7 +493,11 @@ def _link_successor(
     shown = _command(journal, "status", *common)
     assert shown["restoreId"] == str(restore_id)
     assert not any(value["open"] for value in shown["classes"].values())
-    absent = _command(journal, "principal", *common, "--principal-id", uuid4())
+    unconfirmed = _command(journal, "principal", *common, "--principal-id", uuid4())
+    assert "restored_credentials_not_replaced" in unconfirmed["error"], unconfirmed
+    absent = _command(
+        journal, "principal", *common, "--principal-id", uuid4(), "--credentials-replaced"
+    )
     assert absent == {"code": 4, "error": "Restore operation failed: principal_not_found.\n"}
     assert _command(journal, "disable", *common, "--class", "goals") == {"closed": []}
     with source_profile(journal, settings) as volume:

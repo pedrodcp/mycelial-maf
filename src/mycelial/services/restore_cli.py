@@ -121,6 +121,11 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     parsers["activate"].add_argument("--runtime-role", required=True)
     parsers["activate"].add_argument("--connection-limit", type=int, default=-1)
     parsers["principal"].add_argument("--principal-id", type=UUID, required=True)
+    parsers["principal"].add_argument(
+        "--credentials-replaced",
+        action="store_true",
+        help="confirm that this principal has a new secret at its identity provider",
+    )
     for name in ("enable", "disable"):
         parsers[name].add_argument(
             "--class", dest="restored", choices=get_args(RestoredClass), required=True
@@ -244,7 +249,9 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
 
 def _principal(args: argparse.Namespace) -> dict[str, Any]:
     with _Database(load_database_settings(args.operator), args.database) as engine:
-        enable_restored_principal(engine, args.principal_id)
+        enable_restored_principal(
+            engine, args.principal_id, credentials_replaced=args.credentials_replaced
+        )
     return {"principalId": str(args.principal_id), "enabled": True}
 
 

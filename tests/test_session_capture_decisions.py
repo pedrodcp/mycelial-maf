@@ -169,6 +169,8 @@ class Connection:
             return _Result(
                 sum(1 for job, row in db.jobs.items() if row["occupied"] or db.pending(job))
             )
+        if sql == "SELECT control.require_restored_class(:class)":
+            return _Result(None)  # This agent was never restored, so it has no gate.
         if sql == "SELECT count(*) FROM control.decision_jobs WHERE occupied":
             return _Result(sum(1 for row in db.jobs.values() if row["occupied"]))
         if sql.startswith("SELECT 1 FROM control.decision_jobs WHERE job_id"):

@@ -217,6 +217,11 @@ _LOST_TEXT = {
 
 # The gate compares only identities of these kinds, so only these can become holds. A longer
 # name, such as ``parentTaskId``, is an identity of the same kind.
+# The names that a signed record gives to the two columns of a natural key.
+_SIGNED_KEYS = {
+    "work_requests": ("requesterAgentId", "requestId"),
+    "disclosure_offers": ("senderAgentId", "actionId"),
+}
 _GATED = re.compile(
     r"(?:^id|^retryOf|(?:goal|request|task|job|(?<!trans)action|allocation|approval|artifact|receipt|intent|"
     r"message|disclosure|claim|activation|delivery)_?ids?)$",
@@ -249,6 +254,23 @@ def _event_names(value: Any) -> Iterator[tuple[str, str]]:
     elif isinstance(value, (list, tuple)):
         for child in value:
             yield from _event_names(child)
+
+
+def _pairs(value: Any) -> Iterator[tuple[str, tuple[str, str]]]:
+    """Yield each natural key of a request or an offer that a signed record names.
+
+    The gate compares the whole key. The row itself can be lost.
+    """
+    if isinstance(value, Mapping):
+        for family, names in _SIGNED_KEYS.items():
+            found = tuple(value.get(name) for name in names)
+            if all(isinstance(part, str) for part in found):
+                yield family, (str(found[0]), str(found[1]))
+        for child in value.values():
+            yield from _pairs(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _pairs(child)
 
 
 class _Groups:
@@ -334,6 +356,7 @@ def select_rows(
     open_groups = set()
     for intent in unknown:
         result.holds.update(("event_digest", names) for names in _event_names(intent))
+        result.holds.update(_pairs(intent))
         if intent.get("kind") in _STANDING:
             continue
         open_groups.update(join(intent)[:1])
@@ -354,6 +377,7 @@ def select_rows(
     for change in later:
         # The names of such an event are lost. The gate compares their digests.
         result.holds.update(("event_digest", names) for names in _event_names(change))
+        result.holds.update(_pairs(change))
         found = [pair for pair in identities(change) if pair[1] not in everywhere]
         lost = {value for name, value in found if _GATED.search(name) and value not in copied}
         if lost:
@@ -704,6 +728,10 @@ def prepare_successor(
         "heldReasons": dict(sorted(plan.reasons.items())),
         "deferredTransitions": status["deferredTransitions"],
         "heldIdentities": int(holds),
+        # Each principal is disabled now. These could sign in before the loss.
+        "enabledBeforeLoss": sorted(
+            row["principal_id"] for row in plan.rows["principals"] if row["enabled"]
+        ),
         "state": "prepared",
         "ready": False,
         "dispatchAllowed": False,

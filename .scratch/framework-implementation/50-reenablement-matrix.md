@@ -1,8 +1,10 @@
 # Restore re-enablement matrix
 
 Ticket [50](issues/50-proven-safe-restore-reenablement.md) starts from `e32ebe2`.
-This file is the design step (exit criterion 1). Work package 1 (the gate) has code. No
-operator command opens it yet. Status: **Q1 is open** (section 9). The other choices are recommendations of the author.
+This file is the design step (exit criterion 1), corrected after the
+[independent review](reviews/50-standards-spec-review.md). All work packages have code. Status:
+**Q1 waits for the owner** (section 9); the code permits only new work. The other choices are
+recommendations of the author.
 The basis is [ADR 0002](../../docs/adr/0002-independent-recovery-evidence.md), the
 [epoch matrix](49-epoch-matrix.md) and the limits in [its validation](49-validation.md).
 
@@ -33,9 +35,11 @@ proven closed, all usage, and a list of held identities.
 | Closed group: the root and each row joined to it are terminal, and no open intent names them | Copied with the same IDs, revisions, clocks and digests. Bodies are empty. |
 | Open or unproven group | Not copied. Each ID goes to `control.restored_holds`. The row stays readable in quarantine. |
 | Open intent in custody | Each ID that it names goes to `control.restored_holds`. |
-| Usage, reservations, counters, queue places, capacity | Copied at the projected value. Never lower. A held row keeps its charge. |
+| Usage, reservations, counters, queue places, capacity of tasks | Copied at the projected value. Never lower. A held row keeps its charge. |
+| Places of decision jobs, and of open goals (D5) | Counted again from the rows of the successor |
 | Denials, revocations, blocks, tombstones, deletion reports, quarantine | Copied. A reason that the archive does not have becomes the fixed text `restored`. |
-| Worker sessions, grants, approvals that are not consumed, sign-in proofs | Not copied. Their IDs are held. |
+| Worker sessions, grants, approvals that are not consumed | Not copied. Their IDs are held. |
+| Sign-in proofs that were already used | Copied, so that each one stays refused |
 | Principals | Copied with `enabled=false` (section 4). |
 | Policy and other activations | Copied as history. No activation slot is active. |
 | Coordinator | The projected generation, without a holder. The first claim uses a higher one. |
@@ -80,9 +84,9 @@ projects again and makes a new successor.
 ## 4. Identity, keys and policy
 
 - No archive row gives access. Each principal starts disabled.
-- The operator enables one principal with a registration that has a new client ID. Its issuer
-  and subject must equal the restored ones. An entry in `identity_revocations` for the
-  subject or the client always refuses.
+- The operator enables one principal at a time and confirms that it has a new secret at its
+  identity provider. This database never has the secret, thus it cannot examine that. A client
+  in `identity_revocations` is always refused.
 - The service has a new TLS key and a new custody signing key. The registry revokes the old
   custody key at R2.
 - Membership is read live from the network service before R4, and then with the present 5 s
@@ -189,6 +193,7 @@ stays expired.
 | D1 | Same agent ID on a successor database, not a new agent | Recommended. A new ID would lose the limits, the revocations and the old message IDs. |
 | D2 | Held rows stay out of the service tables | Recommended, section 2 |
 | D3 | The network service stays denied | Recommended, section 6 |
+| D5 | The places of lost decision jobs and of held open goals are free again | Recommended. A decision job has a deadline of seconds, no session for outside actions, and no way to record a result after R2. A held goal can never run or end here. A place that is never free would stop all decisions. |
 | D4 | End time of 24 h by default, 30 days at most | Recommended. It can be changed without a new schema. |
 
 If Q1 becomes "also continue old goals", the matrix gets one more class. It needs a new plan and

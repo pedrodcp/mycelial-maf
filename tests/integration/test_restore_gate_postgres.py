@@ -6,7 +6,9 @@ import json
 import os
 import platform
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast, get_args
@@ -259,16 +261,15 @@ def test_a_disable_waits_for_one_transaction_and_stops_the_next(gate: Gate) -> N
     done = threading.Event()
 
     def disable() -> None:
-        with gate.operator.begin() as connection:
-            connection.execute(text("SET LOCAL lock_timeout='10s'"))
-            connection.execute(text("UPDATE control.restore_enablements SET enabled=false"))
+        assert disable_restored_class(gate.operator, "configure") == ["configure"]
         done.set()
 
     operator = threading.Thread(target=disable)
     with gate.pools.ordinary.begin() as connection:
         require_restored_class(connection, "configure")
         operator.start()
-        assert not done.wait(0.5)
+        # The wait is longer than the lock limit of an ordinary transaction.
+        assert not done.wait(1.5)
     operator.join(timeout=10)
     assert done.is_set()
     with pytest.raises(ServiceFault, match="^restored_operation_not_enabled$"):
@@ -512,6 +513,54 @@ def test_a_closed_class_closes_each_class_that_needs_it(gate: Gate, live: Live) 
     assert _open_classes(gate) == set(NEEDS) - {"delegate", "disclose"}
 
 
+def _while_held(gate: Gate, change: str, wait: Callable[[], object]) -> object:
+    """Run ``wait`` while another operator has a change that is not committed yet."""
+    with ThreadPoolExecutor(1) as pool:
+        with gate.admin.begin() as connection:
+            connection.execute(text(change))
+            waiting = pool.submit(wait)
+            time.sleep(0.5)
+            assert not waiting.done()
+        try:
+            return waiting.result(timeout=15)
+        except ServiceFault as error:
+            return error.code
+
+
+def test_an_enable_never_undoes_a_disable_at_the_same_time(gate: Gate, live: Live) -> None:
+    enable_restored_class(gate.operator, "configure", live, revision=0)
+    enable_restored_class(gate.operator, "goals", live, revision=0)
+    enable_restored_class(gate.operator, "exchange", live, revision=0)
+    close = (
+        "UPDATE control.restore_enablements SET enabled=false,revision=revision+1 WHERE class='{}'"
+    )
+    # The operator renews a class that another operator closes.
+    renewed = _while_held(
+        gate,
+        close.format("exchange"),
+        lambda: enable_restored_class(gate.operator, "exchange", live, revision=1),
+    )
+    assert renewed == "restored_revision_conflict"
+    # The operator opens a class while another one closes a class that it needs.
+    opened = _while_held(
+        gate,
+        close.format("goals"),
+        lambda: enable_restored_class(gate.operator, "exchange", live, revision=2),
+    )
+    assert opened == "restored_dependency_closed"
+    assert _open_classes(gate) == {"configure"}
+    # A disable also closes the class that a present enable opens for the first time.
+    enable_restored_class(gate.operator, "goals", live, revision=2)
+    added = (
+        "WITH held AS (SELECT * FROM control.restore_enablements WHERE class='goals' FOR UPDATE) "
+        "INSERT INTO control.restore_enablements SELECT (jsonb_populate_record("
+        "CAST(NULL AS control.restore_enablements),"
+        "to_jsonb(held)||jsonb_build_object('class','external'))).* FROM held"
+    )
+    closed = _while_held(gate, added, lambda: disable_restored_class(gate.operator, "goals"))
+    assert closed == ["external", "goals"]
+
+
 def test_the_watcher_closes_a_class_when_its_evidence_ends(gate: Gate, live: Live) -> None:
     now = 1000.0
     watcher = RestoredClassWatcher(gate.store, live, clock=lambda: now)
@@ -585,8 +634,10 @@ def test_only_a_known_and_not_revoked_principal_can_return(gate: Gate, live: Liv
         connection.execute(text("UPDATE control.principals SET enabled=false"))
     with pytest.raises(ServiceFault, match="^restored_owner_required$"):
         enable_restored_class(gate.operator, "configure", live, revision=0)
+    with pytest.raises(ServiceFault, match="^restored_credentials_not_replaced$"):
+        enable_restored_principal(gate.operator, principal, credentials_replaced=False)
     with pytest.raises(ServiceFault, match="^principal_not_found$"):
-        enable_restored_principal(gate.operator, uuid4())
+        enable_restored_principal(gate.operator, uuid4(), credentials_replaced=True)
     revoke = {"issuer": issuer, "client": client}
     with gate.admin.begin() as connection:
         connection.execute(
@@ -597,14 +648,19 @@ def test_only_a_known_and_not_revoked_principal_can_return(gate: Gate, live: Liv
             revoke,
         )
     with pytest.raises(ServiceFault, match="^principal_revoked$"):
-        enable_restored_principal(gate.operator, principal)
+        enable_restored_principal(gate.operator, principal, credentials_replaced=True)
     with gate.admin.begin() as connection:
         connection.execute(text("SET LOCAL session_replication_role=replica"))
         connection.execute(text("DELETE FROM control.identity_revocations"))
-    enable_restored_principal(gate.operator, principal)
+    enable_restored_principal(gate.operator, principal, credentials_replaced=True)
     enable_restored_class(gate.operator, "configure", live, revision=0)
+    # The class ends when its last owner can no longer sign in.
+    with gate.admin.begin() as connection:
+        connection.execute(text("UPDATE control.principals SET enabled=false"))
+    RestoredClassWatcher(gate.store, live).watch_due()
+    assert _open_classes(gate) == set()
     for other in before:
-        enable_restored_principal(gate.operator, other)
+        enable_restored_principal(gate.operator, other, credentials_replaced=True)
 
 
 def test_the_archive_view_carries_each_held_identity(gate: Gate) -> None:

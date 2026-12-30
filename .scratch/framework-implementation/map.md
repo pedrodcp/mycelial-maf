@@ -103,7 +103,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [47: Complete the remaining session capture](issues/47-recovery-session-capture.md) | M5 |31 | done |
 | [48: Complete delivery recovery capture](issues/48-recovery-delivery-capture.md) | M5 |31 | done |
 | [49: Link capture epochs and reconcile restored state](issues/49-recovery-epoch-linkage-and-reconciliation.md) | M5 |31,41–48 | done |
-| [50: Enable proven-safe fresh work after restore](issues/50-proven-safe-restore-reenablement.md) | M5 |31,41–49 | in-progress |
+| [50: Enable proven-safe fresh work after restore](issues/50-proven-safe-restore-reenablement.md) | M5 |31,41–49 | done |
 | [51: Run locked expand/backfill/contract schema migrations](issues/51-locked-schema-migrations.md) | M6 | 32 | done |
 | [52: Exercise image rollback, forward repair and drain/migration faults](issues/52-image-rollback-and-forward-repair.md) | M6 | 32, 51 | done |
 | [53: Recover sole-administrator access offline](issues/53-sole-admin-recovery.md) | M6 | 32 | ready-for-agent |

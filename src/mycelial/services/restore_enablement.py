@@ -75,6 +75,7 @@ _DENIALS = frozenset(
         "restored_limits_not_active",
         "restored_policy_changed",
         "restored_member_not_approved",
+        "restored_owner_required",
     }
 )
 
@@ -257,12 +258,30 @@ def _require_owner(connection: Connection) -> None:
         raise ServiceFault("restored_owner_required", 409)
 
 
-def enable_restored_principal(engine: Engine, principal: UUID) -> None:
+def _patient(connection: Connection) -> None:
+    """Let a close wait for the transactions that already passed the gate."""
+    connection.execute(text("SET LOCAL lock_timeout='10s'"))
+    connection.execute(text("SET LOCAL statement_timeout='15s'"))
+
+
+def _lock_classes(connection: Connection) -> None:
+    """Put each enable and disable in one order. The gate takes the rows in the same order."""
+    connection.execute(
+        text("SELECT class FROM control.restore_enablements ORDER BY class FOR UPDATE")
+    ).all()
+
+
+def enable_restored_principal(
+    engine: Engine, principal: UUID, *, credentials_replaced: bool
+) -> None:
     """Let one restored principal sign in again; the copy disables each of them.
 
     The principal needs a new secret at its identity provider, because the lost computer
-    can still have the old one. A revoked client stays refused.
+    can still have the old one. This database cannot see that secret, so the operator must
+    confirm the change for each principal. A revoked client stays refused.
     """
+    if credentials_replaced is not True:
+        raise ServiceFault("restored_credentials_not_replaced", 409)
     try:
         with engine.begin() as connection:
             if (
@@ -315,6 +334,7 @@ def enable_restored_class(
     try:
         with engine.begin() as connection:
             require_schema(connection, runtime=False)
+            _patient(connection)
             # One operator at a time. The gate reads this row without a lock.
             state = connection.execute(
                 text(
@@ -326,6 +346,7 @@ def enable_restored_class(
                 raise ServiceFault("restored_agent_required", 409)
             if checkpoint.epoch <= state[1] or checkpoint.headSequence <= state[2]:
                 raise ServiceFault("restored_head_changed", 409)
+            _lock_classes(connection)
             present = connection.execute(
                 text("SELECT revision FROM control.restore_enablements WHERE class=:class"),
                 {"class": restored},
@@ -366,7 +387,7 @@ def enable_restored_class(
                     "policy_activation_id=excluded.policy_activation_id,"
                     "evidence_sha256=excluded.evidence_sha256,starts_at=excluded.starts_at,"
                     "ends_at=excluded.ends_at,changed_at=clock_timestamp() "
-                    "RETURNING revision,ends_at"
+                    "WHERE e.revision=:revision RETURNING revision,ends_at"
                 ),
                 {
                     "class": restored,
@@ -376,8 +397,11 @@ def enable_restored_class(
                     "policy": policy,
                     "evidence": digest,
                     "seconds": duration.total_seconds(),
+                    "revision": revision,
                 },
-            ).one()
+            ).one_or_none()
+            if row is None:
+                raise ServiceFault("restored_revision_conflict", 409)
     except SQLAlchemyError:
         raise ServiceFault("storage_unavailable") from None
     return evidence | {
@@ -415,6 +439,10 @@ def disable_restored_class(engine: Engine, restored: RestoredClass) -> list[str]
         raise ServiceFault("invalid_restored_class", 400)
     try:
         with engine.begin() as connection:
+            _patient(connection)
+            # An enable that is not complete holds these rows. After the wait, each statement
+            # below also sees a row that it added.
+            _lock_classes(connection)
             return close_class_and_dependents(connection, restored)
     except SQLAlchemyError:
         raise ServiceFault("storage_unavailable") from None
@@ -535,10 +563,13 @@ class RestoredClassWatcher:
                     if row.restored not in ended and self._contradicted(connection, row, custody):
                         ended.add(row.restored)
         if ended:
-            with self.store.pools.control.begin() as connection:
-                closed = ended.union(*(dependents(name) for name in ended))
-                for name in sorted(closed):
-                    close_restored_class(connection, name)
+            closed = ended.union(*(dependents(name) for name in ended))
+            # The second transaction closes a class that an enable opened during the first.
+            for _ in range(2):
+                with self.store.pools.control.begin() as connection:
+                    _patient(connection)
+                    for name in sorted(closed):
+                        close_restored_class(connection, name)
 
     @staticmethod
     def _ask(question: Callable[[], Any]) -> Any:
@@ -585,6 +616,7 @@ class RestoredClassWatcher:
         try:
             _require_epoch(connection, checkpoint)
             _require_scopes(connection, checkpoint, required_scopes(row.restored))
+            _require_owner(connection)
             if row.policy is not None and _policy(connection) != row.policy:
                 raise ServiceFault("restored_policy_changed", 409)
         except ServiceFault as error:

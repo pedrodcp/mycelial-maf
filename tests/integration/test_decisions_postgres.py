@@ -113,6 +113,53 @@ def test_registration_does_not_activate_and_revocation_blocks_fresh_use(
         runtime.execute(uuid4(), ref, context, {}, deadline())
 
 
+def test_a_closed_class_stops_a_decision_of_a_restored_agent(
+    environment: Environment, decisions: tuple[DecisionStore, dict[str, Any]]
+) -> None:
+    runtime, context = decisions
+    ref = register(environment, runtime)
+    environment.client.change("custom_handler", ref, 0, command_id=uuid4())
+    with environment.operator.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO control.restore_state(restore_id,backup_id,closed_epoch,"
+                "head_sequence,head_sha256,projection_sha256) VALUES "
+                "(gen_random_uuid(),gen_random_uuid(),1,0,repeat('a',64),repeat('a',64))"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.restore_enablements(class,revision,enabled,epoch,"
+                "head_sequence,head_sha256,policy_activation_id,evidence_sha256,starts_at,"
+                "ends_at) SELECT c,1,true,2,0,repeat('a',64),gen_random_uuid(),repeat('a',64),"
+                "now()-interval '1 hour',now()+interval '1 hour' "
+                "FROM unnest(ARRAY['configure','goals','execute']) c"
+            )
+        )
+    calls = 0
+
+    def close_at_the_end(connection: Connection) -> None:
+        # The first call reserves the job. The class closes before the handler starts.
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            with environment.operator.begin() as operator:
+                operator.execute(text("UPDATE control.restore_enablements SET enabled=false"))
+
+    try:
+        assert runtime.execute(uuid4(), ref, context, {}, deadline()).state == "valid"
+        session, _, _ = runtime.prepare(uuid4(), ref, context, {}, deadline())
+        runtime.guard(session)
+        stopped = runtime.execute(uuid4(), ref, context, {}, deadline(), guard=close_at_the_end)
+        assert stopped.state != "valid" and calls >= 2
+        with pytest.raises(ServiceFault, match="^restored_operation_not_enabled$"):
+            runtime.guard(session)
+    finally:
+        with environment.operator.begin() as connection:
+            connection.execute(text("DELETE FROM control.restore_enablements"))
+            connection.execute(text("DELETE FROM control.restore_state"))
+
+
 def test_restart_preserves_two_uncertain_slots_and_rejects_stale_sessions(
     environment: Environment, decisions: tuple[DecisionStore, dict[str, Any]]
 ) -> None:
