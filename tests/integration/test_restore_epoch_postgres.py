@@ -9,7 +9,7 @@ import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from uuid import UUID, uuid4
 
 import pytest
@@ -19,7 +19,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
-from mycelial.services.database import DatabasePools
+from mycelial.services.database import DatabasePools, create_pool
+from mycelial.services.operator import report_disk_usage
+from mycelial.services.recovery_accounting_change_types import (
+    AccountingChangePlan,
+    QuotaAccountingState,
+)
 from mycelial.services.recovery_baseline import FencedBaseline, capture_fenced_baseline
 from mycelial.services.recovery_epoch_operator import (
     activate_source,
@@ -27,16 +32,27 @@ from mycelial.services.recovery_epoch_operator import (
     settle_open_intents,
 )
 from mycelial.services.recovery_journal import (
+    AccountingChangeIntent,
     AuthorityRef,
     ClientProfile,
     EpochSealData,
     JournalCheckpoint,
     OperatorRegistry,
     PolicyActivationChangedCapsule,
+    Scope,
+    accounting_change_binding,
+    accounting_change_entity,
+    accounting_change_transaction_id,
 )
 from mycelial.services.restore_projection import restore_projection_status
 from mycelial.services.restore_quarantine import RestoreSettings
 from mycelial.services.restore_successor import prepare_successor
+from mycelial.services.restore_successor_link import (
+    SuccessorProducers,
+    activate_successor,
+    replace_producer_keys,
+    settle_successor,
+)
 from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
 from tests.integration.test_recovery_consent_postgres import _harness as _consent_harness
 from tests.integration.test_recovery_delivery_ingest_postgres import (
@@ -65,7 +81,11 @@ from tools.restore_snapshot_fixture import (
     fail_projection_commit,
     restore_snapshot_target,
 )
-from tools.restore_successor_fixture import successor_database
+from tools.restore_successor_fixture import (
+    new_producer_key,
+    successor_database,
+    write_producer_files,
+)
 
 pytestmark = [
     pytest.mark.acceptance("A55", "A77", "A82"),
@@ -230,6 +250,10 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
                     during = replay.result(timeout=120)
                 generation = during["projectedCoordinator"]["items"][0]["generation"]
                 assert generation in {second["generation"], third["generation"]}
+        # The source stops between the reservation and the end of one storage charge.
+        _grant_producer_scopes(journal)
+        lost_charge = _reserve_charge(journal, control_bytes=LOST_BYTES)
+        assert "error" not in lost_charge, lost_charge
         committed_at = time.monotonic()
         source.destroy_database_volume()
         captured.path.unlink()
@@ -255,7 +279,7 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
             _wrong_evidence_changes_nothing(journal, client, restore, captured)
             again = client.snapshot()
             assert again["projectionStatus"]["projectionRoot"] == status["projectionRoot"]
-            _fill_successor(target, restore, settings, fresh, again["projectionStatus"])
+            successor = _fill_successor(target, restore, settings, fresh, again["projectionStatus"])
         checkpoint = _checkpoint(journal)
         assert (checkpoint.epoch, checkpoint.coverageScopes) == (2, ["fencing"])
         print(
@@ -268,11 +292,152 @@ def test_a_lost_source_is_rebuilt_from_its_second_epoch(tmp_path: Path) -> None:
             )
         )
         assert recovered_at - lost_at < 3600
+        # The lost agent still holds the only place for an open charge.
+        blocked = _reserve_charge(journal, control_bytes=LOST_BYTES)
+        assert blocked == {"error": "journal_capture_pending"}
+        fourth = _link_successor(journal, target, successor, fresh, lost_charge)
+        assert fourth.get("acquired") is True, fourth
+        assert fourth["generation"] == third["generation"] + 1
+        assert _checkpoint(journal).epoch == 3
+        charged = _reserve_charge(journal, control_bytes=LOST_BYTES)
+        assert charged.get("epoch") == 3, charged
     finally:
         for database in (target, source):
             if database is not None:
                 database.close()
         journal.close()
+
+
+LOST_BYTES = 123_456_789
+
+
+def _grant_producer_scopes(journal: RecoveryJournalFixture) -> None:
+    """Give the producer each scope that the service records, as its operator does."""
+    registry = journal.read_registry()
+    registry["registryRevision"] += 1
+    for registration in registry["authorities"][0]["sources"]:
+        if registration["role"] == "producer":
+            registration["scopes"] = sorted(get_args(Scope))
+            registration["revocationFamilies"] = ["membership_observations", "policy_activations"]
+    journal.replace_registry(registry)
+
+
+def _reserve_charge(journal: RecoveryJournalFixture, *, control_bytes: int) -> dict[str, Any]:
+    """Reserve one storage charge with the installed profile, and never end it."""
+    profile = read_client_profile(journal, "producer")
+    plan = AccountingChangePlan(
+        operation="storage_adjustment",
+        changeId=str(uuid4()),
+        subjectId=journal.authority_id,
+        ownerOperationId=str(uuid4()),
+        before=QuotaAccountingState(kind="storage", controlBytes=control_bytes, payloadBytes=0),
+    )
+    intent = AccountingChangeIntent(
+        transactionId=accounting_change_transaction_id(
+            profile.authorityRef,
+            profile.streamId,
+            profile.identity_epoch,
+            profile.serviceId,
+            profile.keyId,
+            plan.changeId,
+        ),
+        bindingSha256=accounting_change_binding(plan),
+        scopes=["accounting"],
+        entities=[accounting_change_entity(plan)],
+        plan=plan,
+    )
+    return journal.sdk("reserve_accounting", request=intent.model_dump(mode="json"))
+
+
+def _link_successor(
+    journal: RecoveryJournalFixture,
+    target: RestoreDrillDatabase,
+    settings: ServiceSettings,
+    directory: Path,
+    lost_charge: dict[str, Any],
+) -> dict[str, Any]:
+    """Open the next epoch with the successor as its baseline and a new producer key."""
+    operator = target.operator_settings()
+    password = directory / "successor-exporter.password"
+    write_private(password, secrets.token_urlsafe(32))
+    exporter = settings.database.model_copy(
+        update={"role": "successor_exporter", "password_file": str(password)}
+    )
+    name = exporter.name
+    provision_backup_exporter(operator.model_copy(update={"name": name}), exporter)
+    captures = directory / "successor-baseline"
+    captures.mkdir(mode=0o700)
+    captured = capture_fenced_baseline(
+        operator=operator,
+        exporter=exporter,
+        authority=AuthorityRef(kind="agent", id=journal.authority_id),
+        checkpoint=_checkpoint(journal),
+        directory=captures,
+        enrollment_id=uuid4(),
+    )
+    journal.stop_custodian()
+    install_captured_baseline(journal, captured, register=False)
+    journal.start_custodian()
+    old = read_client_profile(journal, "producer")
+    profile, key = new_producer_key(journal, old, "journal-producer-2")
+    producers = SuccessorProducers(journal=profile)
+    # One read only: the proposal must name the last checkpoint revision of the epoch.
+    closing = read_verified_evidence(journal)
+    settlement = settle_successor(operator, name, captured, closing, producers)
+    # Only the open charge of the lost agent ends, or each later charge would wait for it.
+    assert settlement.aborted == (lost_charge["recordHash"],)
+    # Every producer of the service is enrolled. The two operators have no profile here.
+    services = ("accounting", "action", "child", "delivery", "fencing", "session")
+    assert settlement.covered == services
+    # With the profiles of the two operators, the new epoch covers every scope.
+    people = [profile.model_copy(update={"keyId": f"person-{number}"}) for number in (1, 2)]
+    complete = SuccessorProducers(profile, *people)
+    full = settle_successor(operator, name, captured, closing, complete)
+    assert full.covered == tuple(sorted(get_args(Scope)))
+    proposed = propose_rollover(
+        OperatorRegistry.model_validate(journal.read_registry()), captured, settlement
+    )
+    with pytest.raises(ServiceFault, match="^successor_producer_mismatch$"):
+        replace_producer_keys(proposed, captured, [], producers)
+    registry = replace_producer_keys(proposed, captured, [key], producers)
+    journal.replace_registry(registry.model_dump(mode="json"))
+    link_client_profiles(journal, captured)
+    evidence = read_verified_evidence(journal)
+    # The key of the lost agent is revoked, also with the numbers of the new epoch.
+    refused = journal.sdk("checkpoint", role="producer", challenge=secrets.token_hex(32))
+    assert refused == {"error": "journal_identity_mismatch"}, refused
+
+    def activate() -> SuccessorProducers:
+        return activate_successor(
+            operator,
+            name,
+            captured,
+            evidence,
+            registry,
+            producers,
+            runtime_role=settings.database.role,
+            operator_role=operator.role,
+        )
+
+    linked = activate()
+    # The database is open now, so a second activation changes nothing.
+    with pytest.raises(ServiceFault, match="^epoch_source_not_fenced$"):
+        activate()
+    write_producer_files(journal, {"profile.json": linked.journal.model_dump_json()})
+    with source_profile(journal, settings) as volume:
+        # The measurement of the old disk does not count for the new one.
+        assert acquire_as_producer(journal, volume).get("error") == "storage_pressure"
+        engine = create_pool(operator.model_copy(update={"name": name}), 1, control=False)
+        report_disk_usage(engine, 10)
+        engine.dispose()
+        # Each producer is enrolled, so the service must name the profile of each one.
+        assert acquire_as_producer(journal, volume).get("error") == "journal_profile_required"
+    profiles = {
+        f"recovery_{name}journal_profile": "/producer/profile.json"
+        for name in ("", "accounting_", "action_", "authority_")
+    }
+    with source_profile(journal, settings.model_copy(update=profiles)) as volume:
+        return acquire_as_producer(journal, volume)
 
 
 def _fill_successor(
@@ -281,7 +446,7 @@ def _fill_successor(
     lost: ServiceSettings,
     directory: Path,
     accepted: dict[str, Any],
-) -> None:
+) -> ServiceSettings:
     """Build a new, closed database for the same agent from the accepted projection."""
     with successor_database(target.operator_settings(), directory, lost) as (settings, engine):
         stranger = settings.model_copy(update={"owner_id": str(uuid4())})
@@ -290,8 +455,15 @@ def _fill_successor(
         report = prepare_successor(restore, engine, settings, closed_epoch=2)
         assert report["projectionRoot"] == accepted["projectionRoot"]
         assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
-        assert (report["heldRecords"], report["heldReasons"]) == (0, {})
+        assert (report["heldRecords"], report["heldReasons"]) == (0, {"intent:unknown": 1})
         with engine.connect() as connection:
+            # The usage is at least the signed total from which the lost charge started.
+            assert (
+                connection.execute(
+                    text("SELECT control_bytes FROM control.storage_usage")
+                ).scalar_one()
+                == LOST_BYTES
+            )
             state = connection.execute(text("SELECT * FROM control.restore_state")).mappings().one()
             assert (state["closed_epoch"], state["head_sha256"], state["head_sequence"]) == (
                 2,
@@ -313,6 +485,7 @@ def _fill_successor(
                 connection.execute(text("SELECT * FROM control.instance"))
         finally:
             pools.close()
+        return settings
 
 
 def _exporter(source: Any, settings: ServiceSettings) -> tuple[DatabaseSettings, DatabaseSettings]:

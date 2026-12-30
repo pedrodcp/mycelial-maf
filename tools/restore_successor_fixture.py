@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import Engine
 
 from mycelial.services.database import create_pool, migrate
 from mycelial.services.operator import provision_database
+from mycelial.services.recovery_journal import ClientProfile
+from mycelial.services.restore_successor_link import ReplacedKey
 from mycelial.services.settings import DatabaseSettings, ServiceSettings
 from tools.identity_fixture import write_private
+from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
 
 
 @contextmanager
@@ -42,3 +48,41 @@ def successor_database(
         yield settings.model_copy(update={"database": runtime}), engine
     finally:
         engine.dispose()
+
+
+_NEW_PRODUCER = """
+import json,os,sys
+values=json.load(sys.stdin)
+for name,content in values['files'].items():
+    with open('/producer/'+name,'w',encoding='utf-8') as target:
+        target.write(content)
+    os.chmod('/producer/'+name,0o600)
+    os.chown('/producer/'+name,10001,10001)
+"""
+
+
+def write_producer_files(journal: RecoveryJournalFixture, files: dict[str, str]) -> None:
+    """Write the protected files of the new service as its operator."""
+    journal._run(
+        *("run", "--rm", "--interactive", "--pull", "never", "--network", "none"),
+        *("--user", "0:0", "--read-only", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE"),
+        *("--cap-add", "CHOWN", "--cap-add", "FOWNER"),
+        *("--security-opt", "no-new-privileges", "--volume", f"{journal.volumes[3]}:/producer"),
+        *("--entrypoint", "python", journal.image, "-I", "-c", _NEW_PRODUCER),
+        content=json.dumps({"files": files}),
+    )
+
+
+def new_producer_key(
+    journal: RecoveryJournalFixture, profile: ClientProfile, key_id: str
+) -> tuple[ClientProfile, ReplacedKey]:
+    """Make a new signing key for the service that replaces the lost one."""
+    key = Ed25519PrivateKey.generate()
+    write_producer_files(
+        journal, {f"{key_id}.key": base64.b64encode(key.private_bytes_raw()).decode()}
+    )
+    changed = profile.model_copy(
+        update={"keyId": key_id, "signingKeyFile": f"/producer/{key_id}.key"}
+    )
+    public = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    return changed, ReplacedKey(profile.keyId, key_id, public, PRODUCER_UID)

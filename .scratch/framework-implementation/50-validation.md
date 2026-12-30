@@ -1,8 +1,8 @@
 # Ticket 50 validation
 
 Ticket [50](issues/50-proven-safe-restore-reenablement.md) and its
-[matrix](50-reenablement-matrix.md). Work packages 1 and 2 have code. No command fills a successor or
-opens the gate.
+[matrix](50-reenablement-matrix.md). Work packages 1 to 3 have code. No command fills or links a
+successor, or opens the gate.
 
 ## Work package 1: the gate (2026-12-30)
 
@@ -61,3 +61,26 @@ What the cases show:
 
 Limits: work that ended after the baseline mostly stays in quarantine, because custody holds no
 proof for each of its rows. A held job keeps its place in the capacity until an operator frees it.
+
+## Work package 3: the link (2026-12-30)
+
+The environment is the same. `tests/test_restore_successor_link.py` has 13 cases without a database.
+
+| Command (`pytest -q -s`) and switch | Result |
+| --- | --- |
+| `test_restore_epoch_postgres.py -k lost_source`, `MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1` | 1 passed, 85 s |
+| `test_recovery_journal_custody.py`, `MYCELIAL_RECOVERY_JOURNAL_INTEGRATION=1` | 7 passed, 128 s |
+
+What the case shows, after a real source loss in the second epoch:
+
+- The source stops while one storage charge is open. The successor starts with the signed total
+  of that charge. Before the link, a new charge is refused. After the link, it is accepted.
+- The third epoch opens with the successor as its baseline. A rollover without a new key for
+  each producer is refused. The key of the lost agent is refused in the new epoch.
+- The new epoch covers `accounting`, `action`, `child`, `delivery`, `fencing` and `session`. A
+  trial with the profiles of the two operators covers all eight scopes.
+- The new service is refused without a report of its disk, and without each of its profiles.
+  Then it takes the coordinator lease, and its generation is one more than the last of the source.
+
+Limits: the lost agent had no policy and no work, and no complete service process was started. Work
+package 5 does this through the SDK, the API and the commands.
