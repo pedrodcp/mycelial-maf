@@ -21,6 +21,7 @@ from sqlalchemy.engine import Row
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import require_schema
+from mycelial.services.locked_reads import read_locked
 from mycelial.services.recovery_journal import (
     AppendReceipt,
     ClientProfile,
@@ -93,13 +94,14 @@ def _lock(store: ControlStore, connection: Connection) -> None:
     connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
 
 
-def _enrollment(connection: Connection) -> Any:
-    return connection.execute(
-        text(
-            "SELECT profile_sha256,database_role,source_uid "
-            "FROM control.recovery_membership_enrollment WHERE singleton"
-        )
-    ).one_or_none()
+def _enrollment(connection: Connection) -> tuple[Any, ...] | None:
+    rows = read_locked(
+        connection,
+        "SELECT profile_sha256,database_role,source_uid "
+        "FROM control.recovery_membership_enrollment WHERE singleton",
+        {},
+    )
+    return tuple(rows[0].values()) if rows else None
 
 
 def _profile(store: ControlStore, connection: Connection) -> _Profile:
@@ -125,7 +127,7 @@ def _profile(store: ControlStore, connection: Connection) -> _Profile:
         store.settings.network_id,
     ) or (value.authorityRef.kind, value.authorityRef.id) != (actual[0], actual[1]):
         raise ServiceFault("journal_identity_mismatch", 403)
-    if enrolled is not None and tuple(enrolled) != (digest, actual[4], os.getuid()):
+    if enrolled is not None and enrolled != (digest, actual[4], os.getuid()):
         raise ServiceFault("journal_identity_mismatch", 403)
     return _Profile(Path(path), value, digest)
 

@@ -128,7 +128,7 @@ def good_records() -> RunRecords:
         status_burst=[(200.0, 0.02, "ok"), (200.0, 0.01, "rate_limited")],
         reassessments=[(moment, moment + 1.0) for moment in range(180)],
         tasks=[
-            Task("p", at, "accepted", at + 1, at + 1.5, at + 3, at + 600, "completed")
+            Task("p", at, "accepted", at + 1, at + 1.5, at + 3, at + 600, "completed", at + 0.5)
             for at in range(0, 180, 25)
         ],
         goals=Counter(achieved=2),
@@ -159,6 +159,9 @@ def test_a_run_inside_each_limit_passes_and_shows_each_category() -> None:
     assert failed(records, "soak") == []
     report = evaluate(SMALL, records, slots=2)
     assert report["statistics"]["acceptanceSeconds"]["count"] == 8
+    # The limit applies from the send. The time from the claim stays in the report.
+    assert report["statistics"]["acceptanceSeconds"]["max"] == 0.5
+    assert report["statistics"]["claimToDecisionSeconds"]["max"] == 1
     assert report["categories"]["controllerErrors"] == {"rate_limited": 500, "busy": 3}
     assert report["categories"]["statusBurst"] == {"ok": 1, "rate_limited": 1}
     assert report["membershipRequestsPerSecond"] == 5
@@ -197,6 +200,7 @@ def test_incomplete_or_late_tasks_are_not_fast_successes() -> None:
         (replace(first, ended=None), "tasks in time"),
         (replace(first, decision="none", decided=None), "requests without a decision"),
         (replace(first, decided=16.0), "acceptance maximum"),
+        (replace(first, released=None), "decisions without a send time"),
     ):
         assert gate in failed(replace(records, tasks=[bad, *records.tasks[1:]]))
 

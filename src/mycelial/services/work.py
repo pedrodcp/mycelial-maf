@@ -194,6 +194,8 @@ class WorkStore:
         # settlement stays deferred (for example behind a sticky custody gap)
         # must not keep the lowest task IDs and starve every other due task.
         self._due_after: UUID | None = None
+        # The service sets this. It only starts the next poll early, and grants nothing.
+        self.on_request: Callable[[], None] = lambda: None
         self.accounting = store.accounting
         self._capacity_subject = UUID(store.settings.instance_id)
         self.approvals = ApprovalStore(store)
@@ -1397,6 +1399,7 @@ class WorkStore:
             self.accounting.publish(
                 capacity_key(UUID(message["senderAgentId"]), UUID(message["payload"]["requestId"]))
             )
+            self.on_request()
         elif message["kind"] == "task.input":
             publish_records(
                 self.store,

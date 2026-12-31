@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 import ssl
 import sys
 from collections.abc import AsyncIterator
@@ -157,3 +158,24 @@ def test_only_an_admitted_transfer_outlives_the_request_limit(
             writer.close()
 
     asyncio.run(run())
+
+
+def test_an_answer_body_does_not_wait_for_the_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    options: list[int] = []
+    connected = server.DeadlineH11Protocol.connection_made
+
+    def record(protocol: server.DeadlineH11Protocol, transport: asyncio.BaseTransport) -> None:
+        peer = transport.get_extra_info("socket")
+        options.append(peer.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+        connected(protocol, transport)
+
+    monkeypatch.setattr(server.DeadlineH11Protocol, "connection_made", record)
+
+    async def run() -> None:
+        async with _listener(tmp_path, 4) as (_, port, trust):
+            assert await _status(port, trust) == b"HTTP/1.1 200 OK\r\n"
+
+    asyncio.run(run())
+    assert len(options) == 1 and options[0] != 0

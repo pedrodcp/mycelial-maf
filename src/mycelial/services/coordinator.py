@@ -37,6 +37,7 @@ bodies, ``statusPath`` and transport errors never enter them.
 from __future__ import annotations
 
 import hashlib
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -151,6 +152,8 @@ class DeliveryCoordinator:
         self.authority = authority
         self.compatibility_only = compatibility_only
         self.policy, self.policy_context = policy, policy_context
+        # Background steps check the lease while another thread acquires a new one.
+        self._lease_state = threading.Lock()
         self.holder = uuid4()
         self.generation = 0
         self._valid_until = 0.0
@@ -179,9 +182,10 @@ class DeliveryCoordinator:
                 return False
             if time.monotonic() >= started + LEASE_SECONDS:
                 raise ServiceFault("coordinator_fenced")
-            self.holder = holder
-            self.generation = row
-            self._valid_until = started + LEASE_SECONDS
+            with self._lease_state:
+                self.holder = holder
+                self.generation = row
+                self._valid_until = started + LEASE_SECONDS
             self._renew_at = started + 2
             self._pending_acquisition = PendingAcquisition()
             return True
@@ -253,18 +257,26 @@ class DeliveryCoordinator:
     def _require_live_lease(
         self, connection: Connection, expected_generation: int | None = None
     ) -> int:
-        """Validate the signed holder and both clocks under coordinator or storage lock."""
-        generation = self.generation
+        """Validate the signed holder and both clocks under coordinator or storage lock.
+
+        A failed check ends only the lease that it read. If another thread acquired
+        a new lease during the check, this caller still fails, but the new lease
+        stays usable. Otherwise the service waits until its own lease expires.
+        """
+        with self._lease_state:
+            holder, generation = self.holder, self.generation
         if expected_generation is not None and expected_generation != generation:
             raise ServiceFault("coordinator_fenced")
         try:
             accepted = require_published_lease(
-                connection, self.delivery.store.settings, self.holder, generation
+                connection, self.delivery.store.settings, holder, generation
             )
             if time.monotonic() >= self._valid_until:
                 raise ServiceFault("coordinator_fenced")
         except ServiceFault:
-            self._valid_until = 0
+            with self._lease_state:
+                if (self.holder, self.generation) == (holder, generation):
+                    self._valid_until = 0
             raise
         return accepted
 

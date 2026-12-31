@@ -801,7 +801,9 @@ transaction timeout 5 s. Readiness requires `fsync`, `full_page_writes` and
 roles and no runtime database/schema CREATE or TEMP privilege.
 
 Ingress enforces control bodies 1 MiB, headers 16 KiB/100 fields,
-10 s request deadlines, 5 s TLS handshake and 2 s keepalive. The command wire
+10 s request deadlines, 5 s TLS handshake and 2 s keepalive. Each connection sends
+small packets at once (`TCP_NODELAY`): an answer leaves in two parts, and without this
+option its body waits about 40 ms. The command wire
 decoder enforces JSON depth 32 at the transaction seam. Network mutation routes
 use the same bounded decoder. Compression and transfer encoding are rejected.
 Each listener has eight bounded executor slots; cancellation retains the slot

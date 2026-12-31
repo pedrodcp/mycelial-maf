@@ -191,6 +191,9 @@ class TLSListener:
     async def _connection(self, connection: socket.socket, source: str) -> None:
         transport: asyncio.BaseTransport | None = None
         try:
+            # An answer leaves in two parts, headers and body. Without this option the
+            # body waits about 40 ms until the caller confirms that it has the headers.
+            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             transport, protocol = await asyncio.get_running_loop().connect_accepted_socket(
                 lambda: DeadlineH11Protocol(self.config, self.state),
                 connection,
@@ -217,6 +220,24 @@ class TLSListener:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def wait_for_event(events: tuple[asyncio.Event, ...], seconds: float) -> None:
+    """Return when one event is set, or when the time is over."""
+    waits = [asyncio.create_task(event.wait()) for event in events]
+    try:
+        await asyncio.wait(waits, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in waits:
+            task.cancel()
+
+
+def signal_loop(loop: asyncio.AbstractEventLoop, event: asyncio.Event) -> None:
+    """Set an event from a worker thread. A loop that has ended needs no signal."""
+    try:
+        loop.call_soon_threadsafe(event.set)
+    except RuntimeError:
+        pass
 
 
 def _configuration(application: BoundedIngress) -> uvicorn.Config:
@@ -325,13 +346,15 @@ async def _serve(
                 while not stopped.is_set():
                     # Admission independently fences the same generation. The
                     # lease heartbeat continues while bounded peer I/O waits.
+                    arrived.clear()
                     if await attempt(work.poll):
                         await attempt(work.delegation.poll)
-                    try:
-                        await asyncio.wait_for(stopped.wait(), timeout=1)
-                    except TimeoutError:
-                        pass
+                    # A recorded request starts the next poll at once. Many requests
+                    # together start one poll, and this loop never runs two polls.
+                    await wait_for_event((stopped, arrived), 1)
 
+            arrived = asyncio.Event()
+            work.on_request = lambda: signal_loop(loop, arrived)
             accepting.append(asyncio.create_task(admit_work()))
 
             async def reconcile_goal_work() -> None:
