@@ -502,12 +502,14 @@ async def _serve(
 
             async def execute_work() -> None:
                 while not stopped.is_set():
+                    ready.clear()
                     await attempt(workers.poll)
-                    try:
-                        await asyncio.wait_for(stopped.wait(), timeout=1)
-                    except TimeoutError:
-                        pass
+                    # A task that can start, or a free slot, starts the next poll at
+                    # once. This loop never runs two polls.
+                    await wait_for_event((stopped, ready), 1)
 
+            ready = asyncio.Event()
+            workers.work.on_ready = lambda: signal_loop(loop, ready)
             accepting.append(asyncio.create_task(execute_work()))
         if authority is not None:
 

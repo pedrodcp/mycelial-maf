@@ -52,6 +52,9 @@ preserves earned credit and FIFO time; a genuine not-ready observation clears
 current FIFO time while preserving credit. A recovered task establishes a new
 FIFO interval when it becomes ready again.
 
+The readiness poll runs one time per second. An accepted task, a received task input
+and a job that ends also start it at once. This early start is only a hint: each poll
+reads the database and repeats all checks, and two polls never run together.
 The readiness poll does not wait for execution. A bounded capability executor
 runs jobs independently of ordinary and reserved control ingress executors.
 No capability job holds a database connection while waiting on its process or

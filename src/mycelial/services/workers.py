@@ -1735,10 +1735,14 @@ class WorkerStore:
                 self.scheduler.probe(task_id)
                 continue
             try:
-                self.executions.add(self.executor.submit(self.run_prepared, *prepared))
+                execution = self.executor.submit(self.run_prepared, *prepared)
             except RuntimeError:
                 # Durable launch intent is retained even on executor shutdown.
                 self.interrupted(prepared[0].job_id)
+            else:
+                self.executions.add(execution)
+                # The free slot can take the next task at once.
+                execution.add_done_callback(lambda _: self.work.on_ready())
 
     def return_pending(self, session: WorkerSession, outcome: ProcessOutcome) -> None:
         """Publish the original supervisor's stop before acknowledging a returned hold."""

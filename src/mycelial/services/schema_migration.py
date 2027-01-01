@@ -29,14 +29,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
 import rfc8785
-from alembic import command
-from alembic.config import Config
-from alembic.script import Script, ScriptDirectory
-from alembic.util import CommandError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -45,6 +41,12 @@ from mycelial.services.backup_settings import BackupSettings
 from mycelial.services.database import create_pool, require_schema
 from mycelial.services.recovery_capture import LEASE_SECONDS
 from mycelial.services.settings import DatabaseSettings, ServiceFault
+
+if TYPE_CHECKING:
+    # Alembic needs about 11 MB. Each service process loads this module, but only a
+    # migration uses Alembic, so each function below imports it when it starts.
+    from alembic.config import Config
+    from alembic.script import Script, ScriptDirectory
 
 Phase = Literal["expand", "backfill", "contract"]
 
@@ -137,6 +139,9 @@ class _State:
 
 
 def _scripts() -> tuple[Config, ScriptDirectory]:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
     config.set_main_option("path_separator", "newline")
@@ -401,6 +406,8 @@ def run_migration(
     runtime_role: str | None = None,
 ) -> dict[str, Any]:
     """Start the job, or continue the open one, until the schema of this build is complete."""
+    from alembic.util import CommandError
+
     config, scripts = _scripts()
     engine = create_pool(settings, 1, control=False)
     try:
@@ -456,6 +463,8 @@ class _Job:
 
     def run(self) -> dict[str, Any]:
         """Apply each stage in one transaction, then the batches of its backfill."""
+        from alembic import command
+
         source = self.revision if self.state.run is None else self.state.run["source_revision"]
         if self.state.run is None and not self.steps:
             with self.connection.begin():
