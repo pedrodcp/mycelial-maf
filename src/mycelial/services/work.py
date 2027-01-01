@@ -196,6 +196,9 @@ class WorkStore:
         self._due_after: UUID | None = None
         # The service sets this. It only starts the next poll early, and grants nothing.
         self.on_request: Callable[[], None] = lambda: None
+        # Called when a task can perhaps start: it is accepted, its input arrived, or a
+        # job ended. It is only a hint. Each start still reads and checks the database.
+        self.on_ready: Callable[[], None] = lambda: None
         self.accounting = store.accounting
         self._capacity_subject = UUID(store.settings.instance_id)
         self.approvals = ApprovalStore(store)
@@ -1438,6 +1441,8 @@ class WorkStore:
             self.store.delivery_changes.require_published(connection, "inbox", identifier)
             if child_subject is not None:
                 self.store.child.require(connection, TASK_FAMILY, child_subject)
+        if message["kind"] == "task.input":
+            self.on_ready()
         return result
 
     def _receive(
@@ -1805,6 +1810,8 @@ class WorkStore:
                 ),
             )
         publish_acceptance(self.store, sender, request)
+        if task is not None:
+            self.on_ready()
 
     def _prepare_task_payload(
         self, sender: UUID, request: UUID, prepared: PreparedAcceptance

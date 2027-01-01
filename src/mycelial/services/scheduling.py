@@ -199,11 +199,13 @@ class WorkScheduler:
                 .scalars()
                 .all()
             )
-        if not tasks:
-            self.after = None
         for task in tasks:
             self.after = task
             self.probe(task)
+        if len(tasks) < 4:
+            # A short page is the end. The next tick starts at the first task, and
+            # a new task with an earlier ID does not wait for an empty page.
+            self.after = None
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
             self.work.policy._lock_authority(connection)
