@@ -21,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.known_values import validate_stored
 from mycelial.services.locked_reads import lock_storage, read_locked
 from mycelial.services.policy import PolicyStore
 from mycelial.services.recovery_quota_accounting import (
@@ -186,8 +187,8 @@ class OriginStore:
         else:
             kind = "received-result" if "receivedResult" in body else "registered-content"
             require_storage_quota(self.store, connection, uuid5(identifier, kind))
-        validate_record("DataOriginRef", body["originRef"])
-        validate_record("RetentionBinding", body["retention"])
+        validate_stored("DataOriginRef", body["originRef"])
+        validate_stored("RetentionBinding", body["retention"])
         reference = body["originRef"]
         if (
             reference["sha256"] != row["content_sha256"]

@@ -79,7 +79,16 @@ def main() -> int:
         watchdog.start()
     except RuntimeError:
         expire()
-    signal.signal(signal.SIGTERM, lambda *_: expire())
+
+    def stop(*_: object) -> None:
+        # A signal can interrupt the main thread while it holds the lock of `process`.
+        # Waiting here would then never see the exit, so another thread stops the child.
+        try:
+            threading.Thread(target=expire, daemon=True).start()
+        except RuntimeError:
+            expire()
+
+    signal.signal(signal.SIGTERM, stop)
     output = logs = 0
     startup = bytearray()
     ready = not decision
@@ -139,6 +148,9 @@ def main() -> int:
     except OSError, ValueError, KeyError, TypeError:
         return 2
     finally:
+        # Stopping is now in progress, and its result is the exit code. A late stop signal
+        # must not replace that code: the runtime would read a proved stop as unknown.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         watchdog.cancel()
         if not stop_child():
             os._exit(124)

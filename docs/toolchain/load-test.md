@@ -44,10 +44,15 @@ plan. Nothing else may run there. Prepare the images as the
 
 ```sh
 export MYCELIAL_SERVICE_IMAGE=<the service image>
+export MYCELIAL_FIXTURE_PORTS=20000-20999
 .venv/bin/python -m tests.integration.load_run --profile small --output "$HOME/load/small"
 .venv/bin/python -m tests.integration.load_run --profile reference --runs 3 --output "$HOME/load/three"
 .venv/bin/python -m tests.integration.load_run --profile soak --output "$HOME/load/soak"
 ```
+
+The port range keeps the services away from the ports that Linux gives to outgoing connections.
+Without it, a connection can take the port of a service before that service starts, and the
+start stops with `fixture_service_start_failed`.
 
 The output directory must be new. The command ends with 0 only when each run passed. Ctrl+C
 stops it and removes all containers and databases.

@@ -12,7 +12,13 @@ from uuid import UUID
 from sqlalchemy import Connection, Engine, ExceptionContext, create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.services.locked_reads import LOCKED_READS, forget_on_write
+from mycelial.services.locked_reads import (
+    LOCKED_READS,
+    finish_reads,
+    forget_on_write,
+    proved_locked,
+    remember_proof,
+)
 from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFault
 
 if TYPE_CHECKING:
@@ -97,7 +103,7 @@ class RuntimePool:
                 try:
                     yield connection
                 finally:
-                    connection.info.pop(LOCKED_READS, None)
+                    finish_reads(connection.info.pop(LOCKED_READS, {}))
             return
         quota = QuotaCaptureTransaction(capture)
         actions = ActionPublications()
@@ -112,7 +118,7 @@ class RuntimePool:
                     yield connection
                     keys, gap = quota.save(connection)
                 finally:
-                    connection.info.pop(LOCKED_READS, None)
+                    finish_reads(connection.info.pop(LOCKED_READS, {}))
                     connection.info.pop(QUOTA_CAPTURE, None)
                     connection.info.pop(ACTION_PUBLICATIONS, None)
                     connection.info.pop(_DENIED_APPROVALS, None)
@@ -200,6 +206,10 @@ def require_schema(connection: Connection, *, runtime: bool, clock: bool = False
     With ``clock``, also deny fresh authority when the database clock diverges.
     """
     # One statement: each guarded transaction asks this, often while it holds a lock.
+    # Nested guards of one transaction need one answer after the lock. The session
+    # settings can change only with a statement that also ends this memory.
+    if proved_locked(connection, ("schema", runtime, clock)):
+        return
     revision, durable, safe, now = connection.execute(_RUNTIME_STATE).one()
     if revision != SCHEMA_REVISION and not (runtime and _build_is_compatible(connection, revision)):
         raise ServiceFault("schema_incompatible")
@@ -209,6 +219,7 @@ def require_schema(connection: Connection, *, runtime: bool, clock: bool = False
         raise ServiceFault("runtime_database_role_overprivileged")
     if clock and not clock_agrees(now):
         raise ServiceFault("untrustworthy_clock")
+    remember_proof(connection, ("schema", runtime, clock))
 
 
 def clock_agrees(observed: Any) -> bool:

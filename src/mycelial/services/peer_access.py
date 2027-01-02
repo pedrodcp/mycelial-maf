@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import require_schema
-from mycelial.services.locked_reads import lock_storage
+from mycelial.services.locked_reads import lock_storage, read_locked_row
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
 
@@ -25,13 +25,10 @@ def require_peer(
     require_schema(connection, runtime=True, clock=True)
     lock_storage(connection)
     store.assert_identity_current(connection, identity)
-    row = (
-        connection.execute(
-            text("SELECT * FROM control.principals WHERE principal_id=:id"),
-            {"id": identity.principal_id},
-        )
-        .mappings()
-        .one_or_none()
+    row = read_locked_row(
+        connection,
+        "SELECT * FROM control.principals WHERE principal_id=:id",
+        {"id": identity.principal_id},
     )
     if (
         row is None

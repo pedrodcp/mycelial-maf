@@ -14,11 +14,12 @@ from uuid import UUID
 
 import rfc8785
 from pydantic import ValidationError
-from sqlalchemy import Connection, RowMapping, text
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.authority import MembershipPermit
+from mycelial.services.locked_reads import read_locked
 from mycelial.services.peer_access import require_peer
 from mycelial.services.recovery_accounting import (
     _profile,
@@ -74,22 +75,19 @@ def _history(
     allow_pending: bool = False,
 ) -> list[_Relay]:
     """Authenticate one bounded joined history, its parents and actual source state."""
-    rows = list(
-        connection.execute(
-            text(
-                "SELECT t.allocation_id,t.capsule,t.intent_receipt,t.terminal_receipt,"
-                "o.observation,o.intent_receipt AS acceptance_intent,"
-                "o.terminal_receipt AS acceptance_terminal,a.record AS source_record,"
-                "a.reservation_held AS source_held,a.continuation_open AS source_open "
-                "FROM control.recovery_allocation_tasks t LEFT JOIN "
-                "control.recovery_allocation_observations o USING(allocation_id) "
-                "JOIN control.request_allocations a USING(allocation_id) "
-                "WHERE ((CAST(:goal AS boolean) AND t.goal_id=:id) OR "
-                "(NOT CAST(:goal AS boolean) AND t.allocation_id=:id)) "
-                "ORDER BY t.allocation_id,t.before_revision LIMIT :limit"
-            ),
-            {"id": identifier, "goal": goal, "limit": MAX_TRANSITIONS + 1},
-        ).mappings()
+    rows = read_locked(
+        connection,
+        "SELECT t.allocation_id,t.capsule,t.intent_receipt,t.terminal_receipt,"
+        "o.observation,o.intent_receipt AS acceptance_intent,"
+        "o.terminal_receipt AS acceptance_terminal,a.record AS source_record,"
+        "a.reservation_held AS source_held,a.continuation_open AS source_open "
+        "FROM control.recovery_allocation_tasks t LEFT JOIN "
+        "control.recovery_allocation_observations o USING(allocation_id) "
+        "JOIN control.request_allocations a USING(allocation_id) "
+        "WHERE ((CAST(:goal AS boolean) AND t.goal_id=:id) OR "
+        "(NOT CAST(:goal AS boolean) AND t.allocation_id=:id)) "
+        "ORDER BY t.allocation_id,t.before_revision LIMIT :limit",
+        {"id": identifier, "goal": goal, "limit": MAX_TRANSITIONS + 1},
     )
     if len(rows) > MAX_TRANSITIONS:
         raise ServiceFault("journal_capture_pending")
@@ -99,7 +97,7 @@ def _history(
     parents: dict[
         str, tuple[AllocationObservedCapsule | AllocationTaskReconciledCapsule, AppendReceipt]
     ] = {}
-    latest: dict[str, tuple[_Relay, RowMapping]] = {}
+    latest: dict[str, tuple[_Relay, dict[str, Any]]] = {}
     pending: set[str] = set()
     result: list[_Relay] = []
     for row in rows:

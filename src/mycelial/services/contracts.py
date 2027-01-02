@@ -40,10 +40,15 @@ def _pattern(
 _Validator = extend(Draft202012Validator, {"pattern": _pattern})  # type: ignore[no-untyped-call]
 
 
-def validate_record(name: str, value: Mapping[str, Any]) -> None:
-    """Validate a server-selected record type; received content never selects a schema."""
+@lru_cache(maxsize=256)
+def _validator(name: str) -> Any:
+    """Keep one validator for each record type. It has no state of a checked value."""
     bundle = _bundle()
     schema = {"$schema": bundle["$schema"], "$defs": bundle["$defs"], "$ref": f"#/$defs/{name}"}
-    validator = _Validator(schema, format_checker=FormatChecker(), registry=Registry())
-    if next(validator.iter_errors(value), None) is not None:
+    return _Validator(schema, format_checker=FormatChecker(), registry=Registry())
+
+
+def validate_record(name: str, value: Mapping[str, Any]) -> None:
+    """Validate a server-selected record type; received content never selects a schema."""
+    if next(_validator(name).iter_errors(value), None) is not None:
         raise ServiceFault("invalid_request", 400)

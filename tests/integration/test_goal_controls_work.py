@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import time
@@ -411,8 +412,9 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
             assert snapshot["taskLifecycle"] == "completed", snapshot
             assert "resultRef" in snapshot
             assert provider.result(task_id) == rfc8785.dumps({"message": "hello"})
-        else:
-            assert snapshot["cancellationState"] == "confirmed", snapshot
+        elif snapshot["cancellationState"] != "confirmed":
+            # The short form of a failed comparison hides the reason of the provider.
+            pytest.fail(json.dumps([snapshot, provider.task(task_id)]))
         if delayed is not None:
             assert pending is not None
             delayed.release.set()

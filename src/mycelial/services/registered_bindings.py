@@ -16,6 +16,7 @@ from sqlalchemy import Connection, text
 
 from mycelial.policy import bounded_model
 from mycelial.services.contracts import validate_record
+from mycelial.services.locked_reads import read_locked_row, read_locked_value
 from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.retention_ledger import RetentionLedger
@@ -33,13 +34,12 @@ def _role(kind: str) -> str:
 def _role_bound(
     store: ControlStore, connection: Connection, role: str, collected: datetime
 ) -> datetime:
-    seconds = connection.execute(
-        text(
-            "SELECT CASE WHEN :role='input' THEN input_seconds ELSE result_seconds END "
-            "FROM control.retention_policy WHERE singleton"
-        ),
+    seconds = read_locked_value(
+        connection,
+        "SELECT CASE WHEN :role='input' THEN input_seconds ELSE result_seconds END "
+        "FROM control.retention_policy WHERE singleton",
         {"role": role},
-    ).scalar_one()
+    )
     local = (
         store.settings.input_retention_seconds
         if role == "input"
@@ -152,17 +152,15 @@ def require_journal(
     store: ControlStore, connection: Connection, kind: str, key: UUID
 ) -> tuple[UUID, ...]:
     """Deny legacy/quarantined/expired payloads without erasing their safety identities."""
-    quarantined = connection.execute(
-        text("SELECT 1 FROM control.retention_quarantine WHERE kind=:kind AND record_key=:key"),
+    quarantined = read_locked_value(
+        connection,
+        "SELECT 1 FROM control.retention_quarantine WHERE kind=:kind AND record_key=:key",
         {"kind": kind, "key": str(key)},
-    ).scalar_one_or_none()
-    row = (
-        connection.execute(
-            text("SELECT * FROM control.retention_bindings WHERE kind=:kind AND record_key=:key"),
-            {"kind": kind, "key": str(key)},
-        )
-        .mappings()
-        .one_or_none()
+    )
+    row = read_locked_row(
+        connection,
+        "SELECT * FROM control.retention_bindings WHERE kind=:kind AND record_key=:key",
+        {"kind": kind, "key": str(key)},
     )
     if (
         quarantined is not None

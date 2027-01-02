@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.database import RuntimePool, require_schema
 from mycelial.services.goals import timestamp
-from mycelial.services.locked_reads import read_locked
+from mycelial.services.locked_reads import read_locked, read_locked_value
 from mycelial.services.recovery_journal import (
     RETENTION_RECORD_ROLES,
     AppendReceipt,
@@ -241,13 +241,12 @@ def require_first_bound(
         raise ServiceFault("journal_capture_pending")
     verify_append_receipt(profile, record.intent)
     verify_append_receipt(profile, record.terminal)
-    removal = connection.execute(
-        text(
-            "SELECT removal_intent_receipt FROM "
-            "control.recovery_retention_records WHERE record_kind=:kind AND record_id=:id"
-        ),
+    removal = read_locked_value(
+        connection,
+        "SELECT removal_intent_receipt FROM "
+        "control.recovery_retention_records WHERE record_kind=:kind AND record_id=:id",
         {"kind": kind, "id": identifier},
-    ).scalar_one()
+    )
     if removal is not None:
         from mycelial.services.recovery_record_removal import verify_removal_intent
 

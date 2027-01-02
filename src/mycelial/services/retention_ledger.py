@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection
 
-from mycelial.services.locked_reads import read_locked
+from mycelial.services.locked_reads import read_locked, read_locked_value
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
@@ -16,10 +16,11 @@ from mycelial.services.store import ControlStore
 def require_not_quarantined(connection: Connection, kind: str, key: str) -> None:
     """Missing provenance cannot be interpreted as a fresh lifetime or unused action."""
     if (
-        connection.execute(
-            text("SELECT 1 FROM control.retention_quarantine WHERE kind=:kind AND record_key=:key"),
+        read_locked_value(
+            connection,
+            "SELECT 1 FROM control.retention_quarantine WHERE kind=:kind AND record_key=:key",
             {"kind": kind, "key": key},
-        ).scalar_one_or_none()
+        )
         is not None
     ):
         raise ServiceFault("content_quarantined", 409)
