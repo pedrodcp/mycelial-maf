@@ -65,8 +65,12 @@ operation identity and deadlines before dispatch. Independent steps and separate
 goals share the owner's selected running-step bound, while each goal retains its
 own outstanding bound. Unknown work keeps its reservation, including earlier
 accepted/uncertain attempts when a replacement request becomes unfulfilled. Proven
-nonacceptance and never-sent stopped/elapsed work release concurrency only.
-`abandon_step` closes never-sent work under the same dispatch lock; closed sessions
+nonacceptance and never-sent stopped/elapsed work release concurrency only. A goal
+that is achieved, failed, cancelled or expired also releases a step without local
+evidence when the original allocation of each request is released; a suspended goal
+keeps its steps.
+`abandon_step` closes never-sent work, and such a step of an ended goal, under the same
+dispatch lock; closed sessions
 cannot launch later or refund a request unit.
 
 `dispatch(session, requester)` requires the same store and `context_authority=planner.scope`

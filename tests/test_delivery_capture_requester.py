@@ -489,11 +489,11 @@ class _AttemptConnection:
     """Answer ``WorkRequester._attempt``'s row query with a spent attempt whose body is gone."""
 
     def __init__(self, row: dict[str, Any]) -> None:
-        self.row = row
+        self.row, self.info = row, dict[str, Any]()
 
     def execute(self, statement: Any, values: dict[str, Any]) -> Any:
         assert "payload.work_attempts" in str(statement)
-        return SimpleNamespace(mappings=lambda: SimpleNamespace(one_or_none=lambda: self.row))
+        return SimpleNamespace(mappings=lambda: [self.row])
 
 
 def test_restored_spent_attempt_without_its_payload_is_never_sent_or_refunded(

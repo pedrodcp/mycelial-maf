@@ -35,7 +35,8 @@ from mycelial.services.configuration_retention import ConfigurationRetention
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
-from mycelial.services.locked_reads import lock_storage, read_locked
+from mycelial.services.known_values import KnownValues
+from mycelial.services.locked_reads import lock_storage, read_locked, read_locked_value
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy_client import definition_path
 from mycelial.services.recovery_accounting_changes import AccountingCapture
@@ -67,6 +68,8 @@ class PolicyStore:
     def __init__(self, store: ControlStore, registry: PolicyRegistry = DEFAULT_REGISTRY) -> None:
         """Use a trusted installed registry; no request can supply or widen it."""
         self.store, self.registry = store, registry
+        # Definitions are immutable, and this store has one agent, owner and registry.
+        self._known = KnownValues(512)
         self.agent = UUID(store.settings.instance_id)
         self.base = f"/v1/owner/agents/{self.agent}/"
 
@@ -122,6 +125,13 @@ class PolicyStore:
         if schemas and check_schemas:
             validate_schemas(schemas)
         return reference
+
+    def _validate_stored(self, registration: dict[str, Any], *, check_schemas: bool = True) -> None:
+        """Check the form of an immutable stored definition; equal bytes need it once."""
+        digest = KnownValues.digest(("form", registration, check_schemas))
+        if not self._known.known(digest):
+            self._validate(registration, check_schemas=check_schemas)
+            self._known.remember(digest)
 
     def register(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Register immutable content without activation, preserving exact retry identity."""
@@ -283,7 +293,12 @@ class PolicyStore:
         if body is None:
             raise ServiceFault("definition_unavailable", 404)
         try:
-            return verify_definition(dict(body), reference)
+            registration = dict(body)
+            digest = KnownValues.digest(("digest", registration, reference))
+            if not self._known.known(digest):
+                registration = verify_definition(registration, reference)
+                self._known.remember(digest)
+            return registration
         except ServiceFault:
             raise ServiceFault("definition_unavailable") from None
 
@@ -530,13 +545,12 @@ class PolicyStore:
         if latest is None or latest["state"] == "revoked":
             raise ServiceFault("definition_unavailable", 403)
         if not pinned:
-            current = connection.execute(
-                text(
-                    "SELECT a.record FROM control.activation_slots s JOIN "
-                    "control.definition_activations a USING(activation_id) WHERE s.slot=:slot"
-                ),
+            current = read_locked_value(
+                connection,
+                "SELECT a.record FROM control.activation_slots s JOIN "
+                "control.definition_activations a USING(activation_id) WHERE s.slot=:slot",
                 {"slot": self._slot(kind, reference["name"])},
-            ).scalar_one_or_none()
+            )
             if (
                 current is None
                 or current["state"] != "active"
@@ -552,7 +566,7 @@ class PolicyStore:
         # block fresh authentication proofs past their control-query deadline.
         # Shape, owner, fingerprint and current activation/revocation checks
         # still run here; job input/output validation remains independent.
-        self._validate(registration, check_schemas=False)
+        self._validate_stored(registration, check_schemas=False)
         return dict(registration["body"])
 
     def require_publication(self, connection: Connection, topic: PolicySlot) -> None:
@@ -573,7 +587,7 @@ class PolicyStore:
             raise ServiceFault("policy_unavailable", 403)
         record = row["record"]
         registration = self._body(connection, record["definitionRef"])
-        self._validate(registration)
+        self._validate_stored(registration)
         return dict(record), dict(registration["body"])
 
     def decide(
@@ -619,8 +633,8 @@ class PolicyStore:
     ) -> dict[str, Any]:
         """Defaults precede any override; a revoked/missing activated body fails closed."""
         self._lock_authority(connection)
-        exists = connection.execute(
-            text("SELECT 1 FROM control.activation_slots WHERE slot='limits'")
-        ).scalar_one_or_none()
+        exists = read_locked_value(
+            connection, "SELECT 1 FROM control.activation_slots WHERE slot='limits'", {}
+        )
         profile = reference_limits() if exists is None else self.current(connection, "limits")[1]
         return effective_limits(profile, inherited or ())

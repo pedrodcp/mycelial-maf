@@ -38,6 +38,7 @@ from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.goal_work import require_goal_work_publication
 from mycelial.services.goals import GoalStore
 from mycelial.services.history_retention import pin_history, require_history
+from mycelial.services.locked_reads import read_locked_row, read_locked_value
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.pagination import DirectoryFilters
@@ -337,16 +338,10 @@ class WorkRequester:
         return {"goal": scope.goal_id, "operation": scope.operation_id}
 
     def _load(self, connection: Connection, scope: WorkSearchScope) -> dict[str, Any] | None:
-        row = (
-            connection.execute(
-                text(
-                    "SELECT * FROM control.work_searches WHERE goal_id=:goal "
-                    "AND operation_id=:operation"
-                ),
-                self._key(scope),
-            )
-            .mappings()
-            .one_or_none()
+        row = read_locked_row(
+            connection,
+            "SELECT * FROM control.work_searches WHERE goal_id=:goal AND operation_id=:operation",
+            self._key(scope),
         )
         if row is None:
             return None
@@ -375,19 +370,14 @@ class WorkRequester:
         return {**dict(row), "record": record}
 
     def _attempt(self, connection: Connection, action: UUID) -> dict[str, Any]:
-        row = (
-            connection.execute(
-                text(
-                    "SELECT a.*,p.message,p.contract,s.artifact_id AS source_id "
-                    "FROM control.work_attempts a LEFT JOIN "
-                    "payload.work_attempts p USING(action_id) "
-                    "JOIN control.work_searches s USING(goal_id,operation_id) "
-                    "WHERE action_id=:action"
-                ),
-                {"action": action},
-            )
-            .mappings()
-            .one_or_none()
+        row = read_locked_row(
+            connection,
+            "SELECT a.*,p.message,p.contract,s.artifact_id AS source_id "
+            "FROM control.work_attempts a LEFT JOIN "
+            "payload.work_attempts p USING(action_id) "
+            "JOIN control.work_searches s USING(goal_id,operation_id) "
+            "WHERE action_id=:action",
+            {"action": action},
         )
         if row is None:
             raise ServiceFault("context_unavailable", 403)
@@ -662,13 +652,12 @@ class WorkRequester:
         # N4: root goal-work controls (close, withdraw, cancel) must be published
         # before the closed check below may be trusted.
         require_goal_work_publication(self.store, connection, attempt["action_id"])
-        closed = connection.execute(
-            text(
-                "SELECT 1 FROM control.goal_work WHERE action_id=:id AND "
-                "(record->>'withdrawalState'<>'none' OR record->>'cancelRequested'='true')"
-            ),
+        closed = read_locked_value(
+            connection,
+            "SELECT 1 FROM control.goal_work WHERE action_id=:id AND "
+            "(record->>'withdrawalState'<>'none' OR record->>'cancelRequested'='true')",
             {"id": attempt["action_id"]},
-        ).scalar_one_or_none()
+        )
         if closed is not None and not repeating:
             raise ServiceFault("goal_request_closed", 403)
         # Retry authorisation inspects the old attempt but creates a distinct

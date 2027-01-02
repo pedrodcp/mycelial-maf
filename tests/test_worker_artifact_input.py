@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import selectors
 import shutil
 import threading
 import time
@@ -431,3 +432,18 @@ def test_malformed_manifest_entries_and_missing_root_are_refused(
         monkeypatch.setattr(worker_channel, "ARTIFACT_ROOT", folder)
         with pytest.raises(ServiceFault, match="artifact_input_unavailable"):
             channel.artifact(reference)
+
+
+def test_a_stop_at_the_deadline_has_that_reason_when_the_supervisor_is_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Late(selectors.DefaultSelector):
+        def select(self, timeout: float | None = None) -> Any:
+            return super().select()  # see the closed pipe before the own deadline check
+
+    monkeypatch.setattr("mycelial.trusted_process.selectors.DefaultSelector", Late)
+    script = installed(tmp_path, "import time\ntime.sleep(30)\n")
+    specification = job()
+    specification["completeBy"] = (datetime.now(UTC) + timedelta(seconds=2)).isoformat()
+    outcome = TrustedProcess(staging_root(tmp_path)).run(script, specification, {})
+    assert (outcome.execution, outcome.reason) == ("failed", "deadline_elapsed")

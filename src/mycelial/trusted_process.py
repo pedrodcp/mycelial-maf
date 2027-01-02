@@ -431,9 +431,12 @@ class TrustedProcess:
                                     output,
                                     worker_instance=f"trusted-supervisor:{process.pid}",
                                 )
+                            # The supervisor has the same deadline and can stop the worker first.
                             return ProcessOutcome(
                                 "failed",
-                                reason="worker_failed",
+                                reason="deadline_elapsed"
+                                if time.monotonic() >= deadline
+                                else "worker_failed",
                                 worker_instance=f"trusted-supervisor:{process.pid}",
                             )
                         buffer.extend(chunk)

@@ -19,15 +19,20 @@ from uuid import UUID, uuid4
 import pytest
 import rfc8785
 from joserfc.jwk import ECKey
-from sqlalchemy import Engine, event, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import Connection, Engine, event, text
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from mycelial.identity import ServiceTokenClient
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.database import DatabasePools, create_pool
-from mycelial.services.locked_reads import LOCKED_READS, lock_storage, read_locked
+from mycelial.services.locked_reads import (
+    LOCKED_READS,
+    expect_reads,
+    lock_storage,
+    read_locked,
+)
 from mycelial.services.policy import PolicyStore
 from mycelial.services.policy_client import PolicyClient
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -760,3 +765,61 @@ def test_remembered_reads_end_with_a_write_a_savepoint_or_the_transaction(
             assert LOCKED_READS not in connection.info
     finally:
         event.remove(pool._engine, "before_cursor_execute", record)
+
+
+def test_early_answers_are_rows_of_this_transaction_and_a_refused_one_keeps_the_lock(
+    environment: Environment,
+) -> None:
+
+    pool, asked, proof = environment.pools.ordinary, list[str](), uuid4()
+    usage = "SELECT control_bytes FROM control.storage_usage WHERE singleton"
+    share = "SELECT 100/CAST(:parts AS integer) AS share"
+
+    def record(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        asked.append(statement)
+
+    def change(amount: int) -> None:
+        with environment.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.storage_usage SET control_bytes=control_bytes+:amount"),
+                {"amount": amount},
+            )
+
+    def prove(connection: Connection, *parts: int) -> int:
+        lock_storage(connection)
+        expect_reads(connection, proof)
+        for part in parts:
+            assert read_locked(connection, share, {"parts": part}) == [{"share": 100 // part}]
+        return int(read_locked(connection, usage, {})[0]["control_bytes"])
+
+    event.listen(pool._engine, "before_cursor_execute", record)
+    try:
+        with pool.begin() as connection:
+            before = prove(connection, 4, 5)
+        assert len(asked) == 4
+        change(7)
+        with pool.begin() as connection:
+            assert prove(connection, 4, 5) == before + 7
+            # Only the lock was a separate question, and it is still held.
+            assert len(asked) == 5
+            with (
+                environment.pools.control.begin() as other,
+                pytest.raises(OperationalError),
+            ):
+                other.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE NOWAIT"))
+        with pytest.raises(DBAPIError), pool.begin() as connection:
+            prove(connection, 4)
+            read_locked(connection, share, {"parts": 0})
+        asked.clear()
+        with pool.begin() as connection:
+            # The early division by zero gives no answer. The needed questions still work.
+            assert prove(connection, 4) == before + 7
+            assert len(asked) == 3
+            with (
+                environment.pools.control.begin() as other,
+                pytest.raises(OperationalError),
+            ):
+                other.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE NOWAIT"))
+    finally:
+        event.remove(pool._engine, "before_cursor_execute", record)
+        change(-7)

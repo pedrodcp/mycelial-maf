@@ -440,6 +440,152 @@ def test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refun
         assert runtime.goals.read(e.identity, identifier)["workBudget"]["revisionsUsed"] == 1
 
 
+def test_an_ended_goal_releases_a_sent_step_only_after_its_allocation_is_released(
+    environment: Environment,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.services.origins import OriginStore
+    from mycelial.services.planning import PlanningStore
+    from tests.integration.test_policy_postgres import activate, policy
+
+    e = environment
+    activate(e, policy(e))
+    first, definition = goal(e)
+    activate_method(e, definition, [step("a"), step("b")])
+    second, other_type = goal(e)
+    activate_method(e, other_type, [step("c")])
+    runtime = PlanningStore(GoalStore(e.store.store))
+    runtime.plan(e.identity, first)
+    runtime.plan(e.identity, second)
+    with e.operator.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE control.principals SET scopes=array_append(scopes,'owner:artifact:manage') "
+                "WHERE principal_id=:id AND NOT 'owner:artifact:manage'=ANY(scopes)"
+            ),
+            {"id": e.identity.principal_id},
+        )
+    source = OriginStore(e.store.store).register_original(
+        e.identity,
+        uuid4(),
+        rfc8785.dumps(
+            {
+                "decisionMetadata": {},
+                "inputDelivery": {"mode": "inline", "input": {}},
+                "constraints": {},
+            }
+        ),
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=5),
+        allow_minimal_control=True,
+    )
+    sessions = [
+        runtime.prepare_step(e.identity, first, name, source.artifact_id) for name in ("a", "b")
+    ]
+
+    def set_goal(lifecycle: str) -> None:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.goals SET record=jsonb_set(record,'{lifecycle}',"
+                    "to_jsonb(CAST(:state AS text))) WHERE goal_id=:goal"
+                ),
+                {"state": lifecycle, "goal": first},
+            )
+
+    # Both requests were sent. One has no known decision, and one was accepted.
+    task = {"agentId": str(uuid4()), "taskId": str(uuid4())}
+    searches: list[dict[str, Any]] = [
+        {"state": "uncertain"},
+        {"state": "accepted", "taskRef": task},
+    ]
+    requests = []
+    with e.operator.begin() as connection:
+        for session, search in zip(sessions, searches, strict=True):
+            operation = connection.execute(
+                text(
+                    "SELECT operation_id FROM control.plan_steps "
+                    "WHERE attempt_id=:id AND step_id=:step"
+                ),
+                {"id": session.attempt_id, "step": session.step_id},
+            ).scalar_one()
+            action, request, allocation = uuid4(), uuid4(), uuid4()
+            requests.append(request)
+            values = {
+                "goal": first,
+                "operation": operation,
+                "artifact": source.artifact_id,
+                "action": action,
+                "request": request,
+                "allocation": allocation,
+                "search": rfc8785.dumps({**search, "actionId": str(action)}).decode(),
+                "attempt": rfc8785.dumps(
+                    {"state": search["state"], "claimId": str(uuid4())}
+                ).decode(),
+                "record": rfc8785.dumps(
+                    {"allocationId": str(allocation), "binding": {"requestId": str(request)}}
+                ).decode(),
+            }
+            connection.execute(
+                text(
+                    "INSERT INTO control.work_searches VALUES "
+                    "(:goal,:operation,:operation,:artifact,'echo',CAST(:search AS jsonb))"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO control.work_attempts(action_id,goal_id,operation_id,provider_id,"
+                    "request_id,record) VALUES "
+                    "(:action,:goal,:operation,:action,:request,CAST(:attempt AS jsonb))"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO control.request_allocations(allocation_id,goal_id,requester_id,"
+                    "request_id,binding_sha256,record) VALUES "
+                    "(:allocation,:goal,:action,:request,repeat('0',64),CAST(:record AS jsonb))"
+                ),
+                values,
+            )
+
+    def settle(request: UUID) -> None:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.request_allocations SET reservation_held=false "
+                    "WHERE request_id=:request"
+                ),
+                {"request": request},
+            )
+
+    def refused() -> None:
+        with pytest.raises(ServiceFault, match="busy"):
+            runtime.prepare_step(e.identity, second, "c", source.artifact_id)
+        for session in sessions:
+            with pytest.raises(ServiceFault, match="execution_uncertain"):
+                runtime.abandon_step(e.identity, session)
+
+    set_goal("cancelled")
+    refused()
+    for request in requests:
+        settle(request)
+    # A suspended goal can resume, so its steps keep their places.
+    for lifecycle in ("active", "suspended"):
+        set_goal(lifecycle)
+        refused()
+    set_goal("cancelled")
+    runtime.abandon_step(e.identity, sessions[1])
+    runtime.prepare_step(e.identity, second, "c", source.artifact_id)
+    with e.pools.control.begin() as connection:
+        assert connection.execute(
+            text("SELECT bool_and(released) FROM control.plan_steps WHERE attempt_id=:id"),
+            {"id": sessions[0].attempt_id},
+        ).scalar_one()
+
+
 @pytest.fixture
 def condition_window(environment: Environment) -> Any:
     """Select an explicit owner window for the composite check on the small VM."""

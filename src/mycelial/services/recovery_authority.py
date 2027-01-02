@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -11,10 +12,10 @@ from uuid import UUID, uuid5
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Connection, text
-from sqlalchemy.engine import Row
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.database import require_schema
+from mycelial.services.locked_reads import read_locked, read_locked_row
 from mycelial.services.recovery_journal import (
     AppendReceipt,
     AuthorityChangeCapsule,
@@ -317,18 +318,24 @@ class AuthorityCapture:
         )
 
     @staticmethod
-    def _relay(profile: _Profile, row: Row[Any]) -> AuthorityRelay:
+    def _relay(profile: _Profile, row: Mapping[str, Any]) -> AuthorityRelay:
         try:
-            capsule = _CAPSULE.validate_python(row.capsule)
-            intent = AppendReceipt.model_validate(row.intent_receipt)
+            capsule = _CAPSULE.validate_python(row["capsule"])
+            intent = AppendReceipt.model_validate(row["intent_receipt"])
             terminal = (
-                AppendReceipt.model_validate(row.terminal_receipt)
-                if row.terminal_receipt is not None
+                AppendReceipt.model_validate(row["terminal_receipt"])
+                if row["terminal_receipt"] is not None
                 else None
             )
         except ValueError, TypeError, ValidationError:
             raise ServiceFault("journal_capture_pending") from None
-        if (str(row.change_id), row.topic, str(row.subject), row.sequence, row.profile_sha256) != (
+        if (
+            str(row["change_id"]),
+            row["topic"],
+            str(row["subject"]),
+            row["sequence"],
+            row["profile_sha256"],
+        ) != (
             capsule.changeId,
             _topic(capsule),
             capsule.agentId,
@@ -345,11 +352,15 @@ class AuthorityCapture:
 
     def find(self, connection: Connection, change_id: UUID) -> AuthorityRelay | None:
         """Read an exact retained change, including a committed but unpublished one."""
-        row = connection.execute(
-            text("SELECT * FROM control.recovery_authority_outbox WHERE change_id=:change"),
-            {"change": change_id},
-        ).one_or_none()
-        return None if row is None else self._relay(self._profile(connection), row)
+        row = (
+            connection.execute(
+                text("SELECT * FROM control.recovery_authority_outbox WHERE change_id=:change"),
+                {"change": change_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        return None if row is None else self._relay(self._profile(connection), dict(row))
 
     def require_current(
         self, connection: Connection, topic: Topic, subject: UUID, sequence: int
@@ -367,23 +378,22 @@ class AuthorityCapture:
                 "SELECT recovery_sequence,recovery_gap FROM control.activation_slots "
                 "WHERE slot=:topic"
             )
-        owner = connection.execute(text(statement), params).one_or_none()
-        if owner is not None and (owner.recovery_gap or owner.recovery_sequence != sequence):
+        owner = read_locked_row(connection, statement, params)
+        if owner is not None and (owner["recovery_gap"] or owner["recovery_sequence"] != sequence):
             raise ServiceFault("journal_capture_pending")
-        rows = connection.execute(
-            text("""
-                SELECT * FROM control.recovery_authority_outbox
-                    WHERE topic=:topic AND subject=:subject AND
-                    (sequence>=:sequence OR terminal_receipt IS NULL)
-                    ORDER BY sequence DESC LIMIT 2
-                """),
+        rows = read_locked(
+            connection,
+            "SELECT * FROM control.recovery_authority_outbox "
+            "WHERE topic=:topic AND subject=:subject AND "
+            "(sequence>=:sequence OR terminal_receipt IS NULL) "
+            "ORDER BY sequence DESC LIMIT 2",
             params,
-        ).all()
+        )
         if sequence == 0 and not rows:
             # Existing authority needs no retrospective intent. A restored
             # baseline and completeness still require independent reconciliation.
             return None
-        if len(rows) != 1 or rows[0].sequence != sequence:
+        if len(rows) != 1 or rows[0]["sequence"] != sequence:
             raise ServiceFault("journal_capture_pending")
         relay = self._relay(self._profile(connection), rows[0])
         if relay.terminal is None:
@@ -511,7 +521,7 @@ class AuthorityRelays:
             return RelayPage(profile.path, (), None)
         candidates = []
         for place, row in enumerate(rows, start=after + 1):
-            relay = self._capture._relay(profile, row)
+            relay = self._capture._relay(profile, row._asdict())
             if relay.terminal is None:
                 raise ServiceFault("journal_capture_pending")
             candidates.append(

@@ -9,6 +9,7 @@ slot reuse; historical publication never grants a new request or execution.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -16,12 +17,13 @@ from uuid import UUID
 
 import rfc8785
 from pydantic import ValidationError
-from sqlalchemy import Connection, RowMapping, text
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.authority import MembershipPermit
 from mycelial.services.contracts import validate_record
+from mycelial.services.locked_reads import read_locked
 from mycelial.services.peer_access import require_peer
 from mycelial.services.recovery_accounting import (
     AllocationCapture,
@@ -92,15 +94,12 @@ def require_goal_observation_publication(
     store: ControlStore, connection: Connection, goal: UUID
 ) -> None:
     """Block reuse of locally released goal capacity until publication completes."""
-    rows = list(
-        connection.execute(
-            text(
-                "SELECT allocation_id,observation,intent_receipt,terminal_receipt "
-                "FROM control.recovery_allocation_observations WHERE goal_id=:goal "
-                "ORDER BY allocation_id LIMIT :limit"
-            ),
-            {"goal": goal, "limit": MAX_OBSERVATIONS + 1},
-        ).mappings()
+    rows = read_locked(
+        connection,
+        "SELECT allocation_id,observation,intent_receipt,terminal_receipt "
+        "FROM control.recovery_allocation_observations WHERE goal_id=:goal "
+        "ORDER BY allocation_id LIMIT :limit",
+        {"goal": goal, "limit": MAX_OBSERVATIONS + 1},
     )
     if len(rows) > MAX_OBSERVATIONS:
         raise ServiceFault("journal_capture_pending")
@@ -131,10 +130,10 @@ def _observation(connection: Connection, allocation: UUID) -> _Observation | Non
     )
     if row is None:
         return None
-    return _parse_observation(row)
+    return _parse_observation(dict(row))
 
 
-def _parse_observation(row: RowMapping) -> _Observation:
+def _parse_observation(row: Mapping[str, Any]) -> _Observation:
     """Check the exact plan, transaction and receipt pair for single or goal-wide use."""
     try:
         state = AllocationObservationTransactionState(

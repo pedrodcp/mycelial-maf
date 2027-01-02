@@ -14,6 +14,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
+from mycelial.services.locked_reads import read_locked_value
 from mycelial.services.recovery_first_bound import (
     FirstBoundCapture,
     _record,
@@ -141,9 +142,9 @@ def require_record(
     key: str,
 ) -> None:
     """Require signed first facts and current policy using the first collection clock."""
-    if connection.execute(
-        text("SELECT capture_gap FROM control.retention_health WHERE singleton")
-    ).scalar_one():
+    if read_locked_value(
+        connection, "SELECT capture_gap FROM control.retention_health WHERE singleton", {}
+    ):
         raise ServiceFault("journal_capture_pending")
     identifier = RecordAdmission(kind, key, digest(None)).identifier(store)
     record = require_first_bound(store, connection, kind, identifier)
@@ -152,14 +153,13 @@ def require_record(
     if record.completion is None:
         raise ServiceFault("journal_capture_pending")
     role = RETENTION_RECORD_ROLES[kind]
-    seconds = connection.execute(
-        text(
-            "SELECT CASE :role WHEN 'input' THEN input_seconds WHEN 'result' THEN result_seconds "
-            "WHEN 'knowledge' THEN knowledge_seconds WHEN 'history' THEN history_seconds "
-            "ELSE configuration_seconds END FROM control.retention_policy WHERE singleton"
-        ),
+    seconds = read_locked_value(
+        connection,
+        "SELECT CASE :role WHEN 'input' THEN input_seconds WHEN 'result' THEN result_seconds "
+        "WHEN 'knowledge' THEN knowledge_seconds WHEN 'history' THEN history_seconds "
+        "ELSE configuration_seconds END FROM control.retention_policy WHERE singleton",
         {"role": role},
-    ).scalar_one()
+    )
     local = FirstBoundCapture(store).periods[role]
     if seconds is None or local is None:
         raise ServiceFault("retention_unavailable")

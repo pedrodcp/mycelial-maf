@@ -27,7 +27,14 @@ from mycelial.policy import bounded_model
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.decisions import DecisionStore, decision_invocation_id
-from mycelial.services.goals import GoalStore, goal_accounting_state, timestamp
+from mycelial.services.goals import TERMINAL_GOALS, GoalStore, goal_accounting_state, timestamp
+from mycelial.services.known_values import validate_stored
+from mycelial.services.locked_reads import (
+    expect_reads,
+    read_locked,
+    read_locked_row,
+    read_locked_value,
+)
 from mycelial.services.origins import OriginStore
 from mycelial.services.recovery_accounting_changes import AggregateProof, AuthenticatedRelay
 from mycelial.services.recovery_first_bound import record_id
@@ -281,13 +288,10 @@ class PlanningStore:
 
     @staticmethod
     def _run(connection: Connection, goal: UUID, state: str) -> dict[str, Any] | None:
-        row = (
-            connection.execute(
-                text("SELECT * FROM control.plan_runs WHERE goal_id=:goal AND state=:state"),
-                {"goal": goal, "state": state},
-            )
-            .mappings()
-            .one_or_none()
+        row = read_locked_row(
+            connection,
+            "SELECT * FROM control.plan_runs WHERE goal_id=:goal AND state=:state",
+            {"goal": goal, "state": state},
         )
         return dict(row) if row else None
 
@@ -296,10 +300,11 @@ class PlanningStore:
     ) -> tuple[Any, tuple[dict[str, Any], ...]]:
         if row["input_id"] is None:
             return {}, ()
-        ref = connection.execute(
-            text("SELECT input_ref FROM payload.goal_inputs WHERE input_id=:id"),
+        ref = read_locked_value(
+            connection,
+            "SELECT input_ref FROM payload.goal_inputs WHERE input_id=:id",
             {"id": row["input_id"]},
-        ).scalar_one_or_none()
+        )
         if ref is None:
             raise ServiceFault("input_evidence_missing", 409)
         declared = snapshot_reference(ref)
@@ -437,10 +442,11 @@ class PlanningStore:
                     raise ServiceFault("condition_evidence_changed", 403)
         if run["state"] == "active":
             require_journal(self.store, connection, "plan_body", run["attempt_id"])
-            stored = connection.execute(
-                text("SELECT body FROM payload.plan_bodies WHERE attempt_id=:id"),
+            stored = read_locked_value(
+                connection,
+                "SELECT body FROM payload.plan_bodies WHERE attempt_id=:id",
                 {"id": run["attempt_id"]},
-            ).scalar_one_or_none()
+            )
             _, references = self._input_content(connection, row)
             if stored is None or stored.get("inputRefs") != list(references):
                 raise ServiceFault("input_evidence_changed", 409)
@@ -460,17 +466,18 @@ class PlanningStore:
     ) -> tuple[dict[str, Any], ExpandedPlan]:
         require_record(self.store, connection, "plan_body", str(run["attempt_id"]))
         identifiers = require_journal(self.store, connection, "plan_body", run["attempt_id"])
-        stored = connection.execute(
-            text("SELECT body FROM payload.plan_bodies WHERE attempt_id=:id"),
+        stored = read_locked_value(
+            connection,
+            "SELECT body FROM payload.plan_bodies WHERE attempt_id=:id",
             {"id": run["attempt_id"]},
-        ).scalar_one_or_none()
+        )
         if stored is None:
             raise ServiceFault("plan_unavailable", 404)
         content = OriginStore(self.store).load(connection, identifiers[0])
         if content.data != rfc8785.dumps(stored):
             raise ServiceFault("plan_content_mismatch", 409)
         record = dict(stored["plan"])
-        validate_record("PlanRevision", record)
+        validate_stored("PlanRevision", record)
         graph = ExpandedPlan(record["steps"], stored["parents"], record["methodRefs"])
         return record, graph
 
@@ -1588,26 +1595,23 @@ class PlanningStore:
         occupied = 0
         captured = self.goals.accounting.active(connection)
         releasable: dict[str, Any] | None = None
-        rows = list(
-            connection.execute(
-                text("SELECT * FROM control.plan_steps WHERE attempt_id=:id"),
-                {"id": run["attempt_id"]},
-            ).mappings()
+        rows = read_locked(
+            connection,
+            "SELECT * FROM control.plan_steps WHERE attempt_id=:id",
+            {"id": run["attempt_id"]},
         )
         for row in rows:
             name = row["step_id"]
             outcomes[name] = "pending"
             observed = self.evidence(connection, run["goal_id"], name) if self.evidence else None
-            search = connection.execute(
-                text(
-                    "SELECT record FROM control.work_searches WHERE goal_id=:goal AND "
-                    "operation_id=:operation"
-                ),
+            search = read_locked_value(
+                connection,
+                "SELECT record FROM control.work_searches WHERE goal_id=:goal AND "
+                "operation_id=:operation",
                 {"goal": run["goal_id"], "operation": row["operation_id"]},
-            ).scalar_one_or_none()
-            stopped_goal = self.goals.load(connection, run["goal_id"])["record"][
-                "lifecycle"
-            ] not in {"active", "blocked"}
+            )
+            lifecycle = self.goals.load(connection, run["goal_id"])["record"]["lifecycle"]
+            stopped_goal = lifecycle not in {"active", "blocked"}
             never_sent = (
                 search is None
                 and (stopped_goal or datetime.now(UTC) >= row["accept_by"])
@@ -1619,7 +1623,13 @@ class PlanningStore:
                 and "taskRef" not in search
                 and self._no_unknown_attempts(connection, run["goal_id"], row["operation_id"])
             )
-            if never_sent or never_accepted:
+            ended = (
+                search is not None
+                and observed is None
+                and lifecycle in TERMINAL_GOALS
+                and self._no_unknown_attempts(connection, run["goal_id"], row["operation_id"])
+            )
+            if never_sent or never_accepted or ended:
                 if not captured:
                     self._release_step(connection, run["attempt_id"], name)
                 elif not row["released"]:
@@ -1661,11 +1671,10 @@ class PlanningStore:
                 outputs[name] = bounded_model({"output": decode_value(content.data)})["output"]
         if not include_checks:
             return outcomes, outputs, occupied
-        checks = list(
-            connection.execute(
-                text("SELECT * FROM control.plan_checks WHERE attempt_id=:id"),
-                {"id": run["attempt_id"]},
-            ).mappings()
+        checks = read_locked(
+            connection,
+            "SELECT * FROM control.plan_checks WHERE attempt_id=:id",
+            {"id": run["attempt_id"]},
         )
         pending = {check["step_id"]: check for check in checks}
         for _ in range(len(pending)):
@@ -1929,27 +1938,21 @@ class PlanningStore:
         """Reconstruct stable lineage for observation; dispatch adds its current-authority fence."""
         if not isinstance(opaque, PlanStepSession) or self.peer_identity is None:
             raise ServiceFault("planning_authority_unavailable", 403)
-        run = (
-            connection.execute(
-                text(
-                    "SELECT * FROM control.plan_runs WHERE attempt_id=:id "
-                    "AND state IN ('active','superseded')"
-                ),
-                {"id": opaque.attempt_id},
-            )
-            .mappings()
-            .one_or_none()
+        # One dispatch proves the same step in many transactions.
+        expect_reads(connection, ("plan_step", opaque.attempt_id, opaque.step_id))
+        run = read_locked_row(
+            connection,
+            "SELECT * FROM control.plan_runs WHERE attempt_id=:id "
+            "AND state IN ('active','superseded')",
+            {"id": opaque.attempt_id},
         )
         if run is None:
             raise ServiceFault("planning_authority_unavailable", 403)
         _, graph = self._body(connection, dict(run))
-        row = (
-            connection.execute(
-                text("SELECT * FROM control.plan_steps WHERE attempt_id=:id AND step_id=:step"),
-                {"id": opaque.attempt_id, "step": opaque.step_id},
-            )
-            .mappings()
-            .one_or_none()
+        row = read_locked_row(
+            connection,
+            "SELECT * FROM control.plan_steps WHERE attempt_id=:id AND step_id=:step",
+            {"id": opaque.attempt_id, "step": opaque.step_id},
         )
         if row is None:
             raise ServiceFault("planning_authority_unavailable", 403)
@@ -1972,21 +1975,15 @@ class PlanningStore:
         """Deny fresh work without blocking reconciliation of previously sent requests."""
         if not self.enabled:
             raise ServiceFault("planner_disabled", 403)
-        run = (
-            connection.execute(
-                text("SELECT * FROM control.plan_runs WHERE attempt_id=:id AND state='active'"),
-                {"id": opaque.attempt_id},
-            )
-            .mappings()
-            .one_or_none()
+        run = read_locked_row(
+            connection,
+            "SELECT * FROM control.plan_runs WHERE attempt_id=:id AND state='active'",
+            {"id": opaque.attempt_id},
         )
-        row = (
-            connection.execute(
-                text("SELECT * FROM control.plan_steps WHERE attempt_id=:id AND step_id=:step"),
-                {"id": opaque.attempt_id, "step": opaque.step_id},
-            )
-            .mappings()
-            .one_or_none()
+        row = read_locked_row(
+            connection,
+            "SELECT * FROM control.plan_steps WHERE attempt_id=:id AND step_id=:step",
+            {"id": opaque.attempt_id, "step": opaque.step_id},
         )
         if run is None or row is None or row["released"]:
             raise ServiceFault("plan_step_closed", 403)
@@ -2354,12 +2351,19 @@ class PlanningStore:
                     ),
                     {"goal": goal, "operation": operation},
                 ).scalar_one_or_none()
+                row = self.goals.load(connection, goal)
+                # No work of an ended goal can start again. Its requests are closed when
+                # the original allocation of each one is released.
+                ended = row["record"]["lifecycle"] in TERMINAL_GOALS and (
+                    self.evidence is None
+                    or self.evidence(connection, goal, session.step_id) is None
+                )
                 if (
                     search is not None
+                    and not ended
                     and (search.get("state") != "unfulfilled" or "taskRef" in search)
                 ) or not self._no_unknown_attempts(connection, goal, operation):
                     raise ServiceFault("execution_uncertain", 409)
-                row = self.goals.load(connection, goal)
                 before = (
                     _plan_accounting_state(
                         dict(run),
@@ -2412,13 +2416,12 @@ class PlanningStore:
                 or "claimId" not in attempt["record"]
             ):
                 continue
-            held = connection.execute(
-                text(
-                    "SELECT reservation_held FROM control.request_allocations WHERE "
-                    "goal_id=:goal AND record->'binding'->>'requestId'=:request"
-                ),
+            held = read_locked_value(
+                connection,
+                "SELECT reservation_held FROM control.request_allocations WHERE "
+                "goal_id=:goal AND record->'binding'->>'requestId'=:request",
                 {"goal": goal, "request": str(attempt["request_id"])},
-            ).scalar_one_or_none()
+            )
             if held is not False:
                 return False
         return True

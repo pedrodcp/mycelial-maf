@@ -53,6 +53,8 @@ TERMINAL_TASKS = {"completed", "failed", "cancelled", "expired"}
 TERMINAL_GOALS = {"achieved", "failed", "cancelled", "expired"}
 TASK_POLL_SECONDS = 0.5
 LOOP_SECONDS = 0.25
+# A goal check has two seconds, and it starts a Python process. Forty at one time are too slow.
+START_SPREAD_SECONDS = 20
 # A goal of eight steps needs a small part of this time.
 GOAL_LIMIT_SECONDS = 300
 
@@ -245,20 +247,25 @@ class Agent:
 
     def start_monitor(self) -> None:
         """Start the one standing goal, with its event source and a satisfied check."""
+        time.sleep(self.spec["offset"] * START_SPREAD_SECONDS)
         goal = self.submit("standing")
         self.set_fact(goal, True, self.spec["lifetimeSeconds"])
         self.controller.watch(goal)
         self.controller.subscribe(goal, UUID(self.spec["eventPrincipal"]), EVENT_SOURCE, EVENT_TYPE)
         self.controller.wake(goal)
         deadline = time.monotonic() + 60
+        renewed = 0
         while self.goals.read(self.owner, goal)["satisfaction"]["state"] != "satisfied":
             if time.monotonic() > deadline:
                 raise RuntimeError("standing_goal_not_ready")
             if not self.call("start", self.controller.tick):
-                # A slow computer can lose one check. Ask for a new evaluation.
+                # A slow computer can lose one check. The store never repeats an interrupted
+                # check of the same facts, so give it a new fact.
                 time.sleep(1)
+                renewed += 1
+                self.set_fact(goal, True, self.spec["lifetimeSeconds"])
                 self.controller.wake(goal)
-        self.record.write("standing", agent=self.name, goal=str(goal))
+        self.record.write("standing", agent=self.name, goal=str(goal), renewed=renewed)
 
     def evaluate(self) -> None:
         """Route all received events, then do all due evaluations."""

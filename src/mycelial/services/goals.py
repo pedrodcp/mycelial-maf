@@ -22,7 +22,8 @@ from mycelial.services.commands import CommandLedger, CommandTarget, command_dig
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
-from mycelial.services.locked_reads import lock_storage
+from mycelial.services.known_values import validate_stored
+from mycelial.services.locked_reads import lock_storage, read_locked_row
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicyStore
 from mycelial.services.recovery_accounting_changes import (
@@ -111,18 +112,14 @@ class GoalStore:
 
     def load(self, connection: Connection, goal: UUID) -> dict[str, Any]:
         """Read safe retained authority; opaque/missing goal input never grants access."""
-        row = (
-            connection.execute(
-                text("SELECT * FROM control.goals WHERE goal_id=:goal"), {"goal": goal}
-            )
-            .mappings()
-            .one_or_none()
+        row = read_locked_row(
+            connection, "SELECT * FROM control.goals WHERE goal_id=:goal", {"goal": goal}
         )
         if row is None:
             raise ServiceFault("not_found", 404)
         result = dict(row)
         record = dict(row["record"])
-        validate_record("GoalRecord", record)
+        validate_stored("GoalRecord", record)
         if (
             record["goalRef"] != {"agentId": str(self.agent), "goalId": str(goal)}
             or record["ownerId"] != self.store.settings.owner_id
